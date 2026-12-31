@@ -64,6 +64,7 @@ pub struct Dialog<'a> {
     name: &'a str,
     width: f32,
     settling: Option<Settling>,
+    order: Order,
 }
 
 impl<'a> Dialog<'a> {
@@ -74,6 +75,7 @@ impl<'a> Dialog<'a> {
             name,
             width: 440.0,
             settling: None,
+            order: Order::Foreground,
         }
     }
 
@@ -81,6 +83,13 @@ impl<'a> Dialog<'a> {
     /// it to close. After its content moved it takes no press.
     pub fn settling(mut self, rule: Settling) -> Self {
         self.settling = Some(rule);
+        self
+    }
+
+    /// Draws it above every other layer, tooltips and toasts included: a question the window
+    /// cannot go on without.
+    pub fn over_everything(mut self) -> Self {
+        self.order = Order::Debug;
         self
     }
 
@@ -113,6 +122,7 @@ impl<'a> Dialog<'a> {
         let window = ctx.content_rect();
         let width = self.width.min(window.width() * 0.9);
         let area = Modal::default_area(self.id)
+            .order(self.order)
             .role(egui::accesskit::Role::Dialog)
             .accessible_name(self.name);
         let out = Modal::new(self.id)

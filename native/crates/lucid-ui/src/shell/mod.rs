@@ -7,6 +7,7 @@
 //!
 //! Holds no security policy (ADR-R001 rule 8).
 
+mod close_guard;
 mod frame;
 mod inspector;
 mod memory;
@@ -25,6 +26,7 @@ mod statusbar;
 mod titlebar;
 pub(crate) mod windows;
 
+pub use close_guard::AtRisk;
 pub use mounts::Reveal;
 pub use nav::Nav;
 
@@ -204,6 +206,12 @@ pub struct Shell {
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
+    /// The question before a close that would lose work.
+    close: close_guard::CloseGuard,
+    /// Fleet agents at work, as the app last read them from the engine.
+    working_agents: usize,
+    /// The dialog that was up at the end of the last frame.
+    dialog: Option<LayerId>,
 }
 
 /// How long after a key the user still counts as typing.
@@ -297,6 +305,9 @@ impl Shell {
             model_chip: None,
             old: None,
             focus_layer: None,
+            close: close_guard::CloseGuard::default(),
+            working_agents: 0,
+            dialog: None,
         }
     }
 
@@ -344,6 +355,48 @@ impl Shell {
     /// The dialog an area raised over everything, if any (see [`Area::wants_float`]).
     pub fn prompt(&self) -> Option<AreaId> {
         self.prompt
+    }
+
+    /// The next close goes through without a question: the app closes itself (a restart, the end
+    /// of the session).
+    pub fn allow_close(&mut self) {
+        self.close.allow();
+    }
+
+    /// How many Fleet agents work right now: closing would cut them off.
+    pub fn set_working_agents(&mut self, count: usize) {
+        self.working_agents = count;
+    }
+
+    /// Opens the agent of `lane` as a press on its "Needs you" row does, over any open dialog.
+    pub fn open_agent(&mut self, lane: &str) {
+        if self.nav.overlay().is_some() {
+            self.nav = self.nav.back();
+        }
+        self.mounts.bell.open_lane(lane);
+    }
+
+    /// What has to happen in every pass, also one that draws nothing because the window is
+    /// minimized or covered: a close that would lose work is held back.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        let (areas, agents) = (&self.areas, self.working_agents);
+        let engine = self.engine.as_ref();
+        self.close.hold(ctx, || {
+            let agent = (agents > 0).then_some(AtRisk::Agent);
+            let found = areas.iter().flat_map(|a| a.at_risk()).chain(agent);
+            // With the engine gone nothing runs any more; only unsent text is left to lose.
+            let runs = engine.is_running();
+            found
+                .filter(|r| runs || !matches!(r, AtRisk::Turn | AtRisk::Agent))
+                .collect()
+        });
+    }
+
+    /// The question before a close, for a screen that does not draw the shell (the splash, the
+    /// engine's failure): what was typed is still held here.
+    pub fn close_question(&mut self, ui: &mut Ui) {
+        self.close.escape(ui);
+        self.close.ui(ui);
     }
 
     /// Takes the relaunch an area asked for, with the tickets it answers. The app acts on it
@@ -659,6 +712,8 @@ impl Shell {
 
     /// Draws one frame of the window into the root `ui`.
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.close.escape(ui);
+        self.logic(ui.ctx());
         let palette = self.palette();
         self.apply_theme(ui);
         let mut window = ui.max_rect();
@@ -706,6 +761,7 @@ impl Shell {
             || self.prompt.is_some()
             || self.frame.search.is_open()
             || self.mounts.about.is_open()
+            || self.close.is_asking()
             || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
@@ -743,6 +799,7 @@ impl Shell {
         avoid.extend(floats);
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        self.close.ui(ui);
         // A picture sent to a phone holds the preview only (`phone`).
         let all = self.frame.search.is_open()
             || self.mounts.about.is_open()
@@ -752,6 +809,7 @@ impl Shell {
         if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
             titlebar::window_grip(ui, titlebar);
         }
+        self.raise_new_dialog(ui);
         self.frame_end(ui, palette, focused);
         if bar_on_top.is_some() && self.nav.overlay().is_none() {
             // egui keeps the next press from what a dialog covered in the pass before: draw it away now.
@@ -1107,6 +1165,26 @@ impl Shell {
         }
     }
 
+    /// A dialog is up: a modal layer that is not one of the shell's own panels, which already
+    /// make room for Ask Lucid.
+    fn dialog_up(ui: &Ui) -> Option<LayerId> {
+        let overlay = Id::unique("lucid-overlay");
+        ui.memory(egui::Memory::top_modal_layer)
+            .filter(|l| l.id != overlay)
+    }
+
+    /// Brings a dialog that just opened above Ask Lucid. egui gives the last pass's dialog, so
+    /// in the pass that drew it first he may still have asked for the top.
+    fn raise_new_dialog(&mut self, ui: &Ui) {
+        let up = Self::dialog_up(ui);
+        if std::mem::replace(&mut self.dialog, up) != up
+            && let Some(layer) = up
+        {
+            ui.ctx().move_to_top(layer);
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Draws the float, the Editor drawer over it, and the dialog above both. An area with no
     /// rect drops its slot. Returns where they were drawn.
     fn float_ui(&mut self, ui: &mut Ui, palette: &'static Palette, window: Rect) -> Vec<Rect> {
@@ -1128,7 +1206,7 @@ impl Shell {
             drawn.extend(rect);
             // The Editor drawer is egui too: an embedded web view would cover it.
             self.main_rect = None;
-            if self.prompt.is_some() {
+            if self.prompt.is_some() && !self.close.is_asking() {
                 ui.ctx()
                     .move_to_top(LayerId::new(Order::Foreground, Id::unique("lucid-prompt")));
             }
@@ -1231,8 +1309,14 @@ impl Shell {
                 .show(ui.ctx(), framed);
             (resp.inner, resp.response.layer_id)
         };
-        // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3).
-        ui.ctx().move_to_top(layer_id);
+        // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3). A dialog that opens
+        // over him or over the Editor stays over them: their panels would cover its buttons.
+        // Opened over a dialog, they are above it, as every newly shown layer is. An area's own
+        // dialog goes on asking, to stay above the Editor. Nothing asks over the close question.
+        let under_a_dialog = layer != "lucid-prompt" && Self::dialog_up(ui).is_some();
+        if !self.close.is_asking() && !under_a_dialog {
+            ui.ctx().move_to_top(layer_id);
+        }
         (shown.inner, Some(shown.response.rect))
     }
 }

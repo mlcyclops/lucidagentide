@@ -45,6 +45,7 @@ use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
 use crate::old_window::Returned;
+use crate::shell::AtRisk;
 
 /// `POLL_MS`: the status poll.
 const POLL: Duration = Duration::from_millis(2500);
@@ -211,6 +212,16 @@ impl FleetArea {
 impl Area for FleetArea {
     fn id(&self) -> AreaId {
         AreaId::Fleet
+    }
+
+    fn at_risk(&self) -> Vec<AtRisk> {
+        let name = |id: &str| {
+            let lanes = self.fleet.last.iter().flat_map(|s| &s.lanes);
+            let mut named = lanes.filter(|l| l.id == id).map(|l| l.name.clone());
+            named.next().unwrap_or_default()
+        };
+        let drafts = self.fleet.lanes.unsent();
+        drafts.map(|id| AtRisk::FleetAgent(name(id))).collect()
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {

@@ -21,10 +21,14 @@ mod dialogs;
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
 mod frameless;
+#[cfg(target_os = "macos")]
+mod mac_menu;
+mod notify;
 mod old_data;
 mod packaged;
 mod prefs;
 mod screens;
+mod session_end;
 mod software_gl;
 mod web;
 
@@ -208,6 +212,12 @@ struct App {
     relaunch: RelaunchCell,
     /// The preferences file was damaged and set aside: said once, when the shell shows.
     prefs_set_aside: Rc<Cell<bool>>,
+    /// What the watch beside the window reads and tells.
+    watch: Arc<notify::Watch>,
+    /// The session ends: the window closes without a question.
+    session_over: Arc<AtomicBool>,
+    /// The macOS menu's Quit was chosen.
+    quit_asked: Arc<AtomicBool>,
     /// An engine restart under way: the tickets that asked, and where its outcome arrives.
     restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
 }
@@ -254,11 +264,79 @@ impl App {
         }
     }
 
+    /// What may not wait until the window is drawn again, since a minimized or covered one is
+    /// not: the closes, asked for or not.
+    fn heed(&mut self, ctx: &egui::Context) {
+        // The end of the session is not asked about.
+        if self.session_over.load(Ordering::SeqCst) {
+            self.shell.allow_close();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+        }
+        // The macOS menu's Quit.
+        if self.quit_asked.swap(false, Ordering::SeqCst) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+        }
+        self.shell.set_working_agents(self.watch.working());
+        self.shell.logic(ctx);
+    }
+
+    /// The shell, with what the watch beside the window has for it.
+    fn draw_shell(&mut self, ui: &mut egui::Ui) {
+        if let Some(lane) = self.watch.take_clicked() {
+            self.shell.open_agent(&lane);
+        }
+        if let Some(port) = self.port {
+            lucid_ui::areas::preview::set_engine_port(ui.ctx(), port);
+        }
+        self.shell.ui(ui);
+    }
+
+    /// Starts again what an area asked to have restarted: the app, or the engine alone.
+    fn restart_as_asked(&mut self, ctx: &egui::Context) {
+        if let Some((what, mut tickets)) = self.shell.take_relaunch() {
+            let refused = match (what, &self.wire) {
+                (Relaunch::App, _) => {
+                    let refused = relaunch_app(ctx, &self.relaunch);
+                    // The user asked for the restart: it is not asked about again. One
+                    // that did not happen leaves the question in place.
+                    if refused.is_none() {
+                        self.shell.allow_close();
+                    }
+                    refused
+                }
+                (Relaunch::Engine, Some(w)) => {
+                    // One restart at a time: later tickets wait for the same outcome.
+                    if let Some((waiting, _)) = &mut self.restarting {
+                        waiting.append(&mut tickets);
+                    } else {
+                        self.restarting =
+                            Some((mem::take(&mut tickets), w.settle(EngineRun::restart)));
+                    }
+                    None
+                }
+                _ => Some(RelaunchOutcome::NotPossible(
+                    "This build cannot restart the engine.".to_owned(),
+                )),
+            };
+            if let Some(outcome) = refused {
+                self.shell.deliver_relaunch(&tickets, &outcome);
+            }
+        }
+    }
+
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
         ctx.set_zoom_factor(self.shell.scale());
         frameless::resize_edges(&ctx);
+        // The macOS menu has no item for Cmd+M.
+        if cfg!(target_os = "macos")
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::M))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
         self.take_arrival();
         if let Some((tickets, rx)) = &self.restarting
             && let Ok(outcome) = rx.try_recv()
@@ -274,6 +352,7 @@ impl App {
                 let door = self.wire.as_ref().map(|w| w.output.door());
                 let waits = door.as_ref().and_then(|d| d.waiting());
                 egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product, waits));
+                self.shell.close_question(ui);
             }
             Phase::Failed(why) => {
                 self.shell.bare_titlebar(ui);
@@ -295,15 +374,13 @@ impl App {
                     }
                     _ => {}
                 }
+                self.shell.close_question(ui);
             }
             Phase::Ready => {
                 if self.prefs_set_aside.take() {
                     self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
                 }
-                if let Some(port) = self.port {
-                    lucid_ui::areas::preview::set_engine_port(&ctx, port);
-                }
-                self.shell.ui(ui);
+                self.draw_shell(ui);
                 if let Some(w) = &self.wire {
                     // The engine died under a live window: the status line says so at once.
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
@@ -327,29 +404,19 @@ impl App {
                         }
                     }
                 }
-                if let Some((what, mut tickets)) = self.shell.take_relaunch() {
-                    let refused = match (what, &self.wire) {
-                        (Relaunch::App, _) => relaunch_app(&ctx, &self.relaunch),
-                        (Relaunch::Engine, Some(w)) => {
-                            // One restart at a time: later tickets wait for the same outcome.
-                            if let Some((waiting, _)) = &mut self.restarting {
-                                waiting.append(&mut tickets);
-                            } else {
-                                self.restarting =
-                                    Some((mem::take(&mut tickets), w.settle(EngineRun::restart)));
-                            }
-                            None
-                        }
-                        _ => Some(RelaunchOutcome::NotPossible(
-                            "This build cannot restart the engine.".to_owned(),
-                        )),
-                    };
-                    if let Some(outcome) = refused {
-                        self.shell.deliver_relaunch(&tickets, &outcome);
-                    }
-                }
+                self.restart_as_asked(&ctx);
             }
         }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.heed(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.frame(ui);
     }
 }
 
@@ -366,7 +433,7 @@ fn single_instance(
             let c = Arc::clone(ctx);
             let _ = lock.listen(move |_argv| {
                 if let Some(c) = c.get() {
-                    c.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    notify::raise(c);
                 }
             });
             ControlFlow::Continue(Some(lock))
@@ -479,9 +546,11 @@ fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
     end: Ending,
+    seen: Arc<notify::Watch>,
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
+        let product = launch.flavor.product_name;
         let w = wire(&launch, &ctx, &end);
         if let Ok(w) = &w {
             w.settle(wait_ready);
@@ -490,6 +559,9 @@ fn start_engine(
             let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
             let engine = w.engine.clone();
             std::thread::spawn(move || watch(&run, &engine, &ending));
+            let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
+            let window = Arc::clone(&ctx);
+            std::thread::spawn(move || notify::run(&seen, &engine, &window, &ending, product));
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
@@ -498,6 +570,38 @@ fn start_engine(
         }
     });
     (thread, rx)
+}
+
+/// True once the session ends; the window behind `ctx` is woken to close.
+fn heed_session_end(ctx: &Arc<OnceLock<egui::Context>>) -> Arc<AtomicBool> {
+    let over = Arc::<AtomicBool>::default();
+    let (said, woken) = (Arc::clone(&over), Arc::clone(ctx));
+    session_end::listen(move || {
+        said.store(true, Ordering::SeqCst);
+        if let Some(c) = woken.get() {
+            c.request_repaint();
+        }
+    });
+    over
+}
+
+/// Makes the shell over an engine; `set_aside` is set when the preferences file was damaged.
+fn shells(
+    ctx: &Arc<OnceLock<egui::Context>>,
+    user_data: Option<PathBuf>,
+    set_aside: &Rc<Cell<bool>>,
+) -> impl Fn(Box<dyn Engine>) -> Shell + use<> {
+    let (dialogs_ctx, told) = (Arc::clone(ctx), Rc::clone(set_aside));
+    move |engine| {
+        let (kept, damaged) = open_prefs(user_data.clone());
+        told.set(told.get() || damaged);
+        Shell::new(engine)
+            .with_prefs(kept)
+            .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&dialogs_ctx))))
+            .with_file_reveal(Box::new(|path| {
+                opener::show_in_folder(path, &opener::SystemOpener)
+            }))
+    }
 }
 
 fn main() -> eframe::Result {
@@ -544,9 +648,13 @@ fn main() -> eframe::Result {
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
+    let system_end = ending.clone();
+    let watch = Arc::<notify::Watch>::default();
+    let session_over = heed_session_end(&ctx_cell);
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
-            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
+            let (thread, rx) =
+                start_engine(l, Arc::clone(&ctx_cell), ending.clone(), Arc::clone(&watch));
             (Some(thread), Some(rx), None)
         }
         Err(why) => (None, None, Some(why)),
@@ -557,19 +665,8 @@ fn main() -> eframe::Result {
         boot: thread,
         ending: ending.flag,
     };
-    let dialogs_ctx = Arc::clone(&ctx_cell);
     let prefs_set_aside = Rc::new(Cell::new(false));
-    let told = Rc::clone(&prefs_set_aside);
-    let make_shell = move |engine| {
-        let (kept, set_aside) = open_prefs(user_data.clone());
-        told.set(told.get() || set_aside);
-        Shell::new(engine)
-            .with_prefs(kept)
-            .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&dialogs_ctx))))
-            .with_file_reveal(Box::new(|path| {
-                opener::show_in_folder(path, &opener::SystemOpener)
-            }))
-    };
+    let make_shell = shells(&ctx_cell, user_data, &prefs_set_aside);
     let relaunch = RelaunchCell::default();
     let app = App {
         old,
@@ -584,9 +681,12 @@ fn main() -> eframe::Result {
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
         prefs_set_aside,
+        watch,
+        session_over,
+        quit_asked: Arc::default(),
         restarting: None,
     };
-    let r = show(app, ctx_cell, offers_old);
+    let r = show(app, ctx_cell, offers_old, &system_end);
     let second = std::env::current_exe().ok().and_then(|exe| {
         let args = std::env::args_os().skip(1);
         software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
@@ -605,9 +705,15 @@ fn main() -> eframe::Result {
 
 /// Opens the window and draws `app` in it until it closes.
 fn show(
-    mut app: App,
+    app: App,
     ctx_cell: Arc<OnceLock<egui::Context>>,
     offers_old: Option<(web::Engine, &'static [lucid_ui::areas::AreaId])>,
+    // What the system's end of the session stops; unix hears signals instead.
+    #[cfg_attr(
+        not(any(windows, target_os = "macos")),
+        expect(unused_variables, reason = "Windows and macOS end it from the window")
+    )]
+    ending: &Ending,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -625,13 +731,26 @@ fn show(
             let _ = ctx_cell.set(cc.egui_ctx.clone());
             #[cfg(target_os = "linux")]
             web::keep_errors_apart(cc);
-            Ok(Box::new(web::Window::new(
-                &cc.egui_ctx,
-                offers_old,
-                move |ui| {
-                    app.frame(ui);
-                },
-            )))
+            #[cfg(target_os = "macos")]
+            {
+                let (asked, ctx) = (Arc::clone(&app.quit_asked), cc.egui_ctx.clone());
+                let ending = ending.clone();
+                mac_menu::heed(
+                    move || {
+                        asked.store(true, Ordering::SeqCst);
+                        ctx.request_repaint();
+                    },
+                    move || boot::session_ends(&ending.run, &ending.flag),
+                );
+            }
+            #[cfg(windows)]
+            {
+                let ending = ending.clone();
+                session_end::heed_windows(cc, move || {
+                    boot::session_ends(&ending.run, &ending.flag);
+                });
+            }
+            Ok(Box::new(web::Window::new(&cc.egui_ctx, offers_old, app)))
         }),
     )
 }
@@ -737,6 +856,87 @@ mod tests {
                 std::fs::remove_dir_all(dir).expect("cleanup");
             }
         }
+    }
+
+    /// An app without an engine, on its failure screen, whose shell holds a draft typed before.
+    fn failed_app() -> App {
+        let mut shell = Shell::new(Box::new(NoEngine));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::from(START_SIZE))
+            .build_ui(|ui| shell.ui(ui));
+        h.run_steps(4);
+        h.event(egui::Event::Text("a draft".to_owned()));
+        h.run_steps(3);
+        drop(h);
+        App {
+            old: web::Engine::default(),
+            port: None,
+            shell,
+            arriving: None,
+            make_shell: Box::new(Shell::new),
+            wire: None,
+            failed: Some("The engine stopped.".to_owned()),
+            typed: Vec::new(),
+            product: "LUCID",
+            last_check: Instant::now(),
+            relaunch: RelaunchCell::default(),
+            prefs_set_aside: Rc::default(),
+            watch: Arc::default(),
+            session_over: Arc::default(),
+            quit_asked: Arc::default(),
+            restarting: None,
+        }
+    }
+
+    /// A close asked for while nothing is drawn (minimized, covered), and what the app does then.
+    fn hidden_close(app: &mut App, ctx: &egui::Context) -> Vec<egui::ViewportCommand> {
+        let mut input = egui::RawInput::default();
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.minimized = Some(true);
+        window.events.push(egui::ViewportEvent::Close);
+        let mut out = ctx.run_logic(&input, |ctx| app.heed(ctx));
+        out.viewport_commands
+            .remove(&egui::ViewportId::ROOT)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_hidden_window_asks_and_the_session_end_does_not() {
+        use egui::ViewportCommand as Command;
+        let mut app = failed_app();
+        let ctx = egui::Context::default();
+        let sent = hidden_close(&mut app, &ctx);
+        assert!(sent.contains(&Command::CancelClose), "{sent:?}");
+        assert!(sent.contains(&Command::Minimized(false)), "{sent:?}");
+        app.session_over.store(true, Ordering::SeqCst);
+        let sent = hidden_close(&mut app, &ctx);
+        assert!(sent.contains(&Command::Close), "{sent:?}");
+        assert!(!sent.contains(&Command::CancelClose), "{sent:?}");
+    }
+
+    /// The failure screen draws no shell, but the shell still holds what was typed.
+    #[test]
+    fn the_failure_screen_asks_before_the_draft_is_lost() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::from(MIN_SIZE))
+            // eframe calls `logic`, then `ui`.
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    app.heed(ui.ctx());
+                    app.frame(ui);
+                },
+                failed_app(),
+            );
+        h.run_steps(4);
+        h.input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        h.run_steps(4);
+        assert!(h.query_by_label_contains("unsent prompt").is_some());
     }
 
     /// Text only, no picture: the notice stays until it is dismissed.

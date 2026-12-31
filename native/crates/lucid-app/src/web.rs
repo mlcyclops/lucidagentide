@@ -78,19 +78,19 @@ pub(crate) fn keep_errors_apart(window: &impl HasDisplayHandle) -> bool {
     true
 }
 
-/// The eframe app around `draw`.
-pub(crate) struct Window<F> {
-    draw: F,
+/// The eframe app around `inner`.
+pub(crate) struct Window<A> {
+    inner: A,
     /// None in a build without a system web view.
     host: Option<Host>,
 }
 
-impl<F: FnMut(&mut egui::Ui)> Window<F> {
+impl<A: eframe::App> Window<A> {
     /// `old`: the engine of the old window, when that is switched on.
     pub(crate) fn new(
         ctx: &egui::Context,
         old: Option<(Engine, &'static [AreaId])>,
-        draw: F,
+        inner: A,
     ) -> Self {
         let views = Views::default();
         let wake = ctx.clone();
@@ -110,13 +110,18 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
             }
             .install(ctx);
         }
-        Self { draw, host }
+        Self { inner, host }
     }
 }
 
-impl<F: FnMut(&mut egui::Ui)> eframe::App for Window<F> {
+impl<A: eframe::App> eframe::App for Window<A> {
+    // Runs also when nothing is drawn (minimized, covered): without it a close then goes through.
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.inner.logic(ctx, frame);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        (self.draw)(ui);
+        self.inner.ui(ui, frame);
         if let Some(host) = &mut self.host {
             host.run(frame);
         }

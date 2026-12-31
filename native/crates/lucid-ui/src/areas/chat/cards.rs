@@ -35,6 +35,7 @@ use crate::areas::settings::security::net_status::{
     FailureCause, NetState, OsNet, classify_turn_failure, effective_state,
 };
 use crate::areas::{AreaCtx, AreaId, EngineCall, ShellEvent};
+use crate::shell::AtRisk;
 
 // ponytail: egui does not report the OS connection; the engine's probe notices a dead link.
 const OS: OsNet = OsNet::Online;
@@ -142,8 +143,8 @@ pub(super) struct Card {
     locals: Vec<LocalProviderRef>,
     /// A switch was pressed: it goes out once.
     spent: bool,
-    /// An account switch is out and its answer still owed.
-    switching: bool,
+    /// A model or account switch is out: its answer is owed, and the prompt goes again after it.
+    owed: bool,
     refreshing: bool,
     inbox: Inbox,
 }
@@ -251,7 +252,7 @@ impl Card {
             auth: None,
             locals: Vec::new(),
             spent: false,
-            switching: false,
+            owed: false,
             refreshing: false,
             inbox: Inbox::default(),
         }
@@ -542,6 +543,26 @@ impl ChatArea {
         }
     }
 
+    /// What closing the window now would lose of the cards.
+    pub(super) fn cards_at_risk(&self) -> Vec<AtRisk> {
+        let held = self
+            .cards
+            .held
+            .iter()
+            .any(|h| h.out.is_some() && h.card.phase() == StandbyPhase::Waiting);
+        let resend = self
+            .turns
+            .values()
+            .filter_map(|v| v.card.as_ref())
+            .any(|c| {
+                c.owed || matches!(&c.kind, Kind::Standby(s) if s.phase() == StandbyPhase::Waiting)
+            });
+        let held = held.then_some(AtRisk::Held);
+        held.into_iter()
+            .chain(resend.then_some(AtRisk::Resend))
+            .collect()
+    }
+
     /// The user sends a prompt that is still held: the held one goes, so it is not sent twice,
     /// and its pictures and files go with this send.
     pub(super) fn drop_held(&mut self, text: &str) {
@@ -682,6 +703,7 @@ impl ChatArea {
                     return;
                 }
                 card.spent = true;
+                card.owed = true;
                 let body = json!({ "configId": "model", "value": value }).to_string();
                 let value = value.clone();
                 ask(
@@ -710,7 +732,7 @@ impl ChatArea {
                     return;
                 }
                 card.spent = true;
-                card.switching = true;
+                card.owed = true;
                 let body = json!({ "providerId": o.provider_id, "accountId": o.to_id }).to_string();
                 ask(
                     &card.inbox,
@@ -809,6 +831,7 @@ impl ChatArea {
                     }
                 }
                 Reply::Switched(d, value, seq) => {
+                    card.owed = false;
                     if d.is_some_and(|d| ModelConfig::from_json(&d).current == value) {
                         ctx.raise(ShellEvent::of(ModelsRefreshed));
                         again = Some(seq);
@@ -825,13 +848,13 @@ impl ChatArea {
                     }
                 }
                 Reply::Account(Some(_), seq) => {
-                    card.switching = false;
+                    card.owed = false;
                     ctx.raise(ShellEvent::of(ProvidersChanged::Known));
                     ctx.raise(ShellEvent::of(ModelsRefreshed));
                     again = Some(seq);
                 }
                 Reply::Account(None, _) => {
-                    card.switching = false;
+                    card.owed = false;
                     card.spent = false;
                     ctx.toast(
                         ToastOpts::new(
@@ -1000,7 +1023,7 @@ impl ChatArea {
         let mut cards = std::mem::take(&mut self.cards);
         // An account switch that was pressed still has to be heard of.
         for card in self.turns.values().filter_map(|v| v.card.as_ref()) {
-            if card.switching {
+            if card.owed {
                 cards.left.push(Arc::clone(&card.inbox));
             }
         }
@@ -1069,6 +1092,23 @@ mod tests {
         Area, AreaCtx, Engine, EngineCall, EngineReply, EngineStream, Requests, ShellEvent,
         StreamCall,
     };
+    use crate::shell::AtRisk;
+
+    /// As [`Turns`], and no call is ever answered.
+    #[derive(Debug, Default)]
+    struct Silent(Turns);
+
+    impl Engine for Silent {
+        fn call(&self, _: EngineCall, _: EngineReply) {}
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn stream(&self, call: StreamCall) -> EngineStream {
+            self.0.stream(call)
+        }
+    }
 
     const SWITCHED: &str =
         r#"{"ok":true,"data":[{"id":"model","currentValue":"b/two","options":[]}]}"#;
@@ -1273,5 +1313,39 @@ mod tests {
         let sent = engine.0.borrow();
         assert_eq!(sent.len(), 2, "{sent:?}");
         assert_eq!(sent[1].0.as_deref(), Some("Ana"));
+    }
+
+    #[test]
+    fn closing_would_lose_a_held_prompt_and_a_resend_that_waits() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        chat.send("first".into(), &ctx, 0.0);
+        chat.background(&ctx);
+        assert!(
+            Area::at_risk(&chat).is_empty(),
+            "a card alone loses nothing"
+        );
+        link(&q, ("offline", false));
+        chat.send("from the train".into(), &ctx, 0.0);
+        assert_eq!(Area::at_risk(&chat), [AtRisk::Held]);
+        link(&q, ("online", true));
+        chat.background(&ctx);
+        chat.background(&ctx);
+        assert!(Area::at_risk(&chat).is_empty(), "it went out");
+    }
+
+    #[test]
+    fn closing_would_lose_a_prompt_that_waits_on_a_switch_or_the_link() {
+        let engine = Silent::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        chat.send("first".into(), &ctx, 0.0);
+        chat.background(&ctx);
+        let turn = *chat.turns.keys().next().expect("a turn");
+        chat.card_press(turn, &Press::Switch("b/two".into()), &ctx, 1.0);
+        assert_eq!(Area::at_risk(&chat), [AtRisk::Resend]);
     }
 }

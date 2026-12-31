@@ -693,7 +693,7 @@ impl RecoverySupervisor {
             ui.scope_builder(region, |ui| {
                 ui.ctx()
                     .accesskit_node_builder(ui.unique_id(), |node| node.set_live(Live::Polite));
-                // The row keeps the notice one line high.
+                // `.recovery-note`: the words wrap beside the buttons, they are not cut.
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         for &act in n.acts.iter().rev() {
@@ -714,7 +714,7 @@ impl RecoverySupervisor {
                             }
                         }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            one_line_label(ui, &n.text);
+                            ui.add(egui::Label::new(&n.text).wrap());
                         });
                     });
                 });

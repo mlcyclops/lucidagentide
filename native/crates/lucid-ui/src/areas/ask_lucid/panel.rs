@@ -26,6 +26,7 @@ use super::wire::{
     bare_model, parse_answer, phase_line, request_body, seen_line, wait_clock,
 };
 use crate::areas::{Area, AreaCtx, AreaId, EngineStream, StreamCall, StreamItem};
+use crate::shell::AtRisk;
 
 /// The header's status line when nothing is happening (`stateLine("idle")`).
 // Screen context is not sent yet, so "your screen" is left out until it is (review #965).
@@ -542,7 +543,11 @@ impl AskLucid {
                                 self.attach.ask_policy(ctx);
                             }
                             // Electron focuses the field each time the panel is shown.
-                            if std::mem::take(&mut self.window.focus_pending) {
+                            // Not in the unseen first pass of a new window: nothing keeps the
+                            // focus there.
+                            if !ui.is_sizing_pass()
+                                && std::mem::take(&mut self.window.focus_pending)
+                            {
                                 resp.request_focus();
                             }
                         });
@@ -715,6 +720,13 @@ impl AskLucid {
 impl Area for AskLucid {
     fn id(&self) -> AreaId {
         AreaId::AskLucid
+    }
+
+    fn at_risk(&self) -> Vec<AtRisk> {
+        let unsent = !self.input.trim().is_empty()
+            || !self.attach.images().is_empty()
+            || self.attach.chips().next().is_some();
+        unsent.then_some(AtRisk::AskLucid).into_iter().collect()
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
