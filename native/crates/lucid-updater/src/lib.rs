@@ -14,10 +14,13 @@ mod signature;
 
 pub use download::{Asset, Downloaded, Release, Updates, kept_file, remove_others};
 pub use feed::{REPOSITORY, Source};
+/// The proxies a [`Web`] asks.
+pub use hyper_util::client::proxy::matcher::Matcher as Proxies;
 pub use install::{
     InstallKind, Note, Plan, StagedAppImage, Step, msi_installed, nsis_command, plan,
     running_appimage,
 };
+pub use net::{Channel, Web};
 
 use std::io;
 use std::path::PathBuf;

@@ -1,22 +1,26 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! One GET over HTTPS, redirects followed by hand so that each hop is checked against the feed's hosts.
+//! HTTP over TLS with the system's certificates and proxies: the updates' GET, redirects followed by hand so that each
+//! hop is checked against the feed's hosts, and [`Web`] for the other calls of the app and its engine.
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use http_body_util::{BodyExt as _, Empty};
+use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{ACCEPT, LOCATION, RANGE, USER_AGENT};
+use hyper::client::conn::http1::handshake;
+use hyper::header::{ACCEPT, HOST, HeaderValue, LOCATION, PROXY_AUTHORIZATION, RANGE, USER_AGENT};
 use hyper::{Request, Response, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::proxy::{SocksV4, SocksV5, Tunnel};
-use hyper_util::client::proxy::matcher::Matcher;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::client::proxy::matcher::{Intercept, Matcher};
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls_platform_verifier::BuilderVerifierExt as _;
+use tokio::net::TcpStream;
 use url::Url;
 
 use crate::{Error, Source};
@@ -24,6 +28,67 @@ use crate::{Error, Source};
 /// How long a server may stay silent: at the connect, before its answer, and between two parts of a body.
 pub(crate) const SILENCE: Duration = Duration::from_secs(60);
 const HOPS: usize = 10;
+
+type Answer = Pin<Box<dyn Future<Output = Result<Response<Incoming>, Error>> + Send>>;
+
+/// The way to one server, over the same connections from one request to the next.
+pub struct Channel(Box<dyn Fn(Request<Full<Bytes>>) -> Answer + Send + Sync>);
+
+impl Channel {
+    /// Sends `request` and gives the answer's head; no redirect is followed. Call it inside a tokio runtime, and put
+    /// your own time limit around it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Offline`] when there is no answer.
+    pub async fn send(&self, request: Request<Full<Bytes>>) -> Result<Response<Incoming>, Error> {
+        (self.0)(request).await
+    }
+}
+
+impl std::fmt::Debug for Channel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Channel").finish_non_exhaustive()
+    }
+}
+
+/// The updates' client for other requests: the same certificates and proxy settings.
+#[derive(Debug)]
+pub struct Web(Net);
+
+impl Web {
+    /// A client with the system's and the environment's proxies.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Client`] when the system's certificate store cannot be read.
+    pub fn new() -> Result<Self, Error> {
+        Net::new().map(Self)
+    }
+
+    /// The same with `proxies` in place of the system's and the environment's.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn with_proxies(proxies: Matcher) -> Result<Self, Error> {
+        Net::new().map(|net| Self(Net { proxies, ..net }))
+    }
+
+    /// The way to the server of `url`. An HTTP proxy is asked for plain http too, which it gets whole, without a
+    /// tunnel: what bun's `fetch` does.
+    pub fn channel(&self, url: &Uri) -> Channel {
+        match self.0.proxies.intercept(url) {
+            Some(proxy)
+                if url.scheme_str() == Some("http")
+                    && matches!(proxy.uri().scheme_str(), Some("http" | "https")) =>
+            {
+                forward(proxy)
+            }
+            proxy => self.0.way(proxy),
+        }
+    }
+}
 
 pub(crate) struct Net {
     tls: rustls::ClientConfig,
@@ -104,13 +169,21 @@ impl Net {
         if from > 0 {
             request = request.header(RANGE, format!("bytes={from}-"));
         }
-        let mut http = HttpConnector::new();
-        http.enforce_http(false);
-        http.set_connect_timeout(Some(SILENCE));
+        let request = request
+            .body(Full::default())
+            .map_err(|e| Error::Feed(e.to_string()))?;
         // Plain http is only ever a mirror on this computer, which no proxy is asked for.
         let proxy = (url.scheme() == "https")
             .then(|| self.proxies.intercept(&uri))
             .flatten();
+        self.way(proxy).send(request).await
+    }
+
+    /// The way through `proxy`, or the direct one.
+    fn way(&self, proxy: Option<Intercept>) -> Channel {
+        let mut http = HttpConnector::new();
+        http.enforce_http(false);
+        http.set_connect_timeout(Some(SILENCE));
         let https = || {
             HttpsConnectorBuilder::new()
                 .with_tls_config(self.tls.clone())
@@ -118,7 +191,7 @@ impl Net {
                 .enable_http1()
         };
         let Some(proxy) = proxy else {
-            return request_over(https().wrap_connector(http), request).await;
+            return over(https().wrap_connector(http));
         };
         match proxy.uri().scheme_str() {
             // The proxy looks the name up, as Chromium has it do for the old app.
@@ -127,12 +200,12 @@ impl Net {
                 if let Some((user, word)) = proxy.raw_auth() {
                     socks = socks.with_auth(user.to_owned(), word.to_owned());
                 }
-                request_over(https().wrap_connector(socks), request).await
+                over(https().wrap_connector(socks))
             }
             Some(version @ ("socks4" | "socks4a")) => {
                 let socks = SocksV4::new(socks_uri(proxy.uri()), http);
                 let socks = socks.local_dns(version == "socks4");
-                request_over(https().wrap_connector(socks), request).await
+                over(https().wrap_connector(socks))
             }
             _ => {
                 let mut tunnel = Tunnel::new(proxy.uri().clone(), http);
@@ -140,10 +213,41 @@ impl Net {
                     tunnel = tunnel.with_auth(auth.clone());
                 }
                 let connector: HttpsConnector<_> = https().wrap_connector(tunnel);
-                request_over(connector, request).await
+                over(connector)
             }
         }
     }
+}
+
+/// Hands each request whole to the HTTP proxy, on a connection of its own.
+fn forward(proxy: Intercept) -> Channel {
+    Channel(Box::new(move |mut request| {
+        let (to, auth) = (proxy.uri().clone(), proxy.basic_auth().cloned());
+        Box::pin(async move {
+            let offline = |e: &dyn std::error::Error| Error::Offline(deepest(e));
+            let host = to.host().unwrap_or_default().trim_matches(['[', ']']);
+            let tcp = TcpStream::connect((host, to.port_u16().unwrap_or(80)))
+                .await
+                .map_err(|e| offline(&e))?;
+            let (mut sender, connection) = handshake(TokioIo::new(tcp))
+                .await
+                .map_err(|e| offline(&e))?;
+            tokio::spawn(connection);
+            if let Some(auth) = auth {
+                request.headers_mut().insert(PROXY_AUTHORIZATION, auth);
+            }
+            // The server's name and port, without a user's name.
+            let server = request
+                .uri()
+                .authority()
+                .and_then(|a| a.as_str().rsplit('@').next())
+                .and_then(|a| HeaderValue::from_str(a).ok());
+            if let Some(server) = server {
+                request.headers_mut().insert(HOST, server);
+            }
+            sender.send_request(request).await.map_err(|e| offline(&e))
+        })
+    }))
 }
 
 /// The address of a SOCKS proxy with its port, which the connector would otherwise take for that of plain http.
@@ -157,21 +261,15 @@ fn socks_uri(proxy: &Uri) -> Uri {
         .unwrap_or_else(|_| proxy.clone())
 }
 
-async fn request_over<C>(
-    connector: C,
-    request: hyper::http::request::Builder,
-) -> Result<Response<Incoming>, Error>
+fn over<C>(connector: C) -> Channel
 where
     C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,
 {
-    let request = request
-        .body(Empty::<Bytes>::new())
-        .map_err(|e| Error::Feed(e.to_string()))?;
-    Client::builder(TokioExecutor::new())
-        .build(connector)
-        .request(request)
-        .await
-        .map_err(|e| Error::Offline(deepest(&e)))
+    let client = Client::builder(TokioExecutor::new()).build(connector);
+    Channel(Box::new(move |request| {
+        let answer = client.request(request);
+        Box::pin(async move { answer.await.map_err(|e| Error::Offline(deepest(&e))) })
+    }))
 }
 
 /// The innermost reason: the outer ones only say "client error".
