@@ -184,6 +184,11 @@ impl StagedAppImage {
             file: file.to_owned(),
         };
         std::fs::copy(new, &staged.beside)?;
+        // Windows flushes a file only through a handle that may write; so before the mode, which may not.
+        std::fs::File::options()
+            .write(true)
+            .open(&staged.beside)?
+            .sync_all()?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -191,7 +196,6 @@ impl StagedAppImage {
             let mode = std::fs::Permissions::from_mode(mode | 0o111);
             std::fs::set_permissions(&staged.beside, mode)?;
         }
-        std::fs::File::open(&staged.beside)?.sync_all()?;
         Ok(staged)
     }
 
