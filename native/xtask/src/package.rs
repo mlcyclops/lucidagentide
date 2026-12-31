@@ -260,11 +260,9 @@ fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
     programs.cloned().chain(named).collect()
 }
 
-/// The one program of the TypeScript launcher a release holds: the browser relay's host runs it, as do `lucid herd`,
-/// `kb`, `agent-firewall` and `browser-relay`, which the Rust program passes on.
-const RELAY_LAUNCHER: &str = "repo/harness/launcher/lucid_acp.ts";
-
-/// A preview has no TypeScript launcher and names none. A release holds [`RELAY_LAUNCHER`] and no other program of it.
+/// A preview has no TypeScript launcher and names none. A release holds the one the browser relay's host runs, with
+/// what it imports (`parts.json` `release.run`; `lucid herd`, `kb`, `agent-firewall` and `browser-relay` go through it
+/// too), and still no build of it.
 fn check_no_launcher(folder: &Path, channel: Channel) -> Result<()> {
     let mut files = Vec::new();
     walk(folder, "", &|_| false, &mut files)?;
@@ -278,8 +276,10 @@ fn check_no_launcher(folder: &Path, channel: Channel) -> Result<()> {
         .into_iter()
         .filter_map(|f| Some((f, fs::read_to_string(folder.join(f)).ok()?)))
         .collect();
-    let relay = |f: &String| channel == Channel::Release && f.ends_with(RELAY_LAUNCHER);
-    files.retain(|f| !relay(f));
+    if channel == Channel::Release {
+        // Only imports reach that folder (`imported_only`), so each file there is one the launcher needs.
+        files.retain(|f| !f.contains("repo/harness/launcher/"));
+    }
     let mut found = launcher_traces(&files, &texts);
     for f in files.iter().filter(|f| is_rust_lucid(f)) {
         let program = fs::read(folder.join(f)).map_err(|e| format!("{f}: {e}"))?;
@@ -1490,6 +1490,25 @@ mod tests {
             let why = check_no_launcher(&folder, Channel::Preview).expect_err(rel);
             assert!(why.contains("compiled by Bun"), "{why}");
         }
+        fs::remove_dir_all(&folder).expect("remove");
+    }
+
+    #[test]
+    fn only_a_release_holds_the_typescript_launcher_and_neither_a_build_of_it() {
+        let folder = std::env::temp_dir().join(format!("xtask-relay-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let launcher = folder.join("resources/repo/harness/launcher");
+        fs::create_dir_all(&launcher).expect("folder");
+        fs::write(launcher.join("lucid_acp.ts"), "#!/usr/bin/env bun\n").expect("file");
+        fs::write(launcher.join("hub_tui.ts"), "export {}\n").expect("file");
+        check_no_launcher(&folder, Channel::Release).expect("a release");
+        let why = check_no_launcher(&folder, Channel::Preview).expect_err("a preview");
+        assert!(why.contains("hub_tui.ts"), "{why}");
+        let cmd = folder.join("resources/repo/bin/lucid.cmd");
+        fs::create_dir_all(cmd.parent().expect("parent")).expect("folder");
+        fs::write(cmd, "@bun\n").expect("file");
+        let why = check_no_launcher(&folder, Channel::Release).expect_err("a build");
+        assert!(why.ends_with("resources/repo/bin/lucid.cmd"), "{why}");
         fs::remove_dir_all(&folder).expect("remove");
     }
 
