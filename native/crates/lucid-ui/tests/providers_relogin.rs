@@ -12,6 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, Method};
 use lucid_ui::shell::{MIN_SIZE, Shell};
+use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme;
 use serde_json::{Value, json};
 
@@ -474,5 +475,39 @@ fn providers_relogin_pictures_at_the_smallest_window() {
         two.world().chatgpt_lost = true;
         let mut h = shell_at(&two, size, theme_id);
         save(&mut h, &format!("relogin-two-after-{short}"));
+    }
+}
+
+/// The checklist's four window sizes.
+const SIZES: [Vec2; 4] = [
+    Vec2::new(MIN_SIZE[0], MIN_SIZE[1]),
+    Vec2::new(1320.0, 860.0),
+    Vec2::new(1920.0, 1080.0),
+    Vec2::new(2560.0, 1440.0),
+];
+
+#[test]
+fn providers_relogin_notice_is_on_top_and_spaced_at_every_size() {
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in SIZES {
+            let fake = Fake::lost();
+            let mut h = shell_at(&fake, size, theme_id);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme_id} {size:?}: {report:?}");
+            for label in ["Log in", "Not now"] {
+                let at = center(&h, label);
+                assert!(
+                    at.x < size.x && at.y < size.y,
+                    "{size:?}: {label} at {at:?}"
+                );
+            }
+            // A pointer press where the button shows reaches it: nothing lies over it.
+            press(&mut h, "Log in");
+            assert_eq!(
+                fake.posts("/api/auth/oauth").len(),
+                1,
+                "{theme_id} {size:?}"
+            );
+        }
     }
 }

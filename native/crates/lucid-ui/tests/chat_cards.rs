@@ -19,7 +19,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::settings::security::net_status::NetView;
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineReply, EngineStream, Requests, ShellEvent, StreamCall,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineReply, EngineStream, Requests, ShellEvent,
+    StreamCall,
 };
 use lucid_ui::shell::MIN_SIZE;
 use lucid_ui_kit::audit::audit_harness;
@@ -215,6 +216,23 @@ fn link(h: &mut Harness<'static, State>, (state, stable): (&str, bool)) {
             settings: true,
         },
     );
+    settle(h);
+}
+
+fn engine_of<'a>(h: &'a Harness<'static, State>) -> &'a Script {
+    &h.state().engine
+}
+
+fn press_at(h: &mut Harness<'static, State>, at: Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
     settle(h);
 }
 
@@ -484,7 +502,9 @@ fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
                 ("standby", WIRE, "Send now"),
                 ("held", DONE, "Stop waiting"),
             ] {
-                let engine = Script::new(&[turn]).answer("/api/accounts/after-limit", OFFER);
+                let engine = Script::new(&[turn])
+                    .answer("/api/accounts/after-limit", OFFER)
+                    .hold("/api/accounts/switch");
                 let mut h = harness(engine, size, palette);
                 if what == "standby" {
                     link(&mut h, ("online", false));
@@ -512,6 +532,21 @@ fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
                     img.save(format!("{dir}/{what}-after-{theme_name}.png"))
                         .expect("save");
                 }
+                // A pointer press where the button shows reaches it: nothing lies over it.
+                press_at(&mut h, at.center());
+                let reached = match what {
+                    "limit" => engine_of(&h).posts("/api/accounts/switch") == 1,
+                    "silent" => h.state().requests.take_open() == Some(AreaId::Providers),
+                    "standby" => engine_of(&h).sent().len() == 2,
+                    _ => has(
+                        &h,
+                        "Stopped waiting. Nothing more will be sent; your message is above if you want to send it yourself.",
+                    ),
+                };
+                assert!(
+                    reached,
+                    "{what} {theme_name} {size:?}: the press did not arrive"
+                );
             }
         }
     }

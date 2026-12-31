@@ -314,3 +314,43 @@ fn the_text_is_amber_when_near_red_at_the_limit_and_dimmed_when_all_is_stale() {
     let h = harness(&engine, "lucid-dark", 0.25);
     assert_eq!(ink(&h), token("red-txt").gamma_multiply(0.7));
 }
+
+#[test]
+fn the_popover_opens_under_the_pointer_and_esc_closes_it_at_every_size() {
+    let sizes = [
+        NARROW,
+        Vec2::new(1320.0, 860.0),
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in sizes {
+            let engine = Fake::answering(two_providers(82.0));
+            let mut h = harness(&engine, theme_id, 0.25);
+            h.set_size(size);
+            h.run_steps(4);
+            let at = h.get_by_role_and_label(Role::Button, NAME).rect().center();
+            h.event(egui::Event::PointerMoved(at));
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            h.run_steps(4);
+            assert!(popover_open(&h), "{theme_id} {size:?}");
+            let report = audit_harness(&h);
+            // The popover covers what is under it; its own button lying over the composer's is that.
+            let own = |m: &str| m.ends_with("overlaps button \"Refresh\"");
+            assert!(
+                report.violations.iter().all(|v| own(&v.message)),
+                "{theme_id} {size:?}: {report:?}"
+            );
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+            assert!(!popover_open(&h), "{theme_id} {size:?}");
+        }
+    }
+}
