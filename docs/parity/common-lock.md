@@ -36,6 +36,13 @@ Such a lock for one write has a name of its own (`skills-write-<hash>`, `usage-w
 `~/.omp/whisper`: `whisper-server` is held while the pinned server is staged there, `whisper-model` while a model is
 downloaded.
 
+A standing answer to an approval question is saved under `~/.omp/locks/policy-write.lock`. `lucid-exec.json` and
+`lucid-egress.json` are each loaded, changed and saved while it is held, by every writer of either engine, so no saved
+"allow" or "never" is dropped by another writer. A save that cannot have the lock within two seconds writes nothing:
+the request the answer was about is denied and the chat says that nothing was saved. Code: `desktop/policy_lock.ts`
+and `store_lock::policy_write` of `lucid-policy`; test: `native/crates/lucid-policy/tests/policy_lock.rs`. The egress
+and whitelist files also keep their own `<file>.lock`, taken inside it.
+
 The writes of the group `skills` go to folders that must not take a lock file: a workspace is the user's own folder,
 often a git repository, where `git add` stops at a file without access rights, and an agent writes there; the folder
 above a registry of the organization's policy may not be writable. So all their write locks lie in `~/.omp/locks`,

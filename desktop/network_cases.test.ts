@@ -137,7 +137,7 @@ describe("network targets: store files", () => {
       const { home, omp } = freshHome();
       writeFileSync(join(omp, NAMES[kind]), "{}");
       inHome(home, SAVE[kind]);
-      expect(readdirSync(omp)).toEqual([NAMES[kind]]);
+      expect(readdirSync(omp).filter((n) => n !== "locks")).toEqual([NAMES[kind]]);
     });
 
     test.skipIf(process.platform === "win32")(`${kind}: saving replaces the file whole, for the user only`, () => {
