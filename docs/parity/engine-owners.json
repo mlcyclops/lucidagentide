@@ -403,7 +403,7 @@
     {
       "name": "folders",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/fs/list",
         "POST /api/fs/pickfolder"
@@ -413,7 +413,7 @@
     {
       "name": "goal-reads",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/goal/reports",
         "ANY /api/goal/resumable",
