@@ -7333,7 +7333,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **next:** the Rust chat shows the reason of a refused attachment, not the "still busy" text.
 
 ## Rust engine: settings and the vault (P-RUST.SETTINGS, ADR-0872)
-- **shipped:** `lucid-engine-rs` answers and owns the group `settings` and the vault's routes; the TypeScript engine behind it sends its changes; a held file on Windows is tried again and a failed save keeps the old file.
+- **shipped:** `lucid-engine-rs` answers and owns the group `settings` and the vault's routes; the TypeScript engine behind it sends its changes; a held file on Windows is tried again and a failed save keeps the old file; several LUCIDs change one settings file in turn, and an agent that missed a change gets it later.
 - **stubbed:** nine requests stay with TypeScript (Headroom, the AskSage lists and persona, the limits probe, the test of own model servers).
 - **next:** the chat's groups read settings and keys in Rust; Headroom and the AskSage lists move with them.
 

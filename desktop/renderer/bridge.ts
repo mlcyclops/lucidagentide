@@ -1632,7 +1632,8 @@ export interface LucidBridge {
   setSessionMode(mode: "cui" | "search", id?: string): Promise<{ id: string; mode: "cui" | "search" } | null>;
   // ADR-0221: BYO-embeddings config for semantic knowledge search.
   embeddingsConfig(): Promise<{ config: EmbeddingsConfigView | null; active: boolean } | null>;
-  setEmbeddingsConfig(config: EmbeddingsConfigView | null): Promise<{ config: EmbeddingsConfigView | null; active: boolean; error?: string } | null>;
+  /** `confirm` in the answer: nothing is saved until the same call says yes to that host and key. */
+  setEmbeddingsConfig(config: EmbeddingsConfigView | null, yes?: { origin: string; vaultRef: string } | null): Promise<{ config: EmbeddingsConfigView | null; active: boolean; error?: string; confirm?: { origin: string; vaultRef: string } } | null>;
   embeddingsTest(input: { baseUrl: string; model: string; authKind: string; headerName?: string; secret?: string }): Promise<{ ok: boolean; dim?: number; error?: string } | null>;
   embeddingsReindex(): Promise<{ ok: boolean; kgs?: number; pages?: number; stored?: number; error?: string } | null>;
   // P-MEET.1: the Meetings panel's view of the loopback Lucid Meeting Hub (reads, plus marking an action item
@@ -2043,8 +2044,15 @@ async function getData(path: string): Promise<any> {
   try { return (await (await fetch(path, { cache: "no-store", headers: authHeaders() })).json())?.data ?? null; } catch { return null; }
 }
 async function post(path: string, body: unknown): Promise<any> {
-  try { return (await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json())?.data ?? null; } catch { return null; }
+  try {
+    const r = await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json();
+    if (r?.ok === true && typeof r.savedNote === "string") showSavedNote(r.savedNote);
+    return r?.data ?? null;
+  } catch { return null; }
 }
+let showSavedNote: (note: string) => void = () => {};
+/** What the engine says beside the answer to a saved change: the running agent does not have it yet. */
+export function onSavedNote(show: (note: string) => void): void { showSavedNote = show; }
 /** KG4 (ADR-0710): a POST whose refusal reason must reach the user (post() keeps only `data`): the data on
  *  `{ ok: true, data }`, else the engine's `error`, else a generic "no answer". */
 async function postReply<T>(path: string, body: unknown): Promise<KgwReply<T>> {
@@ -2824,7 +2832,7 @@ export const bridge: LucidBridge = {
   sessionMode: (id) => getData(id ? `/api/session-mode?id=${encodeURIComponent(id)}` : "/api/session-mode"), // ADR-0219
   setSessionMode: (mode, id) => post("/api/session-mode", { mode, ...(id ? { id } : {}) }),
   embeddingsConfig: () => getData("/api/embeddings-config"), // ADR-0221
-  setEmbeddingsConfig: (config) => post("/api/embeddings-config", { config }),
+  setEmbeddingsConfig: (config, yes) => post("/api/embeddings-config", { config, ...(yes ? { confirmOrigin: yes.origin, confirmVaultRef: yes.vaultRef } : {}) }),
   embeddingsTest: (input) => post("/api/embeddings/test", input),
   embeddingsReindex: () => post("/api/embeddings/reindex", {}),
   // P-MEET.1

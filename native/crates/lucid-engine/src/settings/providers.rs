@@ -28,32 +28,46 @@ use crate::usage::js;
 const PROVIDERS: &str = "localProviders";
 
 /// `listLocalProviders()`.
-fn all(values: &Object) -> Vec<LocalProviderDef> {
+pub(super) fn all(values: &Object) -> Vec<LocalProviderDef> {
     let listed = list(values, PROVIDERS).iter();
     listed.filter_map(LocalProviderDef::from_json).collect()
 }
 
 /// Whether the vault holds `reference`; `None` when it cannot be read.
-fn vault_has(group: &SettingsGroup, reference: &str) -> Option<bool> {
+pub(super) fn vault_has(group: &SettingsGroup, reference: &str) -> Option<bool> {
     let read = group.vault.vault().read();
     let there = read.entries.contains_key(reference);
     read.problem.is_none().then_some(there)
 }
 
 /// What a request says yes to: a host and a vault entry.
-struct Confirmed<'a> {
+pub(super) struct Confirmed<'a> {
     origin: Option<&'a str>,
     vault_ref: Option<&'a str>,
 }
 
 impl<'a> Confirmed<'a> {
-    fn of(body: &'a Object) -> Self {
+    pub(super) fn of(body: &'a Object) -> Self {
         let word = |key| body.get(key).and_then(Value::as_str);
         Self {
             origin: word("confirmOrigin"),
             vault_ref: word("confirmVaultRef"),
         }
     }
+
+    pub(super) fn is_for(&self, ask: &HostConfirmRequired) -> bool {
+        self.origin == Some(&ask.origin) && self.vault_ref == Some(&ask.vault_ref)
+    }
+}
+
+/// The question as the error of an answer.
+pub(super) fn asks(ask: &HostConfirmRequired) -> String {
+    format!("confirm {} first: {}", ask.origin, ask.reasons.join("; "))
+}
+
+/// The question as data, for a client that asks the user.
+pub(super) fn confirm(ask: &HostConfirmRequired) -> Value {
+    json!({ "origin": ask.origin, "vaultRef": ask.vault_ref, "reasons": ask.reasons })
 }
 
 /// How saving a provider went.
@@ -170,8 +184,9 @@ fn save(group: &SettingsGroup, given: &Value, confirmed: &Confirmed<'_>) -> Resu
         if !reasons.is_empty() {
             let origin = base_url_origin(&def.base_url).unwrap_or_else(|| def.base_url.clone());
             let vault_ref = def.vault_ref.as_deref().unwrap_or_default();
-            if confirmed.origin != Some(&origin) || confirmed.vault_ref != Some(vault_ref) {
-                return Err(HostConfirmRequired::new(&origin, vault_ref, reasons));
+            let ask = HostConfirmRequired::new(&origin, vault_ref, reasons);
+            if !confirmed.is_for(&ask) {
+                return Err(ask);
             }
         }
         let mut stored = list(values, PROVIDERS).to_vec();
@@ -239,13 +254,13 @@ pub(super) fn local_providers(group: &SettingsGroup, asked: &Asked<'_>) -> Route
             done(json!({ "saved": true, "id": saved["id"] }))
         }
         Ok(Saved::Ask(ask)) => {
-            let error = format!("confirm {} first: {}", ask.origin, ask.reasons.join("; "));
+            let error = asks(&ask);
             json_answer(&json!({
                 "ok": false,
                 "error": error,
                 "data": {
                     "errors": [error],
-                    "confirm": { "origin": ask.origin, "vaultRef": ask.vault_ref, "reasons": ask.reasons },
+                    "confirm": confirm(&ask),
                 },
             }))
         }

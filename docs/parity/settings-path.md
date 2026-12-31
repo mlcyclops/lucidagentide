@@ -217,11 +217,13 @@ The answer is `{"v": 1, "result": "...", "error": "..."}`. Anything else, such a
 - **After a refusal** the sender removes the secret it had stored for that save. When it does not know whether the change was saved, it looks at the file ten seconds later and removes the secret only if no entry names it.
 - `keys` have no entry that could disagree with them. A new key is valid as soon as it is in the vault.
 - A secret the file itself still holds in plain text wins over the vault. When the owner writes an entry whose secret is in the file, the secret stays with it. A sender cannot change a key the file still holds; the owner moves it into the vault first.
-- Without a usable vault a save that changes a secret is an error in the sender, and nothing is changed. A vault that cannot be decrypted is left alone while no secret changes.
+- Without a usable vault a save that changes a secret is an error in the sender, and nothing is changed. The owner writes secrets into the file only on a machine with no key store at all; where one refuses or is silent, such a save is an error for the owner too. A vault that cannot be decrypted is left alone while no secret changes.
 
 ## The owner's own saves
 
 An object may be older than the last change from outside. The owner therefore also writes only the difference: it loads the file again and puts its changes on top, without comparing old values. Work that reads something, waits and writes (a folder change and the list of scheduled jobs) reads after the wait.
+
+Several owners, or several LUCIDs without one, can use the same file. Each change, a repair and the move of secrets into the vault are made under the group lock `settings-file` ([common-lock.md](common-lock.md)): lock, read, change, secrets into the vault, write, let go. Who does not get the lock within 5 seconds saves nothing and says so; it asks nobody while it holds the lock. Two TypeScript engines that change the same list, such as the MCP servers, in the same moment can still end with the list of the later one, because a list is one setting.
 
 ## The file
 

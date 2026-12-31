@@ -9,11 +9,13 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
-use lucid_vault::engine_vault::{EngineVault, MasterRead, OsKeyStore, VaultBackendKind};
+use lucid_vault::engine_vault::{
+    EngineVault, MasterMiss, MasterRead, OsKeyStore, VaultBackendKind,
+};
 use lucid_vault::fips_crypto::FipsCrypto;
 use lucid_vault::vault_types::VaultKey;
 use regex::Regex;
@@ -80,6 +82,7 @@ impl Drop for Lucid {
 pub(super) struct Counted {
     pub(super) restarts: AtomicUsize,
     pub(super) reloads: AtomicUsize,
+    pub(super) behind: AtomicBool,
 }
 
 impl Agent for Arc<Counted> {
@@ -89,6 +92,10 @@ impl Agent for Arc<Counted> {
 
     fn reload_credentials(&self) {
         self.reloads.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn is_behind(&self) -> bool {
+        self.behind.load(Ordering::Relaxed)
     }
 }
 
@@ -102,9 +109,12 @@ pub(super) struct Begin {
     pub(super) env: Vec<(&'static str, &'static str)>,
     /// Whether the vault has a key store.
     pub(super) vault: bool,
+    /// Whether that key store refuses.
+    pub(super) refuses: bool,
 }
 
-struct Fixed;
+/// A key store: it gives its key or refuses.
+struct Fixed(bool);
 
 impl OsKeyStore for Fixed {
     fn kind(&self) -> VaultBackendKind {
@@ -112,6 +122,9 @@ impl OsKeyStore for Fixed {
     }
 
     fn read(&self) -> MasterRead {
+        if self.0 {
+            return Err(MasterMiss::Unreadable("locked".to_owned()));
+        }
         Ok(VaultKey::from([7; 32]))
     }
 
@@ -195,7 +208,7 @@ impl Lucid {
         let vault = self.home().join(".omp/lucid-engine-vault");
         let store = begin
             .vault
-            .then(|| -> Box<dyn OsKeyStore> { Box::new(Fixed) });
+            .then(|| -> Box<dyn OsKeyStore> { Box::new(Fixed(begin.refuses)) });
         let agent = Arc::new(Counted::default());
         let config = Config {
             home: self.home(),
@@ -259,7 +272,12 @@ fn typescript(begin: &Begin, requests: &[Asked]) -> Vec<Seen> {
     fs::write(at("input"), json!(requests).to_string()).expect("written");
     let key_store = if begin.vault {
         let script = at("key_store.ts");
-        fs::write(&script, KEY_STORE.replace("REPO", REPO)).expect("written");
+        let mut text = KEY_STORE.replace("REPO", REPO);
+        if begin.refuses {
+            let locked = r#"({ missing: "unreadable", detail: "locked" })"#;
+            text = text.replace("Buffer.alloc(32, 7)", locked);
+        }
+        fs::write(&script, text).expect("written");
         script
     } else {
         Path::new(REPO).join("desktop/scripts/settings_no_key_store.ts")
@@ -1248,6 +1266,83 @@ fn the_gateway_of_the_organization() {
     same(&begin, &requests);
     // Without a change the original writes an empty file where there was none.
     same(&Begin::default(), &requests[4..]);
+}
+
+#[test]
+fn a_stored_key_goes_to_a_new_host_after_a_yes() {
+    let path = "/api/embeddings-config";
+    let config = |url: &str, key: &str, kind: &str| json!({ "baseUrl": url, "model": "m", "dim": 5, "authKind": kind, "vaultRef": key });
+    let given = |config: &Value| post(path, &json!({ "config": config }));
+    let yes = |config: &Value, origin: &str, key: &str| {
+        post(
+            path,
+            &json!({ "config": config, "confirmOrigin": origin, "confirmVaultRef": key }),
+        )
+    };
+    let put = |name: &str| {
+        post(
+            "/api/vault/put",
+            &json!({ "ref": name, "value": "made-up", "kind": "apikey" }),
+        )
+    };
+    let first = config("https://a.example/v1", "search", "bearer");
+    let moved = config("https://b.example/v1", "search", "bearer");
+    let requests = [
+        // Nothing is stored under the name yet.
+        given(&first),
+        put("search"),
+        put("other"),
+        given(&config("https://a.example/v2", "search", "apikey")),
+        given(&moved),
+        get(path),
+        yes(&moved, "https://a.example", "search"),
+        yes(&moved, "https://b.example", "other"),
+        yes(&moved, "https://b.example", "search"),
+        given(&moved),
+        given(&config("https://b.example/v1", "other", "bearer")),
+        // Without a key there is nothing to ask.
+        given(&config("https://c.example/v1", "search", "none")),
+        given(&config("https://c.example/v1", "search", "bearer")),
+        given(&config("no address", "search", "bearer")),
+        given(&Value::Null),
+        given(&config("https://own.example/v1", "lpkey_own", "bearer")),
+    ];
+    let own = json!({ "id": "own", "name": "Own", "ompProvider": "own", "baseUrl": "https://else.example/v1", "api": "openai-completions", "authKind": "bearer", "vaultRef": "lpkey_own", "zone": "external", "enabled": true, "models": [] });
+    let begin = Begin {
+        settings: json!({ "localProviders": [own] }),
+        vault: true,
+        ..Begin::default()
+    };
+    same(&begin, &requests);
+}
+
+#[test]
+fn a_key_store_that_refuses() {
+    let server = json!({ "id": "mcp-1", "name": "one", "url": "https://one.example", "transport": "http", "enabled": true, "token": "made-up" });
+    let begin = Begin {
+        settings: json!({ "keys": { "ASKSAGE_API_KEY": "made-up" }, "mcpServers": [server] }),
+        vault: true,
+        refuses: true,
+        ..Begin::default()
+    };
+    // What is no secret is saved, and the secrets of the file stay where they are.
+    let requests = [
+        get("/api/vault/list"),
+        post("/api/asksage", &json!({ "limit": 5 })),
+        post("/api/ratelimits", &json!({ "enabled": true })),
+        get("/api/mcp"),
+    ];
+    same(&begin, &requests);
+    // A new secret is not saved: not in the vault, not as text.
+    let lucid = Lucid::new(&begin);
+    let (group, _) = lucid.group(&begin);
+    let before = fs::read(lucid.settings()).expect("there");
+    let new = json!({ "name": "two", "url": "https://two.example", "transport": "http", "token": "made-up-new" });
+    let answer = super::tests::ask(&group, "POST", "/api/mcp", &new);
+    assert_eq!(answer["ok"], false, "{answer}");
+    let error = answer["error"].as_str().expect("a reason");
+    assert!(error.contains("Nothing was saved"), "{error}");
+    assert_eq!(fs::read(lucid.settings()).expect("there"), before);
 }
 
 #[test]

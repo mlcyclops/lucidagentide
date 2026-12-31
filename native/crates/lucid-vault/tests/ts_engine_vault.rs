@@ -171,8 +171,8 @@ fn ts_engine_vault_a_master_record_that_cannot_be_read_is_never_replaced() {
     assert_eq!(fs::read(secrets(&dir)).unwrap(), before);
     let empty = Scratch::new("vault");
     status(
-        VaultCustody::PlaintextFile,
-        VaultState::Unavailable,
+        DPAPI,
+        VaultState::Unreadable,
         &vault(&empty.vault(), locked),
     );
 }
@@ -909,12 +909,26 @@ esac"#;
         let locked = r#"[ "$1" = search ] && { echo "[/item]"; exit 0; }; exit 1"#;
         assert!(matches!(secret(locked), Err(MasterMiss::Unreadable(_))));
         let unavailable = |r: MasterRead| matches!(r, Err(MasterMiss::Unavailable(_)));
-        assert!(unavailable(secret("echo 'no bus' >&2; exit 1")));
-        assert!(unavailable(secret("exit 0")));
-        assert!(unavailable(secret(
-            r#"[ "$1" = search ] && exit 3; exit 1"#
+        // Nothing on this machine keeps secrets.
+        for said in [
+            "Cannot autolaunch D-Bus without X11 $DISPLAY",
+            "Could not connect: No such file or directory",
+            "The name org.freedesktop.secrets was not provided by any .service files",
+        ] {
+            let script = format!("[ \"$LC_ALL\" = C ] && echo 'secret-tool: {said}' >&2; exit 1");
+            assert!(unavailable(secret(&script)), "{said}");
+        }
+        // A keyring that refuses.
+        let refuses = |r: MasterRead| matches!(r, Err(MasterMiss::Unreadable(_)));
+        assert!(refuses(secret(
+            "echo 'Cannot create an item in a locked collection' >&2; exit 1"
         )));
-        assert!(unavailable(secret("kill -9 $$")));
+        assert!(refuses(secret(
+            "echo 'Could not connect: Connection refused' >&2; exit 1"
+        )));
+        assert!(refuses(secret("exit 0")));
+        assert!(refuses(secret(r#"[ "$1" = search ] && exit 3; exit 1"#)));
+        assert!(refuses(secret("kill -9 $$")));
         let missing = LibsecretStore::new(s.0.join("not-there"), "a".into());
         assert!(unavailable(missing.read()) && !missing.create(&random_key()));
         let not_installed = LibsecretStore::new(PathBuf::new(), "a".into());

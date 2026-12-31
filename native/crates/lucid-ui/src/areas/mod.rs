@@ -1342,6 +1342,11 @@ pub trait Engine: fmt::Debug {
     /// Whether an engine is running, for the status line.
     fn is_running(&self) -> bool;
 
+    /// What the engine said beside its answers to changes that it saved (`savedNote`), each once. The shell shows them.
+    fn take_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The address a web view's frame loads `path_and_query` from, token and all, since a `src` cannot set a
     /// header. None when there is no engine to ask; only routes the engine opens to `?t=` answer it.
     fn src_url(&self, _path_and_query: &str) -> Option<String> {

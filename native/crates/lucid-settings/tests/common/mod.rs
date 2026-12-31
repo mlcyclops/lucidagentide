@@ -58,7 +58,9 @@ impl Scratch {
                     .to_string_lossy()
                     .into_owned()
             })
-            .filter(|name| name != "lucid-gui.json" && name != "lucid-gui.json.bak")
+            .filter(|name| {
+                !["lucid-gui.json", "lucid-gui.json.bak", "locks"].contains(&name.as_str())
+            })
             .collect();
         names.sort();
         names

@@ -805,6 +805,19 @@ impl InternalCalls {
         Ok(busy.ok_or_else(no_data)?.busy)
     }
 
+    /// The engine that is up, to tell it from a later one.
+    pub(crate) fn who_is_up(&self) -> Option<Arc<Identity>> {
+        match &*self.engine.borrow() {
+            EngineState::Up(engine) => engine.identity(),
+            EngineState::Down(_) => None,
+        }
+    }
+
+    /// Whether the engine answers a call.
+    pub(crate) async fn answers(&self) -> bool {
+        matches!(timeout(BUSY_WAIT, self.busy()).await, Ok(Ok(_)))
+    }
+
     /// Whether the engine should be ended now. One that is not up cannot say, and one that is silent hangs. One that
     /// gives another answer than a yes or a no works, and may work on something.
     pub(crate) async fn why_not_end(&self) -> EndNow {

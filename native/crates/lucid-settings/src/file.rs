@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lucid_base::atomic_file::{with_retry, write_atomic, write_atomic_with};
+use lucid_base::common_lock::{FileLock, group_lock_no_link};
 use serde_json::Value;
 
 use crate::change::Object;
@@ -30,9 +31,26 @@ pub enum FileError {
     /// It is damaged, and there is no copy to use instead.
     #[error("it is damaged, and the owner of the settings has to repair it first")]
     Damaged,
+    /// Another program is writing it and was not done in time.
+    #[error("another LUCID is writing it")]
+    InUse,
     /// The time of the change was over right before the new file would have been put in place.
     #[error("the time for the change is over")]
     Expired,
+}
+
+/// How long to wait for another program that writes the file. Its save may wait for a keyring meanwhile.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// Whoever changes the settings file, or puts one in place, reads and writes it with this lock held, in Rust and in
+/// `desktop/settings_store.ts`. The locks of the vault are taken inside it, never the other way round, and nobody
+/// calls another program with it held.
+///
+/// # Errors
+/// [`FileError::InUse`] when another program holds it too long, or the lock file cannot be used: then do not write.
+pub fn lock(path: &Path) -> Result<FileLock, FileError> {
+    let folder = path.parent().unwrap_or(Path::new(""));
+    group_lock_no_link(folder, "settings-file", WAIT)?.ok_or(FileError::InUse)
 }
 
 /// What is at the path.

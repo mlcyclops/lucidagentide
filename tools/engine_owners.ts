@@ -55,6 +55,7 @@ export const NOT_STATE: Record<string, string> = {
   "acp-session-handles.json": "omp writes it",
   "mcp-session.json": "Drift writes it",
   "lucid-app.lock": "the lock of the app, not of an engine",
+  "settings-file.lock": "the lock for one change of the settings file, taken by whoever writes it",
   "design.json": "a file name ending in a type table",
   "lucid-pack-keys.json": "the user places it",
   "lucid-registry-keys.json": "the user places it",

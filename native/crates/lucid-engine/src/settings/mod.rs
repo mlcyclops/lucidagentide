@@ -8,6 +8,7 @@
 //! Every route takes the UI token in its header only. An answer is what the TypeScript engine gives, but for a setting
 //! that could not be saved: that says so, where the original says "internal error".
 
+mod agent;
 mod chat_background;
 #[cfg(all(test, unix))]
 mod differential;
@@ -27,12 +28,12 @@ mod voice_endpoint;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::StatusCode;
-use lucid_base::atomic_file::write_atomic;
 use lucid_base::origin_guard::token_valid;
 use lucid_features::settings_vault::SettingsVault;
 use lucid_features::vault_destinations::{AddonConnector, Destinations};
@@ -43,12 +44,12 @@ use lucid_policy::managed_config::{
     LoadedPolicy, PolicySources, load_policy, managed_asksage_only,
 };
 use lucid_session::util::truthy;
-use lucid_settings::FileError;
 use lucid_settings::change::{Change, Object};
 use lucid_settings::clock::SystemClock;
 use lucid_settings::owner::{self, FollowUp, Owner};
 use lucid_settings::registry::Effect;
 use lucid_settings::settings::SaveError;
+use lucid_settings::{FileError, lock_file};
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::meetings_hub::{
     HubRequest, HubResponse, HubTransport, HubTransportError, MeetingHub,
@@ -63,6 +64,7 @@ use crate::internal::InternalCalls;
 use crate::log::log;
 use crate::usage::{git_exe, js};
 use crate::workspace::Workspace;
+use agent::{Agent, Internal, Reminder};
 
 /// What the group is given at the start.
 #[expect(
@@ -99,31 +101,6 @@ impl fmt::Debug for Config {
             .field("home", &self.home)
             .field("settings", &self.settings)
             .finish_non_exhaustive()
-    }
-}
-
-/// What the routes ask of the TypeScript engine. Each call blocks until it is done.
-pub(crate) trait Agent: Send + Sync {
-    /// Restarts the agent program, so that it starts with what is stored now.
-    fn restart(&self);
-
-    /// Makes the TypeScript engine read the stored credentials again, for itself and what it starts.
-    fn reload_credentials(&self);
-}
-
-impl Agent for InternalCalls {
-    fn restart(&self) {
-        if let Err(e) = Handle::current().block_on(self.restart_agent()) {
-            log(format_args!("settings: the agent was not restarted: {e}"));
-        }
-    }
-
-    fn reload_credentials(&self) {
-        if let Err(e) = Handle::current().block_on(InternalCalls::reload_credentials(self)) {
-            log(format_args!(
-                "settings: the credentials were not read again: {e}"
-            ));
-        }
     }
 }
 
@@ -180,6 +157,23 @@ pub(crate) enum Answer {
     Status(StatusCode, String),
     /// As `Json`, with any status and what proves who answers.
     Vault(StatusCode, Vec<u8>, Option<String>),
+}
+
+/// Beside `data` in the answer to a change; both windows show it.
+const SAVED_NOTE: &str = "The agent that is running does not answer and still works with the old settings. It gets the new ones as soon as it answers again.";
+
+impl Answer {
+    /// Says that the running agent does not have the change yet. An answer that says no, or that is signed, stays.
+    fn with_note(mut self) -> Self {
+        if let Self::Json(body) | Self::Vault(_, body, None) = &mut self
+            && let Ok(Value::Object(mut answer)) = serde_json::from_slice(body)
+            && answer.get("ok") == Some(&Value::Bool(true))
+        {
+            answer.insert("savedNote".to_owned(), SAVED_NOTE.into());
+            *body = js::stringify(&answer.into());
+        }
+        self
+    }
 }
 
 /// Why a route has no answer of its own.
@@ -348,24 +342,44 @@ fn env_settings(owner: &Owner) -> EnvSettings {
     out
 }
 
+/// Copies `from` to `to`, for its user alone. `false` when something is there, which then stays.
+fn copy_new(from: &Path, to: &Path) -> io::Result<bool> {
+    let bytes = std::fs::read(from)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = match options.open(to) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        file => file?,
+    };
+    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+    if let Err(e) = written {
+        drop(file);
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
+    Ok(true)
+}
+
 /// `migrateLegacySettings()`: copies the settings file of an older LUCID and its `.bak` to `file` when nothing is there
-/// yet. The old ones stay.
-fn start_from(before: &Path, file: &Path) -> io::Result<()> {
+/// yet. The old ones stay, and so does a file that another program puts there meanwhile.
+fn start_from(before: &Path, file: &Path) -> Result<(), FileError> {
     if file.try_exists()? || !before.try_exists()? {
         return Ok(());
     }
-    if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let copy = |from: &Path, to: &Path| write_atomic(to, &std::fs::read(from)?);
+    // Nobody reads a half of it: whoever would repair that waits for the lock and then reads again.
+    let _alone = lock_file(file)?;
     let bak = |file: &Path| {
         let mut name = file.as_os_str().to_owned();
         name.push(".bak");
         PathBuf::from(name)
     };
     // Its loss costs no setting. Before the file itself, which says that all of this is done.
-    let _ = copy(&bak(before), &bak(file));
-    copy(before, file)?;
+    let _ = copy_new(&bak(before), &bak(file));
+    if !copy_new(before, file)? {
+        return Ok(());
+    }
     log(format_args!(
         "settings: they now live in {}; {} is no longer read",
         file.display(),
@@ -377,7 +391,8 @@ fn start_from(before: &Path, file: &Path) -> io::Result<()> {
 impl SettingsGroup {
     /// The group on the files that `config` names, with `calls` as the way to the TypeScript engine. Reads nothing yet.
     pub fn new(config: Config, calls: InternalCalls) -> Self {
-        Self::with_agent(config, Arc::new(calls))
+        let calls = Internal(calls, Handle::current());
+        Self::with_agent(config, Arc::new(Reminder::new(calls)))
     }
 
     pub(crate) fn with_agent(config: Config, agent: Arc<dyn Agent>) -> Self {
@@ -491,7 +506,12 @@ impl SettingsGroup {
     /// The answer of `route` to a request with this method and body. Blocks: call it on a thread of the runtime that
     /// may.
     pub(crate) fn answer(&self, route: Route, asked: &Asked<'_>) -> Answer {
-        route(self, asked).unwrap_or_else(Stop::answer)
+        let answer = route(self, asked).unwrap_or_else(Stop::answer);
+        if asked.post() && self.agent.is_behind() {
+            answer.with_note()
+        } else {
+            answer
+        }
     }
 
     fn opened(&self) -> Result<Arc<Opened>, FileError> {
@@ -500,7 +520,7 @@ impl SettingsGroup {
             return Ok(Arc::clone(opened));
         }
         if let Some(before) = &self.before {
-            start_from(before, &self.file).map_err(FileError::Io)?;
+            start_from(before, &self.file)?;
         }
         let owner = Arc::new(Owner::open(
             self.file.clone(),
