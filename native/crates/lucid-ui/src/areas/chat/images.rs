@@ -7,7 +7,13 @@
 //! [`parse_image_data_url`]: only `image/(png|jpeg|jpg|webp|gif)`, base64, and the base64 alphabet. SVG is
 //! excluded (script).
 
+use std::sync::Arc;
+
 use serde_json::Value as Json;
+
+use self::pictures::Picture;
+
+pub mod pictures;
 
 /// The image mime types an attachment or tool image may carry.
 pub const ALLOWED_IMAGE_MIME: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -81,11 +87,13 @@ pub fn base64_bytes(b64: &str) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatImage {
     /// Re-serialized data URL, safe to display.
-    pub data_url: String,
+    pub data_url: Arc<str>,
     /// Normalized mime type.
     pub mime_type: &'static str,
     /// Approximate decoded size.
     pub bytes: usize,
+    /// Its pixels, decoded the first time it is drawn.
+    pub picture: Picture,
 }
 
 /// The fields of an image content block that matter; `None` stands for a missing or non-string field.
@@ -166,9 +174,10 @@ pub fn extract_tool_images(content: &Json) -> Vec<ChatImage> {
         }
         let mime_type = p.mime_type;
         out.push(ChatImage {
-            data_url,
+            data_url: data_url.into(),
             mime_type,
             bytes,
+            picture: Picture::default(),
         });
     }
     out
@@ -327,7 +336,7 @@ mod tests {
         ));
         let out = extract_tool_images(&c);
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].data_url, png_url());
+        assert_eq!(&*out[0].data_url, png_url());
         assert_eq!(out[0].mime_type, "image/png");
         assert!(out[0].bytes > 0);
     }
@@ -428,10 +437,7 @@ mod tests {
             let want = case.get("out").and_then(Json::as_array).expect("out");
             assert_eq!(out.len(), want.len());
             for (g, w) in out.iter().zip(want) {
-                assert_eq!(
-                    Some(g.data_url.as_str()),
-                    w.get("dataUrl").and_then(Json::as_str)
-                );
+                assert_eq!(Some(&*g.data_url), w.get("dataUrl").and_then(Json::as_str));
                 assert_eq!(Some(g.mime_type), w.get("mimeType").and_then(Json::as_str));
                 assert_eq!(
                     u64::try_from(g.bytes).ok(),
