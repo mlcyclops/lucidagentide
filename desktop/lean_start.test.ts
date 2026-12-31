@@ -405,15 +405,13 @@ describe.if(ALONE)("omp", () => {
   test("asking for every tool stays on, and what was allowed for one turn is gone", async () => {
     const backend = engine(100);
     await backend.setUiMode("ask");
-    const inside = backend as unknown as { execTurnAll: boolean; execTurnPrograms: Set<string> };
+    const inside = backend as unknown as { execTurn: Set<string> };
     await ask(backend, "one");
-    inside.execTurnAll = true;
-    inside.execTurnPrograms.add("rm");
+    inside.execTurn.add("rm");
     await asleep(1);
     await ask(backend, "two");
     expect(backend.permissionMode).toBe("ask");
-    expect(inside.execTurnAll).toBe(false);
-    expect(inside.execTurnPrograms.size).toBe(0);
+    expect(inside.execTurn.size).toBe(0);
   }, 30_000);
 
   test("it stays during a tool, for a guest who may drive, for a program a tool left and for a turn of its own", async () => {

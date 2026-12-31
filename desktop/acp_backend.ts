@@ -121,7 +121,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, allowedForTurn, allowForTurn } from "./exec_policy.ts";
 import { TOOL_APPROVAL_ENV } from "../harness/omp/call_gate.ts";
 import { isRuled, type WebTarget } from "../harness/omp/web_targets.ts";
 import { AnnouncedTools, ASK_ALL_ARGS, cardApproval, isAllowed, planApproval, questionAbout, type ToolApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
@@ -1115,12 +1115,11 @@ class Backend {
   private static readonly AUTO_TICK_MS = 30_000;
   private askActive = false;            // true only during a chat turn (never the util `complete()`)
   // P-EXEC.1 (ADR-0066): the in-memory allow-turn scope — risky programs the user OK'd for the rest of
-  // THIS interactive turn only (as turnScope names them: a program, or one command that has no program key).
-  // NEVER persisted; cleared at every turn boundary. `execTurnAll` is the compound-command equivalent.
-  private execTurnPrograms = new Set<string>();
+  // THIS interactive turn only (allowForTurn: a program, one command or every command, each in its folder).
+  // NEVER persisted; cleared at every turn boundary.
+  private execTurn = new Set<string>();
   /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
   private readonly extensionsLeftOut = new Set<string>();
-  private execTurnAll = false;
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
   private loopDial: LoopDial | null = null;
@@ -1131,6 +1130,8 @@ class Backend {
   private loopHostCalls = new Map<string, number>();
   private permSeq = 0;
   private permPending = new Map<string, (optionId: string | null) => void>();
+  /** The answers each of those was shown with. */
+  private permOffered = new Map<string, ReadonlySet<string>>();
   private pendingPerms = 0;             // while > 0 the turn's slow-notice clock is paused
   // P-STALL.2 (ADR-0263): the OPEN tool calls of the current turn (spawned subagent tasks included),
   // keyed by toolCallId - snapshot rides on every { type:"slow" } notice so the user can SEE what a
@@ -1231,7 +1232,15 @@ class Backend {
   // P-RESUME.1 (ADR-0171): every event funnels through here, so this is the ONE tee that records
   // thinking/tool/failure steps into the per-session sidecar (survives session switches). Cheap for
   // hot token chunks (noteStepEvent returns immediately on any other type) and never throws.
-  private emit(e: ChatEvent): void { if (this.replaying) return; noteStepEvent(this.sessionId, e); this.listener?.(e); }
+  private emit(e: ChatEvent): void {
+    if (this.replaying) return;
+    if (e.type === "permission") {
+      for (const id of this.permOffered.keys()) if (!this.permPending.has(id)) this.permOffered.delete(id);
+      this.permOffered.set(e.id, new Set(e.options.map((o) => o.optionId)));
+    }
+    noteStepEvent(this.sessionId, e);
+    this.listener?.(e);
+  }
 
   /** The turn of the chat while the Rust engine runs it. */
   readonly outside = new OutsideTurn<ChatEvent>();
@@ -1748,7 +1757,7 @@ class Backend {
                 emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } }; // blocked by the dial
               }
-              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown) ?? ""));
+              const turnAllowed = interactive && allowedForTurn(this.execTurn, tc, cls, exec.shown);
               // P-AUTO.FULL2 (ADR-0865): full auto is danger mode for as long as it is on. The organization's policy holds.
               const store = this.fullAuto && dangerModeAllowed("exec") ? { ...execStore(), dangerMode: true } : execStore();
               const verdict = execVerdict(store, cls, { unattended: !interactive, turnAllowed });
@@ -2313,7 +2322,7 @@ class Backend {
         const refused = denied || lost !== null;
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: refused ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : lost ?? choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         if (refused) { settle(block()); return; }
-        if (choice === "allow-turn") { const scope = turnScope(cls, command); if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true; } // in-memory only
+        if (choice === "allow-turn") allowForTurn(this.execTurn, params?.toolCall ?? params?.tool_call, cls, command); // in-memory only
         settle(approve());
       });
       // Shown last, so an answer given while the listener runs finds the ask it answers.
@@ -2338,7 +2347,9 @@ class Backend {
   resolvePermission(id: string, optionId: string | null): boolean {
     const fn = this.permPending.get(id);
     if (!fn) return false;
-    fn(optionId && optionId.length ? optionId : null);
+    // An answer nobody was offered is a no.
+    fn(optionId && this.permOffered.get(id)?.has(optionId) ? optionId : null);
+    this.permOffered.delete(id);
     return true;
   }
   async getCommands(): Promise<any[]> { if (!this.catalogKnown()) await this.ensureSession(); return this.commands.map((c) => ({ name: c.name, description: c.description, hint: c.input?.hint })); }
@@ -2665,7 +2676,7 @@ class Backend {
     this.pulse.reset(); // P-LIVENESS.1: a new turn never inherits the last one's evidence
     this.recoverMark.clear(); // P-HEALTH.2: a new run never inherits a previous run's recovery marker
     this.askActive = true; // permission requests in THIS turn may be forwarded to the UI (Ask mode)
-    this.execTurnPrograms.clear(); this.execTurnAll = false; // P-EXEC.1: allow-turn scope is per-turn
+    this.execTurn.clear(); // P-EXEC.1: allow-turn scope is per-turn
     this.webReads.clear(); // P-EGRESS.3: "Allow once" lasts for the turn it was given in
     this.chatGate.begin(); // P-KG-INGEST.3: a chat turn is live → background extraction should yield to it
     this.turnDiag(`prompt.start session=${this.sessionId}`);

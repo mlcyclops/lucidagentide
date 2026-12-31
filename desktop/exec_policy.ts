@@ -1105,10 +1105,23 @@ export function execVerdict(
   return gate;
 }
 
-/** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program
- *  stands for it. Null: a compound command, which covers the turn. */
-export const turnScope = (cls: ExecClass, command: string): string | null =>
-  cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
+/** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program stands
+ *  for it, or every command (`EVERY_COMMAND`) for a compound one. */
+const EVERY_COMMAND = "every command";
+const turnScope = (cls: ExecClass, command: string): string =>
+  cls.key ? `program ${cls.key}` : cls.compound ? EVERY_COMMAND : `command ${command}`;
+/** The folder a call names to run in. The same command does something else in another folder, so an answer for the
+ *  turn holds in its own only. */
+const folderOf = (toolCall: unknown): string => {
+  const { cwd } = record(record(toolCall).rawInput ?? record(toolCall).input);
+  return JSON.stringify(cwd ?? null);
+};
+/** The answers "allow for the rest of this turn" of one turn, each `<folder> <scope>`. */
+export const allowForTurn = (turn: Set<string>, toolCall: unknown, cls: ExecClass, command: string): void => {
+  turn.add(`${folderOf(toolCall)} ${turnScope(cls, command)}`);
+};
+export const allowedForTurn = (turn: ReadonlySet<string>, toolCall: unknown, cls: ExecClass, command: string): boolean =>
+  [EVERY_COMMAND, turnScope(cls, command)].some((scope) => turn.has(`${folderOf(toolCall)} ${scope}`));
 
 /** P-EXEC.1 (ADR-0066): the exec tools omp is told to PROMPT for, by name. A `command` string in the call's
  *  rawInput is the stronger signal (execCommand). */
@@ -1265,8 +1278,14 @@ export function clampExec(store: ExecStore, managed?: ManagedExecPolicy): ExecSt
 }
 
 // ── thin persistence (machine-level, like settings + egress) ─────────────────────────────────────────
+/** The store as it is meant: a list that is none (`"touch"` holds "touch" for `includes`) allows nothing. */
+function readExec(raw: unknown): ExecStore {
+  const { dangerMode, allowPrograms = [], denyPrograms = [] } = record(raw);
+  const names = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === "string");
+  return names(allowPrograms) && names(denyPrograms) ? { dangerMode: dangerMode === true, allowPrograms, denyPrograms } : {};
+}
 export function loadExec(): ExecStore {
-  try { return existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {}; } catch { return {}; }
+  try { return existsSync(FILE) ? readExec(JSON.parse(readFileSync(FILE, "utf8"))) : {}; } catch { return {}; }
 }
 
 /** Read-side: the live (managed-clamped) exec store. */

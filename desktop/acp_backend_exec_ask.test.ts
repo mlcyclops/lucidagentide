@@ -50,6 +50,22 @@ await backend.prompt(turn.map((command) => "[ask " + JSON.stringify({ kind: "exe
   if (e.type === "permission") { backend.resolvePermission(e.id, shown.length ? null : "exec:allow-turn"); shown.push(e.detail); }
 });
 out.turn = shown;
+const ask = (command, cwd) => "[ask " + JSON.stringify({ kind: "execute", title: command, rawInput: { command, ...(cwd ? { cwd } : {}) } }) + "]";
+const run = async (prompt, answer) => {
+  const cards = [];
+  let reply = "";
+  await backend.prompt(prompt, (e) => {
+    if (e.type === "permission") backend.resolvePermission(e.id, answer(cards.push(e.detail)));
+    if (e.type === "token") reply += e.text;
+  });
+  return { cards, denied: reply.includes('"optionId":"deny"') };
+};
+out.folders = await run([ask("make a", "/one"), ask("make b", "/one"), ask("make c", "/two"), ask("make d")].join("\\n"), (n) => n === 1 ? "exec:allow-turn" : null);
+out.neverOffered = await run("go " + ask("make x"), () => "exec:allow-everything");
+const list = join(process.env.HOME, ".omp", "lucid-exec.json"), kept = readFileSync(list, "utf8");
+writeFileSync(list, JSON.stringify({ allowPrograms: "npm" }));
+out.textForAList = await run("go " + ask("npm install y"), () => null);
+writeFileSync(list, kept);
 // Last: from here on the policy lock cannot be had, so an answer that would be kept cannot be saved.
 const omp = join(process.env.HOME, ".omp");
 rmSync(join(omp, "locks"), { recursive: true, force: true });
@@ -69,7 +85,8 @@ process.exit(0);
 `;
 
 let root = "";
-let result: Record<string, { program: string; decision: string; asked: boolean }> & { turn?: string[]; unsaved?: { said: string[]; denied: boolean; kept: boolean } } = {};
+type Run = { cards: string[]; denied: boolean };
+let result: Record<string, { program: string; decision: string; asked: boolean }> & { folders?: Run; neverOffered?: Run; textForAList?: Run; turn?: string[]; unsaved?: { said: string[]; denied: boolean; kept: boolean } } = {};
 const onWindows = process.platform === "win32"; // the fake agent is a script with a shebang line
 
 beforeAll(async () => {
@@ -112,6 +129,11 @@ for (const [name, want] of Object.entries(expected)) {
 test.skipIf(onWindows)("allowing one command without a program key for the turn covers that command only", () => {
   expect(result.turn).toEqual(["./tool --version", "make build", "./tool --help"]);
 });
+test.skipIf(onWindows)("an answer for the turn holds in the folder it was given for", () => {
+  expect(result.folders?.cards).toEqual(["make a", "make c", "make d"]);
+});
+test.skipIf(onWindows)("an answer nobody was offered is a no", () => { expect(result.neverOffered).toEqual({ cards: ["make x"], denied: true }); });
+test.skipIf(onWindows)("a text where the list of allowed programs belongs allows none", () => { expect(result.textForAList).toEqual({ cards: ["npm install y"], denied: true }); });
 test.skipIf(onWindows)("an answer that cannot be saved denies the request and says so", () => {
   expect(result.unsaved).toEqual({ said: ["Your answer could not be saved, so nothing was saved and the request was denied. Try again."], denied: true, kept: true });
 });
