@@ -41,6 +41,7 @@ use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::history::{self, History};
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
@@ -292,6 +293,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
+            let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, link, &calls);
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
@@ -300,6 +302,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_internal(calls)
                 .with_settings(own)
                 .with_skills(skills)
+                .with_history(history)
                 .with_reports(reports);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
@@ -519,6 +522,22 @@ fn voice_group(group: &Config, folder: &Path, ui_token: &str, link: SettingsLink
         ui_token.to_owned(),
     );
     Arc::new(Voice::new(config).with_settings(link))
+}
+
+/// The group `history`, for the engine installed in `folder`.
+fn history_group(
+    group: &Config,
+    folder: &Path,
+    ui_token: &str,
+    calls: InternalCalls,
+) -> Arc<History> {
+    let config = history::Config {
+        home: group.home.clone(),
+        folder: folder.to_path_buf(),
+        settings: settings_file(&group.home, folder, |name| std::env::var_os(name)),
+        ui_token: ui_token.to_owned(),
+    };
+    Arc::new(History::new(config, calls))
 }
 
 /// The group `skills`, for the engine installed in `folder`.

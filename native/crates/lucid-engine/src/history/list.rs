@@ -1,0 +1,431 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! What the session routes show: the sidebar's list, search, the Archived group and a transcript
+//! (`desktop/sessions.ts`).
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+use lucid_session::util::slice_utf16;
+use serde_json::{Map, Value, json};
+
+use super::index::{Index, Transcript, archive_root};
+use super::text::{Kind, is_space, messages};
+
+/// The title of a row for a file that holds nothing readable. The TypeScript engine does not list such a file.
+pub(super) const DAMAGED_TITLE: &str = "Damaged session file";
+
+/// A path as two engines compare it (`norm`).
+pub(super) fn norm(path: &str) -> String {
+    path.replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// The folder a list is about.
+#[derive(Debug, Clone)]
+pub(super) struct Folder {
+    norm: String,
+    /// The name omp gives the folder of its sessions, the one thing known of a damaged file.
+    dir: String,
+}
+
+impl Folder {
+    pub(super) fn new(cwd: &Path, home: &Path) -> Self {
+        Self {
+            norm: norm(&cwd.to_string_lossy()),
+            dir: omp_session_dir_name(cwd, home, &std::env::temp_dir()),
+        }
+    }
+
+    pub(super) fn is(&self, scwd: &str) -> bool {
+        norm(scwd) == self.norm
+    }
+}
+
+/// `path` without `.` and `..`, as `node:path.resolve` leaves it.
+fn resolved(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .components()
+    {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `path` with the links of its nearest existing ancestor resolved (`canonicalPath`).
+fn canonical_path(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut current = path;
+    loop {
+        if let Ok(mut real) = std::fs::canonicalize(current) {
+            real.extend(rest.iter().rev());
+            return real;
+        }
+        match (current.parent(), current.file_name()) {
+            (Some(up), Some(name)) => {
+                rest.push(name);
+                current = up;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// The folder omp keeps the sessions of `cwd` in, under its sessions root (`ompSessionDirName`).
+pub(super) fn omp_session_dir_name(cwd: &Path, home: &Path, temp: &Path) -> String {
+    let target = canonical_path(&resolved(cwd));
+    let dashed = |p: &Path| p.to_string_lossy().replace(['/', '\\', ':'], "-");
+    for (base, prefix) in [(home, "-"), (temp, "-tmp")] {
+        let Ok(below) = target.strip_prefix(canonical_path(&resolved(base))) else {
+            continue;
+        };
+        let below = dashed(below);
+        return match below.as_str() {
+            "" => prefix.to_owned(),
+            _ if prefix.ends_with('-') => format!("{prefix}{below}"),
+            _ => format!("{prefix}-{below}"),
+        };
+    }
+    let text = target.to_string_lossy();
+    let text = text.strip_prefix(['/', '\\']).unwrap_or(&text);
+    format!("--{}--", text.replace(['/', '\\', ':'], "-"))
+}
+
+/// One row of a list.
+#[derive(Debug, Clone)]
+pub(super) struct Row<'a> {
+    pub(super) id: &'a str,
+    title: &'a str,
+    model: &'a str,
+    turns: u64,
+    pub(super) kind: Kind,
+    imported: bool,
+    damaged: bool,
+    updated_at: f64,
+    archived: bool,
+    /// What search reads.
+    text: &'a str,
+}
+
+impl<'a> Row<'a> {
+    fn json(&self) -> Map<String, Value> {
+        let value = json!({
+            "id": self.id,
+            "title": self.title,
+            "model": self.model,
+            "turns": self.turns,
+            "kind": self.kind.as_str(),
+            "updatedAt": self.updated_at,
+        });
+        let Value::Object(mut row) = value else {
+            unreachable!("an object was written")
+        };
+        for (name, set) in [
+            ("imported", self.imported),
+            ("archived", self.archived),
+            ("damaged", self.damaged),
+        ] {
+            if set {
+                row.insert(name.to_owned(), Value::Bool(true));
+            }
+        }
+        row
+    }
+
+    /// The row of `file` in a list about `folder`, if it belongs there.
+    fn of(file: &'a Transcript, folder: &Folder, place: Place) -> Option<Self> {
+        let archived = place == Place::Archive;
+        let parsed = &file.entry.parsed;
+        let updated_at = file.entry.mtime_ms;
+        if let Some(meta) = &parsed.meta {
+            return folder.is(&parsed.scwd).then(|| Self {
+                id: &meta.id,
+                title: &meta.title,
+                model: &meta.model,
+                turns: meta.turns,
+                kind: meta.kind,
+                imported: meta.imported,
+                damaged: false,
+                updated_at,
+                archived,
+                text: &parsed.text,
+            });
+        }
+        // A damaged file says at most where it ran; its folder says it too.
+        let here = parsed.damaged && (folder.is(&parsed.scwd) || file.folder == folder.dir);
+        here.then(|| Self {
+            id: &file.name,
+            title: DAMAGED_TITLE,
+            model: "-",
+            turns: 0,
+            kind: Kind::Chat,
+            imported: false,
+            damaged: true,
+            updated_at,
+            archived,
+            text: "",
+        })
+    }
+}
+
+/// Which of the two folders a listed file lies in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    Sessions,
+    Archive,
+}
+
+/// The rows of `folder`, newest first.
+pub(super) fn rows<'a>(files: &'a [Transcript], folder: &Folder, place: Place) -> Vec<Row<'a>> {
+    files
+        .iter()
+        .filter_map(|f| Row::of(f, folder, place))
+        .collect()
+}
+
+/// Which sessions fleet lanes ran, whether to show them, and the ids that stay listed regardless.
+#[derive(Debug, Default)]
+pub(super) struct SpokeFilter {
+    pub(super) spokes: HashMap<String, String>,
+    pub(super) show: bool,
+    pub(super) keep: HashSet<String>,
+}
+
+impl SpokeFilter {
+    /// The rows to show, each tagged with its lane, and how many are held back.
+    fn view(&self, rows: Vec<Map<String, Value>>) -> (Vec<Map<String, Value>>, usize) {
+        let mut hidden = 0;
+        let rows = rows
+            .into_iter()
+            .filter_map(|mut row| {
+                let id = row["id"].as_str().unwrap_or_default();
+                let Some(name) = self.spokes.get(id) else {
+                    return Some(row);
+                };
+                if !self.show && !self.keep.contains(id) {
+                    hidden += 1;
+                    return None;
+                }
+                row.insert("spoke".to_owned(), Value::String(name.clone()));
+                Some(row)
+            })
+            .collect();
+        (rows, hidden)
+    }
+}
+
+/// The answer of `/api/sessions` (`listSessions`), before the rows say where they are live.
+pub(super) struct Listing {
+    pub(super) sessions: Vec<Map<String, Value>>,
+    pub(super) ingest: Vec<Value>,
+    pub(super) hidden_spokes: usize,
+    pub(super) archived: usize,
+}
+
+pub(super) fn list(index: &Index, root: &Path, folder: &Folder, filter: &SpokeFilter) -> Listing {
+    let active = index.scan(root);
+    let all = rows(&active, folder, Place::Sessions);
+    let chats = all
+        .iter()
+        .filter(|r| r.kind == Kind::Chat)
+        .map(Row::json)
+        .collect();
+    let (mut sessions, hidden_spokes) = filter.view(chats);
+    sessions.truncate(40);
+    let ingest = all
+        .iter()
+        .filter(|r| r.kind == Kind::Ingest)
+        .take(60)
+        .map(|r| Value::Object(r.json()))
+        .collect();
+    let archive = index.scan(&archive_root(root));
+    let archived = rows(&archive, folder, Place::Archive)
+        .iter()
+        .filter(|r| r.kind == Kind::Chat)
+        .count();
+    Listing {
+        sessions,
+        ingest,
+        hidden_spokes,
+        archived,
+    }
+}
+
+/// The Archived group (`archivedSessions`), newest first.
+pub(super) fn archived(index: &Index, root: &Path, folder: &Folder) -> Vec<Value> {
+    let archive = index.scan(&archive_root(root));
+    rows(&archive, folder, Place::Archive)
+        .iter()
+        .filter(|r| r.kind == Kind::Chat)
+        .take(300)
+        .map(|r| Value::Object(r.json()))
+        .collect()
+}
+
+const SEARCH_MAX_TERMS: usize = 8;
+const SEARCH_LIMIT: usize = 50;
+/// UTF-16 units of text shown before and after a match.
+const SNIPPET_BEFORE: usize = 40;
+const SNIPPET_AFTER: usize = 100;
+
+fn snippet(text: &str, at: usize, end: usize) -> String {
+    let mut before = 0;
+    let start = text[..at]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| {
+            before += c.len_utf16();
+            before <= SNIPPET_BEFORE
+        })
+        .last()
+        .map_or(at, |(i, _)| i);
+    let stop = end + slice_utf16(&text[end..], SNIPPET_AFTER).len();
+    let shown = text[start..stop]
+        .split(is_space)
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let more = |there: bool| if there { "\u{2026}" } else { "" };
+    format!("{}{shown}{}", more(start > 0), more(stop < text.len()))
+}
+
+/// What a search found (`searchSessions`).
+pub(super) struct Search {
+    pub(super) hits: Vec<Map<String, Value>>,
+    pub(super) total: usize,
+    pub(super) hidden_spokes: usize,
+}
+
+/// Every chat session of `folder` whose title, model, lane or conversation holds every term of `query`, whatever
+/// the case: first those matched by name, then those matched by what was said, each newest first.
+pub(super) fn search(
+    index: &Index,
+    root: &Path,
+    folder: &Folder,
+    query: &str,
+    filter: &SpokeFilter,
+) -> Search {
+    let lower = query.to_lowercase();
+    let mut terms: Vec<&str> = Vec::new();
+    for term in lower.split(is_space).filter(|t| !t.is_empty()) {
+        if !terms.contains(&term) && terms.len() < SEARCH_MAX_TERMS {
+            terms.push(term);
+        }
+    }
+    let found = |hits, total, hidden_spokes| Search {
+        hits,
+        total,
+        hidden_spokes,
+    };
+    let patterns: Result<Vec<_>, _> = terms
+        .iter()
+        .map(|t| {
+            regex::RegexBuilder::new(&regex::escape(t))
+                .case_insensitive(true)
+                .build()
+        })
+        .collect();
+    let Ok(patterns) = patterns else {
+        return found(Vec::new(), 0, 0);
+    };
+    if patterns.is_empty() {
+        return found(Vec::new(), 0, 0);
+    }
+    let active = index.scan(root);
+    let archive = index.scan(&archive_root(root));
+    let mut named = Vec::new();
+    let mut said = Vec::new();
+    for row in rows(&active, folder, Place::Sessions)
+        .into_iter()
+        .chain(rows(&archive, folder, Place::Archive))
+    {
+        if row.kind != Kind::Chat {
+            continue;
+        }
+        let spoke = filter.spokes.get(row.id).map_or("", String::as_str);
+        let label = format!("{}\n{}\n{spoke}", row.title, row.model);
+        let in_label: Vec<bool> = patterns.iter().map(|p| p.is_match(&label)).collect();
+        let Some(first_missing) = in_label.iter().position(|found| !found) else {
+            named.push(row.json());
+            continue;
+        };
+        if !patterns
+            .iter()
+            .zip(&in_label)
+            .all(|(p, &in_label)| in_label || p.is_match(row.text))
+        {
+            continue;
+        }
+        let mut hit = row.json();
+        if let Some(m) = patterns[first_missing].find(row.text) {
+            hit.insert(
+                "snippet".to_owned(),
+                Value::String(snippet(row.text, m.start(), m.end())),
+            );
+        }
+        said.push(hit);
+    }
+    named.append(&mut said);
+    let (mut hits, hidden) = filter.view(named);
+    let total = hits.len();
+    hits.truncate(SEARCH_LIMIT);
+    found(hits, total, hidden)
+}
+
+/// The file of session `id`: the sessions folder first, then the archive (`sessionFilePath`).
+pub(super) fn file_of(index: &Index, root: &Path, id: &str) -> Option<PathBuf> {
+    index
+        .find(id, root)
+        .or_else(|| index.find(id, &archive_root(root)))
+}
+
+/// A page of a session's messages, the last `limit` of them, all of them for 0 (`sessionMessages`).
+pub(super) fn transcript(
+    index: &Index,
+    root: &Path,
+    id: &str,
+    limit: usize,
+) -> (Map<String, Value>, u64) {
+    let content = file_of(index, root, id)
+        .and_then(|path| std::fs::read(path).ok())
+        .unwrap_or_default();
+    let (shown, users) = messages(&String::from_utf8_lossy(&content));
+    let total = shown.len();
+    let skip = if limit > 0 {
+        total.saturating_sub(limit)
+    } else {
+        0
+    };
+    let page: Vec<Value> = shown
+        .into_iter()
+        .skip(skip)
+        .map(|m| {
+            let mut row = Map::new();
+            row.insert(
+                "role".to_owned(),
+                json!(if m.user { "user" } else { "assistant" }),
+            );
+            row.insert("text".to_owned(), Value::String(m.text));
+            if let Some(turn) = m.turn {
+                row.insert("turn".to_owned(), json!(turn));
+            }
+            if let Some(note) = m.note {
+                row.insert("note".to_owned(), Value::String(note));
+            }
+            Value::Object(row)
+        })
+        .collect();
+    let mut out = Map::new();
+    out.insert("messages".to_owned(), Value::Array(page));
+    out.insert("total".to_owned(), json!(total));
+    out.insert("userTotal".to_owned(), json!(users));
+    (out, users)
+}
