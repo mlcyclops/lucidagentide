@@ -64,9 +64,47 @@ Not ported:
 - HTML, SVG and PDF show "needs the web view". AVIF shows that it can't be decoded.
 - Markdown images show their alt text.
 - Animated GIF and WebP show the first frame.
-- Remote URLs, fleet lane and plugin tabs, Save image as and Show in folder on the Ask Lucid image, the
-  rail badge, Show in folder, Reload, pick and screenshot. A lane tab only opens for HTML,
-  SVG and PDF, none of which this build can draw.
+- Fleet lane and plugin tabs (a lane tab needs the Fleet lanes' `preview-available` events, which the
+  Rust Fleet does not hand to this panel yet), Save image as on the Ask Lucid image, the rail badge.
 - "Fit" has nothing oversized to shrink: text wraps and pictures are at most the panel's width, as
   in the original's image page. Pages that report their own size need the web view.
 - Zooming does not keep the view's centre in place.
+
+## What a developer builds
+
+Sources: `preview_pick.ts`, `renderer/preview_pick_ui.ts`, `preview_mute.ts`, `renderer/capture_driver.ts`,
+`harness/creator/frame_capture.ts`. `pick_doc.rs` and `capture_audit.rs` are checked against files the
+TypeScript wrote (`native/fixtures/preview/gen.ts`).
+
+### A server on this computer (`local.rs`)
+
+The original showed these over `https` only (`canPreviewRemote`): `http://localhost:5173` was refused as
+not approved, although the engine can probe it and the renderer's `frame-src` lists it. Here `http` and
+`https` open for the three literal names `localhost`, `127.0.0.1` and `[::1]`, after: CUI lockdown off
+(`/api/asksage` and `/api/managed`, unreadable counts as on), `/api/preview/egress-check`, and
+`/api/preview/probe?remote=1` with the curtain's five retries. Refused: this window's engine port, the
+default engine, relay and whisper ports (5319, 5320, 8790, 8791, 9111, 9112), the plugin ports
+47100-47899, every other spelling of this computer, and every other host over `http`.
+
+The page gets an origin of its own (`allow-same-origin`): module scripts and its own storage need it.
+It can reach the network as far as the server's own policy lets it, unlike a served file. A redirect
+or navigation to another origin is blocked by the frame's `frame-src` and the navigation gate. `[::1]` is
+loaded as `localhost`, as a policy cannot name an IPv6 address. Pick element does not work on such a page
+(the engine puts its bridge only into files it serves), as in the original.
+
+### Pick element (`pick.rs`)
+
+- The outline and its label are drawn by `frame.html`, which also measures where the element shows.
+- The card and the hint sit above the page, not beside the element: egui cannot draw over a web view.
+- The screenshot is cut from the web view's photograph, so it exists on Linux only.
+
+### Mute
+
+`frame.html` tells a served page (`preview-mute`), and the host silences the whole view on Linux and
+Windows. On macOS a server or site plays on: wry has no call for it. The choice is kept under
+`lucid.previewMuted`.
+
+### Capture frames (`capture.rs`)
+
+Judged on a thread of its own. A reply over the web view's 32 MB message limit is dropped and the capture
+times out, where the original refused it at 64 MB.
