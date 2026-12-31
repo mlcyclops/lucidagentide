@@ -282,7 +282,7 @@ pub struct UpdateCard {
     /// Percent shown, kept from going back within one version and phase.
     pct: u8,
     held: bool,
-    choice: Option<usize>,
+    choice: Option<(String, usize)>,
     announce: Option<String>,
     /// The choice to focus once the card is placed (a manual check focuses Later).
     focus: Option<usize>,
@@ -335,8 +335,9 @@ impl UpdateCard {
         self.held
     }
 
-    /// The choice picked (its index), to send back as `updateChoice`; the card is gone then.
-    pub fn take_choice(&mut self) -> Option<usize> {
+    /// The version of the card and the index of the choice picked, to send back as `updateChoice`; the card is gone
+    /// then. The version tells a press on this card from one on the card that replaces it.
+    pub fn take_choice(&mut self) -> Option<(String, usize)> {
         self.choice.take()
     }
 
@@ -398,7 +399,7 @@ impl UpdateCard {
             &mut self.had_focus,
         );
         if let Some(i) = picked {
-            self.choice = Some(i);
+            self.choice = Some((s.version.clone(), i));
             if let Some(id) = self.prior.take() {
                 ui.memory_mut(|m| m.request_focus(id));
             }

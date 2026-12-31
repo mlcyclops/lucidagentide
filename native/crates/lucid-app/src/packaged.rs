@@ -360,14 +360,14 @@ impl Package {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::boot::platform;
 
     const ENGINE: &str = "the engine's text";
 
     /// A package in a folder with a blank and an umlaut. Returns the program.
-    fn package(name: &str) -> PathBuf {
+    pub(crate) fn package(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
             "lucid packaged {name} \u{fc} {}",
             std::process::id()
@@ -389,7 +389,7 @@ mod tests {
         exe
     }
 
-    fn found(exe: &Path) -> Package {
+    pub(crate) fn found(exe: &Path) -> Package {
         find(exe, platform()).expect("complete").expect("a package")
     }
 

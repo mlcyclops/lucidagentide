@@ -95,6 +95,21 @@ fn app_data(home: &Path) -> PathBuf {
     }
 }
 
+/// The data folder of an installed app whose package cannot be used, for which there is no [`Launch`]; `None` in a
+/// source checkout. It is a release's folder, for only a release updates itself.
+pub(crate) fn damaged_install_data() -> Option<PathBuf> {
+    packaged::find(&std::env::current_exe().ok()?, platform()).err()?;
+    let flavor = flavor_info(resolve_build_flavor(None, Some("agent")));
+    let port = std::env::var("LUCID_PORT").ok();
+    let port = port.as_deref().filter(|p| !p.trim().is_empty());
+    let base = app_data(&std::env::home_dir()?).join(flavor.product_name);
+    Some(user_data_dir(
+        &base,
+        identity_port(port, flavor.default_port),
+        flavor.default_port,
+    ))
+}
+
 /// `resolveBun` (`desktop/runtime.ts:89`) minus the bundled copy: `~/.bun/bin`, the system bins,
 /// then the first absolute PATH entry that holds it.
 fn resolve_bun(home: &Path) -> Option<PathBuf> {
@@ -1261,7 +1276,7 @@ pub(crate) const OBSERVE_EVERY: Duration = Duration::from_secs(if cfg!(windows) 
 pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::process::Command;
 
     use lucid_base::leftover_reaper::engine_record_from_probe;
@@ -1624,7 +1639,7 @@ mod tests {
     }
 
     /// A launch under `root` whose engine program does not exist.
-    fn no_engine(root: &Path) -> Launch {
+    pub(crate) fn no_engine(root: &Path) -> Launch {
         let _ = std::fs::remove_dir_all(root);
         let mut l = Launch {
             repo: root.join("repo"),

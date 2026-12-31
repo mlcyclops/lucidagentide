@@ -5,6 +5,7 @@
 //! ADR-0741, ADR-0574). The check, the download and the install are `lucid-updater`'s; the card is `lucid-ui`'s.
 //! `docs/parity/updates.md` lists what differs from the old app.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,12 +19,13 @@ use lucid_features::update_lanes::{
     update_prompt,
 };
 use lucid_policy::managed_config::{UpdatePolicy, update_policy};
+use lucid_shell::engine::supervisor::append_log;
 use lucid_ui::areas::EngineCall;
 use lucid_ui::areas::jobs::about::{UpdatePhase, UpdateState};
 use lucid_ui::engine::ApiEngine;
 use lucid_updater::{
-    Downloaded, Error, InstallKind, Note, Plan, Release, Source, StagedAppImage, Updates,
-    kept_file, nsis_command, plan,
+    Downloaded, Error, InstallKind, Note, Plan, Release, Source, StagedAppImage, Step, Updates,
+    kept_file, nsis_command, plan, remove_others, running_appimage,
 };
 use lucid_workspace::update_progress::{self, UpdateProgress, Weights};
 use lucid_workspace::update_schedule::{
@@ -61,8 +63,8 @@ enum Msg {
     EngineUp,
     /// The person asked in About.
     Check,
-    /// The index of the button pressed on the card.
-    Choice(usize),
+    /// The version of the card a button was pressed on, and the button's index.
+    Choice(String, usize),
     /// The close question was answered "Stay", so nothing installs now.
     Stayed,
     /// A check ended.
@@ -97,27 +99,43 @@ pub(crate) struct Installing {
 enum How {
     /// The checked Setup; the handle keeps it from being changed until it started.
     Setup(Box<Command>, File),
-    AppImage(StagedAppImage, PathBuf),
+    AppImage(StagedAppImage),
 }
 
 impl Installing {
-    /// Installs and starts the app again. A failure leaves the old version, which says so at its next start.
+    /// Installs and starts the app again. After a failure the old version starts, and says why.
     pub(crate) fn run(self) {
-        // Without the note there is no way back to tell of; the install still goes ahead.
-        let _ = self.note.write(&self.updates);
-        match self.how {
-            How::Setup(mut command, held) => {
-                if command.spawn().is_err() {
-                    let again = std::env::current_exe().ok().map(Command::new);
-                    let _ = again.map(|mut c| c.spawn());
-                }
-                drop(held);
+        let Self {
+            how,
+            mut note,
+            updates,
+        } = self;
+        // The window is gone, so what else goes wrong is said in engine.log.
+        let log = |what: String| append_log(&updates.with_file_name("engine.log"), "update", &what);
+        let write = |note: &Note| {
+            if let Err(e) = note.write(&updates) {
+                log(format!("The note of the update was not written: {e}\n"));
             }
-            How::AppImage(staged, file) => {
-                // A failed replace leaves the old file, which starts again.
-                let _ = staged.replace();
-                drop(staged);
-                let _ = Command::new(file).spawn();
+        };
+        // Without the note there is no way back to tell of; the install still goes ahead.
+        write(&note);
+        let done = match how {
+            How::Setup(mut command, held) => {
+                let started = command.spawn().map(drop).map_err(|e| {
+                    let old = std::env::current_exe().unwrap_or_default();
+                    (format!("The Setup could not be started ({e})."), old)
+                });
+                drop(held);
+                started
+            }
+            How::AppImage(staged) => staged.replace_and_start(),
+        };
+        if let Err((why, old)) = done {
+            log(format!("{why}\n"));
+            note.step = Step::Failed(why);
+            write(&note);
+            if let Err(e) = Command::new(&old).spawn() {
+                log(format!("{} did not start: {e}\n", old.display()));
             }
         }
     }
@@ -130,8 +148,18 @@ struct Site {
     running: String,
     platform: &'static str,
     kind: InstallKind,
-    plan: Plan,
+    exe: PathBuf,
+    /// The `AppImage` that runs, in an `AppImage`.
+    appimage: Option<PathBuf>,
     updates: PathBuf,
+}
+
+impl Site {
+    /// What this install does with a new version. On Windows it checks the app's signature, which may ask the
+    /// network: not for the window's thread.
+    fn plan(&self) -> Plan {
+        plan(self.kind, &self.exe, self.appimage.as_deref())
+    }
 }
 
 /// The feed the policy allows; `None` checks nothing.
@@ -148,47 +176,44 @@ fn updates_dir(user_data: &Path) -> PathBuf {
     user_data.join("updates")
 }
 
-/// The site of `launch`: `None` for a source checkout, a preview and a managed install, which check nothing.
-fn site(launch: &Launch, policy: impl FnOnce() -> UpdatePolicy) -> Option<Site> {
+/// The site of `launch`, whose environment is `var`: `None` for a source checkout, a preview and a managed
+/// install, which check nothing.
+fn site(
+    launch: &Launch,
+    var: impl Fn(&str) -> Option<OsString>,
+    policy: impl FnOnce() -> UpdatePolicy,
+) -> Option<Site> {
     let resources = &launch.package.as_ref()?.resources;
     if launch.identity_port.to_string() == packaged::PORT {
         return None;
     }
-    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
-    installed_site(
-        resources,
-        &launch.host_exe,
-        appimage.as_deref(),
-        &launch.user_data,
-        policy(),
-    )
-}
-
-/// The site of an installed app; `None` when `policy` leaves it no feed.
-fn installed_site(
-    resources: &Path,
-    exe: &Path,
-    appimage: Option<&Path>,
-    user_data: &Path,
-    policy: UpdatePolicy,
-) -> Option<Site> {
-    let kind = InstallKind::read(resources);
+    let path = |name| var(name).map(PathBuf::from);
     Some(Site {
-        source: source(policy)?,
+        source: source(policy())?,
         running: APP_VERSION.to_owned(),
         platform: platform(),
-        kind,
-        plan: plan(kind, exe, appimage),
-        updates: updates_dir(user_data),
+        kind: InstallKind::read(resources),
+        exe: launch.host_exe.clone(),
+        appimage: running_appimage(
+            &launch.host_exe,
+            path("APPIMAGE"),
+            path("APPDIR").as_deref(),
+        ),
+        updates: updates_dir(&launch.user_data),
     })
 }
 
-/// What the start-failure screen adds when the version that fails was just installed.
-pub(crate) fn way_back(launch: &Launch) -> Option<String> {
-    let note = Note::read(&updates_dir(&launch.user_data))?;
+/// What the start-failure screen adds when the version that fails was just installed. Notes that this version
+/// started, so that the one before knows the user went back to it.
+pub(crate) fn way_back(user_data: &Path) -> Option<String> {
+    let updates = updates_dir(user_data);
+    let mut note = Note::read(&updates)?;
     if note.to != APP_VERSION {
         return None;
     }
+    note.step = Step::Started;
+    // Unwritten, going back is taken for an update that did not install.
+    let _ = note.write(&updates);
     let page = source(update_policy())
         .unwrap_or(Source::Github)
         .download_page(&note.from);
@@ -220,14 +245,23 @@ impl Handle {
     /// The loop of this launch, on a thread of its own; `None` when this install checks nothing. `wake` asks
     /// the window for a frame.
     pub(crate) fn start(launch: &Launch, wake: impl Fn() + Send + 'static) -> Option<Self> {
-        let site = site(launch, update_policy)?;
+        let site = site(launch, |name| std::env::var_os(name), update_policy)?;
         let engine = Arc::<OnceLock<ApiEngine>>::default();
         let (to, inbox) = mpsc::channel();
         let (tell, told) = mpsc::channel();
         let lanes = EngineLanes(Arc::clone(&engine));
         let back = to.clone();
         std::thread::spawn(move || {
-            Loop::new(site, lanes, tell, back, Box::new(wake), Box::new(wall_ms)).run(&inbox);
+            let plan = site.plan();
+            Loop::new(
+                (site, plan),
+                lanes,
+                tell,
+                back,
+                Box::new(wake),
+                Box::new(wall_ms),
+            )
+            .run(&inbox);
         });
         Some(Self { to, told, engine })
     }
@@ -243,8 +277,9 @@ impl Handle {
         self.send(Msg::Check);
     }
 
-    pub(crate) fn choice(&self, index: usize) {
-        self.send(Msg::Choice(index));
+    /// A press on button `index` of the card of `version`.
+    pub(crate) fn choice(&self, version: String, index: usize) {
+        self.send(Msg::Choice(version, index));
     }
 
     pub(crate) fn stayed(&self) {
@@ -391,6 +426,9 @@ enum Asking {
 
 struct Loop<L> {
     site: Site,
+    plan: Plan,
+    /// The version the user went back from: offered only to who asks.
+    left: Option<String>,
     lanes: L,
     tell: Sender<Told>,
     back: Sender<Msg>,
@@ -408,7 +446,7 @@ struct Loop<L> {
 
 impl<L: Lanes> Loop<L> {
     fn new(
-        site: Site,
+        (site, plan): (Site, Plan),
         lanes: L,
         tell: Sender<Told>,
         back: Sender<Msg>,
@@ -419,6 +457,8 @@ impl<L: Lanes> Loop<L> {
         let clock = Arc::clone(&now);
         Self {
             site,
+            plan,
+            left: None,
             lanes,
             tell,
             back,
@@ -467,7 +507,7 @@ impl<L: Lanes> Loop<L> {
         match msg {
             Msg::EngineUp => self.started(),
             Msg::Check => self.check(CheckTrigger::Manual),
-            Msg::Choice(i) => self.chosen(i),
+            Msg::Choice(version, i) => self.chosen(&version, i),
             Msg::Stayed => {
                 if matches!(self.asking, Asking::Closing) {
                     self.lanes.release();
@@ -488,20 +528,15 @@ impl<L: Lanes> Loop<L> {
 
     /// The first good start: what the last install left is settled, then the first check.
     fn started(&mut self) {
+        if let Plan::Appimage { file } = &self.plan {
+            StagedAppImage::remove_old(file);
+        }
         if let Some(note) = Note::read(&self.site.updates) {
             if note.to == self.site.running {
                 Note::done(&self.site.updates);
+            } else if note.from == self.site.running {
+                self.not_updated(note);
             } else {
-                if note.from == self.site.running {
-                    let page = self.site.source.download_page(&note.to);
-                    self.say(Told::Warn(
-                        "The update did not install".to_owned(),
-                        format!(
-                            "You still run LUCID {}. Download {} from {page} and install it.",
-                            note.from, note.to
-                        ),
-                    ));
-                }
                 Note::forget(&self.site.updates);
             }
         }
@@ -511,6 +546,42 @@ impl<L: Lanes> Loop<L> {
             std::thread::sleep(OLD_LANES_AFTER);
             let _ = back.send(Msg::OldLanes);
         });
+    }
+
+    /// The version an install was to replace runs: it failed, or the user went back.
+    fn not_updated(&mut self, mut note: Note) {
+        let kept_runs =
+            matches!(&self.plan, Plan::Appimage { file } if note.kept.as_ref() == Some(file));
+        match &note.step {
+            Step::WentBack => {}
+            Step::Installing if !kept_runs => return self.not_installed(&note, ""),
+            Step::Failed(why) => return self.not_installed(&note, &format!("{why} ")),
+            _ => {
+                self.say(Told::Warn(
+                    format!("You went back to LUCID {}", note.from),
+                    format!(
+                        "LUCID {} is not offered again by itself. To get it, choose \"Check for updates\" in About. A newer version is offered as always.",
+                        note.to
+                    ),
+                ));
+                note.step = Step::WentBack;
+                // Unwritten, it is said again at the next start.
+                let _ = note.write(&self.site.updates);
+            }
+        }
+        self.left = Some(note.to);
+    }
+
+    fn not_installed(&self, note: &Note, why: &str) {
+        let page = self.site.source.download_page(&note.to);
+        self.say(Told::Warn(
+            "The update did not install".to_owned(),
+            format!(
+                "{why}You still run LUCID {}. Try again when it is offered, or download {} from {page} and install it.",
+                note.from, note.to
+            ),
+        ));
+        Note::forget(&self.site.updates);
     }
 
     fn check(&mut self, trigger: CheckTrigger) {
@@ -566,7 +637,13 @@ impl<L: Lanes> Loop<L> {
                 return;
             }
         };
-        if compare_versions(&release.version, &self.site.running) <= 0 {
+        let newer = compare_versions(&release.version, &self.site.running) > 0;
+        if !newer || !self.manual && self.left.as_deref() == Some(&release.version) {
+            // A card for a version the feed no longer names goes.
+            if matches!(&self.asking, Asking::Card(open) if open.card.version != release.version) {
+                self.say(Told::Card(None));
+                self.close_prompt(PromptChoice::Dismiss);
+            }
             if std::mem::take(&mut self.manual) {
                 self.say(Told::Notice(format!(
                     "LUCID {} is the latest version.",
@@ -575,7 +652,7 @@ impl<L: Lanes> Loop<L> {
             }
             return;
         }
-        match &self.site.plan {
+        match &self.plan {
             Plan::ByHand(how) => {
                 let how = how.clone();
                 self.offer_by_hand(release.version, how);
@@ -606,7 +683,7 @@ impl<L: Lanes> Loop<L> {
         let (site, back) = (self.site.clone(), self.back.clone());
         std::thread::spawn(move || {
             let mut said = std::time::Instant::now();
-            let got = client.download(&asset, &site.updates, &site.running, &mut |done, total| {
+            let got = client.download(&asset, &site.updates, &mut |done, total| {
                 // Ten times a second is enough for a bar; the last one starts "Verify".
                 if done >= total || said.elapsed() >= Duration::from_millis(100) {
                     said = std::time::Instant::now();
@@ -663,7 +740,7 @@ impl<L: Lanes> Loop<L> {
         self.schedule.download_ended();
         // A signature that is not this app's publisher's is as bad as a wrong hash.
         let got = got.map_err(|e| e.to_string()).and_then(|file| {
-            if let Plan::Nsis { publisher } = &self.site.plan {
+            if let Plan::Nsis { publisher } = &self.plan {
                 nsis_command(&file.path, publisher)?;
             }
             Ok(file)
@@ -683,12 +760,9 @@ impl<L: Lanes> Loop<L> {
         }
     }
 
-    /// Whether `version` may open or rename the card now. An older release never replaces a newer one; the
-    /// same version again, after a snooze, is offered again.
-    fn may_offer(&mut self, version: &str) -> Option<bool> {
-        if !self.schedule.offer_pending(version) && self.schedule.pending() != Some(version) {
-            return None;
-        }
+    /// Whether the version the feed names may open or rename the card now, and whether a person asked. It counts
+    /// also when an earlier check found a newer one: that one was withdrawn.
+    fn may_offer(&mut self) -> Option<bool> {
         let manual = std::mem::take(&mut self.manual);
         // The card that is up takes the new name whatever the snooze says.
         if matches!(self.asking, Asking::Card(_)) || self.schedule.can_prompt(manual) {
@@ -699,7 +773,12 @@ impl<L: Lanes> Loop<L> {
     }
 
     fn offer(&mut self, version: &str, file: Downloaded) {
-        let Some(manual) = self.may_offer(version) else {
+        let may = self.may_offer();
+        // The card that is up gives way to this version, so nothing offers the other downloads any more.
+        if !matches!(self.asking, Asking::Closing) {
+            remove_others(&self.site.updates, &[version, &self.site.running]);
+        }
+        let Some(manual) = may else {
             self.hide_progress();
             return;
         };
@@ -713,7 +792,7 @@ impl<L: Lanes> Loop<L> {
     }
 
     fn offer_by_hand(&mut self, version: String, how: String) {
-        let Some(manual) = self.may_offer(&version) else {
+        let Some(manual) = self.may_offer() else {
             return;
         };
         let page = self.site.source.download_page(&version);
@@ -748,9 +827,10 @@ impl<L: Lanes> Loop<L> {
         self.schedule.prompt_closed(choice);
     }
 
-    fn chosen(&mut self, index: usize) {
+    fn chosen(&mut self, version: &str, index: usize) {
         let open = match std::mem::take(&mut self.asking) {
-            Asking::Card(open) => open,
+            // A press on a card that was replaced on its way here is for buttons that are gone.
+            Asking::Card(open) if open.card.version == version => open,
             other => {
                 self.asking = other;
                 return;
@@ -794,22 +874,17 @@ impl<L: Lanes> Loop<L> {
 
     /// Everything of an install that can fail while the window is still there to say so.
     fn prepare(&self, version: &str, file: &Downloaded) -> Result<Installing, String> {
-        let held = file.open_checked().map_err(|e| e.to_string())?;
-        let (how, kept) = match &self.site.plan {
+        let (how, kept) = match &self.plan {
             Plan::Nsis { publisher } => {
+                let held = file.open_checked().map_err(|e| e.to_string())?;
                 let command = nsis_command(&file.path, publisher)?;
                 let kept = kept_file(&self.site.updates, &self.site.running);
                 (How::Setup(Box::new(command), held), kept)
             }
             Plan::Appimage { file: target } => {
-                let staged = StagedAppImage::new(&file.path, target).map_err(|e| {
-                    format!(
-                        "The new AppImage could not be put beside {} ({e}). Free some space or check that folder, then check for updates again.",
-                        target.display()
-                    )
-                })?;
-                let kept = Some(staged.kept());
-                (How::AppImage(staged, target.clone()), kept)
+                let staged = StagedAppImage::new(file, target).map_err(|e| e.to_string())?;
+                let kept = Some(staged.kept().to_owned());
+                (How::AppImage(staged), kept)
             }
             _ => return Err("This install does not replace itself.".to_owned()),
         };

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use lucid_updater::{Downloaded, Error, InstallKind, Source, Updates};
+use lucid_updater::{Downloaded, Error, InstallKind, Source, Updates, remove_others};
 use sha2::{Digest as _, Sha512};
 
 /// What the server does with a request for the installer.
@@ -117,7 +117,7 @@ fn fetch(server: &Server, updates: &Path) -> Result<Downloaded, Error> {
     let client = Updates::new(Source::mirror(&server.url).expect("mirror"))?;
     let release = client.latest("linux", "1.0.0")?;
     let asset = release.asset(InstallKind::Appimage)?;
-    client.download(&asset, updates, "1.0.0", &mut |_, _| {})
+    client.download(&asset, updates, &mut |_, _| {})
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn the_file_of_the_feed_arrives_with_progress_and_older_downloads_go() {
     let asset = release.asset(InstallKind::Appimage).expect("asset");
     let mut seen = Vec::new();
     let got = client
-        .download(&asset, &dir, "1.0.0", &mut |done, total| {
+        .download(&asset, &dir, &mut |done, total| {
             seen.push((done, total));
         })
         .expect("downloaded");
@@ -142,6 +142,13 @@ fn the_file_of_the_feed_arrives_with_progress_and_older_downloads_go() {
         seen.is_sorted() && seen.last() == Some(&(800_000, 800_000)),
         "{seen:?}"
     );
+    // Another process downloads: its file stays.
+    let held = std::fs::File::create(dir.join("lock")).expect("lock");
+    held.lock().expect("held");
+    remove_others(&dir, &["1.1.0", "1.0.0"]);
+    assert!(dir.join("0.9.0-0011223344556677").exists());
+    drop(held);
+    remove_others(&dir, &["1.1.0", "1.0.0"]);
     assert!(
         !dir.join("0.9.0-0011223344556677").exists(),
         "an older download stayed"
@@ -156,6 +163,7 @@ fn the_file_of_the_feed_arrives_with_progress_and_older_downloads_go() {
     // A file changed on disk after the download is not run.
     std::fs::write(&got.path, b"other").expect("tamper");
     assert!(matches!(got.open_checked(), Err(Error::Mismatch)));
+    assert!(matches!(got.open_checked(), Err(Error::Gone)));
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 

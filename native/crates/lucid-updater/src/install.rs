@@ -7,6 +7,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::{Downloaded, Error};
 
 /// How the app was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +65,14 @@ pub enum Plan {
     ByHand(String),
 }
 
-/// What the app of `kind` at `exe` may do. `appimage` is the `APPIMAGE` the `AppImage` runtime sets.
+/// The `AppImage` the program `exe` runs from: `file` is `APPIMAGE` and `dir` is `APPDIR`, which the `AppImage`
+/// runtime sets. Every program started from an `AppImage` inherits both, so they count only when `exe` lies in `dir`.
+pub fn running_appimage(exe: &Path, file: Option<PathBuf>, dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = dir?.canonicalize().ok()?;
+    file.filter(|_| exe.canonicalize().is_ok_and(|exe| exe.starts_with(dir)))
+}
+
+/// What the app of `kind` at `exe` may do. `appimage` is the [`running_appimage`].
 pub fn plan(kind: InstallKind, exe: &Path, appimage: Option<&Path>) -> Plan {
     let by_hand = |how: &str| Plan::ByHand(how.to_owned());
     let unwritable = |folder: &Path| {
@@ -164,64 +174,133 @@ pub fn nsis_command(setup: &Path, publisher: &str) -> Result<Command, String> {
     }
 }
 
+/// The end of the name an old `AppImage` is kept under.
+const PREVIOUS: &str = "previous";
+/// The start and the end of a stage's name.
+const STAGE: (&str, &str) = (".lucid-update-", ".new");
+/// A stage this old belongs to no running app.
+// ponytail: by age, not by owner; an app whose close question stays open for a day fails to install and says so.
+const STAGE_AGE: Duration = Duration::from_hours(24);
+
 /// A new `AppImage` copied beside the running one, waiting for the one rename. Dropped before that, it goes.
 #[derive(Debug)]
 pub struct StagedAppImage {
     beside: PathBuf,
+    running: PathBuf,
     file: PathBuf,
+    kept: PathBuf,
 }
 
 impl StagedAppImage {
-    /// Copies `new` beside `file`, executable as `file` is. What can fail for lack of room or rights fails
-    /// here, while the window is still there to say so.
+    /// Copies `new` beside the `running` one, checking it on the way, executable as `running` is. What can fail
+    /// for lack of room or rights fails here, while the window is still there to say so.
+    ///
+    /// A `running` one that an update kept (`<name>.previous`) stays as it is: the new one takes the place of
+    /// `<name>`, which the menu entry starts.
     ///
     /// # Errors
     ///
-    /// When the folder cannot take the copy; `file` is untouched.
-    pub fn new(new: &Path, file: &Path) -> io::Result<Self> {
-        let staged = Self {
-            beside: file.with_file_name(".lucid-update.new"),
-            file: file.to_owned(),
+    /// When the folder cannot take the copy or `new` is not what was downloaded; `running` is untouched.
+    pub fn new(new: &Downloaded, running: &Path) -> Result<Self, Error> {
+        let (file, kept) = if running.extension().is_some_and(|e| e == PREVIOUS) {
+            (running.with_extension(""), running.to_owned())
+        } else {
+            let mut kept = running.as_os_str().to_owned();
+            kept.push(".");
+            kept.push(PREVIOUS);
+            (running.to_owned(), kept.into())
         };
-        std::fs::copy(new, &staged.beside)?;
-        // Windows flushes a file only through a handle that may write; so before the mode, which may not.
-        std::fs::File::options()
-            .write(true)
-            .open(&staged.beside)?
-            .sync_all()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let name = format!(
+            "{}{}-{}{}",
+            STAGE.0,
+            std::process::id(),
+            now.map_or(0, |d| d.as_nanos()),
+            STAGE.1
+        );
+        let beside = running.with_file_name(name);
+        let disk = |source| Error::Disk {
+            path: beside.clone(),
+            source,
+        };
+        // A name that is there already, a link too, is refused.
+        let mut to = std::fs::File::create_new(&beside).map_err(disk)?;
+        let staged = Self {
+            beside: beside.clone(),
+            running: running.to_owned(),
+            file,
+            kept,
+        };
+        new.copy_checked(&mut to, &beside)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(file)?.permissions().mode();
-            let mode = std::fs::Permissions::from_mode(mode | 0o111);
-            std::fs::set_permissions(&staged.beside, mode)?;
+            let mode = std::fs::metadata(running).map_err(disk)?.permissions();
+            let mode = std::fs::Permissions::from_mode(mode.mode() | 0o111);
+            to.set_permissions(mode).map_err(disk)?;
         }
+        to.sync_all().map_err(disk)?;
         Ok(staged)
     }
 
-    /// Where [`Self::replace`] keeps the old one.
-    pub fn kept(&self) -> PathBuf {
-        let mut name = self.file.as_os_str().to_owned();
-        name.push(".previous");
-        name.into()
+    /// Where the old one is after [`Self::replace_and_start`].
+    pub fn kept(&self) -> &Path {
+        &self.kept
     }
 
-    /// Puts the new one in place with one rename and keeps the old one as [`Self::kept`].
+    /// Puts the new one in place with one rename, the old one kept as [`Self::kept`], and starts it.
     ///
     /// # Errors
     ///
-    /// When the folder cannot be written; the running `AppImage` is then as it was.
-    pub fn replace(&self) -> io::Result<()> {
-        let kept = self.kept();
-        match std::fs::remove_file(&kept) {
+    /// Why it could not, and the old `AppImage`, which is in its place again.
+    pub fn replace_and_start(self) -> Result<(), (String, PathBuf)> {
+        self.replace().map_err(|e| {
+            let why = format!("{} could not be replaced ({e}).", self.file.display());
+            (why, self.running.clone())
+        })?;
+        Command::new(&self.file).spawn().map(drop).map_err(|e| {
+            let old = match std::fs::rename(&self.kept, &self.file) {
+                Ok(()) => &self.file,
+                Err(_) => &self.kept,
+            };
+            let why = format!("The new version could not be started ({e}).");
+            (why, old.clone())
+        })
+    }
+
+    fn replace(&self) -> io::Result<()> {
+        if self.running == self.kept {
+            return std::fs::rename(&self.beside, &self.file);
+        }
+        match std::fs::remove_file(&self.kept) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
         // A file system without hard links gets a copy.
-        if std::fs::hard_link(&self.file, &kept).is_err() {
-            std::fs::copy(&self.file, &kept)?;
+        std::fs::hard_link(&self.file, &self.kept)
+            .or_else(|_| std::fs::copy(&self.file, &self.kept).map(drop))
+            .and_then(|()| std::fs::rename(&self.beside, &self.file))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&self.kept);
+            })
+    }
+
+    /// Removes the stages an app that ended in the middle of an install left beside `running`.
+    pub fn remove_old(running: &Path) {
+        let entries = running.parent().and_then(|d| std::fs::read_dir(d).ok());
+        for entry in entries.into_iter().flatten().flatten() {
+            let stage = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(STAGE.0) && n.ends_with(STAGE.1));
+            let old = || {
+                let modified = entry.metadata().and_then(|m| m.modified());
+                modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STAGE_AGE))
+            };
+            if stage && old() {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
-        std::fs::rename(&self.beside, &self.file)
     }
 }
 
@@ -230,6 +309,20 @@ impl Drop for StagedAppImage {
         // Gone already after a replace.
         let _ = std::fs::remove_file(&self.beside);
     }
+}
+
+/// How far the install of a [`Note`] came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Step {
+    /// It was begun.
+    Installing,
+    /// It failed, for this reason.
+    Failed(String),
+    /// The new version started, and has not reached its engine yet.
+    Started,
+    /// The user started the version before again, and was told so.
+    WentBack,
 }
 
 /// What an install leaves for the next start, until the new version has once reached its engine.
@@ -242,15 +335,18 @@ pub struct Note {
     pub to: String,
     /// The file that brings `from` back: the old `AppImage`, or its Setup.
     pub kept: Option<PathBuf>,
+    /// How far it came.
+    pub step: Step,
 }
 
 impl Note {
-    /// The note of an update from `from` to `to`.
+    /// The note of an update from `from` to `to` that begins.
     pub fn new(from: impl Into<String>, to: impl Into<String>, kept: Option<PathBuf>) -> Self {
         Self {
             from: from.into(),
             to: to.into(),
             kept,
+            step: Step::Installing,
         }
     }
 
@@ -267,6 +363,12 @@ impl Note {
             from: text("from")?,
             to: text("to")?,
             kept: text("kept").map(PathBuf::from),
+            step: match text("step").as_deref() {
+                Some("failed") => Step::Failed(text("why").unwrap_or_default()),
+                Some("started") => Step::Started,
+                Some("went-back") => Step::WentBack,
+                _ => Step::Installing,
+            },
         })
     }
 
@@ -277,14 +379,20 @@ impl Note {
     /// When it cannot be written.
     pub fn write(&self, updates: &Path) -> io::Result<()> {
         std::fs::create_dir_all(updates)?;
-        let json = serde_json::json!({ "from": self.from, "to": self.to, "kept": self.kept });
+        let (step, why) = match &self.step {
+            Step::Installing => ("installing", None),
+            Step::Failed(why) => ("failed", Some(why)),
+            Step::Started => ("started", None),
+            Step::WentBack => ("went-back", None),
+        };
+        let json = serde_json::json!({ "from": self.from, "to": self.to, "kept": self.kept, "step": step, "why": why });
         std::fs::write(Self::file(updates), json.to_string())
     }
 
     /// The version `to` runs: the note goes, and with it the replaced `AppImage`.
     pub fn done(updates: &Path) {
         if let Some(kept) = Self::read(updates).and_then(|n| n.kept)
-            && kept.extension().is_some_and(|e| e == "previous")
+            && kept.extension().is_some_and(|e| e == PREVIOUS)
         {
             let _ = std::fs::remove_file(kept);
         }
@@ -300,6 +408,7 @@ impl Note {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::download::tests::downloaded;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lucid-updater-{name}-{}", std::process::id()));
@@ -329,10 +438,10 @@ mod tests {
         let (file, new, updates) = (dir.join("L.AppImage"), dir.join("new"), dir.join("updates"));
         std::fs::write(&file, "old").expect("write");
         std::fs::write(&new, "new").expect("write");
-        let staged = StagedAppImage::new(&new, &file).expect("staged");
+        let staged = StagedAppImage::new(&downloaded(&new), &file).expect("staged");
         assert_eq!(std::fs::read_to_string(&file).expect("old"), "old");
         staged.replace().expect("replaced");
-        let kept = staged.kept();
+        let kept = staged.kept().to_owned();
         drop(staged);
         assert_eq!(std::fs::read_to_string(&file).expect("new"), "new");
         assert_eq!(std::fs::read_to_string(&kept).expect("old"), "old");
@@ -358,11 +467,107 @@ mod tests {
         let dir = temp("swap-fail");
         let file = dir.join("L.AppImage");
         std::fs::write(&file, "old").expect("write");
-        assert!(StagedAppImage::new(&dir.join("not-there"), &file).is_err());
+        let names = || std::fs::read_dir(&dir).expect("dir").count();
         std::fs::write(dir.join("new"), "new").expect("write");
-        drop(StagedAppImage::new(&dir.join("new"), &file).expect("staged"));
+        let new = downloaded(&dir.join("new"));
+        drop(StagedAppImage::new(&new, &file).expect("staged"));
+        assert_eq!(names(), 2);
+        // A copy that is gone when it is needed.
+        let staged = StagedAppImage::new(&new, &file).expect("staged");
+        std::fs::remove_file(&staged.beside).expect("remove");
+        let (why, old) = staged.replace_and_start().expect_err("no copy");
+        assert!(why.contains("could not be replaced"), "{why}");
+        assert_eq!(old, file);
+        assert_eq!(names(), 2);
+        // The file changed after the download.
+        std::fs::write(&new.path, "bad").expect("write");
+        let got = StagedAppImage::new(&new, &file);
+        assert!(matches!(got, Err(Error::Mismatch)), "{got:?}");
+        assert_eq!(names(), 1, "neither the copy nor the changed file stays");
+        let got = StagedAppImage::new(&new, &file);
+        assert!(matches!(got, Err(Error::Gone)), "{got:?}");
+        assert_eq!(std::fs::read_to_string(&file).expect("old"), "old");
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// Unix finds no program in the new file, whatever it is called.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_version_that_cannot_be_started_gives_the_place_back() {
+        let dir = temp("no-start");
+        let (file, new) = (dir.join("L.AppImage"), dir.join("new"));
+        std::fs::write(&file, "old").expect("write");
+        std::fs::write(&new, "no program").expect("write");
+        let staged = StagedAppImage::new(&downloaded(&new), &file).expect("staged");
+        let (why, old) = staged.replace_and_start().expect_err("no program");
+        assert!(why.contains("could not be started"), "{why}");
+        assert_eq!(old, file);
         assert_eq!(std::fs::read_to_string(&file).expect("old"), "old");
         assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), 2);
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn from_a_kept_appimage_the_new_one_takes_the_place_the_menu_starts() {
+        let dir = temp("from-kept");
+        let (file, kept) = (dir.join("L.AppImage"), dir.join("L.AppImage.previous"));
+        for (at, text) in [
+            (&file, "broken"),
+            (&kept, "good"),
+            (&dir.join("new"), "new"),
+        ] {
+            std::fs::write(at, text).expect("write");
+        }
+        let staged = StagedAppImage::new(&downloaded(&dir.join("new")), &kept).expect("staged");
+        assert_eq!(staged.kept(), kept);
+        staged.replace().expect("replaced");
+        assert_eq!(std::fs::read_to_string(&file).expect("new"), "new");
+        assert_eq!(std::fs::read_to_string(&kept).expect("kept"), "good");
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn only_a_stage_nobody_waits_for_is_removed() {
+        let dir = temp("old-stages");
+        let day = |n: u64| SystemTime::now() - Duration::from_secs(n * 86_400);
+        for (name, at) in [
+            (".lucid-update-1-1.new", day(2)),
+            (".lucid-update-2-2.new", day(0)),
+            ("L.AppImage", day(9)),
+        ] {
+            let file = std::fs::File::create(dir.join(name)).expect("file");
+            file.set_modified(at).expect("time");
+        }
+        StagedAppImage::remove_old(&dir.join("L.AppImage"));
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .expect("dir")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, [".lucid-update-2-2.new", "L.AppImage"]);
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_stages_beside_one_appimage_leave_each_other_and_a_link_alone() {
+        let dir = temp("stages");
+        let (file, new, other) = (dir.join("L.AppImage"), dir.join("new"), dir.join("other"));
+        for (at, text) in [(&file, "old"), (&new, "new"), (&other, "other")] {
+            std::fs::write(at, text).expect("write");
+        }
+        let new = downloaded(&new);
+        let first = StagedAppImage::new(&new, &file).expect("first");
+        drop(StagedAppImage::new(&new, &file).expect("second"));
+        first.replace().expect("replaced");
+        // A link where the old one is to be kept.
+        let kept = first.kept();
+        std::fs::remove_file(kept).expect("remove");
+        std::os::unix::fs::symlink(&other, kept).expect("link");
+        let again = StagedAppImage::new(&new, &file).expect("again");
+        again.replace().expect("replaced again");
+        assert_eq!(std::fs::read_to_string(&other).expect("other"), "other");
+        assert_eq!(std::fs::read_to_string(&file).expect("app"), "new");
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 

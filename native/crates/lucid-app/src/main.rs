@@ -329,8 +329,8 @@ impl App {
         if self.shell.take_stayed() && update::take(&self.installing).is_some() {
             updater.stayed();
         }
-        if let Some(index) = self.shell.take_update_choice() {
-            updater.choice(index);
+        if let Some((version, index)) = self.shell.take_update_choice() {
+            updater.choice(version, index);
         }
         if self.shell.take_update_check() {
             updater.check();
@@ -434,6 +434,8 @@ impl App {
                 self.shell.close_question(ui);
             }
             Phase::Ready => {
+                // This version runs: a failure from here on is not the update's.
+                self.way_back = None;
                 if self.prefs_set_aside.take() {
                     self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
                 }
@@ -687,12 +689,46 @@ fn shells(
     }
 }
 
+/// The way back when this start fails, and the updater of an install that updates itself.
+fn updates(
+    launch: &Result<Launch, String>,
+    ctx_cell: &Arc<OnceLock<egui::Context>>,
+) -> (Option<String>, Option<update::Handle>) {
+    let data = match launch {
+        Ok(l) => Some(l.user_data.clone()),
+        Err(_) => boot::damaged_install_data(),
+    };
+    // First: it marks the note that the updater reads.
+    let way_back = data.and_then(|d| update::way_back(&d));
+    let woken = Arc::clone(ctx_cell);
+    let updater = launch.as_ref().ok().and_then(|l| {
+        update::Handle::start(l, move || {
+            if let Some(c) = woken.get() {
+                c.request_repaint();
+            }
+        })
+    });
+    (way_back, updater)
+}
+
+/// The window of the old app, and the areas it does not offer.
+fn old_window(
+    launch: &Launch,
+    old: &web::Engine,
+) -> Option<(web::Engine, &'static [lucid_ui::areas::AreaId])> {
+    let creator = launch.flavor.creator_build || launch.capabilities.iter().any(|c| c == "creator");
+    let without = if creator { &[] } else { web::CREATOR };
+    launch.old_window.then(|| (Arc::clone(old), without))
+}
+
+#[expect(clippy::print_stdout, reason = "--version prints to stdout")]
+fn print_version() {
+    println!("{}", env!("CARGO_PKG_VERSION"));
+}
+
 fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
-        {
-            println!("{}", env!("CARGO_PKG_VERSION"));
-        }
+        print_version();
         return Ok(());
     }
     if std::env::args().nth(1).as_deref() == Some("--check-install") {
@@ -724,21 +760,9 @@ fn main() -> eframe::Result {
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let old = web::Engine::default();
-    let offers_old = launch.as_ref().ok().filter(|l| l.old_window).map(|l| {
-        let creator = l.flavor.creator_build || l.capabilities.iter().any(|c| c == "creator");
-        let without = if creator { &[] } else { web::CREATOR };
-        (Arc::clone(&old), without)
-    });
+    let offers_old = launch.as_ref().ok().and_then(|l| old_window(l, &old));
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
-    let way_back = launch.as_ref().ok().and_then(update::way_back);
-    let updater = launch.as_ref().ok().and_then(|l| {
-        let woken = Arc::clone(&ctx_cell);
-        update::Handle::start(l, move || {
-            if let Some(c) = woken.get() {
-                c.request_repaint();
-            }
-        })
-    });
+    let (way_back, updater) = updates(&launch, &ctx_cell);
     let installing = update::Pending::default();
     let ending = Ending::default();
     let system_end = ending.clone();
@@ -1094,6 +1118,39 @@ mod tests {
         h.run_steps(2);
         assert!(matches!(h.state().phase(), Phase::Failed(_)));
         assert!(asks(&mut h), "it did not come");
+    }
+
+    /// The engine came up once, so what fails later is not the update.
+    #[test]
+    fn a_version_that_ran_is_not_said_to_have_failed_to_start() {
+        use egui_kittest::kittest::Queryable as _;
+        let root = std::env::temp_dir().join(format!("lucid-app-ran-{}", std::process::id()));
+        let launch = boot::tests::no_engine(&root);
+        let wire = wire(&launch, &Arc::default(), &Ending::default()).expect("wire");
+        let phase = Arc::clone(&wire.phase);
+        let app = App {
+            failed: None,
+            wire: Some(wire),
+            way_back: Some("To go back, start the old one.".to_owned()),
+            ..failed_app()
+        };
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::from(MIN_SIZE))
+            .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+        *lock(&phase) = Phase::Failed("No answer.".to_owned());
+        h.run_steps(2);
+        let shows = |h: &egui_kittest::Harness<'_, App>, text: &str| {
+            h.query_all_by_label_contains(text).count() > 0
+        };
+        assert!(shows(&h, "To go back"));
+        *lock(&phase) = Phase::Ready;
+        h.run_steps(2);
+        *lock(&phase) = Phase::Failed("The engine is gone.".to_owned());
+        h.run_steps(2);
+        assert!(shows(&h, "The engine is gone."));
+        assert!(!shows(&h, "To go back"));
+        drop(h);
+        std::fs::remove_dir_all(root).expect("cleanup");
     }
 
     /// Text only, no picture: the notice stays until it is dismissed.

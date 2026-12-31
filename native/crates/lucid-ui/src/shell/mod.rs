@@ -349,8 +349,8 @@ impl Shell {
         self.mounts.set_update_state(state);
     }
 
-    /// The index of the button pressed on the update card.
-    pub fn take_update_choice(&mut self) -> Option<usize> {
+    /// The version of the update card a button was pressed on, and the button's index.
+    pub fn take_update_choice(&mut self) -> Option<(String, usize)> {
         self.mounts.card.take_choice()
     }
 

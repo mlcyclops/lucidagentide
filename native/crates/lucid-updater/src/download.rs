@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read as _, Seek as _, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use sha2::{Digest as _, Sha512};
 use url::Url;
@@ -18,6 +19,8 @@ use crate::{Error, InstallKind, Source};
 
 /// A feed larger than this is no feed.
 const FEED_LIMIT: usize = 1 << 20;
+/// How long the whole feed may take. A server that only trickles would keep a check from ending.
+const FEED_TIME: Duration = Duration::from_secs(120);
 
 /// The client of one feed. Blocks the calling thread; run it on a thread of its own.
 #[derive(Debug)]
@@ -114,10 +117,22 @@ impl Downloaded {
     ///
     /// # Errors
     ///
-    /// [`Error::Mismatch`] when it is no longer what was downloaded, [`Error::Disk`] when it cannot be read.
+    /// [`Error::Mismatch`] when it is no longer what was downloaded; it is deleted then. [`Error::Gone`] when it is
+    /// not there, [`Error::Disk`] when it cannot be read.
     pub fn open_checked(&self) -> Result<File, Error> {
-        let disk = |source| Error::Disk {
-            path: self.path.clone(),
+        self.read_checked(&mut io::sink(), &self.path)
+    }
+
+    /// Copies the file into `to` at `at`, comparing the size and sha512 of what is copied. The errors are those of
+    /// [`Self::open_checked`].
+    pub(crate) fn copy_checked(&self, to: &mut File, at: &Path) -> Result<(), Error> {
+        self.read_checked(to, at).map(drop)
+    }
+
+    /// Passes the file to `to`, which writes at `at`, and compares what was read.
+    fn read_checked(&self, to: &mut dyn Write, at: &Path) -> Result<File, Error> {
+        let disk = |path: &Path, source| Error::Disk {
+            path: path.to_owned(),
             source,
         };
         let mut options = OpenOptions::new();
@@ -128,10 +143,15 @@ impl Downloaded {
             // FILE_SHARE_READ alone: others may read and start it, not change, rename or delete it.
             options.share_mode(1);
         }
-        let mut file = options.open(&self.path).map_err(disk)?;
+        let mut file = options.open(&self.path).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => Error::Gone,
+            _ => disk(&self.path, e),
+        })?;
         let mut hash = Sha512::new();
-        let size = hash_into(&mut file, &mut hash).map_err(disk)?;
+        let size = hash_into(&mut file, &mut hash, to).map_err(|e| disk(at, e))?;
         if size != self.size || hash.finalize()[..] != self.sha512 {
+            drop(file);
+            let _ = std::fs::remove_file(&self.path);
             return Err(Error::Mismatch);
         }
         Ok(file)
@@ -143,8 +163,8 @@ fn length(n: usize) -> u64 {
     u64::try_from(n).expect("a buffer is far smaller than 2^64 bytes")
 }
 
-/// Reads `file` to its end into `hash`; returns how many bytes that were.
-fn hash_into(file: &mut File, hash: &mut Sha512) -> io::Result<u64> {
+/// Reads `file` to its end into `hash` and `to`; returns how many bytes that were.
+fn hash_into(file: &mut File, hash: &mut Sha512, to: &mut dyn Write) -> io::Result<u64> {
     let mut buffer = vec![0; 1 << 16];
     let mut size = 0;
     loop {
@@ -153,6 +173,7 @@ fn hash_into(file: &mut File, hash: &mut Sha512) -> io::Result<u64> {
             return Ok(size);
         }
         hash.update(&buffer[..n]);
+        to.write_all(&buffer[..n])?;
         size += length(n);
     }
 }
@@ -181,7 +202,16 @@ impl Updates {
     ///
     /// When the feed cannot be reached or read.
     pub fn latest(&self, platform: &str, running: &str) -> Result<Release, Error> {
-        self.runtime.block_on(async {
+        self.latest_within(FEED_TIME, platform, running)
+    }
+
+    fn latest_within(
+        &self,
+        limit: Duration,
+        platform: &str,
+        running: &str,
+    ) -> Result<Release, Error> {
+        let ask = async {
             let base = match &self.source {
                 Source::Mirror(url) => url.clone(),
                 Source::Github => {
@@ -207,7 +237,11 @@ impl Updates {
                 base,
                 files: found.files,
             })
-        })
+        };
+        self.runtime
+            // Inside: a timer needs the runtime it is made in.
+            .block_on(async { tokio::time::timeout(limit, ask).await })
+            .map_err(|_| Error::Offline("it took too long".to_owned()))?
     }
 
     /// A small text file, and where it was found.
@@ -227,7 +261,7 @@ impl Updates {
     }
 
     /// Brings `asset` into `updates`, continuing what is there. `progress` gets the bytes present and the
-    /// file's size. After it, the downloads of other versions than this one and `running` are removed.
+    /// file's size. Downloads of other versions stay, for one may still be on offer: [`remove_others`].
     ///
     /// # Errors
     ///
@@ -237,7 +271,6 @@ impl Updates {
         &self,
         asset: &Asset,
         updates: &Path,
-        running: &str,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Downloaded, Error> {
         let folder = asset.folder(updates);
@@ -272,7 +305,6 @@ impl Updates {
             std::fs::rename(&part, &done.path).map_err(disk)?;
         }
         progress(asset.size, asset.size);
-        remove_others(updates, &[&asset.version, running]);
         Ok(done)
     }
 
@@ -303,7 +335,7 @@ impl Updates {
                 file.set_len(0).map_err(disk)?;
                 have = 0;
             } else if have > 0 {
-                have = hash_into(&mut file, &mut hash).map_err(disk)?;
+                have = hash_into(&mut file, &mut hash, &mut io::sink()).map_err(disk)?;
             }
             let continued = have > 0;
             if have < asset.size {
@@ -382,8 +414,13 @@ pub fn kept_file(updates: &Path, version: &str) -> Option<PathBuf> {
         })
 }
 
-/// Removes the download folders of every version but `keep`. What cannot be removed stays.
-fn remove_others(updates: &Path, keep: &[&str]) {
+/// Removes the download folders of every version but `keep`. What cannot be removed stays, and everything does
+/// while another process downloads.
+pub fn remove_others(updates: &Path, keep: &[&str]) {
+    let lock = File::create(updates.join("lock"));
+    if !lock.as_ref().is_ok_and(|l| l.try_lock().is_ok()) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(updates) else {
         return;
     };
@@ -400,13 +437,41 @@ fn remove_others(updates: &Path, keep: &[&str]) {
     }
 }
 
-#[cfg(all(test, windows))]
-mod tests {
-    use std::process::Command;
-
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
+    /// The file at `path` as a download that was checked.
+    pub(crate) fn downloaded(path: &Path) -> Downloaded {
+        let bytes = std::fs::read(path).expect("read");
+        Downloaded {
+            path: path.to_owned(),
+            sha512: Sha512::digest(&bytes).into(),
+            size: length(bytes.len()),
+        }
+    }
+
+    /// Each byte comes well within the silence a server is allowed.
+    #[test]
+    fn a_feed_that_only_trickles_ends_the_check() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("address"));
+        std::thread::spawn(move || {
+            let mut stream = listener.accept().expect("connection").0;
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n");
+            while stream.write_all(b"#").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let client = Updates::new(Source::mirror(&url).expect("mirror")).expect("client");
+        let begun = std::time::Instant::now();
+        let got = client.latest_within(Duration::from_millis(300), "linux", "1.0.0");
+        assert!(matches!(got, Err(Error::Offline(_))), "{got:?}");
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
     /// The Setup is started while its handle is held: Windows must let it start and nobody change it.
+    #[cfg(windows)]
     #[test]
     fn a_held_download_can_be_started_and_not_be_changed() {
         let dir = std::env::temp_dir().join(format!("lucid-held-{}", std::process::id()));
@@ -414,16 +479,13 @@ mod tests {
         let path = dir.join("held.exe");
         let system = std::env::var_os("SystemRoot").expect("SystemRoot");
         std::fs::copy(Path::new(&system).join("System32/cmd.exe"), &path).expect("copy");
-        let bytes = std::fs::read(&path).expect("read");
-        let file = Downloaded {
-            path: path.clone(),
-            sha512: Sha512::digest(&bytes).into(),
-            size: length(bytes.len()),
-        };
+        let file = downloaded(&path);
         let held = file.open_checked().expect("checked");
         assert!(std::fs::write(&path, b"other").is_err(), "it was changed");
         assert!(std::fs::remove_file(&path).is_err(), "it was removed");
-        let started = Command::new(&path).args(["/c", "exit", "7"]).status();
+        let started = std::process::Command::new(&path)
+            .args(["/c", "exit", "7"])
+            .status();
         assert_eq!(started.expect("started").code(), Some(7));
         drop(held);
         std::fs::remove_dir_all(dir).expect("cleanup");

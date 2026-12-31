@@ -501,7 +501,10 @@ fn an_update_card_gives_the_press_back_and_stays_off_the_message_box() {
     );
     button.click();
     h.run_steps(2);
-    assert_eq!(h.state_mut().take_update_choice(), Some(0));
+    assert_eq!(
+        h.state_mut().take_update_choice(),
+        Some(("2.9.0".to_owned(), 0))
+    );
     assert_eq!(h.state_mut().take_update_choice(), None);
 }
 

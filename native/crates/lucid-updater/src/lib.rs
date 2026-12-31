@@ -12,9 +12,11 @@ mod net;
 #[cfg(windows)]
 mod signature;
 
-pub use download::{Asset, Downloaded, Release, Updates, kept_file};
+pub use download::{Asset, Downloaded, Release, Updates, kept_file, remove_others};
 pub use feed::{REPOSITORY, Source};
-pub use install::{InstallKind, Note, Plan, StagedAppImage, nsis_command, plan};
+pub use install::{
+    InstallKind, Note, Plan, StagedAppImage, Step, nsis_command, plan, running_appimage,
+};
 
 use std::io;
 use std::path::PathBuf;
@@ -42,7 +44,10 @@ pub enum Error {
         "The downloaded file is not the one the update feed names, so it was deleted. Try again later."
     )]
     Mismatch,
-    /// Writing to the data folder failed.
+    /// The downloaded file was removed since.
+    #[error("The downloaded update is no longer there. Check for updates again to download it.")]
+    Gone,
+    /// Writing the file failed.
     #[error("{}", disk_words(.path, .source))]
     Disk {
         /// What could not be written.

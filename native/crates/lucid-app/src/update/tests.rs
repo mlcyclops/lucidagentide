@@ -150,9 +150,11 @@ fn rig(name: &str, feed: Feed) -> Rig {
         running: "1.0.0".to_owned(),
         platform: "linux",
         kind: InstallKind::Appimage,
-        plan: Plan::Appimage { file: app },
+        exe: dir.join("lucid"),
+        appimage: Some(app),
         updates: dir.join("updates"),
     };
+    let plan = site.plan();
     let agents = Agents::default();
     lock(&agents.0).lanes = Some(Vec::new());
     let clock = Arc::new(AtomicI64::new(1_000_000_000));
@@ -160,7 +162,7 @@ fn rig(name: &str, feed: Feed) -> Rig {
     let (to, inbox) = mpsc::channel();
     let (tell, told) = mpsc::channel();
     let run = Loop::new(
-        site,
+        (site, plan),
         agents.clone(),
         tell,
         to,
@@ -194,6 +196,15 @@ impl Rig {
     fn say(&mut self, msg: Msg) -> Vec<Told> {
         self.run.on(msg);
         self.settle()
+    }
+
+    /// Presses button `index` of the card that is up.
+    fn choose(&mut self, index: usize) -> Vec<Told> {
+        let Asking::Card(open) = &self.run.asking else {
+            panic!("no card is up");
+        };
+        let version = open.card.version.clone();
+        self.say(Msg::Choice(version, index))
     }
 
     fn timer(&mut self) -> Vec<Told> {
@@ -261,7 +272,7 @@ fn a_new_version_arrives_unseen_and_then_asks() {
 fn restart_puts_the_new_appimage_in_place_and_starts_it() {
     let mut r = rig("install", Feed::start("1.1.0", NEW));
     r.say(Msg::EngineUp);
-    let told = r.say(Msg::Choice(0));
+    let told = r.choose(0);
     assert_eq!(lock(&r.agents.0).commits, [true]);
     let app = r.dir.join("Lucid.AppImage");
     assert_eq!(
@@ -365,13 +376,13 @@ fn a_file_that_is_not_the_feeds_is_said_only_to_who_asked() {
 fn later_is_quiet_for_a_day_but_not_to_who_asks() {
     let mut r = rig("later", Feed::start("1.1.0", NEW));
     r.say(Msg::EngineUp);
-    let told = r.say(Msg::Choice(1));
+    let told = r.choose(1);
     assert!(taken_away(&told));
     let told = r.timer();
     assert!(card(&told).is_none(), "asked again within a day");
     let told = r.say(Msg::Check);
     assert!(asked(&told).manual);
-    r.say(Msg::Choice(1));
+    r.choose(1);
     r.clock.fetch_add(25 * 3_600_000, Ordering::SeqCst);
     let told = r.timer();
     assert_eq!(asked(&told).phase, UpdatePhase::Ready);
@@ -389,18 +400,24 @@ fn a_newer_version_renames_the_card_that_waits() {
     assert_eq!(cards, 1, "the card was taken away for the download");
 }
 
+/// The names in `dir` of copies that wait to replace the `AppImage`.
+fn stages(dir: &Path) -> Vec<OsString> {
+    std::fs::read_dir(dir)
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name())
+        .filter(|n| n.to_string_lossy().starts_with(".lucid-update"))
+        .collect()
+}
+
 #[test]
 fn stay_at_the_close_question_lifts_the_commit_and_installs_nothing() {
     let mut r = rig("stay", Feed::start("1.1.0", NEW));
     r.say(Msg::EngineUp);
-    let told = r.say(Msg::Choice(0));
+    let told = r.choose(0);
     drop(installing(told).expect("install"));
     r.say(Msg::Stayed);
     assert_eq!(lock(&r.agents.0).commits, [true, false]);
-    assert!(
-        !r.dir.join(".lucid-update.new").exists(),
-        "the staged copy stayed"
-    );
+    assert!(stages(&r.dir).is_empty(), "the staged copy stayed");
     assert_eq!(
         std::fs::read(r.dir.join("Lucid.AppImage")).expect("app"),
         b"old"
@@ -423,7 +440,7 @@ fn idle_and_stuck_agents_are_named_and_stopped_on_request() {
         card.choices,
         ["Stop 2 idle or stuck agents and restart", "Later"]
     );
-    let told = r.say(Msg::Choice(0));
+    let told = r.choose(0);
     assert!(installing(told).is_some());
     assert_eq!(lock(&r.agents.0).stopped, ["b", "a"]);
 }
@@ -434,7 +451,7 @@ fn an_agent_in_the_install_folder_or_unreadable_agents_hold_the_install() {
     lock(&r.agents.0).lanes = Some(vec![lane("a", "working", "install")]);
     let told = r.say(Msg::EngineUp);
     assert_eq!(asked(&told).choices, ["Later"]);
-    r.say(Msg::Choice(0));
+    r.choose(0);
     lock(&r.agents.0).lanes = None;
     let told = r.say(Msg::Check);
     assert_eq!(asked(&told).choices, ["Later"]);
@@ -446,7 +463,7 @@ fn an_agent_that_started_while_the_card_waited_holds_the_install() {
     let mut r = rig("late", Feed::start("1.1.0", NEW));
     r.say(Msg::EngineUp);
     lock(&r.agents.0).lanes = Some(vec![lane("a", "working", "install")]);
-    let told = r.say(Msg::Choice(0));
+    let told = r.choose(0);
     assert!(
         told.iter()
             .any(|t| matches!(t, Told::Warn(title, _) if title == "Update waits"))
@@ -459,7 +476,7 @@ fn an_agent_that_started_while_the_card_waited_holds_the_install() {
 fn an_install_by_hand_says_how_and_downloads_nothing() {
     let mut r = rig("by-hand", Feed::start("1.1.0", NEW));
     r.run.site.kind = InstallKind::Deb;
-    r.run.site.plan = plan(InstallKind::Deb, Path::new("/usr/lib/lucid/lucid"), None);
+    r.run.plan = r.run.site.plan();
     let told = r.say(Msg::EngineUp);
     let card = asked(&told);
     assert_eq!(card.phase, UpdatePhase::Available);
@@ -469,7 +486,7 @@ fn an_install_by_hand_says_how_and_downloads_nothing() {
             .is_some_and(|d| d.contains("apt install"))
     );
     assert_eq!(card.choices, ["Open download page", "Later"]);
-    let told = r.say(Msg::Choice(0));
+    let told = r.choose(0);
     let page = r.feed.url.clone();
     assert!(
         told.iter()
@@ -480,17 +497,112 @@ fn an_install_by_hand_says_how_and_downloads_nothing() {
 
 #[test]
 fn previews_checkouts_and_managed_installs_check_nothing() {
-    let none = Path::new("/nonexistent");
-    let at = |policy| installed_site(none, none, None, none, policy);
-    assert!(at(UpdatePolicy::Managed).is_none());
-    assert!(at(UpdatePolicy::Github).is_some());
-    let feed = |url: &str| {
-        at(UpdatePolicy::Feed {
-            feed_url: url.to_owned(),
-        })
+    use crate::{boot, packaged};
+    let checks = |l: &Launch, policy| site(l, |_| None, || policy).is_some();
+    let mut launch = boot::tests::no_engine(Path::new("/nonexistent"));
+    launch.identity_port = f64::from(launch.flavor.default_port);
+    assert!(!checks(&launch, UpdatePolicy::Github), "a source checkout");
+    let exe = packaged::tests::package("update-site");
+    launch.package = Some(packaged::tests::found(&exe));
+    launch.host_exe.clone_from(&exe);
+    assert!(checks(&launch, UpdatePolicy::Github));
+    assert!(!checks(&launch, UpdatePolicy::Managed));
+    let feed = |url: &str| UpdatePolicy::Feed {
+        feed_url: url.to_owned(),
     };
-    assert!(feed("https://updates.example.com/lucid").is_some());
-    assert!(feed("http://updates.example.com/lucid").is_none());
+    assert!(checks(&launch, feed("https://updates.example.com/lucid")));
+    assert!(!checks(&launch, feed("http://updates.example.com/lucid")));
+
+    // Another program's `AppImage`, from whose terminal this one was started, is not this one's.
+    let folder = exe.parent().expect("folder");
+    let appimage = |dir: &Path| {
+        let var = |name: &str| match name {
+            "APPIMAGE" => Some("/apps/Some.AppImage".into()),
+            "APPDIR" => Some(dir.as_os_str().to_owned()),
+            _ => None,
+        };
+        site(&launch, var, || UpdatePolicy::Github)
+            .expect("a site")
+            .appimage
+    };
+    assert_eq!(appimage(folder), Some("/apps/Some.AppImage".into()));
+    assert_eq!(appimage(&folder.join("resources")), None);
+
+    launch.identity_port = 5329.0;
+    assert!(!checks(&launch, UpdatePolicy::Github), "a preview");
+    std::fs::remove_dir_all(folder).expect("cleanup");
+}
+
+/// The version that was just installed starts with a damaged package or an engine that does not come up.
+#[test]
+fn a_first_start_that_fails_names_the_way_back_and_the_old_version_knows() {
+    let mut r = rig("back-by-hand", Feed::start("1.1.0", NEW));
+    assert_eq!(way_back(&r.dir), None, "nothing was installed");
+    let note = Note::new("1.0.0", APP_VERSION, None);
+    note.write(&r.run.site.updates).expect("note");
+    let words = way_back(&r.dir).expect("a way back");
+    assert!(words.contains("installed over 1.0.0"), "{words}");
+    // Also without a file that was kept: Windows, or a download by hand.
+    let told = r.say(Msg::EngineUp);
+    assert_eq!(warned(&told), ["You went back to LUCID 1.0.0"]);
+}
+
+#[test]
+fn an_install_that_fails_says_why_at_the_next_start() {
+    let mut r = rig("fails", Feed::start("1.1.0", NEW));
+    r.say(Msg::EngineUp);
+    let install = installing(r.choose(0)).expect("install");
+    for stage in stages(&r.dir) {
+        std::fs::remove_file(r.dir.join(stage)).expect("remove");
+    }
+    install.run();
+    assert_eq!(
+        std::fs::read(r.dir.join("Lucid.AppImage")).expect("app"),
+        b"old"
+    );
+    assert!(!r.dir.join("Lucid.AppImage.previous").exists());
+    r.run.asking = Asking::Nothing;
+    r.run.schedule.prompt_closed(PromptChoice::Dismiss);
+    let told = r.say(Msg::EngineUp);
+    let said = told.iter().any(
+        |t| matches!(t, Told::Warn(_, text) if text.contains("Lucid.AppImage could not be replaced (")),
+    );
+    assert!(said);
+    assert_eq!(asked(&told).version, "1.1.0", "it is offered again");
+}
+
+/// The feed goes on to a release whose file is refused: the card that waits still installs.
+#[test]
+fn a_refused_newer_file_leaves_the_card_with_its_own() {
+    let feed = Feed::start("1.1.0", NEW);
+    let mut r = rig("refused", feed.clone());
+    r.say(Msg::EngineUp);
+    let own = std::mem::replace(
+        &mut r.run.plan,
+        Plan::Nsis {
+            publisher: "CN=Nobody".to_owned(),
+        },
+    );
+    feed.publish("1.2.0", b"not signed");
+    let told = r.timer();
+    assert!(told.is_empty());
+    r.run.plan = own;
+    assert!(installing(r.choose(0)).is_some());
+}
+
+/// Each way on after the downloaded file is gone: said truly, then downloaded again on request.
+#[test]
+fn a_download_that_is_gone_is_said_and_comes_again() {
+    let mut r = rig("gone", Feed::start("1.1.0", NEW));
+    r.say(Msg::EngineUp);
+    let updates = r.run.site.updates.clone();
+    std::fs::remove_dir_all(&updates).expect("remove");
+    let told = r.choose(0);
+    assert!(installing(told).is_none());
+    assert!(matches!(r.run.asking, Asking::Nothing));
+    let told = r.say(Msg::Check);
+    assert_eq!(asked(&told).phase, UpdatePhase::Ready);
+    assert!(installing(r.choose(0)).is_some());
 }
 
 #[test]
@@ -519,4 +631,83 @@ fn agents_on_the_previous_version_are_named() {
     assert_eq!(title, "1 agent runs the previous version");
     assert!(text.starts_with("\"a\" kept running"), "{text}");
     assert_eq!(previous_version(&json!({ "lanes": [] })), None);
+}
+
+/// The press of button `index` on the card of `version`.
+fn press(version: &str, index: usize) -> Msg {
+    Msg::Choice(version.to_owned(), index)
+}
+
+/// The titles of what stays until it is dismissed.
+fn warned(told: &[Told]) -> Vec<&str> {
+    told.iter()
+        .filter_map(|t| match t {
+            Told::Warn(title, _) => Some(title.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_withdrawn_release_gives_way_to_the_one_the_feed_names() {
+    let feed = Feed::start("1.2.0", b"#!/bin/sh\n# 1.2.0\n");
+    let mut r = rig("withdrawn", feed.clone());
+    r.say(Msg::EngineUp);
+    feed.publish("1.1.0", NEW);
+    let told = r.timer();
+    assert_eq!(asked(&told).version, "1.1.0");
+    let told = r.choose(0);
+    assert_eq!(warned(&told), Vec::<&str>::new());
+    assert!(installing(told).is_some());
+}
+
+#[test]
+fn a_release_taken_back_takes_its_card_along() {
+    let feed = Feed::start("1.1.0", NEW);
+    let mut r = rig("taken-back", feed.clone());
+    r.say(Msg::EngineUp);
+    feed.publish("1.0.0", b"old");
+    assert!(taken_away(&r.timer()));
+    let told = r.say(Msg::Check);
+    assert_eq!(notices(&told), ["LUCID 1.0.0 is the latest version."]);
+    // Published again, it is offered again.
+    feed.publish("1.1.0", NEW);
+    assert_eq!(asked(&r.timer()).version, "1.1.0");
+}
+
+#[test]
+fn going_back_is_said_once_and_that_version_waits_until_asked_for() {
+    let feed = Feed::start("1.1.0", NEW);
+    let mut r = rig("back", feed.clone());
+    let kept = r.dir.join("Lucid.AppImage.previous");
+    std::fs::write(&kept, "old").expect("kept");
+    r.run.plan = Plan::Appimage { file: kept.clone() };
+    let note = Note::new("1.0.0", "1.1.0", Some(kept));
+    note.write(&r.run.site.updates).expect("note");
+    let told = r.say(Msg::EngineUp);
+    assert_eq!(warned(&told), ["You went back to LUCID 1.0.0"]);
+    assert!(card(&told).is_none(), "offered at once");
+    // The next start says nothing and offers nothing either.
+    let told = r.say(Msg::EngineUp);
+    assert!(told.is_empty());
+    let told = r.say(Msg::Check);
+    assert_eq!(asked(&told).version, "1.1.0");
+    r.choose(1);
+    r.clock.fetch_add(25 * 3_600_000, Ordering::SeqCst);
+    feed.publish("1.2.0", NEW);
+    assert_eq!(asked(&r.timer()).version, "1.2.0");
+}
+
+#[test]
+fn a_press_on_a_card_that_was_replaced_does_nothing() {
+    let feed = Feed::start("1.1.0", NEW);
+    let mut r = rig("late-press", feed.clone());
+    r.say(Msg::EngineUp);
+    lock(&r.agents.0).lanes = Some(vec![lane("a", "idle", "own")]);
+    feed.publish("1.2.0", b"#!/bin/sh\n# 1.2.0\n");
+    assert_eq!(asked(&r.timer()).choices.len(), 3);
+    // "Later" of the first card.
+    let told = r.say(press("1.1.0", 1));
+    assert!(told.is_empty(), "the second card took the press");
+    assert!(installing(r.choose(1)).is_some());
 }
