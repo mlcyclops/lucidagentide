@@ -7326,3 +7326,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - shipped (fix/ux-web): Preview stays painted after being hidden and lays out a page loaded after it was closed, Escape in the video player, zoom in the "..." menu when narrow, a note for a link beside the page, no white slab around a picture, staged Fleet prompt named at close, notification row, side columns fold at large text zoom, code buttons and headings uncovered.
 - stubbed: nothing. Escape does not close Preview, as in the old window (which closes it only over Visualize, not ported).
 - next: owner review of fix/ux-web on a real desktop.
+
+## Engine: restarts, sign-ins and refused prompts
+- **shipped:** An account switched twice, or while the agent starts, keeps the chat's session, mode and model; a model that cannot be set again is named in the chat; Bedrock, Vertex and Azure sign-ins let a prompt out; a refused prompt shows its reason and comes back to the composer; a click on a page's own section never leaves the preview.
+- **stubbed:** a `.env` file in the workspace that only omp reads is not looked at for a sign-in.
+- **next:** the Rust chat shows the reason of a refused attachment, not the "still busy" text.

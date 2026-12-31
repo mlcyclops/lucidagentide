@@ -50,6 +50,8 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
   missing `sessionId` as `None`. The engine always sends both (`dev.ts` `/api/chat/status`).
 - `ChatEvent::Error` is typed although `chat_events.ts` has no `error` member: the engine sends `{ type: "error",
   message }` (`dev.ts` `/api/chat` attachment refusal) and `TERMINAL_EVENT_TYPES` names it.
+- After an `error` the readers (`ndjson_stream.ts`, `ndjson.rs`) deliver a `done` that follows it directly, and
+  nothing else: at most 1 s when the socket stays open. A live tail ends on the `error`.
 - Redirects are not followed. The engine's API routes never redirect.
 - Enums the engine may extend read an unknown value as `Unknown`. Sending one fails with `ApiError::Decode`
   before any request (`Client::post`): the engine does not refuse an unknown word, it picks a default (Agent mode
