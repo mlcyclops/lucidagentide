@@ -141,6 +141,17 @@ pub(crate) struct CallAnswer<'a> {
     pub(crate) any_site: bool,
 }
 
+/// Whether a commit from the commit panel may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(clippy::exhaustive_enums, reason = "a commit runs or does not")]
+pub enum CommitDecision {
+    /// It runs, and so do the repository's hooks.
+    Allow,
+    /// It is refused.
+    Block,
+}
+
 /// How a `/` command runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -556,6 +567,34 @@ impl InternalCalls {
     /// Answers a call that came as a `decide` among the events of a turn.
     pub(crate) async fn chat_answer(&self, answer: &CallAnswer<'_>) -> Result<(), CallError> {
         self.done("/internal/chat/answer", answer).await
+    }
+
+    /// Puts into the audit whether a commit from the commit panel may run the repository's hooks, and why, in 1 to 300
+    /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    pub async fn record_commit(
+        &self,
+        decision: CommitDecision,
+        reason: &str,
+    ) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Commit<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            tool: &'static str,
+            decision: CommitDecision,
+            reason: &'a str,
+        }
+        let body = Commit {
+            kind: "exec_decision",
+            tool: "git_ai.commit",
+            decision,
+            reason,
+        };
+        let what = "a commit decision".into();
+        self.record("/internal/security/event", what, &body).await
     }
 
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].

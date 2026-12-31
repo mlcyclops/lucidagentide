@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::StatusCode;
+use hyper::body::Bytes;
 use lucid_base::origin_guard::token_valid;
 use lucid_features::settings_vault::SettingsVault;
 use lucid_features::vault_destinations::{AddonConnector, Destinations};
@@ -512,6 +513,34 @@ impl SettingsGroup {
         } else {
             answer
         }
+    }
+
+    /// The status and body for another group of this program that asks as the app does; `None` for a route the group
+    /// does not have. Blocks.
+    pub(crate) fn answer_inside(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> Option<(StatusCode, Bytes)> {
+        let asked = Asked {
+            method,
+            path,
+            vault_nonce: None,
+            vault_auth: None,
+            body,
+        };
+        Some(match self.answer(Self::route(method, path)?, &asked) {
+            Answer::Json(body) => (StatusCode::OK, body.into()),
+            Answer::Status(status, body) => (status, body.into()),
+            Answer::Vault(status, body, _) => (status, body.into()),
+        })
+    }
+
+    /// The vault with the secrets. This program opens it once: each opening asks the key store, and whoever stores a
+    /// secret in it has that copied to the organization's stores.
+    pub fn vault(&self) -> Arc<VaultStore> {
+        Arc::clone(&self.vault)
     }
 
     fn opened(&self) -> Result<Arc<Opened>, FileError> {

@@ -457,27 +457,16 @@ fn sign_in() -> TokenRecord {
 }
 
 #[test]
-fn char_vault_store_a_sign_in_over_an_unreadable_vault_says_where_it_is_kept() {
+fn char_vault_store_a_sign_in_over_an_unreadable_vault_refuses_and_leaves_it() {
     let s = Scratch::new("store");
     let v = Arc::new(store(&s.vault(), FakeStore::with(&random_key())));
     let file = s.vault().join(SECRETS_FILE);
     fs::create_dir_all(s.vault()).unwrap();
-    let write = VaultWrite {
-        reference: "market:auth",
-        value: "record",
-        kind: VaultKind::Oauth,
-        label: "LUCID store sign-in",
-    };
-
-    fs::write(&file, CUT).unwrap();
-    let kept = MarketVault::put(&v, &write).unwrap().expect("reported");
-    assert_eq!(fs::read_to_string(kept).unwrap(), CUT);
-    assert_eq!(MarketVault::put(&v, &write).unwrap(), None);
-
     fs::write(&file, CUT).unwrap();
     let auth = MarketAuthStore::new(Arc::clone(&v));
-    let kept = auth.set_market_auth(&sign_in()).unwrap().expect("reported");
-    assert_eq!(fs::read_to_string(kept).unwrap(), CUT);
+    assert!(auth.set_market_auth(&sign_in()).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), CUT);
+    assert_eq!(names(&s.vault()), [SECRETS_FILE]);
 }
 
 /// A vault whose file is cut right after its `reads`th read, as by another engine.
@@ -495,11 +484,17 @@ impl MarketVault for &CutAfter {
         }
         read
     }
-    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<()> {
         MarketVault::put(&self.vault, write)
     }
-    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()> {
-        MarketVault::put_readable(&self.vault, write)
+    fn update(
+        &self,
+        reference: &str,
+        kind: VaultKind,
+        label: &str,
+        change: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> io::Result<()> {
+        MarketVault::update(&self.vault, reference, kind, label, change)
     }
     fn delete(&self, reference: &str) -> io::Result<()> {
         MarketVault::delete(&self.vault, reference)
@@ -518,7 +513,7 @@ fn char_vault_store_receipts_and_renewals_never_set_a_vault_aside() {
     let auth = MarketAuthStore::new(&cut);
 
     auth.set_market_auth(&sign_in()).unwrap();
-    cut.reads.store(1, Ordering::SeqCst);
+    fs::write(&cut.file, CUT).unwrap();
     let patch = ReceiptPatch {
         set: json!({"world": 5}).as_object().unwrap().clone(),
         drop: Vec::new(),
@@ -582,4 +577,28 @@ fn char_vault_store_debug_prints_no_secret() {
         !shown.contains("HIDDEN") && !shown.contains("9876"),
         "{shown}"
     );
+}
+
+#[test]
+fn char_vault_store_receipts_written_by_two_apps_are_all_kept() {
+    let s = Scratch::new("store");
+    let key = random_key();
+    let app = || MarketAuthStore::new(Arc::new(store(&s.vault(), FakeStore::with(&key))));
+    std::thread::scope(|scope| {
+        for name in ["a", "b"] {
+            let app = app();
+            scope.spawn(move || {
+                for i in 0..25 {
+                    let mut set = serde_json::Map::new();
+                    set.insert(format!("{name}{i}"), json!(1));
+                    let patch = ReceiptPatch {
+                        set,
+                        drop: Vec::new(),
+                    };
+                    app.write_receipts(&patch).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(app().read_receipts().len(), 50);
 }

@@ -42,7 +42,7 @@ All exported functions, classes and constants of these modules, with the frozen 
 - `attach_ext`: leading-dot files (".bashrc") and trailing dots have no extension; only the last `/` or `\` segment counts, on every host.
 - `fs_browse` `within`: tests `root + sep` as a prefix, so a drive or filesystem root (`C:\`, `/`) never contains its children (`C:\\` and `//` prefixes).
 - `fs_browse` sort: `localeCompare` (ICU) is not reproducible. Rust sorts case-insensitively (Unicode lowercase), then lowercase before uppercase. Differs from ICU for punctuation, digits vs letters, accents and some scripts. Fixtures use names where both agree.
-- `fs_browse` win32 path ops are a minimal hand copy of Node: drive, UNC and rooted forms, `.`/`..` collapse, trailing-separator keep in `join`. Drive-relative `C:foo` resolves to `C:\foo` (Node consults a per-drive cwd). Relative paths use `std::env::current_dir`.
+- `fs_browse` win32 path ops are a minimal hand copy of Node: drive, UNC and rooted forms, `.`/`..` collapse, trailing-separator keep in `join`. Drive-relative `C:foo` resolves to `C:\foo` (Node consults a per-drive cwd). Relative paths use `std::env::current_dir`, and a rooted path without a drive (`/`, `\folder`) takes the drive of it.
 - `fs_browse` default `readdir` returns empty on error (TS try/catch yields an empty listing); non-UTF-8 names are lossy.
 - Relay truncation counts UTF-16 units like JS `slice`; a cut inside a surrogate pair drops the whole pair (JS would leave a lone surrogate, which a Rust `String` cannot hold).
 - `artifact_shape_problem`: length in UTF-16 units; `trim` is JS `trim`, so a BOM-only artifact is empty.

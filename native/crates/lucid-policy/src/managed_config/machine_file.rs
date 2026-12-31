@@ -26,6 +26,48 @@ pub(super) fn problem(path: &Path, file: &File) -> Option<String> {
     }
 }
 
+/// Who can change a file, or replace a folder and what stands in it, on Windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "built field by field by the tests of its readers"
+)]
+pub struct WhoCanChange {
+    /// The owner, as text (`S-1-5-18`).
+    pub owner: String,
+    /// The owner is SYSTEM, Administrators or `TrustedInstaller`.
+    pub owner_is_system: bool,
+    /// Everybody else with such a right but the administrators, as text; empty for an entry that cannot be read. `None`:
+    /// everybody has it.
+    pub others: Option<Vec<String>>,
+}
+
+/// Who can change the file or folder at `path`, which is not followed when it is a link.
+///
+/// # Errors
+/// It cannot be read, or this is not Windows.
+pub fn who_can_change(path: &Path) -> std::io::Result<WhoCanChange> {
+    #[cfg(windows)]
+    {
+        let rights = windows::rights_at(path)?;
+        let counted = if path.is_dir() { REPLACE } else { CHANGE };
+        let others = rights
+            .list
+            .filter(|_| !rights.bare)
+            .map(|list| holders(&list, counted).map(|a| a.sid.clone()).collect());
+        Ok(WhoCanChange {
+            owner_is_system: is_system(&rights.owner),
+            owner: rights.owner,
+            others,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// What a file system says about a path, without following a link.
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,7 +251,7 @@ fn access_problem(
         }
         let who = match &rights.list {
             None => "everybody".to_owned(),
-            Some(list) => name(&holder(list, counted)?.sid),
+            Some(list) => name(&holders(list, counted).next()?.sid),
         };
         let who = if who.is_empty() {
             "an unknown account".to_owned()
@@ -243,15 +285,15 @@ fn is_domain_admin(sid: &str) -> bool {
     matches!(parts.as_slice(), [_, _, _, "512" | "519"])
 }
 
-/// The entry that gives somebody other than an administrator one of the rights in `counted`. An entry that is only
+/// The entries that give somebody other than an administrator one of the rights in `counted`. An entry that is only
 /// there to be inherited gives nothing here: what the file got from it stands in the file's own list.
 #[cfg(any(windows, test))]
-fn holder(list: &[Access], counted: u32) -> Option<&Access> {
+fn holders(list: &[Access], counted: u32) -> impl Iterator<Item = &Access> {
     const INHERIT_ONLY: u8 = 0x8;
     const GENERIC_ALL: u32 = 0x1000_0000;
     const GENERIC_WRITE: u32 = 0x4000_0000;
     // FILE_ALL_ACCESS and FILE_GENERIC_WRITE.
-    let real = |mask: u32| {
+    let real = move |mask: u32| {
         let all = if mask & GENERIC_ALL == 0 {
             0
         } else {
@@ -268,7 +310,7 @@ fn holder(list: &[Access], counted: u32) -> Option<&Access> {
     let grants = |kind: u8| !matches!(kind, 1 | 2 | 3 | 6 | 7 | 8 | 10 | 12..=21);
     // CREATOR OWNER and OWNER RIGHTS speak of the owner, who is checked by itself.
     let is_owner = |sid: &str| matches!(sid, "S-1-3-0" | "S-1-3-4");
-    list.iter().find(|a| {
+    list.iter().filter(move |a| {
         grants(a.kind)
             && a.flags & INHERIT_ONLY == 0
             && real(a.mask) & counted != 0
@@ -331,12 +373,25 @@ mod windows {
         })
     }
 
-    fn folder_rights(at: &Path) -> io::Result<Rights> {
-        let folder = OpenOptions::new()
+    fn open(at: &Path) -> io::Result<File> {
+        OpenOptions::new()
             .access_mode(READ_CONTROL)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(at)?;
-        rights(&folder)
+            .open(at)
+    }
+
+    fn folder_rights(at: &Path) -> io::Result<Rights> {
+        rights(&open(at)?)
+    }
+
+    /// The rights of a file or folder, and whether its file system keeps any.
+    pub(super) fn rights_at(at: &Path) -> io::Result<Rights> {
+        let file = open(at)?;
+        let bare = !keeps_rights(&file)?;
+        Ok(Rights {
+            bare,
+            ..rights(&file)?
+        })
     }
 
     /// Frees what `GetSecurityInfo` and the SID functions gave.
@@ -618,7 +673,7 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use super::{Access, CHANGE, REPLACE, Rights, access_problem, holder};
+    use super::{Access, CHANGE, REPLACE, Rights, access_problem, holders};
     use crate::json::Value;
 
     const CASES: &str = include_str!("../../../../fixtures/policy_cases/machine_file_owner.json");
@@ -633,7 +688,7 @@ mod tests {
                 mask,
                 sid,
             };
-            holder(&[entry], counted).is_some()
+            holders(&[entry], counted).next().is_some()
         };
         for kind in [0, 4, 5, 9, 11, 200] {
             for mask in [0x40, 0x1_0000, 0x4_0000, 0x8_0000, 0x1000_0000] {

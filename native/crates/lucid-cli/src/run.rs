@@ -16,6 +16,8 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use lucid_base::owned_child::Breakaway;
+
 use crate::argv::{
     AcpArgv, SessionArgv, UNATTENDED_ENV, attended, build_acp_args, build_rpc_args,
     build_session_args, engine_wanted, foreign_extension_flag, foreign_extension_refusal,
@@ -23,15 +25,20 @@ use crate::argv::{
 };
 use crate::cli::home_refusal;
 use crate::data_root::discovery_files;
-use crate::omp_launch::{Session, omp_entry_of, omp_session_launch};
+use crate::omp_launch::{Session, omp_entry_of, omp_head_length, omp_session_launch};
 use crate::policy::MASTER_ENGINE_ENV;
 use crate::preflight::preflight;
 use crate::repo::{Env, assets, launcher_bun, resolve_omp};
 use crate::sandbox::folders::{install_folders, real_or};
 use crate::sandbox::{
-    BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy,
+    Backend, BackendResolution, ProfileCaps, REQUIRED, SandboxCtx, SandboxDecision, SandboxPlan,
+    SandboxProxy,
     daemon::{Cover, Daemons, in_its_place},
-    host_platform, sandbox_disclosure, wrap_for_profile,
+    host_platform, mxc,
+    win_grants::WindowsGrants,
+    windows::too_long,
+    windows_host::GrantsAsk,
+    wrap_for_profile,
 };
 use crate::session_args::{SessionKind, SessionRefusal, on_disk};
 use crate::signals::Ended;
@@ -65,6 +72,8 @@ pub struct Launch {
     pub cwd: String,
     /// Its whole environment.
     pub env: Env,
+    /// Whether what it starts may outlive `lucid`: only without a sandbox, where omp's daemon is the user's own.
+    pub breakaway: Breakaway,
 }
 
 /// A session's place at an engine.
@@ -119,6 +128,10 @@ pub struct Host<'a> {
     pub sandbox: &'a dyn Fn(&str) -> BackendResolution,
     /// Starts the egress proxy. `None`: it cannot be started.
     pub proxy: &'a dyn Fn() -> Option<SandboxProxy>,
+    /// The folders and variables of a session in a container of Windows, or why there can be none.
+    pub grants: &'a dyn Fn(&GrantsAsk<'_>) -> Result<WindowsGrants, String>,
+    /// Whether the agent answers `--version` inside its container of Windows, or what was seen instead.
+    pub boots: &'a dyn Fn(&Launch) -> Result<(), String>,
     /// Starts the program with this program's terminal and waits for its end.
     pub spawn: &'a dyn Fn(&Launch) -> io::Result<Ended>,
 }
@@ -306,6 +319,81 @@ fn daemon_dir(
     Ok(dir)
 }
 
+/// `plan` started in the start folder `cwd` with the start's variables `env`.
+fn launch_of(plan: SandboxPlan, cwd: &str, env: &Env, breakaway: Breakaway) -> Launch {
+    let mut env = env.clone();
+    env.extend(plan.env);
+    Launch {
+        cmd: plan.cmd,
+        args: plan.args,
+        cwd: cwd.to_owned(),
+        env,
+        breakaway,
+    }
+}
+
+/// Whether the agent of `argv` starts in its container of Windows, planned as `plan`. `launch` makes a start of a plan.
+fn starts_inside(
+    argv: &[String],
+    plan: &SandboxPlan,
+    decide: &dyn Fn(&[String]) -> SandboxDecision,
+    launch: &dyn Fn(SandboxPlan) -> Launch,
+    host: &Host<'_>,
+) -> Result<(), String> {
+    if let Some(why) = too_long(&plan.cmd, &plan.args) {
+        return Err(why);
+    }
+    let mut asked = argv[..omp_head_length(argv)].to_vec();
+    asked.push("--version".to_owned());
+    match decide(&asked) {
+        SandboxDecision::Spawn { plan, .. } => {
+            let launch = launch(plan);
+            let answer = (host.boots)(&launch);
+            mxc::release(&launch.args);
+            answer
+        }
+        SandboxDecision::Refuse { reason } => Err(reason),
+    }
+}
+
+/// The sandbox's decision on `argv`. A container of Windows can work here for `cmd.exe` and not for the agent, which
+/// reads far more, so there the agent is tried first (`wrapAgentLaunch` of `desktop/acp_backend.ts`). When it does not
+/// start, nothing does: a session could spoil the next one's start, so only the user turns the sandbox off.
+fn decide(
+    argv: &[String],
+    ctx: &SandboxCtx,
+    resolution: &mut BackendResolution,
+    launch: &dyn Fn(SandboxPlan) -> Launch,
+    host: &Host<'_>,
+) -> SandboxDecision {
+    let by = |resolution: &BackendResolution, argv: &[String]| {
+        wrap_for_profile(argv, ProfileCaps::TRUSTED_LOCAL, ctx, resolution)
+    };
+    let decision = by(resolution, argv);
+    let (Ok(r), SandboxDecision::Spawn { plan, .. }) = (&*resolution, &decision) else {
+        return decision;
+    };
+    let kind = match r.backend {
+        Backend::Mxc(_) => "MXC container",
+        Backend::AppContainer(_) => "AppContainer",
+        _ => return decision,
+    };
+    let Err(why) = starts_inside(argv, plan, &|asked| by(resolution, asked), launch, host) else {
+        return decision;
+    };
+    mxc::release(&plan.args);
+    let detail = format!("the agent could not start inside the {kind}: {why}");
+    if r.required {
+        *resolution = Err(format!("{REQUIRED} {detail}"));
+        return by(resolution, argv);
+    }
+    SandboxDecision::Refuse {
+        reason: format!(
+            "{detail}. The sandbox itself works on this computer, so the session does not start without it. To start without a sandbox, turn the Windows sandbox off in the Security panel"
+        ),
+    }
+}
+
 /// What to start for `g`, after the lines the user reads about the sandbox and the engine were said
 /// (`execGated` up to the spawn): the proxy when the sandbox contains and the session may use the network,
 /// LUCID's start folder, the launch on LUCID's Bun, omp's daemon folders, then the sandbox's decision.
@@ -314,12 +402,11 @@ fn daemon_dir(
 /// The lines of the refusal.
 fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Launch, String> {
     let label = g.label;
-    let caps = ProfileCaps::TRUSTED_LOCAL;
     let workspace = resolve(host.cwd, &[g.cwd]);
-    let resolution = (host.sandbox)(&workspace);
+    let mut resolution = (host.sandbox)(&workspace);
     let contained = resolution.as_ref().is_ok_and(|r| r.backend.isolates());
     let mut proxy = None;
-    if contained && caps.can_network {
+    if contained && ProfileCaps::TRUSTED_LOCAL.can_network {
         proxy = (host.proxy)();
         if proxy.is_none() {
             say(err, &format!("[{label}] {}\n", crate::egress::NETWORK_OFF));
@@ -349,6 +436,21 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         .collect();
     let daemons = Daemons::find(g.env, home);
     let daemon_dir = daemon_dir(g, home, &daemons, &resolution, err)?;
+    let windows = resolution.as_ref().is_ok_and(|r| r.backend.on_windows());
+    let grants = if windows {
+        let asked = GrantsAsk {
+            repo: host.repo,
+            home,
+            workspace: &workspace,
+            bun,
+            omp: omp_entry_of(&argv).or_else(|| argv.first().map(String::as_str)),
+            env: &start.env,
+        };
+        (host.grants)(&asked)
+            .map_err(|why| format!("[{label}] FAIL-CLOSED: {why}\n[{label}] refusing to start\n"))?
+    } else {
+        WindowsGrants::default()
+    };
     let ctx = SandboxCtx {
         workspace,
         start_folder: Some(start.cwd.clone()),
@@ -360,7 +462,16 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         engine_files: None,
         daemons,
         daemon_dir,
+        windows: grants,
     };
+    // `decide` makes no uncontained start of a contained one, so this holds for what it answers too.
+    let breakaway = if contained {
+        Breakaway::Forbidden
+    } else {
+        Breakaway::Allowed
+    };
+    let launch = |plan| launch_of(plan, &start.cwd, &start.env, breakaway);
+    let decision = decide(&argv, &ctx, &mut resolution, &launch, host);
     let not_contained = |reason: &str| {
         // The policy line is for a resolution that is itself a refusal; any other reason speaks for itself.
         let policy = if resolution.is_err() {
@@ -370,26 +481,20 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         };
         format!("[{label}] FAIL-CLOSED: {reason}\n[{label}] refusing to start{policy}\n")
     };
-    let (plan, disclosed) = match wrap_for_profile(&argv, caps, &ctx, &resolution) {
-        SandboxDecision::Spawn {
-            plan, disclosed, ..
-        } => (plan, disclosed),
+    let plan = match decision {
+        SandboxDecision::Spawn { plan, .. } => plan,
         SandboxDecision::Refuse { reason } => return Err(not_contained(&reason)),
     };
     // Nothing refuses from here on.
     let _ = err.write_all(g.engine_lines);
-    if disclosed {
-        let line = sandbox_disclosure(host_platform());
-        say(err, &format!("[{label}] {line}\n"));
+    if let Ok(r) = resolution.as_ref()
+        && r.disclosed
+    {
+        for line in r.disclosure(host_platform()) {
+            say(err, &format!("[{label}] {line}\n"));
+        }
     }
-    let mut env = start.env;
-    env.extend(plan.env);
-    Ok(Launch {
-        cmd: plan.cmd,
-        args: plan.args,
-        cwd: start.cwd,
-        env,
-    })
+    Ok(launch(plan))
 }
 
 /// Starts omp in the sandbox and returns its exit code (`execGated`): 1 when something refuses, 127 when

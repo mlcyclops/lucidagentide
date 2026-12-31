@@ -599,6 +599,13 @@ describe("internal calls", () => {
       observables: [{ name: "tool", type: "Resource", value: r.tool }], unmapped: expect.objectContaining({ category: "egress", decision: "allow" }),
     })));
 
+    const commit = { type: "exec_decision", tool: "git_ai.commit", decision: "block", reason: "required isolation: lane-1" };
+    const decisions = (): Line[] => jsonl("lucid-audit.jsonl").filter((l) => (l as { message?: string }).message === commit.reason);
+    for (const bad of [{ ...commit, tool: "bash" }, { ...commit, decision: "ask" }, { ...commit, reason: "" }]) expect((await call(SECURITY_EVENT, bad)).status).toBe(400);
+    expect(decisions()).toEqual([]);
+    expect((await call(SECURITY_EVENT, commit)).json).toEqual({ ok: true, data: null });
+    expect(decisions()).toEqual([expect.objectContaining({ unmapped: expect.objectContaining({ category: "exec", decision: "block" }) })]);
+
     const rejected = { event: "command_rejected", name: "fix", reason: "invalid" };
     for (const bad of [{}, { ...created, event: "skill_activated" }, { ...created, name: 1 }, { ...created, name: "" }, { ...created, name: "Fix" }, { ...created, name: "x".repeat(33) }, { ...created, mode: undefined }, { ...created, mode: "other" }, { event: "command_rejected", name: "fix", mode: "send" }, { ...rejected, name: "x".repeat(60_000) }, { ...rejected, reason: "" }, { ...rejected, reason: "x".repeat(301) }]) expect((await call(COMMAND_EVENT, bad)).status).toBe(400);
     expect(commandEvents()).toEqual([]);

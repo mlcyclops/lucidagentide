@@ -310,11 +310,9 @@ variables to start, or the refusal. `src/run.rs` calls it for the session, `acp`
 
 Deviations from the TypeScript:
 
-- Windows has no backend here. `resolve_backend` answers there as the TypeScript does when no `lucid-appcontainer`
-  helper and no MXC executor is found: the disclosed passthrough, or a refusal, each with a line of its own. When a
-  `lucid-appcontainer` helper is found it refuses, with or without a policy, because this program cannot start
-  the helper. The AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane
-  rules, the list of reasons a Windows runtime was passed over) is not ported.
+- On Windows `live_resolution` chooses as the engine does and not as the TypeScript launcher, see "Windows
+  containers" below. `resolve_backend` finds nothing there. The lane rules of `sandbox_exec.ts` are not ported: this
+  program starts no lanes.
 - The home folder is a field of `SandboxCtx` and an argument of `install_folders`; the TypeScript asks the system
   where it is not given.
 - The sandbox program is looked up once, and the absolute path of that lookup is what the probe runs and what the
@@ -394,7 +392,7 @@ six listed kinds, read
 from what differs:
 
 1. an empty argument list is refused;
-2. Windows with a `lucid-appcontainer` helper installed is refused;
+2. a Windows container is not given the home folder to read, which the TypeScript launcher does and the engine does not;
 3. a `bwrap` that cannot be tried for want of a `true` program is refused;
 4. a sandbox program only where it is not trusted to be started is refused: in a relative folder of PATH, in a
    folder whose name is not text, where the current user, a group or others can write it (for root: not root's
@@ -411,11 +409,82 @@ builds today.
 
 The folder of the engines' token files: the bwrap and Seatbelt rows of `covered` in `sandbox.json` (starts over
 home folders that are on disk, with what `wrapForProfile` decides for them) have to equal what `wrap_for_profile`
-decides, byte for byte; the AppContainer rows have no counterpart. `src/sandbox/tests.rs` holds the cover and the
+decides, byte for byte; in the AppContainer rows without the home folder the TypeScript launcher gives.
+`src/sandbox/tests.rs` holds the cover and the
 refusals on every Unix. `tests/sandbox_bwrap.rs` runs a program while token files are written, new and over old
 ones: it reads none, changes nothing in the folder and renames neither it nor a folder on the way, for a home folder
 that is plain, a link, the workspace, below the workspace, or without the folder before the start. `tests/run.rs`
 does the same with the built program, and a second session finds nothing the first one wrote.
+
+### Windows containers
+
+The specification is what the engine does for its own agent: `resolveAgentSandbox` and `agentSandboxCtx` of
+`desktop/acp_backend.ts`, `desktop/mxc_runtime.ts`, and the functions of `sandbox_exec.ts` and `sandbox_mxc.ts` that
+they call. The TypeScript launcher knows no MXC and gives a container no folders; it is not what is compared here.
+
+`windows_host.rs` asks the machine, `windows.rs` decides, `mxc.rs` and `appcontainer.rs` make the start, `win_grants.rs`
+says what a session is given. The order: the user's Off switch in the Security panel, the MXC executor, the
+`lucid-appcontainer` helper, then the passthrough with `[sandbox] not isolated (<kind>): <detail>` or, under a policy
+that requires isolation, the refusal. Each container first has to start `cmd.exe`, with its own
+folder as working folder, then the agent with `--version`. The passthrough is for a computer on which no container
+works. When one works and only the agent does not start in it, `lucid` refuses and names the switch that turns the
+sandbox off.
+
+omp runs in a job that ends with `lucid`. From a container nothing leaves that job: omp starts its daemon with
+`CREATE_BREAKAWAY_FROM_JOB`, Windows refuses, omp starts it in the job, and it ends with the session, whose daemon folder
+is its own. The checks before a start (`run_held`) run in such a job too. Without a container a process may leave, so the
+daemon the user's other sessions share lives on.
+
+What a session is given is judged by name and by real place: no folder may be, hold or lie in LUCID's data folder or the
+folder of MXC's requests, and the folder of temporary files has to lie in `~/.omp`. The `shellPath` of omp's settings
+adds the folder of that shell only when the file is there, by its real place, and not when it lies in the workspace or
+`~/.omp` (`pinnedShell` in `sandbox_exec.ts`, `windows_host::pinned_shell`); the engine and `lucid` look, not the session.
+
+`lucid-appcontainer.exe` is the TypeScript helper, started as the engine starts it. It takes Ctrl+C without ending, so
+the session gets the key and its exit code still reaches `lucid`.
+
+Which helper and executor are started (`lookup::distrust`). Both run outside every sandbox, so a session must not be able
+to change them:
+
+- They are taken from LUCID's own folder only: `<repo>/bin/lucid-appcontainer.exe`, and `<resources>/mxc/<system>` of a
+  package or `desktop/mxc/<system>` of a checkout. A helper on PATH, `LUCID_MXC_DIR` and `~/.omp/mxc` are not used.
+- They, the folders they lie in and what they load may not lie, by real path, in a folder a session may write:
+  the workspace, `~/.omp`, a folder the policy gives to write.
+- The owner is the system, Administrators, TrustedInstaller or the owner of the running `lucid.exe`. An installation for
+  one user belongs to that user, and who may change `lucid.exe` gains nothing from changing the helper.
+- No other party of these may change them: Everyone, Users, Guests, Anonymous, a container or a container capability
+  (`S-1-15-*`). An access list that cannot be read in full counts as open to all, and so does a disk without them.
+- Trusted are therefore the system, the administrators, whoever installed LUCID, and the people signed in to this
+  computer as far as the folder's rights let them: the group Authenticated Users (`S-1-5-11`), which Windows gives rights
+  on folders beside `Program Files`, is no reason against a program, and neither is the right to add a file to its
+  folder. The same people can change `lucid.exe` there. An installation in `Program Files` leaves administrators only.
+- One that is there and not trusted refuses the session when no other container works, with or without a policy, unless
+  the user turned the sandbox off. A LUCID checkout with a built helper is such a case when it is itself the workspace.
+
+What differs from the engine:
+
+- When a container works and the agent does not start in it, `lucid` refuses; the engine starts the chat beside it and
+  says so (`wrapAgentLaunch`). A terminal has no panel that keeps showing it. The Rust engine starts no Windows container
+  yet (`lucid_models::omp_start::Sandbox` only takes the answer); whoever adds it follows `lucid` here.
+- Folders the user approved for a chat are not given to a session in a terminal.
+- The Off switch counts only in a data folder outside `~/.omp`, and not from `LUCID_GUI_SETTINGS_FILE`.
+- The session also gets `TERM`, `COLORTERM`, `TERM_PROGRAM`, `WT_SESSION` and `NO_COLOR`.
+- With no loopback exemption for the helper, a required isolation names that as the reason; the TypeScript says no
+  helper is installed.
+
+Limits, the same as in the engine: a variable of the shell that is not LUCID's or omp's, an API key among them, does not
+reach a session in an MXC container (one in an AppContainer has them all), and a `SCANNER_PYTHON` outside the folders
+above is not readable in either. `git` in a session goes through the engine's broker; a session without an engine has
+none, and `git` says so. Ctrl+C as a signal ends MXC's executor, and the container with it, also when the agent would
+have handled it; one in an AppContainer goes on. A program that reads the keys itself gets Ctrl+C as a key.
+
+No program in a container is told a real path (`realpathSync.native`: EPERM), and omp asks for one of every extension.
+`harness/omp/start_preload.ts` answers for the files beside it (`realPathsIn` in `desktop/omp_bin.ts`); without that omp
+ends at once in both containers, whichever launcher started it.
+
+`differential_windows.rs` compares with the `windows` part of `sandbox.json`: requests, arguments, folders, variables,
+choice and sentences. `native/fixtures/lucid-cli/windows_sandbox_proof.ts` tries on a real Windows machine what a session
+must not be able to do; how to run it is at its top.
 
 ## The engine (`src/attach.rs`, `src/job.rs`, `src/data_root.rs`, `src/loopback.rs`)
 
@@ -664,10 +733,7 @@ On Windows (`src/signals/windows.rs`, `src/omp_launch.rs`):
 - An `omp.exe` with an `omp.bunx` beside it is started as its script on LUCID's Bun, or not at all. The
   TypeScript starts it as it is when the `.bunx` file cannot be read.
 - Every name of the environment is in capitals, and two that differ only in case with other values refuse.
-- The sandbox is the passthrough with its line, or a refusal: under a policy that requires isolation, and when
-  `lucid-appcontainer` is on PATH, which the TypeScript starts and this program does not. No MXC executor, as
-  in the TypeScript launcher. So no egress proxy is started. The line about the sandbox and the refusals are
-  its own there: they say that this program cannot start a Windows sandbox yet.
+- The sandbox is an MXC container or an AppContainer, with the egress proxy ("Windows containers" above).
 - An exit code is passed on with all its 32 bits.
 
 In a package of the Rust app, on every system, `LUCID_BUN_BIN`, `LUCID_OMP_BIN`, `LUCID_OMP_ONLY` and

@@ -22,6 +22,7 @@ use lucid_cli::repo::launcher_bun;
 use lucid_cli::run::trusted_folders;
 use lucid_cli::sandbox::daemon::Daemons;
 use lucid_cli::sandbox::folders::install_folders;
+use lucid_cli::sandbox::win_grants::WindowsGrants;
 use lucid_cli::sandbox::{
     BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
     live_resolution, proxy_child_env, require_isolation, sandbox_disclosure, wrap_for_profile,
@@ -700,6 +701,7 @@ impl Launcher {
             daemons,
             daemon_dir,
             home,
+            windows: WindowsGrants::default(),
         };
         let argv: Vec<String> = std::iter::once(&spawn.cmd)
             .chain(&spawn.args)

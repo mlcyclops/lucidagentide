@@ -11,9 +11,11 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use lucid_base::exe_path::program_path;
+use lucid_policy::managed_config::WhoCanChange;
 
 use super::folders::real_or;
 use super::seatbelt;
+use super::win_paths::{below, key};
 use crate::repo::Env;
 
 /// Where a lookup found a program.
@@ -86,6 +88,57 @@ fn on_windows(bin: &str, path: &OsStr) -> Located {
         None if path.to_str().is_none() => Located::Untrusted(path.to_string_lossy().into_owned()),
         None => Located::Missing,
     }
+}
+
+/// Why the file or folder at the real path `path`, which runs outside every sandbox on Windows or decides what does, is
+/// not trusted, or `None` when it is.
+///
+/// - It must not lie in a folder of `writable`, the real paths of what a session may write.
+/// - It must belong to the owner of this program (`own`), SYSTEM, the administrators or `TrustedInstaller`: an owner can
+///   always change the rights.
+/// - Nobody a session can act as may change it. A container acts as its own accounts (`S-1-15-..`), and what an
+///   earlier session was given stays on the disk. Everyone, Anonymous, Guests and Users may not either, nor an account
+///   that cannot be read.
+///
+/// The user may change it: an installation for one user is that user's, and `lucid.exe` lies beside it with the same
+/// rights, so a stricter rule for the helper would protect nothing.
+pub(super) fn distrust(
+    path: &str,
+    facts: Result<WhoCanChange, String>,
+    own: &str,
+    writable: &[String],
+) -> Option<String> {
+    const NOBODY: [&str; 5] = ["", "S-1-1-0", "S-1-5-7", "S-1-5-32-545", "S-1-5-32-546"];
+    if let Some(folder) = writable
+        .iter()
+        .find(|w| below(path, w) || key(path) == key(w))
+    {
+        return Some(format!(
+            "{path} lies in {folder}, which the session may write"
+        ));
+    }
+    let who = match facts {
+        Ok(who) => who,
+        Err(e) => return Some(format!("it is not known who may change {path} ({e})")),
+    };
+    if !who.owner_is_system && (own.is_empty() || who.owner != own) {
+        return Some(format!(
+            "{path} belongs to {}, not to the owner of this program",
+            who.owner
+        ));
+    }
+    let Some(others) = who.others else {
+        return Some(format!("everybody can change {path}"));
+    };
+    let other = others
+        .iter()
+        .find(|sid| NOBODY.contains(&sid.as_str()) || sid.starts_with("S-1-15-"))?;
+    let other = if other.is_empty() {
+        "an unknown account"
+    } else {
+        other
+    };
+    Some(format!("{other} can change {path}"))
 }
 
 /// The program of macOS at `system`. Another one that comes first on PATH is what the TypeScript starts.
