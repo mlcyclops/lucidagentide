@@ -996,6 +996,127 @@ fn a_form_shows_the_arguments_of_the_call_it_describes_and_of_no_other() {
     assert_eq!(refused.count(), 1);
 }
 
+/// What the card of each of `calls` shows first.
+fn details(calls: &[Value]) -> Vec<String> {
+    let steps: Vec<Value> = (0..)
+        .zip(calls)
+        .map(|(n, input): (usize, _)| {
+            permission(
+                &json!({ "toolCallId": format!("c{n}"), "kind": "execute", "rawInput": input }),
+            )
+        })
+        .collect();
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), asking());
+    let mut seen = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            let detail = event.to_json()["detail"].as_str().expect("text").to_owned();
+            seen.push(detail);
+            assert!(bench.turns.answer(&question.id, None), "it waits");
+        }
+    });
+    seen
+}
+
+#[test]
+fn a_card_shows_every_argument_that_could_pass_for_what_runs() {
+    let calls = [
+        json!({ "command": "touch q" }),
+        json!({ "query": "ls -la", "command": "touch q" }),
+        json!({ "command": "touch q", "cmd": "ls" }),
+        json!({ "url": "https://a.example/", "command": "touch q" }),
+        json!({ "command": "touch q", "cwd": "/tmp", "env": { "A": "1" } }),
+        // A command is not a line of LUCID's.
+        json!({ "command": "touch q\nfolder: /safe" }),
+        json!({ "command": "touch q\nls", "cwd": "/tmp" }),
+        json!({ "command": "touch q\nls" }),
+    ];
+    assert_eq!(
+        details(&calls),
+        [
+            "touch q",
+            "query: ls -la\ncommand: touch q",
+            "command: touch q\ncmd: ls",
+            "url: https://a.example/\ncommand: touch q",
+            "touch q\nfolder: /tmp\nvariable A: 1",
+            "  | touch q\n  | folder: /safe",
+            "  | touch q\n  | ls\nfolder: /tmp",
+            "touch q\nls",
+        ]
+    );
+}
+
+#[test]
+fn a_command_is_shown_whole_or_can_only_be_refused() {
+    let line = |length: usize| format!("echo {}\ntouch last", "a".repeat(length));
+    let steps = json!([command("c1", &line(30_000)), command("c2", &line(70_000)),]);
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), Rule::default());
+    let mut offered = Vec::new();
+    bench.run("Q", |event| {
+        let Some(question) = asked(event) else { return };
+        let json = event.to_json();
+        let whole = json["detail"]
+            .as_str()
+            .expect("text")
+            .ends_with("touch last");
+        let ids: Vec<_> = question.choices.iter().map(|c| c.id.clone()).collect();
+        offered.push((
+            whole,
+            ids.contains(&"exec:allow-once".to_owned()),
+            ids.len(),
+        ));
+        // The answer that was not offered counts for nothing.
+        let yes = bench.turns.answer(&question.id, Some("exec:allow-once"));
+        assert_eq!(yes, whole);
+        if !yes {
+            assert!(bench.turns.answer(&question.id, Some("exec:deny")));
+        }
+    });
+    let whole: Vec<bool> = offered.iter().map(|(whole, ..)| *whole).collect();
+    assert_eq!(whole, [true, false]);
+    assert_eq!(offered[1], (false, false, 1));
+    assert!(offered[0].1);
+}
+
+#[test]
+fn an_answer_for_the_turn_holds_in_its_folder_and_with_its_variables() {
+    let call = |id: &str, input: Value| {
+        permission(
+            &json!({ "toolCallId": id, "title": "make", "kind": "execute", "rawInput": input }),
+        )
+    };
+    let steps = json!([
+        call("c1", json!({ "command": "make", "cwd": "/one" })),
+        call(
+            "c2",
+            json!({ "command": "make", "cwd": "/one", "timeout": 5 })
+        ),
+        call("c3", json!({ "command": "make", "cwd": "/two" })),
+        call("c4", json!({ "command": "make" })),
+        call(
+            "c5",
+            json!({ "command": "make", "cwd": "/one", "env": { "CC": "x" } })
+        ),
+    ]);
+    let judged = json!({ "make": { "key": "make" } });
+    let rule = Rule {
+        judged,
+        ..Rule::default()
+    };
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut cards = 0;
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            let first = cards == 0;
+            cards += 1;
+            let choice = first.then_some("exec:allow-turn");
+            assert!(bench.turns.answer(&question.id, choice));
+        }
+    });
+    assert_eq!(cards, 4);
+    assert_eq!(bench.how()[1], (true, Decided::Turn));
+}
+
 #[test]
 fn a_long_text_says_that_it_is_cut_and_where_the_rest_is() {
     let code = format!("{}; the end", "a".repeat(20_000));

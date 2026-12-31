@@ -21,7 +21,7 @@ use lucid_policy::egress_policy::{
 };
 use lucid_policy::exec_policy::{
     ExecOpts, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask, default_exec_path,
-    exec_store, exec_verdict, managed_denied, update_exec,
+    exec_store, exec_verdict, managed_denied, starts_a_program, update_exec,
 };
 use lucid_policy::json::Value as Rated;
 use lucid_policy::lockdown_route::{http_host, lockdown_egress_exempt};
@@ -401,7 +401,10 @@ impl<P: Policy> Rules<P> {
             return unrated("omp does not give the command, so it cannot be rated");
         };
         let name = request.tool.unwrap_or("execute");
-        let call = Rated::Object(vec![("rawInput".to_owned(), rated(arguments))]);
+        let call = Rated::Object(vec![
+            ("kind".to_owned(), Rated::String(name.to_owned())),
+            ("rawInput".to_owned(), rated(arguments)),
+        ]);
         let Some(ask) = classify_exec_ask(&call, name) else {
             return unrated("the call carries no command that can be rated");
         };
@@ -658,7 +661,10 @@ impl<P: Policy> Rules<P> {
         }
         let has = |key: &str| request.arguments.is_some_and(|a| a[key].is_string());
         let carries_a_command = ["command", "cmd", "script"].into_iter().any(has);
-        if class == Class::Command || (request.tool.is_none() && carries_a_command) {
+        let starts = request
+            .tool
+            .is_some_and(|tool| starts_a_program(tool, request.arguments.map(rated).as_ref()));
+        if class == Class::Command || starts || (request.tool.is_none() && carries_a_command) {
             return self.command(request);
         }
         if class == Class::FolderGrant {

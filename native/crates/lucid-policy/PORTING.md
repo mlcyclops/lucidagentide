@@ -21,6 +21,8 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | env_names | desktop/env_name_reserved.ts | 514be2530342380f01e40cc0a9329048e4df2cc6 |
 | env_names | desktop/env_name_policy.ts | 5465aefcb3ace46b11224c652e093f4b0c8274c0 |
 | exec_policy | desktop/exec_policy.ts | 74e11a5c12593d1c4165f6eefb07ebe1824870c9 |
+| exec_policy (`starts`; `diff/starts.ts` records the original) | desktop/exec_policy.ts (`classifyStart`) | 20fc7278b708308e0431e297dc6b0073300a5855 |
+| exec_policy (`starts_a_program`) | harness/omp/web_targets.ts (`isRuled`) | 19d7a890fbe56272a787e356501dea1ba675f585 |
 | command_words | desktop/command_words.ts | 7de16bd36b1af6edcedfa1ca89b67e5848cf739b |
 | egress_proxy (`ensure_egress_proxy`, `decision-error`, `decide_for_child`), this branch | harness/runs/egress_proxy.ts | 57fc481d49c208474145e8867400b59778d87888 |
 | egress_proxy (`decide_for_child`), this branch | desktop/egress_policy.ts | 746ff56581efa61f82ddb7b6532ca0a9b76e2f44 |

@@ -413,6 +413,19 @@ impl Asked {
             }
             Verdict::Ask | Verdict::Allow { .. } | Verdict::Refuse { .. } => self.omps_choices(),
         };
+        let text = if matches!(verdict, Verdict::AskCommand(_)) {
+            Text::of_command
+        } else {
+            Text::new
+        };
+        let argument = |name: &str, value: &Value| Argument {
+            name: visible_line(name),
+            value: match value {
+                Value::String(value) => text(value),
+                // A value in memory can always be written.
+                other => text(&serde_json::to_string_pretty(other).unwrap_or_default()),
+            },
+        };
         let mut said: Vec<&str> = Vec::new();
         let (mut folder, mut environment) = (None, Vec::new());
         let arguments = self.arguments.as_ref().map(|arguments| {
@@ -422,7 +435,7 @@ impl Asked {
             let mut list = Vec::with_capacity(fields.len());
             for (name, value) in fields {
                 match (name.as_str(), value) {
-                    ("cwd", Value::String(path)) => folder = Some(Text::new(path)),
+                    ("cwd", Value::String(path)) => folder = Some(text(path)),
                     ("env", Value::Object(set)) => {
                         environment = set.iter().map(|(k, v)| argument(k, v)).collect();
                     }
@@ -441,7 +454,7 @@ impl Asked {
             said.insert(0, title);
         }
         let line = |text: &Option<String>| text.as_deref().map(visible_line);
-        Question {
+        let mut question = Question {
             tool: line(&self.tool),
             kind: line(&self.kind),
             said: said.into_iter().map(Text::new).collect(),
@@ -455,7 +468,11 @@ impl Asked {
                 .map(Text::new),
             choices,
             ..Question::about(verdict)
+        };
+        if question.hides_a_part_of_a_command() {
+            question.choices.retain(|c| c.meaning == Meaning::Refuse);
         }
+        question
     }
 
     /// Whether `text` is only the beginning of the command or the code, which are shown in full.
@@ -513,17 +530,6 @@ impl Asked {
             Shape::Permission(_) => cancelled(),
             Shape::Form(_) | Shape::Plan => declined(),
         }
-    }
-}
-
-fn argument(name: &str, value: &Value) -> Argument {
-    Argument {
-        name: visible_line(name),
-        value: match value {
-            Value::String(text) => Text::new(text),
-            // A value in memory can always be written.
-            other => Text::new(&serde_json::to_string_pretty(other).unwrap_or_default()),
-        },
     }
 }
 

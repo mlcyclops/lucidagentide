@@ -198,6 +198,49 @@ fn code_is_rated_as_code_and_never_as_a_harmless_command() {
 }
 
 #[test]
+fn a_program_that_a_tool_starts_asks_like_a_command() {
+    let launch = json!({ "action": "launch", "program": "/bin/touch", "args": ["a"] });
+    for (tool, arguments) in [
+        ("debug", launch),
+        ("debug", json!({ "action": "launch", "program": "/bin/ls" })),
+        ("debug", json!({ "action": "attach", "pid": 1 })),
+        (
+            "debug",
+            json!({ "action": "set_breakpoint", "condition": "f()" }),
+        ),
+        ("debug", json!({ "action": "something_new" })),
+        (
+            "lsp",
+            json!({ "action": "request", "query": "workspace/executeCommand" }),
+        ),
+        ("lsp", json!({ "action": "code_actions", "apply": true })),
+        ("github", json!({ "op": "pr_create" })),
+        ("security_scan", json!({})),
+    ] {
+        let asked = command(says(Desk::default(), tool, &arguments));
+        assert_eq!(asked.program, None, "{tool} {arguments}");
+        let everything = Desk {
+            full_auto: true,
+            ..Desk::default()
+        };
+        assert!(allowed(&says(everything, tool, &arguments)), "{tool}");
+        assert!(refused(&says(nobody(), tool, &arguments)), "{tool}");
+    }
+    let destroys = json!({ "action": "launch", "program": "sh", "args": ["-c", "rm -rf x"] });
+    assert!(command(says(Desk::default(), "debug", &destroys)).always_ask);
+    for (tool, arguments) in [
+        ("debug", json!({ "action": "continue" })),
+        ("lsp", json!({ "action": "rename" })),
+        ("lsp", json!({ "action": "code_actions" })),
+    ] {
+        assert!(
+            allowed(&says(Desk::default(), tool, &arguments)),
+            "{tool} {arguments}"
+        );
+    }
+}
+
+#[test]
 fn what_the_organization_denies_asks_whatever_the_user_allowed() {
     let desk = |deny: &str, max_tier| Desk {
         commands: ExecStore {

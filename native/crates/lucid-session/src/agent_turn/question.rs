@@ -128,6 +128,53 @@ pub struct Argument {
     pub value: Text,
 }
 
+/// Arguments that say what a call runs or opens, each of which a person takes for all of it when it stands alone.
+const SUBJECTS: [&str; 8] = [
+    "command", "cmd", "script", "code", "source", "input", "query", "url",
+];
+/// Those that are shown without their name.
+const ALONE: [&str; 6] = ["command", "cmd", "script", "code", "query", "url"];
+
+/// The shown part of `text`, and how much is missing.
+fn shown(text: &Text) -> String {
+    match text.length() - text.shown().chars().count() {
+        0 => text.shown().to_owned(),
+        left => format!(
+            "{} … ({left} more characters, not shown here)",
+            text.shown()
+        ),
+    }
+}
+
+/// `text` with a bar before each of its lines, so that none passes for a line of LUCID's.
+fn barred(text: &str) -> String {
+    format!("  | {}", text.replace('\n', "\n  | "))
+}
+
+/// `text` below its label, or beside it.
+fn labelled(label: &str, text: &Text) -> String {
+    let text = shown(text);
+    if text.contains('\n') {
+        format!("{label}:\n{}", barred(&text))
+    } else {
+        format!("{label}: {text}")
+    }
+}
+
+/// `text` without a label. `beside`: LUCID's own lines that follow.
+fn by_itself(text: &Text, beside: &[String]) -> String {
+    let text = shown(text);
+    let ours = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("folder:") || line.starts_with("variable ")
+    };
+    if text.contains('\n') && (!beside.is_empty() || text.lines().any(ours)) {
+        barred(&text)
+    } else {
+        text
+    }
+}
+
 /// A question that waits for a person. Its [`Display`](fmt::Display) is the whole question as plain
 /// text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,39 +238,44 @@ impl Question {
         self.command.is_some() || self.site.is_some() || self.grant.is_some()
     }
 
-    /// What the window shows first: a command, a code, a query or an address by itself, else every argument on a line
-    /// of its own (`argumentText` of `desktop/tool_approval.ts`), and what changes how it runs.
+    /// A command is allowed by what a person read, so one that is not shown in full can only be refused.
+    pub(super) fn hides_a_part_of_a_command(&self) -> bool {
+        let given = self.arguments.iter().flatten().map(|a| &a.value);
+        let mut texts = given
+            .chain(&self.folder)
+            .chain(self.environment.iter().map(|a| &a.value))
+            .chain(self.description.iter().filter(|_| self.arguments.is_none()));
+        self.command.is_some() && texts.any(Text::is_cut)
+    }
+
+    /// What the window shows first: a command, a code, a query or an address by itself when the call has only one of
+    /// those, else every argument on a line of its own (`argumentText` of `desktop/tool_approval.ts`), and what changes
+    /// how it runs.
     fn detail(&self) -> String {
-        let shown = |text: &Text| {
-            let left = text.length() - text.shown().chars().count();
-            if left == 0 {
-                return text.shown().to_owned();
-            }
-            format!(
-                "{} … ({left} more characters, not shown here)",
-                text.shown()
-            )
-        };
-        let line = |label: &str, a: &Argument| format!("{label}{}: {}", a.name, shown(&a.value));
         let arguments = self.arguments.as_deref().unwrap_or_default();
-        let subject = |a: &&Argument| {
-            matches!(&*a.name, "command" | "code" | "query" | "url") && !is_blank(a.value.whole())
-        };
-        let alone = arguments
-            .iter()
-            .find(subject)
-            .filter(|_| self.command.is_some() || arguments.len() == 1);
+        let mut subjects = arguments.iter().filter(|a| SUBJECTS.contains(&&*a.name));
+        let alone = match (subjects.next(), subjects.next()) {
+            (Some(one), None) if self.command.is_some() || arguments.len() == 1 => Some(one),
+            _ => None,
+        }
+        .filter(|a| ALONE.contains(&&*a.name) && !is_blank(a.value.whole()));
+        let mut beside: Vec<String> = Vec::new();
+        beside.extend(self.folder.iter().map(|f| labelled("folder", f)));
+        let set = |a: &Argument| labelled(&format!("variable {}", a.name), &a.value);
+        beside.extend(self.environment.iter().map(set));
+        let own = || self.description.iter().chain(&self.said).next();
         let mut lines: Vec<String> = match (alone, &self.arguments) {
-            (Some(subject), _) => vec![shown(&subject.value)],
-            (None, Some(_)) => arguments.iter().map(|a| line("", a)).collect(),
+            (Some(subject), _) => vec![by_itself(&subject.value, &beside)],
+            (None, Some(_)) => arguments
+                .iter()
+                .map(|a| labelled(&a.name, &a.value))
+                .collect(),
             (None, None) => Vec::new(),
         };
         if lines.is_empty() {
-            let own = self.description.iter().chain(&self.said).next();
-            lines.extend(own.map(shown));
+            lines.extend(own().map(|text| by_itself(text, &beside)));
         }
-        lines.extend(self.folder.iter().map(|f| format!("folder: {}", shown(f))));
-        lines.extend(self.environment.iter().map(|a| line("variable ", a)));
+        lines.append(&mut beside);
         lines.join("\n")
     }
 

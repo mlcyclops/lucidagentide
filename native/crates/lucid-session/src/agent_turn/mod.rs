@@ -110,8 +110,14 @@ impl<'a> Request<'a> {
     }
 }
 
-/// What a person allowed until the end of the turn.
-enum Grant {
+/// What a person allowed until the end of the turn, in the folder and with the variables of the call it was given for:
+/// the same command does something else with others.
+struct Grant {
+    place: [Option<Value>; 2],
+    of: Granted,
+}
+
+enum Granted {
     /// Commands that start only these programs and reach no further than this rank.
     Programs(HashSet<String>, u8),
     /// This very call again: its programs cannot be told.
@@ -119,22 +125,33 @@ enum Grant {
 }
 
 impl Grant {
+    fn place(arguments: Option<&Value>) -> [Option<&Value>; 2] {
+        ["cwd", "env"].map(|key| arguments?.get(key))
+    }
+
     fn of(command: &Command, arguments: Option<&Value>) -> Self {
-        if command.programs.is_empty() {
-            Self::Call(arguments.cloned())
-        } else {
-            Self::Programs(command.programs.iter().cloned().collect(), command.reach)
+        Self {
+            place: Self::place(arguments).map(Option::<&Value>::cloned),
+            of: if command.programs.is_empty() {
+                Granted::Call(arguments.cloned())
+            } else {
+                let programs = command.programs.iter().cloned().collect();
+                Granted::Programs(programs, command.reach)
+            },
         }
     }
 
     fn covers(&self, command: &Command, arguments: Option<&Value>) -> bool {
-        match self {
-            Self::Programs(programs, reach) => {
+        if Self::place(arguments) != self.place.each_ref().map(Option::as_ref) {
+            return false;
+        }
+        match &self.of {
+            Granted::Programs(programs, reach) => {
                 !command.programs.is_empty()
                     && command.reach <= *reach
                     && command.programs.iter().all(|p| programs.contains(p))
             }
-            Self::Call(call) => call.is_some() && call.as_ref() == arguments,
+            Granted::Call(call) => call.is_some() && call.as_ref() == arguments,
         }
     }
 }
@@ -671,11 +688,9 @@ impl Inner {
         let verdict = rule(self, session, &asked);
         let mut question = asked.question(&verdict);
         let once = asked.allow_once();
-        // An answer that allows has to reach omp as one.
-        let answerable = question
-            .choices
-            .iter()
-            .any(|c| c.meaning != Meaning::Refuse)
+        // An answer that allows has to reach omp as one, or be missing for a reason the card shows.
+        let answerable = (question.hides_a_part_of_a_command()
+            || (question.choices.iter()).any(|c| c.meaning != Meaning::Refuse))
             && (!question.has_own_choices() || once.is_some());
 
         let mut slot = locked(&self.live);
