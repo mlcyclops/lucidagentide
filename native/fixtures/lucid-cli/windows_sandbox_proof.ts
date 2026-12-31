@@ -33,15 +33,20 @@ async function agent(ask: Ask) {
   const web = async (url: string) => {
     try { return `${(await fetch(url, { proxy: process.env.HTTPS_PROXY, signal: AbortSignal.timeout(20_000) })).status}`; } catch (e) { return `error ${(e as Error).message}`; }
   };
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true });
-  child.on("error", () => {});
+  // The hardest child to end first. An AppContainer may not open NUL (`stdio: "ignore"`) before the host is prepared.
+  let child = 0;
+  const refusals: string[] = [];
+  for (const how of [{ stdio: "ignore", detached: true }, { stdio: "pipe", detached: true }, { stdio: "pipe", detached: false }] as const) {
+    try { child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], how).on("error", () => {}).pid ?? 0; } catch (e) { refusals.push(`${how.stdio} ${how.detached}: ${(e as Error).message}`); }
+    if (child) break;
+  }
   let interrupts = 0;
   process.on("SIGINT", () => {
     writeFileSync(join(ask.ws, `interrupt-${++interrupts}`), "");
     if (interrupts === 2) process.exit(9);
   });
   const seen = {
-    pids: [process.pid, child.pid ?? 0],
+    pids: child ? [process.pid, child] : [process.pid], refusals,
     tty: !!process.stdout.isTTY, size: [process.stdout.columns ?? 0, process.stdout.rows ?? 0],
     inside: tryWrite(join(ask.ws, "inside.txt")), outside: ask.outside.map(tryWrite),
     direct: ask.end === "exit" ? await tcp("1.1.1.1", 443) : "", named: ask.end === "exit" ? await tcp("example.com", 80) : "",
@@ -120,6 +125,7 @@ async function prove() {
       const seen = s.seen();
       console.log(JSON.stringify(seen, null, 1));
       check("a write in the workspace works", seen.inside === "written", seen.inside);
+      check("the agent started a child", seen.pids.length === 2, seen.refusals);
       check("stdin reaches the agent", seen.stdin === "from-stdin", seen.stdin);
       if (contained) {
         seen.outside.forEach((o: string, i: number) => check(`no write outside (${["home", "beside the workspace", "LUCID's folder", "lucid.exe"][i]})`, o !== "written", o));
