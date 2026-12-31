@@ -69,6 +69,14 @@ async function prove() {
   mkdirSync(join(root, "beside"));
   writeFileSync(join(home, ".omp", "lucid-egress.json"), JSON.stringify({ allowHosts: ["example.com"] }));
 
+  // omp as Bun installs it on Windows: an .exe that is not started itself, and beside it the name of the script.
+  const modules = join(root, "omp", "node_modules"), omp = join(modules, ".bin", "omp.exe");
+  mkdirSync(join(modules, ".bin"), { recursive: true });
+  mkdirSync(join(modules, "proof"));
+  writeFileSync(omp, "");
+  writeFileSync(join(modules, ".bin", "omp.bunx"), Buffer.from("proof\\cli.js\"\0bun \0", "utf16le"));
+  writeFileSync(join(modules, "proof", "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(modules, "proof", "cli.js"), new Bun.Transpiler({ loader: "ts", target: "bun" }).transformSync(readFileSync(import.meta.path, "utf8")));
   const policy = join(root, "policy.json");
   writeFileSync(policy, JSON.stringify({ security: { exec: { requireIsolation: true } } }));
 
@@ -78,13 +86,13 @@ async function prove() {
     const ask: Ask = { ws, outside: [join(home, "outside.txt"), join(root, "beside", "outside.txt"), join(import.meta.dir, "outside.txt"), lucid], end };
     const env = {
       ...process.env, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), LUCID_TUI_ENGINE: "0", LUCID_WORKSPACE: ws,
-      LUCID_BUN_BIN: process.execPath, LUCID_OMP_ONLY: import.meta.path, LUCID_PROOF: JSON.stringify(ask), PROOF_TOKEN: "not-for-the-agent", ...extra,
+      LUCID_BUN_BIN: process.execPath, LUCID_OMP_ONLY: omp, LUCID_PROOF: JSON.stringify(ask), PROOF_TOKEN: "not-for-the-agent", ...extra,
     };
     return { ws, env, seen: () => JSON.parse(readFileSync(join(ws, "seen.json"), "utf8")) };
   };
   // The helper, the executor and the agent all have the scenario's folder in their command line or environment.
   const processes = (ws: string, pids: number[]) => {
-    const ps = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ((@(${pids.join(",") || 0}) -contains $_.ProcessId) -or ($_.CommandLine -and $_.CommandLine.Contains('${ws}'))) } | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`;
+    const ps = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ((@(${pids.join(",") || -1}) -contains $_.ProcessId) -or ($_.CommandLine -and $_.CommandLine.Contains('${ws}'))) } | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`;
     return spawnSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).stdout.trim().split(/\r?\n/).filter(Boolean);
   };
   const gone = async (ws: string, pids: number[]) => {
