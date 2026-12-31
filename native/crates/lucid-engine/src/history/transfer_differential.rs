@@ -301,7 +301,8 @@ fn history_files_match_the_typescript_engine() {
     let dirs = [
         cwd,
         user.clone(),
-        format!("{user}/a/b:c"),
+        // Windows takes no `:` in the name of a folder.
+        format!("{user}/a/b{}c", if cfg!(windows) { '-' } else { ':' }),
         "/opt/lucid/none".to_owned(),
     ];
     let input = json!({

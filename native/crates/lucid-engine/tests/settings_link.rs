@@ -112,11 +112,12 @@ async fn answer(addr: SocketAddr, method: &str, path: &str, body: &Value) -> Val
         loop {
             let mut client = connect_when_up(addr).await;
             let (status, _, answer) = client.ask(&request).await;
-            if status == 200 {
-                return serde_json::from_slice(&answer).expect("JSON");
+            // 502 and 503: the program or its engine is not up yet.
+            if ![502, 503].contains(&status) {
+                return serde_json::from_slice(&answer).unwrap_or_else(|_| {
+                    panic!("{path}: {status} {}", String::from_utf8_lossy(&answer))
+                });
             }
-            let answer = String::from_utf8_lossy(&answer);
-            assert!([502, 503].contains(&status), "{path}: {status} {answer}");
             tokio::time::sleep(AGAIN).await;
         }
     })
