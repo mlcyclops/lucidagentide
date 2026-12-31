@@ -4,6 +4,8 @@
 //! The goal loop inside the shell, against a fake engine: the form, the run in the thread, Stop,
 //! the saved automations, and what a refused or unanswered call shows.
 
+mod double_press;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -110,6 +112,9 @@ impl Engine for Fake {
             return;
         }
         let body = self.answers.lock().expect("lock").get(&path).cloned();
+        // Unless a test says otherwise, the chat is in Agent: the goal form runs nothing without the mode.
+        let body = body
+            .or_else(|| (path == "/api/modes").then(|| mode_answer("agent", FullAutoIs::Accepted)));
         reply(body.ok_or(EngineError::NotStarted));
     }
 
@@ -1536,4 +1541,126 @@ fn the_dial_the_schedule_box_and_the_automations_switch_work_by_pointer_at_every
             assert_eq!(body["on"], true, "{at}");
         }
     }
+}
+
+/// The first click of a double click opens Agent's kinds, which moves the row: the second one lands on Full
+/// auto and must answer nothing.
+#[test]
+fn a_double_click_on_agent_turns_nothing_on() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    let badge = h
+        .get_all_by_label_contains("Model: ")
+        .next()
+        .expect("badge");
+    badge.click_accesskit();
+    settle(&mut h);
+    let at = h
+        .get_by_role_and_label(Role::RadioButton, "Agent")
+        .rect()
+        .center();
+    double_press::double_click(&mut h, at);
+    settle(&mut h);
+    assert_eq!(engine.count("/api/uimode"), 0, "{:?}", engine.paths());
+    assert!(!badge_says_full_auto(&h));
+}
+
+const UNREAD: &str = r#"{"ok":false,"error":"no"}"#;
+
+fn set_answer(engine: &Fake, path: &str, body: &str) {
+    engine
+        .answers
+        .lock()
+        .expect("lock")
+        .insert(path.to_owned(), body.to_owned());
+}
+
+#[test]
+fn a_failed_read_after_full_auto_is_not_shown_as_off() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    set_answer(&engine, "/api/modes", UNREAD);
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(has(&h, "Full auto may be on: the mode could not be read"));
+}
+
+#[test]
+fn a_first_read_that_fails_is_said() {
+    let engine = Fake::default().answer("/api/modes", UNREAD);
+    let mut h = harness(&engine);
+    // Asked again after five seconds; that answer is no better.
+    h.run_steps(400);
+    assert!(has(&h, "The mode could not be read"));
+}
+
+/// A timer-started schedule answers the mode with its own choice. The badge says it cannot tell, and reads
+/// the chat's mode again once the run ended.
+#[test]
+fn a_schedules_mode_is_not_taken_for_the_chats() {
+    let busy = |b: &str| json!({ "ok": true, "data": { "busy": b } }).to_string();
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy("an automation is running"));
+    let mut h = harness(&engine);
+    assert!(has(&h, "The mode could not be read"));
+    set_answer(&engine, "/api/session/busy", &busy(""));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    // Asked again after five seconds.
+    h.run_steps(200);
+    assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+}
+
+#[test]
+fn the_goal_form_runs_nothing_and_promises_no_limits_without_the_mode() {
+    let engine = Fake::default().answer("/api/modes", UNREAD);
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert!(has(&h, "Couldn't read the mode"));
+    assert!(!has(&h, "runs read-only commands only"));
+    let run = h.get_by_role_and_label(Role::Button, "Run loop");
+    assert!(run.accesskit_node().is_disabled());
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::New),
+    );
+    press(&mut h, "Retry");
+    assert!(has(&h, "runs read-only commands only"));
+}
+
+#[test]
+fn an_empty_goal_is_said_before_the_risk_note() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::New));
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    assert!(has(&h, "Add a goal"));
+    assert!(!has(&h, "Enable full auto-mode?"));
+}
+
+#[test]
+fn a_refused_schedule_full_auto_is_said() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer(
+            "/api/automations",
+            r#"{"ok":true,"data":{"id":"a1","fullAuto":false}}"#,
+        );
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    assert!(has(&h, "Full auto was not turned on for it"));
 }

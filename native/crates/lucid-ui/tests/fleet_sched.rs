@@ -653,6 +653,25 @@ fn sched_new_job_validates_then_posts_disarmed_spec() {
 }
 
 #[test]
+fn sched_a_second_save_waits_for_the_first_answer() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS_EMPTY));
+    type_into(&mut h, Role::TextInput, "Name", "Nightly");
+    type_into(&mut h, Role::MultilineTextInput, "Prompt", "triage");
+    *h.state().engine.hold.lock().expect("lock") = true;
+    for _ in 0..2 {
+        h.get_by_label("Save job").click();
+        h.run();
+    }
+    assert_eq!(posts(&h).len(), 1, "one job while the engine is slow");
+    // The engine refused: the form is kept and can be saved again.
+    release(&mut h, |_| {});
+    h.run();
+    h.get_by_label("Save job").click();
+    h.run();
+    assert_eq!(posts(&h).len(), 2);
+}
+
+#[test]
 fn sched_close_rereads_the_list_for_the_header_tile() {
     let mut h = harness("lucid-dark", WIDE, Some(JOBS));
     let gets = |h: &Harness<'static, State>| {
@@ -918,6 +937,29 @@ fn sched_runs_say_their_state_and_report() {
 }
 
 #[test]
+fn sched_a_double_click_opens_a_report_once() {
+    let mut h = harness("lucid-dark", NARROW, Some(REPORTS));
+    let asked = desktop(&h, |_| true);
+    open_history(&mut h);
+    for (n, label) in [
+        (1, "Open this report in your browser"),
+        (2, "Show this report in its folder"),
+    ] {
+        h.get_all_by_label(label)
+            .next()
+            .expect(label)
+            .scroll_to_me();
+        h.run_steps(4);
+        let at = h.get_all_by_label(label).next().expect(label).rect();
+        double_press::double_click(&mut h, at.center());
+        wait_for(&asked, n);
+        // A second ask would be on a thread of its own.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(asked.lock().expect("lock").len(), n, "{label}");
+    }
+}
+
+#[test]
 fn sched_without_a_desktop_only_copies_the_path() {
     let mut h = harness("lucid-dark", NARROW, Some(REPORTS));
     open_history(&mut h);
@@ -1067,6 +1109,19 @@ fn sched_sheet_takes_real_presses_in_the_shell() {
                     .accesskit_node()
                     .toggled(),
                 Some(egui::accesskit::Toggled::True)
+            );
+            // Esc with the model list open closes the list only.
+            press(&mut h, Role::ComboBox, "Model");
+            assert!(h.query_by_label("Gem Y").is_some(), "{size:?}");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(6);
+            assert!(
+                h.query_by_label("Gem Y").is_none(),
+                "Esc closes the list at {size:?}"
+            );
+            assert!(
+                h.query_by_label("New job").is_some(),
+                "and leaves the sheet open at {size:?}"
             );
             h.key_press(egui::Key::Escape);
             h.run_steps(6);

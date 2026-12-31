@@ -196,6 +196,10 @@ impl Engine for Fake {
         if call.path == "/api/needed" {
             return reply(Ok(json!({ "ok": true }).to_string()));
         }
+        // The badge says nothing of a mode that is not full auto.
+        if call.path == "/api/modes" {
+            return reply(Ok(r#"{"ok":true,"data":{"ui":"plan"}}"#.to_owned()));
+        }
         let mut w = self.world();
         let path = call.path.clone();
         let post = call.method == Method::Post;

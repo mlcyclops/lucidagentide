@@ -12,12 +12,43 @@ use serde_json::{Value, json};
 use super::super::super::{AreaCtx, EngineCall};
 use super::super::card_models::CardModels;
 use super::super::policy::PolicyReads;
-use super::super::sched::cron::FixedZone;
+use super::super::sched::cron::Zone;
 use super::Key2;
 use super::schedule::{self, Cron, DAY_NAMES, Job, PROMPT_MAX, REPEATS, Repeat, ScheduleForm};
+use crate::areas::jobs::local_offset_min;
 use crate::areas::jobs::report::{OWN_MODEL, REPORT_LABEL, Reports, run_state};
 use crate::areas::jobs::view::Running;
 use crate::areas::settings::form::clicked_once;
+
+/// The zone the engine's instants are shown in: the UTC offset (minutes east) at each one, `None`
+/// when the system names no zone, which reads as UTC.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LocalZone(pub(super) fn(i64) -> Option<i32>);
+
+impl Default for LocalZone {
+    fn default() -> Self {
+        Self(local_offset_min)
+    }
+}
+
+impl LocalZone {
+    /// Says the times read in UTC, when the system names no zone.
+    pub(super) fn utc_note(self, ui: &mut Ui, p: &Palette, now: i64) {
+        if (self.0)(now).is_none() {
+            ui.label(
+                RichText::new("Times shown in UTC.")
+                    .small()
+                    .color(c(p, "txt-3")),
+            );
+        }
+    }
+}
+
+impl Zone for LocalZone {
+    fn offset_min(&self, utc_ms: i64) -> i64 {
+        i64::from((self.0)(utc_ms).unwrap_or(0))
+    }
+}
 
 /// The form and the jobs it lists.
 #[derive(Debug, Default)]
@@ -38,6 +69,7 @@ pub(super) struct Form {
     models: CardModels,
     policy: PolicyReads,
     reports: Reports,
+    pub(super) zone: LocalZone,
     msg: Option<(String, bool)>,
     saving: bool,
     /// The (folder, instructions) of the save in flight.
@@ -100,7 +132,7 @@ impl Form {
                                 .to_owned(),
                             once: j.get("once").and_then(Value::as_bool) == Some(true),
                         };
-                        let line = schedule::describe_schedule(&cron, now);
+                        let line = schedule::describe_schedule(&cron, now, &self.zone);
                         (format!("Scheduled: {line}."), true)
                     }
                     Err(_) => (
@@ -136,10 +168,10 @@ impl Form {
         let mut calls = Vec::new();
         self.draft.get_or_insert_with(|| ScheduleForm {
             repeat: Repeat::Daily,
-            time: schedule::default_time(now),
-            date: schedule::iso_day(now, 1),
+            time: schedule::default_time(now, &self.zone),
+            date: schedule::iso_day(now, 1, &self.zone),
             days: vec![1, 2, 3, 4, 5],
-            dom: schedule::day_of_month(now).min(28),
+            dom: schedule::day_of_month(now, &self.zone).min(28),
         });
         ui.horizontal(|ui| {
             ui.label("Agent folder");
@@ -153,21 +185,24 @@ impl Form {
         let summary = match &self.jobs {
             None => "Loading schedules...".to_owned(),
             Some(Err(e)) => format!("Schedules unavailable: {e}"),
-            Some(Ok(_)) => schedule::schedule_summary(&mine, now),
+            Some(Ok(_)) => schedule::schedule_summary(&mine, now, &self.zone),
         };
         ui.add(Label::new(RichText::new(summary).small().color(c(p, "txt-3"))).truncate());
+        if !mine.is_empty() {
+            self.zone.utc_note(ui, p, now);
+        }
         for j in &mine {
             // Each row's ids follow its job, not its position: after a delete the next row's
             // button must not inherit the deleted one's focus.
             ui.push_id(&j.id, |ui| {
-                job_row(ui, p, j, now, &mut calls);
+                job_row(ui, p, j, now, self.zone, &mut calls);
                 run_toggle(
                     ui,
                     ctx,
                     j,
                     &self.running,
                     &mut self.runs_open,
-                    &self.reports,
+                    (&self.reports, &self.zone),
                 );
             });
         }
@@ -203,14 +238,20 @@ impl Form {
         let (note, warn) = match cron {
             Err(why) => ((*why).to_owned(), true),
             Ok(cr) => {
-                let next = schedule::next_run(&cr.cron, now)
+                // Without a readable zone the next date is found on the UTC calendar.
+                let by = if (self.zone.0)(now).is_none() {
+                    " (date by UTC)"
+                } else {
+                    ""
+                };
+                let next = schedule::next_run(&cr.cron, now, &self.zone)
                     .filter(|_| !cr.once)
-                    .map(|t| format!(" Next: {} (date by UTC).", schedule::fmt_when(t)))
+                    .map(|t| {
+                        let when = schedule::fmt_when(&self.zone, t);
+                        format!(" Next: {when}{by}.")
+                    })
                     .unwrap_or_default();
-                let line = schedule::describe_schedule(cr, now);
-                // Deliberate: the engine fires the cron on the local clock face, so the time is right;
-                // the area has no local zone yet, so the next date is found on the UTC calendar and
-                // says so until the shell provides the zone.
+                let line = schedule::describe_schedule(cr, now, &self.zone);
                 (
                     format!("{line}.{next} LUCID must be open then (minimized is fine)."),
                     false,
@@ -310,7 +351,14 @@ impl Form {
 }
 
 /// One of this Agent's schedules, with pause or resume and delete.
-fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, EngineCall)>) {
+fn job_row(
+    ui: &mut Ui,
+    p: &Palette,
+    j: &Job,
+    now: i64,
+    zone: LocalZone,
+    calls: &mut Vec<(Key2, EngineCall)>,
+) {
     let live = j.armed && j.suspended.is_none();
     Frame::new()
         .stroke(egui::Stroke::new(1.0, c(p, "line")))
@@ -321,7 +369,7 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
                 let room = ui.available_width() - 150.0;
                 ui.allocate_ui(vec2(room.max(60.0), 36.0), |ui| {
                     ui.vertical(|ui| {
-                        let d = schedule::describe_schedule(&j.cron, now);
+                        let d = schedule::describe_schedule(&j.cron, now, &zone);
                         let tip = if j.model.is_empty() {
                             j.prompt.clone()
                         } else {
@@ -330,7 +378,7 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
                         tooltip(one_line_label(ui, &d), &tip);
                         let color = c(p, if live { "txt-2" } else { "txt-4" });
                         ui.add(
-                            Label::new(RichText::new(j.when()).small().color(color))
+                            Label::new(RichText::new(j.when(&zone)).small().color(color))
                                 .truncate()
                                 .show_tooltip_when_elided(true),
                         );
@@ -364,7 +412,7 @@ fn run_toggle(
     j: &Job,
     running: &[String],
     open: &mut Option<String>,
-    reports: &Reports,
+    (reports, zone): (&Reports, &LocalZone),
 ) {
     let Some(last) = j.history.first() else {
         return;
@@ -373,7 +421,7 @@ fn run_toggle(
     let shown = open.as_ref() == Some(&j.id);
     let text = format!(
         "Last run {}: {}",
-        schedule::fmt_when(last.started_at),
+        schedule::fmt_when(zone, last.started_at),
         run_state(last, running).0
     );
     let r = ui.add(Button::new(RichText::new(text).small()).selected(shown));
@@ -383,16 +431,15 @@ fn run_toggle(
         *open = (!shown).then(|| j.id.clone());
     }
     if shown {
-        // Times read in UTC, as the rest of this form does.
-        reports.runs(ui, ctx, &j.history, running, &FixedZone(0));
+        reports.runs(ui, ctx, &j.history, running, zone);
     }
 }
 
 /// The repeat choice and the fields it needs, then the time of day.
 fn fields(ui: &mut Ui, f: &mut ScheduleForm) {
     ui.horizontal_wrapped(|ui| {
-        // Deliberate: Once is left out until the shell provides the local zone. Its date check
-        // would compare on the UTC clock and the engine could then fire it a year later.
+        // Deliberate: Once is left out: its date check compares on the UTC clock and the engine
+        // could then fire it a year later.
         for (r, label) in REPEATS.into_iter().filter(|(r, _)| *r != Repeat::Once) {
             if ui.selectable_label(f.repeat == r, label).clicked() {
                 f.repeat = r;

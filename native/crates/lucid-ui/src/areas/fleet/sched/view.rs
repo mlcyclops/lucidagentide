@@ -396,7 +396,7 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut JobsSheet, now: i64) {
             "Save job"
         };
         let save = Button::new(save).icon("check").kind(ButtonKind::Ok);
-        if ui.add(save).clicked() {
+        if ui.add_enabled(!s.is_saving(), save).clicked() {
             s.save(ctx);
         }
         if editing.is_some() && ui.add(Button::new("Cancel").icon("close")).clicked() {

@@ -69,6 +69,9 @@ impl Engine for FakeEngine {
             (Method::Get, "/api/agent") if call.path.contains("id=") => Some(SPEC),
             (Method::Get, "/api/agent") => Some(LIST),
             (Method::Get, "/api/agent/traces") => Some(TRACES),
+            (Method::Get, "/api/agent/trace") => Some(
+                r#"{"ok":true,"data":{"trace":{"name":"Issue triage","status":"done","started_at":1790003600000,"finished_at":1790003642000,"model":"m","lineage":["r2"],"events":[]}}}"#,
+            ),
             (Method::Get, "/api/jobs") => {
                 let deleted = self.deleted.lock().expect("lock").clone();
                 let mut v: serde_json::Value = serde_json::from_str(JOBS).expect("jobs fixture");
@@ -134,11 +137,21 @@ struct State {
     applied: bool,
 }
 
-/// The Agent Builder on its own, without the shell's side panel around it.
+/// The Agent Builder on its own, without the shell's side panel around it, its schedule times in
+/// UTC whatever the machine's zone.
 fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, State>, Calls) {
+    harness_in(theme_id, size, agents, |_| Some(0))
+}
+
+fn harness_in(
+    theme_id: &str,
+    size: Vec2,
+    agents: Agents,
+    offset_min: fn(i64) -> Option<i32>,
+) -> (Harness<'static, State>, Calls) {
     let calls = Calls::default();
     let state = State {
-        area: fleet::builder::area(),
+        area: fleet::builder::area_in_zone(offset_min),
         engine: FakeEngine {
             agents,
             calls: Arc::clone(&calls),

@@ -212,6 +212,14 @@ pub fn area() -> Box<dyn Area> {
     Box::new(Builder::default())
 }
 
+/// [`area`] showing schedule times at a pinned UTC offset (minutes east at an instant; `None` is
+/// a system with no readable zone), for tests and evidence.
+pub fn area_in_zone(offset_min: fn(i64) -> Option<i32>) -> Box<dyn Area> {
+    let mut b = Builder::default();
+    b.form.zone = sched::LocalZone(offset_min);
+    Box::new(b)
+}
+
 impl Area for Builder {
     fn id(&self) -> AreaId {
         AreaId::AgentBuilder
@@ -1164,6 +1172,8 @@ impl Builder {
                         ui,
                         "Templates are scanned and held for your review exactly like any imported agent, then they're yours to edit.",
                     );
+                } else {
+                    self.form.zone.utc_note(ui, p, now_ms());
                 }
                 match self.side_data.clone() {
                     None => {
@@ -1192,7 +1202,8 @@ impl Builder {
                         loading(ui);
                     }
                     Some(Ok(d)) if d.get("trace").is_some_and(Value::is_object) => {
-                        trace_ui(ui, p, &d["trace"]);
+                        self.form.zone.utc_note(ui, p, now_ms());
+                        trace_ui(ui, p, &d["trace"], self.form.zone);
                     }
                     Some(_) => {
                         note(
@@ -1209,7 +1220,9 @@ impl Builder {
     }
 
     fn side_row(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>, row: &Value) {
-        let when = |k: &str| schedule::fmt_when(row.get(k).and_then(Value::as_i64).unwrap_or(0));
+        let zone = self.form.zone;
+        let when =
+            |k: &str| schedule::fmt_when(&zone, row.get(k).and_then(Value::as_i64).unwrap_or(0));
         let num = |k: &str| row.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         let plural = |n: f64, w: &str| {
             format!(
@@ -1563,7 +1576,7 @@ impl Builder {
     }
 }
 
-fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value) {
+fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value, zone: sched::LocalZone) {
     let num = |k: &str| t.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let dur = if num("finished_at") > 0.0 {
         format!(
@@ -1580,7 +1593,10 @@ fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value) {
     let mut meta = format!(
         "{} · {} · {dur} · model {}",
         text(t, "name"),
-        schedule::fmt_when(t.get("started_at").and_then(Value::as_i64).unwrap_or(0)),
+        schedule::fmt_when(
+            &zone,
+            t.get("started_at").and_then(Value::as_i64).unwrap_or(0)
+        ),
         text(t, "model")
     );
     if depth > 1 {
@@ -1893,6 +1909,7 @@ fn branch_choices(
 
 #[cfg(test)]
 mod golden {
+    use super::super::sched::cron::FixedZone;
     use super::flow::{ModelOption, Tier, resolve_agent_tier_model};
     use super::schedule::{Cron, describe_schedule, next_run};
 
@@ -1918,13 +1935,16 @@ mod golden {
             // Bun's en-US time puts U+202F before AM/PM; the port writes a plain space.
             let want = c[1].replace('\u{202f}', " ");
             let got = match c[0] {
-                "nextRun" => next_run(c[2], now).map_or("none".into(), |t| t.to_string()),
+                "nextRun" => {
+                    next_run(c[2], now, &FixedZone(0)).map_or("none".into(), |t| t.to_string())
+                }
                 "describe" => describe_schedule(
                     &Cron {
                         cron: c[2].into(),
                         once: c[3] == "1",
                     },
                     now,
+                    &FixedZone(0),
                 ),
                 _ => {
                     let tier = if c[3] == "max" {

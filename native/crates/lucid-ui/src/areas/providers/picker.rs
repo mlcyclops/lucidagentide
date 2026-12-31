@@ -16,7 +16,6 @@ use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
-use super::ModelsRefreshed;
 use super::auth::{AuthStatus, ProviderAuth, truthy};
 use super::hub::{configured_provider_count, credentialed_provider_ids};
 use super::hub_signin::{is_paste_flow, show_code_flow};
@@ -31,10 +30,11 @@ use super::picker_families::{
     split_local_models, starred_of, toggle_fav, usage_from_sessions,
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
-use crate::areas::RecoveryEvent;
+use super::{ModelsRefreshed, PromptSent};
 use crate::areas::chat::is_idle;
 use crate::areas::omp_lists::{FRESH_CONFIG, list_is_old};
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
+use crate::areas::{ModeMark, RecoveryEvent};
 
 /// The footer button.
 pub const ADD_PROVIDERS: &str = "Add or manage providers";
@@ -520,13 +520,16 @@ impl PickerScreen {
         }
     }
 
-    /// Whether the engine said the main chat is in full auto.
-    pub(crate) fn full_auto(&self) -> bool {
-        self.mode.full_auto()
+    /// What the title bar says of full auto.
+    pub(crate) fn mode_mark(&self) -> ModeMark {
+        self.mode.mark()
     }
 
     /// The mode is the engine's: a session, a folder or an engine that changed asks it again.
     pub(crate) fn follow_mode(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get::<PromptSent>().is_some() {
+            self.mode.read(ctx);
+        }
         match event {
             ShellEvent::SessionOpened { .. }
             | ShellEvent::SessionReset

@@ -18,8 +18,9 @@ use lucid_ui_kit::widgets::tooltip;
 use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
+use crate::areas::ModeMark;
 use crate::areas::providers::ShowModels;
-use crate::areas::providers::full_auto::ON_TIP;
+use crate::areas::providers::full_auto::{MAY_BE_ON_TIP, ON_TIP, UNREAD_TIP};
 use crate::areas::{AreaCtx, AreaId, ShellEvent};
 
 /// `.titlebar` height.
@@ -287,8 +288,8 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         x += 13.0;
     }
     if let Some(icon) = chip.icon {
-        // The bolt is only ever full auto's, in its amber.
-        let tint = if icon == "bolt" {
+        // The bolt and the note are only ever full auto's, in its amber.
+        let tint = if icon == "bolt" || icon == "info" {
             color(p, "amber-txt")
         } else if hot {
             color(p, "accent-2")
@@ -396,24 +397,38 @@ impl Shell {
         }
         let (id, name) = self.frame.model();
         // P-AUTO.FULL2: full auto shows on the badge that opens its switch.
-        let auto = self.areas.iter().any(|a| a.full_auto());
-        let label = if auto {
-            format!("Model: {name}. Full auto is on")
-        } else {
-            format!("Model: {name}")
+        let mark = self
+            .areas
+            .iter()
+            .map(|a| a.mode_mark())
+            .find(|m| *m != ModeMark::Off)
+            .unwrap_or_default();
+        let (said, tip, icon) = match mark {
+            ModeMark::Full => (". Full auto is on", Some(ON_TIP), Some("bolt")),
+            ModeMark::UnreadWasFull => (
+                ". Full auto may be on: the mode could not be read",
+                Some(MAY_BE_ON_TIP),
+                Some("info"),
+            ),
+            ModeMark::Unread => (
+                ". The mode could not be read",
+                Some(UNREAD_TIP),
+                Some("info"),
+            ),
+            _ => ("", None, None),
         };
-        let tip = if auto {
-            ON_TIP.to_owned()
-        } else {
-            format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose")
-        };
+        let label = format!("Model: {name}{said}");
+        let tip = tip.map_or_else(
+            || format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
+            str::to_owned,
+        );
         let model = chip(
             ui,
             p,
             &Chip {
                 name: &label,
                 text: name,
-                icon: auto.then_some("bolt"),
+                icon,
                 dot: Some(if self.engine.is_running() {
                     "green"
                 } else {

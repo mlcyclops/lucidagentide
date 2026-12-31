@@ -181,7 +181,7 @@ fn wall_ms() -> i64 {
 
 /// The system zone's offset at `ms`, in minutes east of UTC; `None` when the system names no
 /// zone jiff can read.
-fn local_offset_min(ms: i64) -> Option<i32> {
+pub(crate) fn local_offset_min(ms: i64) -> Option<i32> {
     let at = jiff::Timestamp::from_millisecond(ms).ok()?;
     let zone = jiff::tz::TimeZone::try_system().ok()?;
     Some(zone.to_offset(at).seconds() / 60)

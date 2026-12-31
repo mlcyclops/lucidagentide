@@ -20,6 +20,12 @@ use crate::areas::{AreaCtx, EngineCall};
 /// The tip of the badge that opens the switch, while full auto is on.
 pub(crate) const ON_TIP: &str =
     "Full auto is on|The agent never asks. Click to change the model, mode or thinking.";
+/// The badge's tip while the mode could not be read after full auto was on.
+pub(crate) const MAY_BE_ON_TIP: &str =
+    "Full auto may be on|The mode could not be read. Click to read it again.";
+/// The badge's tip while the mode could not be read.
+pub(crate) const UNREAD_TIP: &str =
+    "Mode unknown|The mode could not be read. Click to read it again.";
 /// Why the choice cannot be made.
 pub(crate) const ORG_OFF: &str = "Your organization turned full auto off.";
 /// Share's switch: its name, then what it means.
@@ -27,6 +33,8 @@ const GUEST_NAME: &str = "Prompts from the edit link follow my full auto";
 const GUEST_WHAT: &str =
     "While this chat is in full auto, they run without asking, from your phone too.";
 const GUEST_WARNING: &str = "Anyone with that link can then run commands on this computer.";
+const GUEST_READING: &str = "Reading the full auto setting\u{2026}";
+const GUEST_UNREAD: &str = "Could not read this setting";
 const GUEST_OFF: &str = "Off, each risky step waits for you at this desk.";
 
 /// `FullAutoState` of a mode answer. The default is what nobody answered: not offered, nothing accepted.
@@ -210,10 +218,20 @@ impl GuestSwitch {
         self.pass = Some(pass);
         self.drain(ctx);
         let l = look(ui.ctx());
-        let mut on = self.on.unwrap_or_default();
-        let free = self.on.is_some() && self.out.is_none();
-        let r = ui.add_enabled(free, egui::Checkbox::new(&mut on, GUEST_NAME));
-        if r.changed() {
+        // Without the engine's word there is no box: an unchecked one would say "off", and it is on by default.
+        let Some(mut on) = self.on else {
+            if self.out.is_some() {
+                SMALL.label(ui, GUEST_READING, l.txt_3);
+            } else {
+                SMALL.label(ui, GUEST_UNREAD, l.red_txt);
+                if ui.button("Retry").clicked() {
+                    self.send(ctx, EngineCall::get("/api/modes"));
+                }
+            }
+            return;
+        };
+        let box_ = egui::Checkbox::new(&mut on, GUEST_NAME);
+        if ui.add_enabled(self.out.is_none(), box_).changed() {
             let body = json!({ "on": on }).to_string();
             self.send(ctx, EngineCall::post("/api/collab/guest-auto", body));
         }
@@ -279,6 +297,41 @@ mod tests {
         ] {
             assert_eq!(Seen::of(&data), Seen::default(), "{data}");
         }
+    }
+
+    /// Every read fails.
+    #[derive(Debug, Default)]
+    struct Deaf;
+
+    impl Engine for Deaf {
+        fn call(&self, _: EngineCall, reply: EngineReply) {
+            reply(Err(EngineError::Failed("no".into())));
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn stream(&self, _: StreamCall) -> EngineStream {
+            EngineStream::new().0
+        }
+    }
+
+    #[test]
+    fn a_guest_switch_that_could_not_be_read_is_not_drawn_as_off() {
+        let requests = Requests::default();
+        let mut h = Harness::new_ui_state(
+            move |ui, switch: &mut GuestSwitch| {
+                let theme = lucid_ui_kit::theme::lucid_dark();
+                switch.ui(ui, &AreaCtx::new(theme, &requests, &Deaf));
+            },
+            GuestSwitch::default(),
+        );
+        h.run();
+        let name = "Prompts from the edit link follow my full auto";
+        assert!(h.query_by_label(name).is_none(), "no box without an answer");
+        assert!(h.query_by_label("Could not read this setting").is_some());
+        assert!(h.query_by_label("Retry").is_some());
     }
 
     #[test]

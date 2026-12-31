@@ -14,6 +14,7 @@ use super::view::{JobRun, Running};
 use crate::areas::AreaCtx;
 use crate::areas::fleet::sched::cron::{Zone, wall};
 use crate::areas::preview::{Desktop, PathCall};
+use crate::areas::settings::form::clicked_once;
 
 /// The report checkbox of every schedule form.
 pub(crate) const REPORT_LABEL: &str = "Write an HTML report of each run and open it in the browser";
@@ -69,6 +70,36 @@ fn when(at: i64, zone: &dyn Zone) -> String {
         w.minute,
         if w.hour < 12 { "AM" } else { "PM" }
     )
+}
+
+/// One run as the list writes it, without its report.
+#[derive(Debug)]
+pub(crate) struct RunLine<'a> {
+    pub when: String,
+    pub word: &'a str,
+    /// Palette color of `word`.
+    pub tone: &'static str,
+    /// "7 min", or "" for a run with no length.
+    pub took: String,
+    pub note: Option<&'a str>,
+}
+
+pub(crate) fn run_line<'a>(r: &'a JobRun, running: Running, zone: &dyn Zone) -> RunLine<'a> {
+    let (word, tone) = run_state(r, running);
+    let took = r.ended_at.filter(|&e| e > r.started_at).map(|end| {
+        let min = (end.saturating_sub(r.started_at).saturating_add(30_000) / 60_000).max(1);
+        format!("{min} min")
+    });
+    RunLine {
+        when: when(r.started_at, zone),
+        word,
+        tone,
+        took: took.unwrap_or_default(),
+        note: r
+            .note
+            .as_deref()
+            .filter(|n| !n.is_empty() && *n != "running"),
+    }
 }
 
 /// Only an `.html` or `.htm` path gets an Open button, so a job store someone edited cannot
@@ -144,22 +175,15 @@ impl Reports {
         for (i, r) in runs.iter().enumerate() {
             ui.push_id(("run", i), |ui| {
                 // Only the newest run can still be going.
-                let (word, tone) = run_state(r, if i == 0 { running } else { Running::No });
+                let line = run_line(r, if i == 0 { running } else { Running::No }, zone);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(small(when(r.started_at, zone), "txt-3"));
-                    ui.label(small(word.to_owned(), tone).strong());
-                    if let Some(end) = r.ended_at.filter(|&e| e > r.started_at) {
-                        let min = (end.saturating_sub(r.started_at).saturating_add(30_000)
-                            / 60_000)
-                            .max(1);
-                        ui.label(small(format!("{min} min"), "txt-3"));
+                    ui.label(small(line.when, "txt-3"));
+                    ui.label(small(line.word.to_owned(), line.tone).strong());
+                    if !line.took.is_empty() {
+                        ui.label(small(line.took, "txt-3"));
                     }
                 });
-                if let Some(n) = r
-                    .note
-                    .as_deref()
-                    .filter(|n| !n.is_empty() && *n != "running")
-                {
+                if let Some(n) = line.note {
                     let label = Label::new(small(n.to_owned(), "txt-3")).truncate();
                     tooltip(ui.add(label), n);
                 }
@@ -181,16 +205,11 @@ impl Reports {
                 ui.ctx().request_repaint();
             }
             if let Some(d) = desktop {
-                if ui
-                    .add(button("folder", "Show this report in its folder"))
-                    .clicked()
-                {
+                if clicked_once(&ui.add(button("folder", "Show this report in its folder"))) {
                     self.ask(ui.ctx(), Arc::clone(&d.show_in_folder), path);
                 }
                 if openable(path)
-                    && ui
-                        .add(button("link", "Open this report in your browser"))
-                        .clicked()
+                    && clicked_once(&ui.add(button("link", "Open this report in your browser")))
                 {
                     self.ask(ui.ctx(), Arc::clone(&d.open_file), path);
                 }

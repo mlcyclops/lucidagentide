@@ -4,20 +4,17 @@
 //! "Schedule this Agent" as pure rules (`desktop/renderer/agent_schedule.ts`) over the fleet's
 //! one `desktop/cron.ts` port, [`super::super::sched::cron`].
 //!
-//! Every instant here is *wall* milliseconds: epoch ms on the local clock face. The crate has no
-//! time zone source, so the area feeds UTC (see `PORTING` notes in the report); the cron the form
-//! writes is clock-face text either way, and the engine reads it in its own zone.
+//! The cron the form writes is clock-face text, and the engine reads it in its own zone. The
+//! form's defaults, the next fire and the instants the engine reports are read in the zone passed
+//! in. Only the one-time date check still runs on the UTC clock ([`Repeat::Once`] is not offered).
 
 use serde_json::Value;
 
 use crate::areas::jobs::view::JobRun;
 
 use super::super::sched::cron::{
-    FixedZone, civil_from_days, days_from_civil, next_fire, parse_cron, wall,
+    Zone, civil_from_days, days_from_civil, next_fire, parse_cron, wall,
 };
-
-/// The area feeds UTC wall milliseconds (see the module doc).
-const UTC: FixedZone = FixedZone(0);
 
 /// One of the five repeats (`Repeat`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,9 +157,9 @@ pub(crate) fn fmt_time(hour: i64, minute: i64) -> String {
     format!("{h12}:{minute:02} {}", if hour < 12 { "AM" } else { "PM" })
 }
 
-/// `fmtWhen`: "Tue, Dec 2, 9:00 AM".
-pub(crate) fn fmt_when(ms: i64) -> String {
-    let w = wall(&UTC, ms);
+/// `fmtWhen`: "Tue, Dec 2, 9:00 AM" on the clock of `zone`.
+pub(crate) fn fmt_when(zone: &dyn Zone, ms: i64) -> String {
+    let w = wall(zone, ms);
     let mon = MONTHS[usize::try_from(w.month - 1).unwrap_or(0)];
     let dow = DAY_NAMES[usize::try_from(w.dow).unwrap_or(0)];
     format!("{dow}, {mon} {}, {}", w.day, fmt_time(w.hour, w.minute))
@@ -179,18 +176,18 @@ fn ordinal(n: u32) -> String {
 }
 
 /// `firesBetween(expr, from, to, 1)[0]`.
-fn first_fire(cron: &str, from: i64, to: i64) -> Option<i64> {
-    next_fire(cron, from, &UTC).filter(|&t| t <= to)
+fn first_fire(cron: &str, from: i64, to: i64, zone: &dyn Zone) -> Option<i64> {
+    next_fire(cron, from, zone).filter(|&t| t <= to)
 }
 
 /// `nextRun`: the next fire after `now`, within 400 days.
-pub(crate) fn next_run(cron: &str, now: i64) -> Option<i64> {
-    first_fire(cron, now, now + 400 * DAY)
+pub(crate) fn next_run(cron: &str, now: i64, zone: &dyn Zone) -> Option<i64> {
+    first_fire(cron, now, now + 400 * DAY, zone)
 }
 
 /// `describeSchedule`: one line, "Every weekday at 9:00 AM"; the raw cron when it is not one of
 /// the shapes the form writes.
-pub(crate) fn describe_schedule(job: &Cron, now: i64) -> String {
+pub(crate) fn describe_schedule(job: &Cron, now: i64, zone: &dyn Zone) -> String {
     let (cron, once) = (job.cron.as_str(), job.once);
     let Some(f) =
         parse_cron(cron).filter(|f| f.minute.is_power_of_two() && f.hour.is_power_of_two())
@@ -202,8 +199,8 @@ pub(crate) fn describe_schedule(job: &Cron, now: i64) -> String {
         i64::from(f.minute.trailing_zeros()),
     );
     if once {
-        return match first_fire(cron, now - 60_000, now + 400 * DAY) {
-            Some(t) => format!("Once on {}", fmt_when(t)),
+        return match first_fire(cron, now - 60_000, now + 400 * DAY, zone) {
+            Some(t) => format!("Once on {}", fmt_when(zone, t)),
             None => format!("Once at {at}"),
         };
     }
@@ -282,13 +279,13 @@ impl Job {
     }
 
     /// The status line the list shows (`paintSchedList` `when`).
-    pub(crate) fn when(&self) -> String {
+    pub(crate) fn when(&self, zone: &dyn Zone) -> String {
         let live = self.armed && self.suspended.is_none();
         if let Some(s) = &self.suspended {
             return s.clone();
         }
         match (live, self.next_fire_at, self.ran_once()) {
-            (true, Some(t), _) => format!("Next {}", fmt_when(t)),
+            (true, Some(t), _) => format!("Next {}", fmt_when(zone, t)),
             (_, _, Some(t)) => format!(
                 "{} {}",
                 if self.last_outcome.as_deref() == Some("cancelled") {
@@ -296,7 +293,7 @@ impl Job {
                 } else {
                     "Ran"
                 },
-                fmt_when(t)
+                fmt_when(zone, t)
             ),
             _ => "Paused".into(),
         }
@@ -334,7 +331,7 @@ pub(crate) fn agent_jobs<'a>(jobs: &'a [Job], folder: &str) -> Vec<&'a Job> {
 }
 
 /// `scheduleSummary`: the rail item's second line.
-pub(crate) fn schedule_summary(jobs: &[&Job], now: i64) -> String {
+pub(crate) fn schedule_summary(jobs: &[&Job], now: i64, zone: &dyn Zone) -> String {
     let armed: Vec<i64> = jobs
         .iter()
         .filter(|j| j.armed && j.suspended.is_none())
@@ -347,7 +344,7 @@ pub(crate) fn schedule_summary(jobs: &[&Job], now: i64) -> String {
         Some(&next) => format!(
             "{} scheduled · next {}",
             armed.len(),
-            fmt_when(next.max(now))
+            fmt_when(zone, next.max(now))
         ),
     }
 }
@@ -366,24 +363,28 @@ pub(crate) fn job_name(agent: &str, prompt: &str) -> String {
 }
 
 /// `defaultTime`: the next whole hour.
-pub(crate) fn default_time(now: i64) -> String {
-    format!("{:02}:00", wall(&UTC, now + 3_600_000).hour)
+pub(crate) fn default_time(now: i64, zone: &dyn Zone) -> String {
+    format!("{:02}:00", wall(zone, now + 3_600_000).hour)
 }
 
 /// `isoDay`: `YYYY-MM-DD`, `days` from `now`.
-pub(crate) fn iso_day(now: i64, days: i64) -> String {
-    let w = wall(&UTC, now + days * DAY);
+pub(crate) fn iso_day(now: i64, days: i64, zone: &dyn Zone) -> String {
+    let w = wall(zone, now + days * DAY);
     format!("{}-{:02}-{:02}", w.year, w.month, w.day)
 }
 
 /// The day of the month of `now` (the monthly default, capped at 28 by the caller).
-pub(crate) fn day_of_month(now: i64) -> u8 {
-    u8::try_from(wall(&UTC, now).day).unwrap_or(1)
+pub(crate) fn day_of_month(now: i64, zone: &dyn Zone) -> u8 {
+    u8::try_from(wall(zone, now).day).unwrap_or(1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use super::super::super::sched::cron::FixedZone;
+
+    const UTC: FixedZone = FixedZone(0);
 
     /// Mon 2026-11-23 10:00.
     fn at(y: i64, m: i64, d: i64, h: i64, mi: i64) -> i64 {
@@ -467,7 +468,8 @@ mod tests {
                     cron: "0 9 * * 1-5".into(),
                     once: false
                 },
-                n
+                n,
+                &UTC
             )
             .starts_with("Every weekday at 9:00")
         );
@@ -477,7 +479,8 @@ mod tests {
                     cron: "0 9 * * *".into(),
                     once: false
                 },
-                n
+                n,
+                &UTC
             )
             .starts_with("Every day at 9:00")
         );
@@ -487,7 +490,8 @@ mod tests {
                     cron: "0 9 * * 1,3".into(),
                     once: false
                 },
-                n
+                n,
+                &UTC
             )
             .starts_with("Every Mon, Wed at 9:00")
         );
@@ -497,7 +501,8 @@ mod tests {
                     cron: "0 9 1 * *".into(),
                     once: false
                 },
-                n
+                n,
+                &UTC
             )
             .starts_with("Monthly on the 1st at 9:00")
         );
@@ -507,7 +512,8 @@ mod tests {
                     cron: "0 14 2 12 *".into(),
                     once: true
                 },
-                n
+                n,
+                &UTC
             ),
             "Once on Wed, Dec 2, 2:00 PM"
         );
@@ -517,7 +523,8 @@ mod tests {
                     cron: "bad".into(),
                     once: false
                 },
-                n
+                n,
+                &UTC
             ),
             "bad"
         );
@@ -525,10 +532,18 @@ mod tests {
 
     #[test]
     fn next_run_after_now() {
-        assert_eq!(next_run("0 9 * * 1-5", now()), Some(at(2026, 11, 24, 9, 0)));
         assert_eq!(
-            next_run("30 10 * * *", now()),
+            next_run("0 9 * * 1-5", now(), &UTC),
+            Some(at(2026, 11, 24, 9, 0))
+        );
+        assert_eq!(
+            next_run("30 10 * * *", now(), &UTC),
             Some(at(2026, 11, 23, 10, 30))
+        );
+        // Four hours west it is 06:00 on the 23rd: today's 09:00 there is 13:00 UTC.
+        assert_eq!(
+            next_run("0 9 * * 1-5", now(), &FixedZone(-240)),
+            Some(at(2026, 11, 23, 13, 0))
         );
     }
 
@@ -568,19 +583,22 @@ mod tests {
 
     #[test]
     fn summary_counts_or_invites() {
-        assert_eq!(schedule_summary(&[], now()), "Run it later, or on a repeat");
+        assert_eq!(
+            schedule_summary(&[], now(), &UTC),
+            "Run it later, or on a repeat"
+        );
         let paused = Job {
             armed: false,
             next_fire_at: None,
             ..job("a", 1, "x")
         };
-        assert_eq!(schedule_summary(&[&paused], now()), "1 paused");
+        assert_eq!(schedule_summary(&[&paused], now(), &UTC), "1 paused");
         let a = Job {
             next_fire_at: Some(now() + 7_200_000),
             ..job("a", 1, "x")
         };
         let b = job("b", 1, "x");
-        assert!(schedule_summary(&[&a, &b], now()).starts_with("2 scheduled · next "));
+        assert!(schedule_summary(&[&a, &b], now(), &UTC).starts_with("2 scheduled · next "));
     }
 
     #[test]
@@ -591,8 +609,13 @@ mod tests {
 
     #[test]
     fn defaults() {
-        assert_eq!(default_time(now()), "11:00");
-        assert_eq!(iso_day(now(), 1), "2026-11-24");
+        assert_eq!(default_time(now(), &UTC), "11:00");
+        assert_eq!(iso_day(now(), 1, &UTC), "2026-11-24");
+        // Eleven hours west it is still the 22nd.
+        let west = FixedZone(-660);
+        assert_eq!(default_time(now(), &west), "00:00");
+        assert_eq!(iso_day(now(), 1, &west), "2026-11-23");
+        assert_eq!(day_of_month(now(), &west), 22);
         assert_eq!(fmt_time(0, 5), "12:05 AM");
     }
 }

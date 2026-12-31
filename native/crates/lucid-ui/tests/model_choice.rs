@@ -125,7 +125,14 @@ impl Engine for Fake {
             let body = c.body.and_then(|b| serde_json::from_str(&b).ok());
             world.posts.push((path.clone(), body.unwrap_or_default()));
         }
-        let answer = world.answers.get(&path).cloned().unwrap_or_else(refused);
+        // The badge says nothing of a mode that is not full auto.
+        let mode = (path == "/api/modes").then(|| Ok(r#"{"ok":true,"data":{"ui":"plan"}}"#.into()));
+        let answer = world
+            .answers
+            .get(&path)
+            .cloned()
+            .or(mode)
+            .unwrap_or_else(refused);
         if world.hold.contains(&path) {
             world.held.push((path, answer, reply));
             return;

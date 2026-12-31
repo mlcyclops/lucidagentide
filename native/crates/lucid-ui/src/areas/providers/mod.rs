@@ -6,7 +6,7 @@
 
 use egui::Ui;
 
-use super::{Area, AreaCtx, AreaId, ShellEvent};
+use super::{Area, AreaCtx, AreaId, ModeMark, ShellEvent};
 
 pub mod auth;
 pub mod budgets;
@@ -26,6 +26,10 @@ pub mod picker;
 pub mod picker_families;
 pub mod relogin;
 pub mod role_icons;
+
+/// A prompt is on its way: the mode is read again, so that the badge says what the turn runs in.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PromptSent;
 
 /// The title bar model badge was pressed: show the model picker.
 #[derive(Debug, PartialEq, Eq)]
@@ -102,8 +106,8 @@ impl Area for ProvidersArea {
         self.picker.background(ctx);
     }
 
-    fn full_auto(&self) -> bool {
-        self.picker.full_auto()
+    fn mode_mark(&self) -> ModeMark {
+        self.picker.mode_mark()
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {

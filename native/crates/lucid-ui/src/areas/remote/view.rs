@@ -11,6 +11,7 @@ use egui::{
 };
 use lucid_api::remote::{CollabParticipant, CollabRelay, CollabShareStatus};
 use lucid_relay_client::qr::encode_qr;
+use lucid_ui_kit::audit::report_card;
 use lucid_ui_kit::clip::report_clip;
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{alpha, box_shadows, mix, paint_icon};
@@ -102,7 +103,7 @@ pub(super) fn caution(ui: &mut Ui, words: &str) {
 }
 
 /// `.share-setup-note`, `.share-ready-note`: a boxed line.
-fn boxed_note(ui: &mut Ui, icon: &str, add: impl FnOnce(&mut Ui)) {
+fn boxed_note(ui: &mut Ui, icon: &str, add: impl FnOnce(&mut Ui)) -> Rect {
     let l = look(ui.ctx());
     let out = Frame::new()
         .fill(l.bg_2)
@@ -123,6 +124,16 @@ fn boxed_note(ui: &mut Ui, icon: &str, add: impl FnOnce(&mut Ui)) {
     let at = pos2(rect.left() + 18.5, rect.top() + 10.0 + NOTE.line_px() / 2.0);
     let at = Rect::from_center_size(at, Vec2::splat(13.0));
     paint_icon(ui.painter(), at, icon, l.accent_2);
+    rect
+}
+
+/// A note that says why sharing is off: room around it, and a box the spacing audit sees.
+fn why_note(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.add_space(6.0);
+    let rect = boxed_note(ui, "shield", add);
+    // A group of its own: notes are not rows of one list.
+    report_card(ui.ctx(), "share note", rect, &format!("{rect:?}"), None);
+    ui.add_space(6.0);
 }
 
 /// `.share-lbl`.
@@ -348,7 +359,7 @@ fn ended(ui: &mut Ui, share: &Share) {
     let why = share.status.as_ref().and_then(|s| s.share_ended.as_deref());
     if let Some(why) = why.filter(|w| !w.is_empty()) {
         let ink = look(ui.ctx()).txt_2;
-        boxed_note(ui, "shield", |ui| {
+        why_note(ui, |ui| {
             let words = [Part::Plain("Sharing stopped: "), Part::Plain(why)];
             text(ui, NOTE.line(1.5), ink, &words);
         });
@@ -379,7 +390,7 @@ fn setup(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mu
         if let Some(why) = refused {
             let ink = look(ui.ctx()).txt_2;
             for words in [why, "Enter a relay your organization approves."] {
-                boxed_note(ui, "shield", |ui| {
+                why_note(ui, |ui| {
                     text(ui, NOTE.line(1.5), ink, &[Part::Plain(words)]);
                 });
             }
@@ -550,7 +561,7 @@ fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut
             id: "sec-invite",
             title: "Edit invite link",
             label: "Edit invite link (guest can drive)",
-            hint: "Send this to someone who should DRIVE this session - every prompt still runs here, through your approvals + security gate. The room key rides the link end-to-end; the relay never reads it.",
+            hint: "Send this to someone who should DRIVE this session - every prompt still runs here, through your security gate, and outside of full auto your approvals. The room key rides the link end-to-end; the relay never reads it.",
         };
         invite(ui, sections, ctx, &words, drive);
         let words = InviteWords {

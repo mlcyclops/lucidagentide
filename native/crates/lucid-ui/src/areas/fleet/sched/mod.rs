@@ -110,6 +110,8 @@ pub struct JobsSheet {
     focus_name: bool,
     /// The form's error line.
     err: String,
+    /// The form number whose save waits for its answer; Save is off while that form shows.
+    saving: Option<u64>,
     /// Rows whose history is shown.
     hist_open: HashSet<String>,
     /// The models a job can pick.
@@ -148,6 +150,7 @@ impl JobsSheet {
             focus_to: None,
             focus_name: false,
             err: String::new(),
+            saving: None,
             hist_open: HashSet::new(),
             models: CardModels::default(),
             policy: PolicyReads::default(),
@@ -208,6 +211,11 @@ impl JobsSheet {
     fn new_form(&mut self, v: FormValues) {
         self.form = v;
         self.form_gen += 1;
+    }
+
+    /// Whether the shown form's save waits for its answer.
+    fn is_saving(&self) -> bool {
+        self.saving == Some(self.form_gen)
     }
 
     /// Reads the list and the targets.
@@ -311,6 +319,7 @@ impl JobsSheet {
                     // PORT-QUIRK: `post()` drops the engine's `error`, so the reason never
                     // reaches the user and "see the toast" points at no toast.
                     if g == self.form_gen {
+                        self.saving = None;
                         "The engine refused the job (see the toast).".clone_into(&mut self.err);
                     }
                 }
@@ -342,6 +351,7 @@ impl JobsSheet {
                 }
                 Landed::Updated(g, false, _) => {
                     if g == self.form_gen {
+                        self.saving = None;
                         "The engine refused the change (see the toast).".clone_into(&mut self.err);
                     }
                 }
@@ -465,6 +475,9 @@ impl JobsSheet {
     }
 
     fn save(&mut self, ctx: &AreaCtx<'_>) {
+        if self.is_saving() {
+            return;
+        }
         // The form's `required` fields, with the sentences the engine refuses them with
         // (`normalizeJobSpec`), so the reason shows before any POST.
         let prompt = self.form.prompt.trim();
@@ -499,6 +512,7 @@ impl JobsSheet {
             }
         };
         let g = self.form_gen;
+        self.saving = Some(g);
         if let Some(j) = editing {
             let patch = model::job_patch(&j, &spec);
             if patch.is_empty() {
