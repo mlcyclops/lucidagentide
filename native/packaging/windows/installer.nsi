@@ -7,8 +7,9 @@
 ; It takes the place of the released Electron app, which electron-builder installed with the same registry keys,
 ; program name and shortcuts, and of an older version of itself. It runs the installed version's own uninstaller
 ; with `--updated`, as electron-builder's installer does, so the data, the scheduled jobs' tasks and the shortcuts
-; stay. electron-updater starts it with `--updated /S`, and `--force-run` to start the app afterwards. Going back,
-; the old Setup runs this uninstaller the same way.
+; stay. electron-updater starts it with `--updated /S`, and `--force-run` to start the app afterwards; the app has
+; ended by then, so with `--force-run` every failure also starts the app that is still installed. Going back, the old
+; Setup runs this uninstaller the same way.
 
 Unicode true
 !include "MUI2.nsh"
@@ -32,6 +33,8 @@ OutFile "${OUTFILE}"
 RequestExecutionLevel user
 ManifestDPIAware true
 SetCompressor /SOLID lzma
+; A file that cannot be written ends the installation (.onInstFailed): a silent one would skip it.
+AllowSkipFiles off
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "LucidAgentIDE"
 VIAddVersionKey "CompanyName" "TECHLEAD 187 LLC"
@@ -98,6 +101,27 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; The updater waits for no answer: after a failure the user still has an app, if one is left.
+Function StartInstalled
+  ${If} $ForceRun == "1"
+    ${If} ${FileExists} "$INSTDIR\${EXE}"
+      Exec '"$INSTDIR\${EXE}"'
+    ${ElseIf} ${FileExists} "$OldDir\${EXE}"
+      Exec '"$OldDir\${EXE}"'
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function Fail
+  Call StartInstalled
+  SetErrorLevel 2
+  Quit
+FunctionEnd
+
+Function .onInstFailed
+  Call StartInstalled
+FunctionEnd
+
 ; A version installed for all users lies in Program Files; only its own uninstaller, elevated, removes it. Without
 ; that the installation stops, so that the computer never has two. SetRegView takes no variable: one copy per view.
 !macro RemoveForAllUsersIn VIEW
@@ -105,6 +129,7 @@ FunctionEnd
   ReadRegStr $R2 HKLM "${UNINSTALL_KEY}" "UninstallString"
   ${If} $R2 != ""
     !insertmacro QuotedPath $R2 $R3
+    ${GetParent} $R3 $OldDir
     ExecShellWait "runas" "$R3" "/S /KEEP_APP_DATA /allusers --updated" SW_HIDE
     ; The uninstaller goes on from a copy of itself; wait for its last step, two minutes at most.
     ${For} $R4 1 120
@@ -117,8 +142,7 @@ FunctionEnd
     ${If} $R2 != ""
       SetRegView default
       MessageBox MB_OK|MB_ICONSTOP "The version of Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again." /SD IDOK
-      SetErrorLevel 2
-      Quit
+      Call Fail
     ${EndIf}
   ${EndIf}
   SetRegView default
@@ -177,8 +201,7 @@ Function RemoveOld
     Sleep 1000
   ${Next}
   MessageBox MB_OK|MB_ICONSTOP "The installed Lucid Agent could not be removed. Close it, then run this setup again." /SD IDOK
-  SetErrorLevel 2
-  Quit
+  Call Fail
 FunctionEnd
 
 ; A shortcut the user deleted stays deleted when the old ones are kept.

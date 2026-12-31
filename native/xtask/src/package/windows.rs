@@ -229,10 +229,10 @@ fn msi(staged: &Staged<'_>, tools: &Path, icon: &Path) -> Result<PathBuf> {
         .arg(out_dir)
         .arg(staged.repo.join("native/packaging/windows/installer.wxs"))
         .arg(&list))?;
-    // ICE61: an upgrade over the same version is wanted. ICE69, ICE57: the shortcuts are for every user.
+    // ICE61: an upgrade over the same version is wanted. ICE43, ICE57, ICE69: the shortcuts are for every user.
     run(Command::new(wix.join("light.exe"))
         .args(["-nologo", "-ext", "WixUtilExtension", "-sice:ICE61"])
-        .args(["-sice:ICE57", "-sice:ICE69"])
+        .args(["-sice:ICE43", "-sice:ICE57", "-sice:ICE69"])
         .arg("-out")
         .arg(&file)
         .arg(objects.join("installer.wixobj"))

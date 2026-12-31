@@ -47,7 +47,7 @@ installed_ok() {
 
 removed_ok() {
     for p in "$app" "$link" "$entry"; do
-        { [ ! -e "$p" ] && [ ! -L "$p" ]; } || fail "$p is left"
+        { [ ! -e "$p" ] && [ ! -L "$p" ]; } || { find "$p" | head -n 8 >&2; fail "$p is left"; }
     done
     left=$(find /usr/bin /usr/share -name "*$name*")
     [ -z "$left" ] || fail "left: $left"

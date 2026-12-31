@@ -4,7 +4,7 @@
 # Tries the built Windows installers on a clean machine with administrator rights (a hosted runner; it installs and
 # removes for real). Never run this on a computer somebody uses.
 #   test_installers.ps1 -Dir <folder with LucidAgent-Setup.exe and LucidAgent-win-x64.msi> -Released 2.8.4
-# Setup: over the released Electron app while it runs, as electron-updater starts it; the start of the new app and its
+# Setup: over the released Electron app with a file held, then while it runs, as electron-updater starts it; the start of the new app and its
 # `lucid`; over itself while it runs; the uninstaller; back to the released app. MSI: over the released MSI; removal.
 param(
   [Parameter(Mandatory = $true)] [string] $Dir,
@@ -65,6 +65,15 @@ Check (Test-Path "$app\resources\app.asar") 'the released app is installed'
 schtasks /Create /TN 'LUCID Job installer-test' /SC ONCE /ST 23:59 /TR 'cmd /c exit' /F | Out-Null
 Start-App
 Check (Wait-Until { Get-Running } 60) 'the released app runs'
+
+Write-Host '--- an update that fails: a file of the old app is held'
+Get-Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+# Readable, so that the app starts again, but neither renamed nor removed.
+$held = [IO.File]::Open("$app\resources\app.asar", 'Open', 'Read', 'Read')
+Check ((Run $setup '/S', '--updated', '--force-run') -eq 2) 'Setup says it failed'
+Check (Wait-Until { Get-Running } 60) 'the installed app is started again'
+Check (Test-Path "$app\resources\app.asar") 'the installed app is whole'
+$held.Close()
 
 Write-Host '--- update, as electron-updater starts it'
 Check ((Run $setup '/S', '--updated') -eq 0) 'Setup installs over the running released app'
