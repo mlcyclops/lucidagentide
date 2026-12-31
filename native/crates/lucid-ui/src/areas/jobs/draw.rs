@@ -9,11 +9,13 @@ use egui::{
     ScrollArea, Sense, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
 use lucid_ui_kit::parts::keyed;
-use lucid_ui_kit::widgets::{field_id, icon_button, one_line_label, text_field};
+use lucid_ui_kit::widgets::{clipboard_menu, field_id, icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
+use super::report::{OWN_MODEL, REPORT_LABEL, Reports};
 use super::view::{self, CadenceKind, Fill, Missed};
 use super::{Action, AreaCtx, JobsArea, Sheet};
+use crate::areas::fleet::sched::cron::FixedZone;
 use crate::areas::settings::form::clicked_once;
 
 /// The sheet's widest size.
@@ -52,13 +54,17 @@ pub(super) fn area(
     ui.add_space(8.0);
     match (&a.data, view::jobs_tile(a.data.as_ref(), now, tz)) {
         (Some(d), Some(t)) => {
-            if tile(ui, ctx, &t, d, now, tz, zone) {
+            let r = tile(ui, ctx, &t, d, now, tz, zone);
+            a.opener = Some(r.id);
+            if r.clicked() {
                 out.push(Action::Open);
             }
         }
         (Some(_), None) => {
             one_line_label(ui, "No scheduled jobs yet.");
-            if ui.button("Add a scheduled job").clicked() {
+            let r = ui.button("Add a scheduled job");
+            a.opener = Some(r.id);
+            if r.clicked() {
                 out.push(Action::Open);
             }
         }
@@ -76,6 +82,13 @@ pub(super) fn area(
                 one_line_label(ui, "Loading scheduled jobs\u{2026}");
             }
         },
+    }
+    // A frame after the close, when the sheet no longer holds the input back from the tile.
+    if a.sheet.is_none() && std::mem::take(&mut a.focus_back) {
+        if let Some(id) = a.opener {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        ui.ctx().request_repaint();
     }
     if a.opening.is_some() {
         one_line_label(ui, "Opening scheduled jobs\u{2026}");
@@ -107,7 +120,7 @@ fn tile(
     now: i64,
     tz: i32,
     zone: Option<&str>,
-) -> bool {
+) -> egui::Response {
     let stroke = if t.attn {
         (1.5, color(ctx, "amber", Color32::YELLOW))
     } else {
@@ -116,8 +129,7 @@ fn tile(
     let text = RichText::new(format!("{}\n{}", t.n, t.label));
     let resp = ui.add(Button::new(text).stroke(stroke).min_size(vec2(88.0, 48.0)));
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Scheduled jobs"));
-    let resp = resp.on_hover_ui(|ui| hover_card(ui, ctx, d, now, tz, zone));
-    resp.clicked()
+    resp.on_hover_ui(|ui| hover_card(ui, ctx, d, now, tz, zone))
 }
 
 /// The hover card (`jobsHoverHtml`): the 7 by 24 grid, the next five runs, the summary.
@@ -222,7 +234,11 @@ fn sheet(
     ui.horizontal(|ui| {
         ui.label(RichText::new("Scheduled jobs").strong().size(16.0));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(ui, "\u{00D7}", "Close").clicked() {
+            let close = icon_button(ui, "\u{00D7}", "Close");
+            if std::mem::take(&mut sh.focus_in) {
+                close.request_focus();
+            }
+            if close.clicked() {
                 out.push(Action::Close);
             }
         });
@@ -232,7 +248,10 @@ fn sheet(
         ui.label(RichText::new(zone).weak());
     }
     ui.separator();
-    let max_h = ui.ctx().content_rect().height() - 120.0;
+    // egui centers the modal: what the head leaves must keep it clear of the shell's title bar
+    // (40 px), which lies over it, and as far from the bottom.
+    let frame = 2.0 * 40.0 + 16.0;
+    let max_h = (ui.ctx().content_rect().height() - frame - ui.min_rect().height()).max(120.0);
     // An Area sizes from its last frame, so without a floor the viewport never grows past it.
     ScrollArea::vertical()
         .max_height(max_h)
@@ -261,7 +280,16 @@ fn sheet(
                 };
                 // The list is read again while the sheet is open: a press stays with its job.
                 keyed(ui, ("job", &j.id), |ui| {
-                    row(ui, ctx, j, &view::job_row(j, now, running, tz), st, out);
+                    let history = st.hist_open.then_some((&sh.reports, running, tz));
+                    row(
+                        ui,
+                        ctx,
+                        j,
+                        &view::job_row(j, now, running, tz),
+                        st,
+                        history,
+                        out,
+                    );
                 });
             }
             sh.focus_edit = None;
@@ -312,6 +340,7 @@ fn row(
     j: &view::Job,
     r: &view::JobRow,
     st: RowState,
+    history: Option<(&Reports, view::Running, i32)>,
     out: &mut Vec<Action>,
 ) {
     let RowState {
@@ -374,10 +403,9 @@ fn row(
                 out.push(Action::Delete(j.id.clone()));
             }
         });
-        if hist_open {
-            for line in &r.history {
-                one_line_label(ui, line);
-            }
+        if let Some((reports, running, tz)) = history {
+            let zone = FixedZone(i64::from(tz));
+            reports.runs(ui, ctx, &j.history, running, &zone);
         }
     });
 }
@@ -403,6 +431,7 @@ fn form(
 ) {
     let opts = view::form_options(&sh.targets, &sh.form, sh.editing_job());
     let editing = sh.editing.is_some();
+    let models = sh.models.choices(&sh.form.model);
     let v = &mut sh.form;
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -420,11 +449,12 @@ fn form(
             ui.label(RichText::new("New job").strong());
         }
         let name = field_row(ui, "Name", |ui| {
-            let r = ui.add(
+            let mut r = ui.add(
                 TextEdit::singleline(&mut v.name)
                     .id(field_id(ui, "Name"))
                     .hint_text("Nightly ticket triage"),
             );
+            clipboard_menu(&mut r, &mut v.name);
             name_node(ui, &r, "Name");
             r
         });
@@ -459,13 +489,15 @@ fn form(
         {
             v.target_lane_id.clone_from(id);
         }
+        model_row(ui, v, &models);
         field_row(ui, "Prompt", |ui| {
-            let r = ui.add(
+            let mut r = ui.add(
                 TextEdit::multiline(&mut v.prompt)
                     .id(field_id(ui, "Prompt"))
                     .desired_rows(3)
                     .hint_text("What the agent should do when the job fires"),
             );
+            clipboard_menu(&mut r, &mut v.prompt);
             name_node(ui, &r, "Prompt");
         });
         field_row(ui, "When", |ui| when(ui, v, now, tz));
@@ -495,6 +527,27 @@ fn form(
     });
 }
 
+/// The model the job runs with; the agent's own unless one is picked.
+fn model_row(ui: &mut Ui, v: &mut view::JobFormValues, models: &[(String, String)]) {
+    field_row(ui, "Model", |ui| {
+        let shown = models
+            .iter()
+            .find(|(id, _)| *id == v.model)
+            .map_or(OWN_MODEL, |(_, l)| l.as_str());
+        let r = ComboBox::from_id_salt("jobs_model")
+            .selected_text(shown)
+            .truncate()
+            .width(ui.available_width().min(360.0))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut v.model, String::new(), OWN_MODEL);
+                for (id, label) in models {
+                    ui.selectable_value(&mut v.model, id.clone(), label);
+                }
+            });
+        name_node(ui, &r.response, "Model");
+    });
+}
+
 /// The When picker with its live Next line (FLEET-700).
 fn when(ui: &mut Ui, v: &mut view::JobFormValues, now: i64, tz: i32) {
     ui.vertical(|ui| {
@@ -509,12 +562,13 @@ fn when(ui: &mut Ui, v: &mut view::JobFormValues, now: i64, tz: i32) {
             name_node(ui, &r.response, "When");
             if v.kind == CadenceKind::Cron {
                 let cron = field_id(ui, "Cron expression");
-                let c = ui.add_sized(
+                let mut c = ui.add_sized(
                     vec2(160.0, 20.0),
                     TextEdit::singleline(&mut v.cron)
                         .id(cron)
                         .hint_text("0 2 * * 1-5"),
                 );
+                clipboard_menu(&mut c, &mut v.cron);
                 name_node(ui, &c, "Cron expression");
             } else {
                 text_field(ui, &mut v.hhmm, "Time (HH:MM)");
@@ -561,6 +615,7 @@ fn options(ui: &mut Ui, v: &mut view::JobFormValues, arm_label: &str) {
                     &mut v.auto_approve,
                     "Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)",
                 );
+                ui.checkbox(&mut v.report, REPORT_LABEL);
                 ui.horizontal(|ui| {
                     let l = ui.label("Cap");
                     ui.add(DragValue::new(&mut v.max_minutes).range(1..=720)).labelled_by(l.id);

@@ -84,6 +84,8 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 // P-ACCT.2 (ADR-0831): omp's own usage-limit matcher (the one its account rotation uses). Static on purpose: a
 // rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
+import { turnError } from "./provider_error.ts";
+import { sessionFilePath } from "./sessions.ts";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
 import { parseGoalVerdict } from "./goal_verdict.ts";
 import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, loopIdOf, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
@@ -758,7 +760,7 @@ export type ChatEvent =
   // has no case for it.
   | { type: "note"; text: string }
   | { type: "extension-left-out"; name: string } // P-GATE.2 (ADR-0853): a tool or meter of LUCID did not load; the session goes on
-  | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
+  | { type: "done"; text?: string; model?: string; usageLimit?: boolean; providerStatus?: number }; // providerStatus = the provider refused the request; text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
 // "Open in editor" need an ABSOLUTE path, so resolve any relative path against the workspace (a path that
@@ -869,6 +871,8 @@ class Backend {
   private restartWhy = "";
   /** The conversation could not be opened again; the next prompt's stream says so once. */
   private lostNote = "";
+  /** What wake() could not set again in the session it opened. The next prompt in that session says so once. */
+  private unset: { session: string; text: string } | null = null;
   /** restart() let go of a session that had a prompt, and nobody has chosen a session since. */
   private leftByRestart = false;
 
@@ -990,13 +994,25 @@ class Backend {
         await acp.request("session/set_mode", { sessionId: was.id, modeId: was.mode }, { timeoutMs: SESSION_MS });
         this.currentModeId = was.mode;
       }
-      for (const configId of ["model", "thinking"]) {
+      let unset = "";
+      for (const [configId, what] of [["model", "model"], ["thinking", "thinking level"]] as const) {
         const value = was.selected[configId];
         if (!value || selected(this.configOptions)[configId] === value) continue;
-        const r = await acp.request<SessionReply | null>("session/set_config_option", { sessionId: was.id, configId, value }, { timeoutMs: SESSION_MS });
-        if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
+        // A model the new process refuses (another account may not have it) does not keep the chat shut.
+        try {
+          const r = await acp.request<SessionReply | null>("session/set_config_option", { sessionId: was.id, configId, value }, { timeoutMs: SESSION_MS });
+          if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
+        } catch (e) {
+          console.warn(`[lean] ${configId} not set again: ${errText(e)}`);
+          const now = selected(this.configOptions)[configId];
+          unset ||= `The ${what} ${value} could not be set again.${now ? ` This chat goes on with ${now}.` : ""}`;
+        }
       }
-      if (this.asleep === was) { this.asleep = null; this.syncModelEnv(); }
+      if (this.asleep === was) {
+        this.asleep = null;
+        if (unset) this.unset = { session: was.id, text: unset };
+        this.syncModelEnv();
+      }
     } catch (e) {
       if (!/session not found/i.test(errText(e))) {
         this.retired = acp;
@@ -2300,6 +2316,7 @@ class Backend {
     // A late answer for a session that is no longer the open one says nothing about the open one.
     if (this.sessionId !== sid) return this.configOptions;
     if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
+    if (r) this.unset = null; // the user chose since
     if (configId === "model") { if (r) this.modelNext = ""; this.syncModelEnv(); } // persist the new authoring model for AI-LOC (ADR-0031)
     return this.configOptions;
   }
@@ -2420,8 +2437,12 @@ class Backend {
     try {
       // A session that may not start (a protecting extension did not load) is not resumed: the next prompt opens a new
       // one and gets the reason (ADR-0853). Any other load failure keeps the id.
-      const refused = await this.acp!.request("session/load", { sessionId: id, cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }).then(() => false, (e) => refusalIn(errText(e)) !== null);
+      let refused = false;
+      const s = await this.acp!.request<SessionReply | null>("session/load", { sessionId: id, cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }).catch((e) => { refused = refusalIn(errText(e)) !== null; return null; });
       this.sessionId = refused ? null : id;
+      // The mode and the model of this session, not those of the one that is left.
+      if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
+      if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
     } finally {
       this.replaying = false;
     }
@@ -2468,6 +2489,22 @@ class Backend {
     this.aiLoc.clear(); // P-STALL.2: a respawn orphans any tracked calls
   }
 
+  /** Restart for a change the conversation outlives (another account's key): the next process opens the same
+   *  session again, as after an idle stop, so the agent keeps what was said. While that session is not open again
+   *  yet, `asleep` is what it had; the fields here are of no session then. A copy: a wake() that still runs ends with
+   *  the process of the old account and must not take this one for done. */
+  restartKeepingSession(): void {
+    const id = this.sessionId ?? this.reviveId; // the second: omp died and was not started again yet
+    const kept = this.asleep ? { ...this.asleep } : id ? { id, mode: this.currentModeId, selected: selected(this.shownOptions()) } : null;
+    this.restart();
+    if (!kept) return;
+    this.sessionId = kept.id; // as after an idle stop: the chat stays the one that is open
+    this.currentModeId = kept.mode; // the window goes on showing it
+    this.asleep = kept;
+    this.leftByRestart = false;
+    this.restartWhy = "because the account in use changed";
+  }
+
   // P-STALL.2 (ADR-0263): there is NO time-based turn cutoff anymore. P-STALL.1's 10-minute silence
   // kill was still murdering legitimately long work - an agent that fans tasks out to subagents can sit
   // quiet far longer than any fixed clock while the work is genuinely running, and the kill threw it all
@@ -2486,6 +2523,7 @@ class Backend {
   async prompt(text: string, onEventRaw: (e: ChatEvent) => void, images?: { data: string; mimeType: string }[], options?: { signal?: AbortSignal; prompt?: string; requestId?: string; guest?: boolean }): Promise<void> {
     if (this.recoveryTurn?.running || this.listener) throw new Error(TURN_ALREADY_RUNNING);
     if (options?.guest) this.guestSpoke();
+    const startedAt = Date.now();
     const turn = new LiveTurn<ChatEvent>(options?.prompt ?? text, this.sessionId, () => pendingSnapshot(this.openCalls, Date.now()), options?.requestId);
     this.recoveryTurn = turn;
     this.openCalls.clear();
@@ -2618,6 +2656,7 @@ class Backend {
       if (this.leftByRestart && this.promptedIn && this.promptedIn.session !== this.sessionId) this.lostNote ||= "The agent process was restarted after a change of settings or of the folder. This message starts a new chat session; the agent does not know what was said before.";
       this.leftByRestart = false;
       if (this.lostNote) { onEvent({ type: "note", text: this.lostNote }); this.lostNote = ""; }
+      if (this.unset?.session === this.sessionId) { onEvent({ type: "note", text: this.unset.text }); this.unset = null; }
       if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
       const promptedBefore = this.promptedIn;
       this.promptedIn = { acp: this.acp!, session: this.sessionId! };
@@ -2727,7 +2766,11 @@ class Backend {
     // AFTER output (mid-run, after some tool calls) says so, so the renderer can offer the provider's other
     // account under the partial answer.
     const model = this.activeModel();
-    turn.finish({ ...(model ? { model } : {}), ...(usageLimit && sawOutput ? { usageLimit } : {}) });
+    // A refusal that omp wrote as the reply: the turn is not "done" for the user.
+    const file = sawOutput && this.sessionId ? sessionFilePath(this.sessionId) : null;
+    const refused = file ? turnError(file, startedAt) : null;
+    const limited = (usageLimit && sawOutput) || (!!refused && matchesUsageLimitText(refused.message));
+    turn.finish({ ...(model ? { model } : {}), ...(limited ? { usageLimit: true } : {}), ...(refused ? { providerStatus: refused.status } : {}) });
     void learnFromTurn(text, turn.text, (sys, usr) => this.complete(sys, usr)); // best-effort
     // ADR-0009 Phase B (issue #12): capture the turn for traceability. Sanitized + sha only,
     // GUI-side (can't co-write DuckDB); fully guarded so it never affects the chat.

@@ -498,6 +498,7 @@ impl Transfer {
         let saving = matches!(export.step, Step::Saving { .. });
         let mut send = false;
         let mut cancel = false;
+        lucid_ui_kit::parts::ask_question(ui.ctx());
         let modal = Modal::new(Id::unique("lucid-history-export")).show(ui.ctx(), |ui| {
             ui.set_width(dialog_width(ui));
             ui.spacing_mut().item_spacing.y = 8.0;

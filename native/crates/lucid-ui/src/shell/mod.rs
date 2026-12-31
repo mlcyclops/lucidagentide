@@ -7,6 +7,7 @@
 //!
 //! Holds no security policy (ADR-R001 rule 8).
 
+mod close_guard;
 mod frame;
 mod inspector;
 mod memory;
@@ -25,6 +26,7 @@ mod statusbar;
 mod titlebar;
 pub(crate) mod windows;
 
+pub use close_guard::AtRisk;
 pub use mounts::Reveal;
 pub use nav::Nav;
 
@@ -33,10 +35,11 @@ use egui::{
     Area as EguiArea, CentralPanel, Frame, Id, Key, KeyboardShortcut, LayerId, Modal, Modifiers,
     Order, Panel, Rect, Ui, UiBuilder, vec2,
 };
+use lucid_ui_kit::parts;
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
-use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
+use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone, raise_panel};
 
-use self::frame::ZOOM_STEP;
+use self::frame::{FOLD_BELOW, ZOOM_STEP};
 use self::paint::color;
 use self::places::{Form, form};
 use self::saved_theme::{SavedTheme, THEME_KEY};
@@ -157,6 +160,9 @@ fn surface(kind: &'static str, title: &'static str, rect: Rect) -> Surface {
     }
 }
 
+/// Under this window width, Ask Lucid docked right and the sessions panel leave the chat no room.
+const NARROW_WITH_ASK: f32 = 1100.0;
+
 /// The whole window: navigation, the areas, the theme and the toasts.
 #[derive(Debug)]
 pub struct Shell {
@@ -179,6 +185,8 @@ pub struct Shell {
     /// Navigation of the last frame, to see which surface opened.
     last_nav: Nav,
     /// What had the focus when the overlay opened; it gets it back.
+    /// Whether Ask Lucid is docked at the right in this frame.
+    ask_right: bool,
     opener: Option<Id>,
     /// Typed before the message box could take it, oldest first.
     ahead: Vec<egui::Event>,
@@ -204,6 +212,12 @@ pub struct Shell {
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
+    /// The question before a close that would lose work.
+    close: close_guard::CloseGuard,
+    /// Fleet agents at work, as the app last read them from the engine.
+    working_agents: usize,
+    /// The dialog that was up at the end of the last frame.
+    dialog: Option<LayerId>,
 }
 
 /// How long after a key the user still counts as typing.
@@ -219,6 +233,16 @@ fn is_typing(e: &egui::Event) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `typed` wrote anything: a key alone, or blanks, leave no prompt.
+fn writes(typed: &[egui::Event]) -> bool {
+    typed.iter().any(|e| match e {
+        egui::Event::Text(t)
+        | egui::Event::Paste(t)
+        | egui::Event::Ime(egui::ImeEvent::Commit(t)) => !t.trim().is_empty(),
+        _ => false,
+    })
 }
 
 /// Enter, with or without Shift, down or up.
@@ -283,6 +307,7 @@ impl Shell {
             prompt: None,
             last_nav: Nav::default(),
             opener: None,
+            ask_right: false,
             ahead: Vec::new(),
             typed_at: None,
             in_field: false,
@@ -297,6 +322,9 @@ impl Shell {
             model_chip: None,
             old: None,
             focus_layer: None,
+            close: close_guard::CloseGuard::default(),
+            working_agents: 0,
+            dialog: None,
         }
     }
 
@@ -344,6 +372,52 @@ impl Shell {
     /// The dialog an area raised over everything, if any (see [`Area::wants_float`]).
     pub fn prompt(&self) -> Option<AreaId> {
         self.prompt
+    }
+
+    /// The next close goes through without a question: the app closes itself (a restart, the end
+    /// of the session).
+    pub fn allow_close(&mut self) {
+        self.close.allow();
+    }
+
+    /// How many Fleet agents work right now: closing would cut them off.
+    pub fn set_working_agents(&mut self, count: usize) {
+        self.working_agents = count;
+    }
+
+    /// Opens the agent of `lane` as a press on its "Needs you" row does, over any open dialog.
+    pub fn open_agent(&mut self, lane: &str) {
+        if self.nav.overlay().is_some() {
+            self.nav = self.nav.back();
+        }
+        self.mounts.bell.open_lane(lane);
+    }
+
+    /// What has to happen in every pass, also one that draws nothing because the window is
+    /// minimized or covered: a close that would lose work is held back.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        let (areas, agents) = (&self.areas, self.working_agents);
+        let ahead = writes(&self.ahead);
+        let engine = self.engine.as_ref();
+        self.close.hold(ctx, || {
+            let agent = (agents > 0).then_some(AtRisk::Agent);
+            // Typed under the splash: the message box gets it only later.
+            let waits = ahead.then_some(AtRisk::Composer);
+            let found = areas.iter().flat_map(|a| a.at_risk()).chain(agent);
+            let found = found.chain(waits);
+            // With the engine gone nothing runs any more; only unsent text is left to lose.
+            let runs = engine.is_running();
+            found
+                .filter(|r| runs || !matches!(r, AtRisk::Turn | AtRisk::Agent))
+                .collect()
+        });
+    }
+
+    /// The question before a close, for a screen that does not draw the shell (the splash, the
+    /// engine's failure): what was typed is still held here.
+    pub fn close_question(&mut self, ui: &mut Ui) {
+        self.close.escape(ui);
+        self.close.ui(ui);
     }
 
     /// Takes the relaunch an area asked for, with the tickets it answers. The app acts on it
@@ -490,6 +564,12 @@ impl Shell {
             }
             let zoom = match s.action {
                 ShortcutAction::ToggleFloat(id) => {
+                    // Nothing opens over a question that must be answered. Closing is no harm.
+                    let asked = parts::question_up(ui.ctx())
+                        || areas::vault::intake::request_open(ui.ctx());
+                    if asked && self.floating != Some(id) {
+                        continue;
+                    }
                     self.floating = (self.floating != Some(id)).then_some(id);
                     floated = Some(id);
                     continue;
@@ -509,6 +589,11 @@ impl Shell {
     pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
         self.ahead
             .extend(typed.into_iter().filter(|e| !is_enter(e)));
+    }
+
+    /// Takes back what [`Shell::type_ahead`] brought and no message box has yet, for the shell that comes next.
+    pub fn take_typed_ahead(&mut self) -> Vec<egui::Event> {
+        std::mem::take(&mut self.ahead)
     }
 
     /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
@@ -659,6 +744,8 @@ impl Shell {
 
     /// Draws one frame of the window into the root `ui`.
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.close.escape(ui);
+        self.logic(ui.ctx());
         let palette = self.palette();
         self.apply_theme(ui);
         let mut window = ui.max_rect();
@@ -706,6 +793,7 @@ impl Shell {
             || self.prompt.is_some()
             || self.frame.search.is_open()
             || self.mounts.about.is_open()
+            || self.close.is_asking()
             || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
@@ -743,15 +831,18 @@ impl Shell {
         avoid.extend(floats);
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        self.close.ui(ui);
         // A picture sent to a phone holds the preview only (`phone`).
         let all = self.frame.search.is_open()
             || self.mounts.about.is_open()
             || crate::areas::vault::intake::request_open(ui.ctx())
             || ui.memory(|m| m.top_modal_layer().is_some());
         areas::remote::phone::in_front(ui.ctx(), &front, all);
-        if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
+        let covered_bar = bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some());
+        if covered_bar || Self::dialog_up(ui).is_some() {
             titlebar::window_grip(ui, titlebar);
         }
+        self.raise_new_dialog(ui);
         self.frame_end(ui, palette, focused);
         if bar_on_top.is_some() && self.nav.overlay().is_none() {
             // egui keeps the next press from what a dialog covered in the pass before: draw it away now.
@@ -835,7 +926,8 @@ impl Shell {
         }
     }
 
-    /// The title bar over the dialog or drawer `over`, so it stays in reach.
+    /// The title bar over the dialog or drawer `over`, so it stays in reach. Not over a dialog on
+    /// top of that: its controls would take the keyboard from the dialog, and open panels over it.
     fn titlebar_over(&mut self, ui: &mut Ui, palette: &'static Palette, whole: Rect, over: AreaId) {
         let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
             .order(Order::Foreground)
@@ -853,7 +945,9 @@ impl Shell {
                     ui.painter().rect_filled(bar, 0, scrim);
                 }
             });
-        ui.ctx().move_to_top(bar.response.layer_id);
+        if Self::dialog_up(ui).is_none() {
+            raise_panel(ui.ctx(), bar.response.layer_id);
+        }
     }
 
     /// Everything between the title bar and the bottom edge: the status bar, the rail, the
@@ -869,7 +963,7 @@ impl Shell {
             .frame(Frame::NONE)
             .exact_size(statusbar::HEIGHT)
             .resizable(false)
-            .show(ui, |ui| self.status(ui, palette))
+            .show(ui, |ui| self.status(ui, palette, now_ms))
             .response
             .rect;
         let rail = Panel::left("lucid-rail")
@@ -880,6 +974,10 @@ impl Shell {
             .response
             .rect;
         avoid.push(rail);
+        // In a narrow window the chat also gets the sessions' room while Ask Lucid is at the right.
+        let width = ui.ctx().content_rect().width();
+        let beside_ask = self.ask_right && width < NARROW_WITH_ASK;
+        self.frame.fit(width < FOLD_BELOW || beside_ask);
         let sidebar = self.sidebar(ui, palette);
         let main = self.nav.main();
         let (side, inspector) = if form(main) == Form::Side {
@@ -887,6 +985,10 @@ impl Shell {
         } else {
             (None, Some(self.inspector(ui, palette)))
         };
+        // Toasts stand left of the side panel, clear of its head and tools.
+        let right = ui.ctx().content_rect().right();
+        self.toasts
+            .set_right_inset(side.map_or(0.0, |(all, _)| right - all.left()));
 
         let Self {
             areas,
@@ -998,7 +1100,7 @@ impl Shell {
         // Right-edge surfaces are mutually exclusive (`closeIde` in app.ts).
         if self.nav != self.last_nav {
             if self.last_nav.overlay().is_none() && self.nav.overlay().is_some() {
-                self.opener = focused;
+                self.opener = focused.or(self.opener);
             }
             // A side panel gives the chat the sidebar's room (`toggleSidebar(true)`).
             if self.nav.main() != self.last_nav.main() && form(self.nav.main()) == Form::Side {
@@ -1107,6 +1209,26 @@ impl Shell {
         }
     }
 
+    /// A dialog is up: a modal layer that is not one of the shell's own panels, which already
+    /// make room for Ask Lucid.
+    fn dialog_up(ui: &Ui) -> Option<LayerId> {
+        let overlay = Id::unique("lucid-overlay");
+        ui.memory(egui::Memory::top_modal_layer)
+            .filter(|l| l.id != overlay)
+    }
+
+    /// Brings a dialog that just opened above Ask Lucid. egui gives the last pass's dialog, so
+    /// in the pass that drew it first he may still have asked for the top.
+    fn raise_new_dialog(&mut self, ui: &Ui) {
+        let up = Self::dialog_up(ui);
+        if std::mem::replace(&mut self.dialog, up) != up
+            && let Some(layer) = up
+        {
+            ui.ctx().move_to_top(layer);
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Draws the float, the Editor drawer over it, and the dialog above both. An area with no
     /// rect drops its slot. Returns where they were drawn.
     fn float_ui(&mut self, ui: &mut Ui, palette: &'static Palette, window: Rect) -> Vec<Rect> {
@@ -1128,9 +1250,9 @@ impl Shell {
             drawn.extend(rect);
             // The Editor drawer is egui too: an embedded web view would cover it.
             self.main_rect = None;
-            if self.prompt.is_some() {
-                ui.ctx()
-                    .move_to_top(LayerId::new(Order::Foreground, Id::unique("lucid-prompt")));
+            if self.prompt.is_some() && !self.close.is_asking() {
+                let prompt = LayerId::new(Order::Foreground, Id::unique("lucid-prompt"));
+                raise_panel(ui.ctx(), prompt);
             }
         }
         drawn
@@ -1139,34 +1261,47 @@ impl Shell {
     /// Ask Lucid docked at the right or the bottom takes its room from the window, so nothing lies
     /// under him (`--ask-r`, `--ask-b`). Cuts it off `ui` and `window`.
     fn reserve_ask_lucid(&mut self, ui: &mut Ui, palette: &'static Palette, window: &mut Rect) {
+        self.ask_right = self.ask_lucid_room(ui, palette, window);
+    }
+
+    /// Cuts his room off; true when it is at the right.
+    fn ask_lucid_room(
+        &mut self,
+        ui: &mut Ui,
+        palette: &'static Palette,
+        window: &mut Rect,
+    ) -> bool {
         if self.floating != Some(AreaId::AskLucid) {
-            return;
+            return false;
         }
         let under_bar = window.with_min_y(window.top() + titlebar::HEIGHT);
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref());
         let Some(dock) = self.areas[slot(AreaId::AskLucid)].floating_rect(under_bar, &ctx) else {
-            return;
+            return false;
         };
         if dock.bottom() < under_bar.bottom() || dock.right() < under_bar.right() {
-            return;
+            return false;
         }
-        // The rect includes the half of the edge handle that sticks out, 3 px.
+        // The rect includes the half of the edge handle that sticks out. The window ends before it:
+        // whatever he paints over a web page hides the page.
         if dock.left() <= under_bar.left() {
-            let h = (window.bottom() - dock.top() - 3.0).max(0.0);
+            let h = (window.bottom() - dock.top()).max(0.0);
             Panel::bottom("lucid-ask-room")
                 .frame(Frame::NONE)
                 .exact_size(h)
                 .show(ui, |_| {});
             window.max.y -= h;
         } else if dock.top() <= under_bar.top() {
-            let w = (window.right() - dock.left() - 3.0).max(0.0);
+            let w = (window.right() - dock.left()).max(0.0);
             Panel::right("lucid-ask-room")
                 .frame(Frame::NONE)
                 .exact_size(w)
                 .show(ui, |_| {});
             window.max.x -= w;
+            return true;
         }
+        false
     }
 
     /// Draws area `id` in the rect it asks for, on top of every layer drawn so far. Returns
@@ -1225,11 +1360,20 @@ impl Shell {
             let resp = EguiArea::new(Id::unique(layer))
                 .order(Order::Foreground)
                 .fixed_pos(rect.min)
+                // Ask Lucid places itself. Held inside the window, its area crept left over the
+                // whole app and took every press meant for what is beside the dock.
+                .constrain(id != AreaId::AskLucid)
                 .show(ui.ctx(), framed);
             (resp.inner, resp.response.layer_id)
         };
-        // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3).
-        ui.ctx().move_to_top(layer_id);
+        // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3). A dialog that opens
+        // over him or over the Editor stays over them: their panels would cover its buttons.
+        // Opened over a dialog, they are above it, as every newly shown layer is. An area's own
+        // dialog goes on asking, to stay above the Editor. Nothing asks over the close question.
+        let under_a_dialog = layer != "lucid-prompt" && Self::dialog_up(ui).is_some();
+        if !self.close.is_asking() && !under_a_dialog {
+            raise_panel(ui.ctx(), layer_id);
+        }
         (shown.inner, Some(shown.response.rect))
     }
 }
@@ -1329,5 +1473,74 @@ mod tests {
         h.key_press(Key::Escape);
         h.run();
         assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings));
+    }
+
+    fn sized(size: [f32; 2]) -> Harness<'static, Shell> {
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::from(size))
+            .build_ui_state(|ui, s: &mut Shell| s.ui(ui), Shell::new(Box::new(NoEngine)));
+        h.run_steps(4);
+        h
+    }
+
+    /// A toast that stays lies over no header: the dialog's close button and search, the side
+    /// panel's close button and address box all take a real press.
+    #[test]
+    fn a_toast_lies_over_no_header() {
+        for size in [MIN_SIZE, START_SIZE] {
+            let cases: [(AreaId, &[&str]); 3] = [
+                (AreaId::Settings, &["Close Settings", "Search settings"]),
+                (AreaId::Preview, &["Close Preview", "Open a local file"]),
+                (AreaId::Vault, &["Close Vault"]),
+            ];
+            for (area, controls) in cases {
+                let mut h = sized(size);
+                h.state_mut().toasts.push(ToastOpts::new(
+                    "Not used in LUCID",
+                    "Four files made for omp.",
+                ));
+                let nav = h.state().nav().open(area);
+                h.state_mut().set_nav(nav);
+                h.run_steps(8);
+                let toast = h.get_by_label("Dismiss notification").rect().center();
+                for name in controls {
+                    let at = h.get_by_label(name).rect().center();
+                    let top = h.ctx.layer_id_at(at).expect("something is there");
+                    assert_ne!(top.order, Order::Tooltip, "{name} at {size:?}");
+                }
+                assert!(h.ctx.content_rect().contains(toast), "{area:?} {size:?}");
+            }
+        }
+    }
+
+    /// Settings and Session Share give the keys back to their rail button, however they were
+    /// opened, and Session Share takes them when it opens.
+    #[test]
+    fn a_closed_dialog_and_dock_give_the_keys_back() {
+        let cases = [
+            ("Settings", "Close Settings"),
+            ("Share session (live)", "Close Session Share"),
+        ];
+        for (button, close) in cases {
+            for by_esc in [false, true] {
+                let mut h = sized(START_SIZE);
+                h.get_by_label(button).click();
+                h.run_steps(6);
+                if close == "Close Session Share" {
+                    assert!(
+                        h.get_by_label(close).is_focused(),
+                        "the dock takes the keys"
+                    );
+                }
+                if by_esc {
+                    h.key_press(Key::Escape);
+                } else {
+                    h.get_by_label(close).click();
+                }
+                h.run_steps(6);
+                assert!(h.query_by_label(close).is_none(), "{button} closed");
+                assert!(h.get_by_label(button).is_focused(), "{button} esc={by_esc}");
+            }
+        }
     }
 }

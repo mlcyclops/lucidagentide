@@ -102,7 +102,7 @@ pub(super) fn caution(ui: &mut Ui, words: &str) {
 }
 
 /// `.share-setup-note`, `.share-ready-note`: a boxed line.
-fn boxed_note(ui: &mut Ui, icon: &str, add: impl FnOnce(&mut Ui)) {
+fn boxed_note(ui: &mut Ui, icon: &str, add: impl FnOnce(&mut Ui)) -> Rect {
     let l = look(ui.ctx());
     let out = Frame::new()
         .fill(l.bg_2)
@@ -123,6 +123,21 @@ fn boxed_note(ui: &mut Ui, icon: &str, add: impl FnOnce(&mut Ui)) {
     let at = pos2(rect.left() + 18.5, rect.top() + 10.0 + NOTE.line_px() / 2.0);
     let at = Rect::from_center_size(at, Vec2::splat(13.0));
     paint_icon(ui.painter(), at, icon, l.accent_2);
+    rect
+}
+
+/// The accessible name of [`why_note`]'s box.
+const WHY_NOTE: &str = "Why sharing is off";
+
+/// A note that says why sharing is off: room around it, and a box the spacing audit sees.
+fn why_note(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.add_space(6.0);
+    let rect = boxed_note(ui, "shield", add);
+    // Named, so that the spacing test finds its box.
+    let id = ui.scope_id().with(("why-note", ui.next_auto_id()));
+    ui.interact(rect, id, Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, WHY_NOTE));
+    ui.add_space(6.0);
 }
 
 /// `.share-lbl`.
@@ -336,9 +351,22 @@ impl ShareDock<'_> {
             // What is shared is unknown, so there is no Start.
             state_line(ui, "info", l.amber, &format!("{UNREACHABLE} {why}"));
         } else {
+            ended(ui, self.share);
             self.host.draw(ui, sections, ctx);
             idle(ui, sections, ctx, self.share);
         }
+    }
+}
+
+/// Why the relay check ended the last share (`ended` in `composeBody`).
+fn ended(ui: &mut Ui, share: &Share) {
+    let why = share.status.as_ref().and_then(|s| s.share_ended.as_deref());
+    if let Some(why) = why.filter(|w| !w.is_empty()) {
+        let ink = look(ui.ctx()).txt_2;
+        why_note(ui, |ui| {
+            let words = [Part::Plain("Sharing stopped: "), Part::Plain(why)];
+            text(ui, NOTE.line(1.5), ink, &words);
+        });
     }
 }
 
@@ -356,8 +384,21 @@ fn idle(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut
 
 fn setup(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut Share) {
     let configured = share.status.as_ref().is_some_and(|s| s.relay.is_some());
+    // P-COLLAB.22: hosting policy withholds the relay, and says why.
+    let refused = share
+        .status
+        .as_ref()
+        .and_then(|s| s.relay_refused.as_deref())
+        .filter(|why| !why.is_empty());
     sections.show(ui, "sec-relay-setup", "Relay setup", First::Open, |ui| {
-        if !configured {
+        if let Some(why) = refused {
+            let ink = look(ui.ctx()).txt_2;
+            for words in [why, "Enter a relay your organization approves."] {
+                why_note(ui, |ui| {
+                    text(ui, NOTE.line(1.5), ink, &[Part::Plain(words)]);
+                });
+            }
+        } else if !configured {
             let words = [
                 Part::Plain("No relay is configured yet. Use your own "),
                 Part::Strong("self-hosted"),
@@ -370,10 +411,13 @@ fn setup(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mu
                 text(ui, NOTE.line(1.5), ink, &words);
             });
         }
-        label(ui, "Self-hosted relay URL");
-        ui.add(
-            input(&mut share.form.url, "Self-hosted relay URL").hint("wss://relay.your-org.internal"),
-        );
+        let name = if refused.is_some() {
+            "Relay URL"
+        } else {
+            "Self-hosted relay URL"
+        };
+        label(ui, name);
+        ui.add(input(&mut share.form.url, name).hint("wss://relay.your-org.internal"));
         ui.add_space(4.0);
         let words = [Part::Plain(
             "Use the public relay (my.omp.sh) instead - fine for a quick demo, not for sensitive work.",
@@ -442,22 +486,24 @@ fn ready(
         return;
     }
     sections.show(ui, "sec-options", "Sharing options", First::Open, |ui| {
-        hint(
-            ui,
-            "Starting a share opens an end-to-end-encrypted room and broadcasts this session live. You can stop any time.",
-        );
+        // Not "your approvals": in full auto a guest's prompt may run without one, as the switch says.
         let words = [
             Part::Strong("Let a guest drive this session"),
-            Part::Plain(" (edit) - their prompts run here, through "),
-            Part::Strong("your"),
-            Part::Plain(" approvals + security gate. Otherwise guests are view-only."),
+            Part::Plain(
+                " (edit) - their prompts run here, through your security gate. Otherwise guests are view-only.",
+            ),
         ];
         ui.add_enabled_ui(idle, |ui| check(ui, &mut share.allow_edit, &words));
     });
+    // Above Start: what a driving guest may do is read before the share is live.
+    if share.allow_edit {
+        share.guest_auto.ui(ui, ctx);
+        ui.add_space(6.0);
+    }
     let start = Button::new("Start sharing")
         .kind(ButtonKind::Ok)
         .icon("shareLive");
-    match foot(ui, &[(change, idle), (start, idle)]) {
+    match foot(ui, &[(change, idle), (start, idle && share.is_told())]) {
         Some(0) => share.form.changing = true,
         Some(_) => share.start(ctx),
         None => {}
@@ -466,6 +512,10 @@ fn ready(
         let to = format!("Connecting to {} and minting your invite", relay.label);
         progress(ui, "Opening the room\u{2026}", &to);
     }
+    hint(
+        ui,
+        "Starting a share opens an end-to-end-encrypted room and broadcasts this session live. You can stop any time.",
+    );
 }
 
 /// `.share-prog`: what a start is doing. Its dot stands still.
@@ -491,7 +541,8 @@ fn progress(ui: &mut Ui, what: &str, how: &str) {
     ui.add_space(8.0);
 }
 
-fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &Share) {
+fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut Share) {
+    let edit = share.drives();
     let Some(status) = &share.status else {
         return;
     };
@@ -502,7 +553,6 @@ fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &Sha
         );
         ui.add_space(6.0);
     }
-    let edit = share.drives();
     live_head(ui, status, edit);
     let view = (
         status.browser_view_link.as_deref().unwrap_or_default(),
@@ -517,7 +567,7 @@ fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &Sha
             id: "sec-invite",
             title: "Edit invite link",
             label: "Edit invite link (guest can drive)",
-            hint: "Send this to someone who should DRIVE this session - every prompt still runs here, through your approvals + security gate. The room key rides the link end-to-end; the relay never reads it.",
+            hint: "Send this to someone who should DRIVE this session - every prompt still runs here, through your security gate. The room key rides the link end-to-end; the relay never reads it.",
         };
         invite(ui, sections, ctx, &words, drive);
         let words = InviteWords {
@@ -536,6 +586,11 @@ fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &Sha
             hint: "Send this to someone running LUCID. It carries the room key end-to-end - the relay can never read the session. Anyone with the link can watch; stop + reshare to rotate.",
         };
         invite(ui, sections, ctx, &words, view);
+    }
+    if edit {
+        sections.show(ui, "sec-guest-auto", "Full auto", First::Open, |ui| {
+            share.guest_auto.ui(ui, ctx);
+        });
     }
     sections.show(ui, "sec-participants", "Participants", First::Open, |ui| {
         roster(ui, &status.participants);

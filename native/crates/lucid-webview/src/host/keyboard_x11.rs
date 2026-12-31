@@ -44,6 +44,9 @@ pub(super) struct Keyboard {
     view: gdk::Window,
     /// The last click went into the view.
     in_view: Cell<bool>,
+    /// This view took the keyboard and has not given it back. The window may hold several views:
+    /// one without it touches neither the focus nor the grab, which may be another's.
+    held: Cell<bool>,
     watch: Cell<Option<glib::SourceId>>,
 }
 
@@ -71,6 +74,7 @@ impl Keyboard {
             // Its own window, not the one wry puts around it: GTK knows no widget for keys that arrive at that one.
             view: web.webview().window()?,
             in_view: Cell::new(false),
+            held: Cell::new(false),
             watch: Cell::default(),
         });
         let clicked = Rc::downgrade(&this);
@@ -135,10 +139,12 @@ impl Keyboard {
             if to_view {
                 let keys = gdk::SeatCapabilities::KEYBOARD;
                 let _ = seat.grab(&self.view, keys, false, None, None, None);
-            } else {
+                self.held.set(true);
+            } else if self.held.replace(false) {
                 seat.ungrab();
             }
-        } else if active {
+        } else if active && (to_view || self.held.get()) {
+            self.held.set(to_view);
             let view = self.view.downcast_ref::<gdkx11::X11Window>();
             let id = view.and_then(|v| u32::try_from(v.xid()).ok());
             let to = id.filter(|_| to_view).unwrap_or(self.window);

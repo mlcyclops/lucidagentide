@@ -12,7 +12,7 @@ use egui::{Context, Id, Key, Rect, ScrollArea, TextEdit, Ui, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::{Button, ButtonKind, set_face, surface};
 use lucid_ui_kit::type_scale::{CAPTION, MICRO, SMALL, TypeStyle};
-use lucid_ui_kit::widgets::{Popover, tooltip};
+use lucid_ui_kit::widgets::{Popover, clipboard_menu, tooltip};
 use serde_json::Value as Json;
 
 use super::super::skin::{line, text_width};
@@ -395,7 +395,8 @@ impl Panel {
                 });
                 edit
             });
-        let edit = out.inner;
+        let mut edit = out.inner;
+        clipboard_menu(&mut edit, &mut self.message);
         let face = if edit.has_focus() {
             &part.focus
         } else {

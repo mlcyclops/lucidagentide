@@ -73,7 +73,7 @@ build, and so does a new version of Bun or Python until its licence file is ther
   is there is never written over. When a copy cannot be made the app does not start and says why
   (`packaged::backup_once`). The package's README says how to put them back.
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
-  page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
+  page. Without WebKitGTK 4.1 the app works, and a page says what to install. The Preview and the agent's browser open pages.
 - **The app draws with OpenGL (glow) on all systems.** A Windows without OpenGL 2 (virtual machine, remote desktop, no
   graphics driver) gets Mesa's OpenGL in software from `resources/software-gl`: the window fails to open, the app starts
   once more with `--software-drawing`, and only then are those files loaded (`crates/lucid-app/src/software_gl.rs`). The window then

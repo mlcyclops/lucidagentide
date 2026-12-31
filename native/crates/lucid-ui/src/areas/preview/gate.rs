@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::Web;
 use super::doc::{self, Target};
+use super::local;
 use crate::areas::{AreaCtx, EngineCall};
 use crate::preview_curtain::{
     CurtainInput, CurtainProbe, CurtainVerdict, PROBE_RETRY_MS, classify_curtain, should_reprobe,
@@ -69,6 +70,15 @@ impl Gate {
     fn ask(&mut self, ctx: &AreaCtx<'_>) {
         self.inbox = Arc::default();
         let reply_to = Arc::clone(&self.inbox);
+        // Nothing is asked about this computer: the Agent tab asks the user first.
+        if local::points_here(&self.path) {
+            *reply_to.lock().unwrap_or_else(PoisonError::into_inner) = Some(CurtainProbe {
+                resolves: true,
+                kind: Some("remote".to_owned()),
+                ..CurtainProbe::default()
+            });
+            return;
+        }
         if doc::classify(&self.path) == Target::Remote {
             // Never fetched from here: only whether the site is approved is asked.
             let https = self.path.to_ascii_lowercase().starts_with("https://");

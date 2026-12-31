@@ -92,6 +92,8 @@ pub struct AttentionBell {
     run: u64,
     /// The lane the composer is attached to (`viewingLane`).
     viewing: Option<String>,
+    /// A lane the app asked to open (a click on its OS notification).
+    requested: Option<String>,
     /// Focus to move next frame.
     focus_next: Option<Focus>,
     /// The bell button's id, from the last frame it was drawn.
@@ -148,6 +150,11 @@ impl AttentionBell {
     /// poll while the window is known to have focus: it is not news there.
     pub fn set_viewing_lane(&mut self, lane_id: Option<String>) {
         self.viewing = lane_id;
+    }
+
+    /// Opens `lane` on the next frame, as a press on its row does.
+    pub fn open_lane(&mut self, lane: &str) {
+        self.requested = Some(lane.to_owned());
     }
 
     /// The open items as last read from the engine.
@@ -348,6 +355,10 @@ impl AttentionBell {
             std::mem::replace(&mut self.seen, seen) != Seen::Front && seen == Seen::Front;
         self.focused = focused;
         self.drain(ui, ctx);
+        if let Some(lane) = self.requested.take() {
+            self.open = false;
+            self.open_item(ui, ctx, &lane);
+        }
         let t = ui.input(|i| i.time);
         if self.loading && t - self.asked_at >= LIST_DEADLINE_SECS {
             // Never answered: unknown, and a late answer is stale.
@@ -614,8 +625,8 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, item: &Item, now: f64) -> egui::Response 
         egui::pos2(rect.left() + 30.0, rect.top()),
         egui::pos2(rect.right() - 8.0, rect.bottom()),
     );
-    // `.id{max-width:48%}`: the meta keeps its natural width up to half the row, the name takes the rest.
-    let meta_g = one_line(ui, &meta, inner.width() * 0.48, &font, v.weak_text_color());
+    // Why and when are read whole; the name takes the rest, and the tooltip holds it in full.
+    let meta_g = one_line(ui, &meta, inner.width(), &font, v.weak_text_color());
     let name_w = (inner.width() - meta_g.size().x - 10.0).max(0.0);
     let name_g = one_line(ui, &item.lane_name, name_w, &font, v.text_color());
     let p = ui.painter();

@@ -19,7 +19,8 @@ use egui::{
 };
 use lucid_ui_kit::widgets::tip_text::tip_esc;
 use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, field_id, one_line_label, secret_field, text_field, tooltip,
+    ToastOpts, ToastTone, button, field_id, one_line_label, secret_clipboard_menu, secret_field,
+    text_field, tooltip,
 };
 use serde_json::{Map, Value, json};
 
@@ -665,7 +666,9 @@ fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut
                 .push_id(&o.view.id, |ui| {
                     if multiline {
                         let field = TextEdit::multiline(&mut o.value).password(!o.show);
-                        value_rows(ui, field, w)
+                        let mut r = value_rows(ui, field, w);
+                        secret_clipboard_menu(&mut r, &mut o.value);
+                        r
                     } else {
                         ui.spacing_mut().text_edit_width = w;
                         if o.show {

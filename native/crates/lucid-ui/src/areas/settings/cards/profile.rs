@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
 use super::super::form::{field_row, field_width, icon_btn, note, trail_width};
 use super::workspace::{data, post};
-use super::{Card, CardReq};
+use super::{Card, CardReq, Policy, policy_notes};
 use crate::areas::AreaCtx;
 
 /// `ROLE_META` (`desktop/renderer/tour.ts`): id, label, blurb. The last is the hero.
@@ -79,6 +79,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 #[derive(Debug)]
 struct Profile {
     fetch: Fetch,
+    managed: Fetch,
     /// `settingsData` as last seen: from the fetch, then from each save's reply.
     cur: Option<Value>,
     name: String,
@@ -97,6 +98,7 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             fetch: Fetch::new("/api/settings"),
+            managed: Fetch::new("/api/managed"),
             cur: None,
             name: String::new(),
             email: String::new(),
@@ -243,7 +245,8 @@ impl Card for Profile {
             }
         }
 
-        notes(ui, self.cur.as_ref());
+        let policy = policy_notes(ui, ctx, self.managed.poll(ctx));
+        notes(ui, self.cur.as_ref(), policy);
         if let Some(i) = roles(ui, &self.role) {
             let id = ROLES[i].0;
             if self.role != id {
@@ -257,11 +260,13 @@ impl Card for Profile {
 }
 
 /// The managed-policy and attribution notes.
-fn notes(ui: &mut Ui, cur: Option<&Value>) {
+fn notes(ui: &mut Ui, cur: Option<&Value>, policy: Policy) {
     let att = cur
         .and_then(|c| c.get("attribution"))
         .filter(|a| a.is_object());
-    if let Some(a) = att.filter(|a| b(a, "managed")) {
+    // The strictest settings' organization is nobody's: no "Managed by" beside the damage.
+    let managed = att.filter(|a| policy != Policy::Damaged && b(a, "managed"));
+    if let Some(a) = managed {
         let org = match s(a, "orgName") {
             "" => "your organization",
             o => o,

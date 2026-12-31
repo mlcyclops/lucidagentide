@@ -22,6 +22,9 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::json;
 
 use super::super::{AreaCtx, EngineCall};
+use super::card_models::CardModels;
+use super::policy::PolicyReads;
+use crate::areas::jobs::report::Reports;
 use cron::{FixedZone, describe_cron};
 use model::{FormValues, JobSpec, JobsData, TargetView, os_task_toast, parse_jobs, parse_targets};
 
@@ -107,8 +110,15 @@ pub struct JobsSheet {
     focus_name: bool,
     /// The form's error line.
     err: String,
+    /// The form number whose save waits for its answer; Save is off while that form shows.
+    saving: Option<u64>,
     /// Rows whose history is shown.
     hist_open: HashSet<String>,
+    /// The models a job can pick.
+    models: CardModels,
+    policy: PolicyReads,
+    /// What the report buttons answered.
+    reports: Reports,
     inbox: Arc<Mutex<Inbox>>,
 }
 
@@ -140,7 +150,11 @@ impl JobsSheet {
             focus_to: None,
             focus_name: false,
             err: String::new(),
+            saving: None,
             hist_open: HashSet::new(),
+            models: CardModels::default(),
+            policy: PolicyReads::default(),
+            reports: Reports::default(),
             inbox: Arc::default(),
         }
     }
@@ -159,6 +173,8 @@ impl JobsSheet {
         self.editing = None;
         self.err.clear();
         self.hist_open.clear();
+        self.policy.reset();
+        self.models.reread();
     }
 
     /// Whether the sheet shows.
@@ -195,6 +211,11 @@ impl JobsSheet {
     fn new_form(&mut self, v: FormValues) {
         self.form = v;
         self.form_gen += 1;
+    }
+
+    /// Whether the shown form's save waits for its answer.
+    fn is_saving(&self) -> bool {
+        self.saving == Some(self.form_gen)
     }
 
     /// Reads the list and the targets.
@@ -298,6 +319,7 @@ impl JobsSheet {
                     // PORT-QUIRK: `post()` drops the engine's `error`, so the reason never
                     // reaches the user and "see the toast" points at no toast.
                     if g == self.form_gen {
+                        self.saving = None;
                         "The engine refused the job (see the toast).".clone_into(&mut self.err);
                     }
                 }
@@ -329,6 +351,7 @@ impl JobsSheet {
                 }
                 Landed::Updated(g, false, _) => {
                     if g == self.form_gen {
+                        self.saving = None;
                         "The engine refused the change (see the toast).".clone_into(&mut self.err);
                     }
                 }
@@ -375,6 +398,9 @@ impl JobsSheet {
 
     /// Draws the sheet when open, and handles its replies.
     pub fn show(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if let Some(id) = self.focus_to.take() {
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
         if !self.open {
             // The close-time read lands here, so the header count follows it.
             self.land(ctx);
@@ -384,17 +410,18 @@ impl JobsSheet {
             self.refresh(ctx);
         }
         self.land(ctx);
-        if let Some(id) = self.focus_to.take() {
-            ui.ctx().memory_mut(|m| m.request_focus(id));
-        }
+        let now = ui.input(|i| i.time);
+        self.policy.pump(now, ctx);
+        self.models.pump(now, ctx, &self.policy);
+        self.reports.pump(ctx);
         let close = view::sheet(ui, ctx, self);
         if close {
             self.open = false;
             // `close` reads the list again (`refreshJobs`) for the header tile.
             self.refresh(ctx);
-            if let Some(id) = self.opener.take() {
-                ui.ctx().memory_mut(|m| m.request_focus(id));
-            }
+            // Next frame, when the sheet no longer holds the input back from the opener.
+            self.focus_to = self.opener.take();
+            ui.ctx().request_repaint();
         }
     }
 
@@ -448,6 +475,9 @@ impl JobsSheet {
     }
 
     fn save(&mut self, ctx: &AreaCtx<'_>) {
+        if self.is_saving() {
+            return;
+        }
         // The form's `required` fields, with the sentences the engine refuses them with
         // (`normalizeJobSpec`), so the reason shows before any POST.
         let prompt = self.form.prompt.trim();
@@ -482,6 +512,7 @@ impl JobsSheet {
             }
         };
         let g = self.form_gen;
+        self.saving = Some(g);
         if let Some(j) = editing {
             let patch = model::job_patch(&j, &spec);
             if patch.is_empty() {

@@ -673,3 +673,27 @@ fn evidence_snapshots() {
     }
     results.unwrap();
 }
+
+/// "Dialog" and "Window" are what the screen reader calls an unnamed region, not places to offer.
+#[test]
+fn unnamed_regions_are_not_offered_by_name() {
+    for region in ["Dialog", "Window"] {
+        let trail = vec![region.to_owned(); 3];
+        assert_eq!(trail_rec(&trail, &[]), None, "{region}");
+    }
+    let ctx = RecContext {
+        surfaces: vec![RecSurface {
+            kind: "Dialog".to_owned(),
+            title: String::new(),
+        }],
+        ..RecContext::default()
+    };
+    let labels: Vec<String> = candidates(&ctx, false)
+        .into_iter()
+        .map(|r| r.label)
+        .collect();
+    assert!(
+        labels.contains(&"Explain this dialog".to_owned()),
+        "{labels:?}"
+    );
+}

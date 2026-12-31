@@ -268,7 +268,7 @@ impl CommandPalette {
                 ui.horizontal(|ui| {
                     let (at, _) = ui.allocate_exact_size(vec2(17.0, 21.0), Sense::hover());
                     ui.add_space(10.0);
-                    let field = ui.add(
+                    let mut field = ui.add(
                         TextEdit::singleline(&mut self.query)
                             .id(super::field_id(ui, "Command palette search"))
                             .hint_text(
@@ -281,6 +281,7 @@ impl CommandPalette {
                             .frame(Frame::NONE)
                             .desired_width(f32::INFINITY),
                     );
+                    super::clipboard_menu(&mut field, &mut self.query);
                     ui.ctx().accesskit_node_builder(field.id, |n| {
                         n.set_label("Search views, settings, sessions, agents and commands");
                     });

@@ -14,6 +14,7 @@ pub mod about;
 pub mod attention;
 pub mod cron;
 pub mod recovery;
+pub(crate) mod report;
 pub mod view;
 
 mod draw;
@@ -25,7 +26,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
+use super::fleet::card_models::CardModels;
+use super::fleet::policy::PolicyReads;
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
+use report::Reports;
 use serde_json::{Value as Json, json};
 use view::{Job, JobFormValues, JobSpec, JobTarget, JobsData};
 
@@ -56,6 +60,10 @@ pub struct JobsArea {
     opening: Option<Opening>,
     /// The open sheet.
     sheet: Option<Sheet>,
+    /// The tile (or "Add a scheduled job") that opens the sheet, and whether it gets the focus
+    /// back now that the sheet closed.
+    opener: Option<egui::Id>,
+    focus_back: bool,
 }
 
 #[derive(Debug, Default)]
@@ -76,12 +84,18 @@ struct Sheet {
     err: String,
     /// Rows whose History is open.
     hist_open: HashSet<String>,
+    /// The sheet just opened: the focus goes to its Close button.
+    focus_in: bool,
     /// Focus the Name field next frame (Edit pressed).
     focus_name: bool,
     /// Give focus back to this row's Edit button (Cancel or a save).
     focus_edit: Option<String>,
     /// A save is in flight.
     saving: bool,
+    /// The models a job can pick, and what the report buttons answered.
+    models: CardModels,
+    policy: PolicyReads,
+    reports: Reports,
 }
 
 impl Sheet {
@@ -93,9 +107,13 @@ impl Sheet {
             editing: None,
             err: String::new(),
             hist_open: HashSet::new(),
+            focus_in: true,
             focus_name: false,
             focus_edit: None,
             saving: false,
+            models: CardModels::default(),
+            policy: PolicyReads::default(),
+            reports: Reports::default(),
         }
     }
 
@@ -163,7 +181,7 @@ fn wall_ms() -> i64 {
 
 /// The system zone's offset at `ms`, in minutes east of UTC; `None` when the system names no
 /// zone jiff can read.
-fn local_offset_min(ms: i64) -> Option<i32> {
+pub(crate) fn local_offset_min(ms: i64) -> Option<i32> {
     let at = jiff::Timestamp::from_millisecond(ms).ok()?;
     let zone = jiff::tz::TimeZone::try_system().ok()?;
     Some(zone.to_offset(at).seconds() / 60)
@@ -251,6 +269,7 @@ impl JobsArea {
     /// Esc, the backdrop or Close (`close`): drop the sheet and refresh the tile.
     fn close_sheet(&mut self, ctx: &AreaCtx<'_>, time: f64) {
         self.sheet = None;
+        self.focus_back = true;
         self.refresh(ctx, time);
     }
 
@@ -489,6 +508,11 @@ impl Area for JobsArea {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(POLL_SECS));
         let (now, tz, zone) = self.now();
+        if let Some(sh) = self.sheet.as_mut() {
+            sh.policy.pump(time, ctx);
+            sh.models.pump(time, ctx, &sh.policy);
+            sh.reports.pump(ctx);
+        }
         let actions = draw::area(ui, ctx, self, now, tz, zone);
         for a in actions {
             self.apply(ctx, a, time);

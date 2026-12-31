@@ -13,6 +13,12 @@
 	<key>CFBundleVersion</key><string>@VERSION@</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<!-- The agent's browser loads the sites the user approves, http ones too (WKWebView follows the app's rule). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+		<key>NSAllowsLocalNetworking</key><true/>
+	</dict>
 	<key>NSMicrophoneUsageDescription</key><string>Lucid Agent uses the microphone for dictation.</string>
 </dict>
 </plist>

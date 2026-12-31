@@ -107,6 +107,7 @@ import { TTS_PROVIDERS, mapDotsVoices, normalizeTtsProvider, resolveVoice, ttsEn
 import { digestSpokenReply } from "../harness/voice/spoken_digest.ts"; // P-VOICE.6: slow-engine spoken digest
 import { parseVoiceEndpointConfig } from "../harness/voice/voice_endpoint.ts"; // P-VOICE.7: portable endpoint contract
 import { activateVoiceEndpoint, importVoiceEndpoint, removeVoiceEndpoint, type VoiceSettings } from "./settings_store.ts";
+import { noAccountInUse } from "./provider_error.ts";
 import { enclaveHostSet, httpHost, lockdownEgressExempt, lockdownVoiceVerdict, type VoiceKind } from "./lockdown_route.ts"; // CUI lockdown: cloud voice refused, loopback/enclave engines allowed
 import { OpenAiCompatibleSttBackend, WhisperCppSttBackend, WhistleSttBackend, sttTransportFailed } from "../harness/voice/transcription.ts";
 import { WhistleClient, type WhistleTranscriber } from "../harness/voice/whistle_client.ts"; // CREATOR-WHISTLE (ADR-0432): the one in-process STT worker
@@ -168,7 +169,7 @@ import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesOpenSessions, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, rekeySessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
-import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
+import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, signedInToOmp, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
@@ -574,7 +575,7 @@ function judgmentView(plan: JudgePlan) {
     bans: plan.banned.map((label) => ({ label, failures: ledger[label]?.failures ?? JUDGE_BAN_FAILURES, lastError: ledger[label]?.lastError ?? "", lastAt: ledger[label]?.lastAt ?? 0 })),
   };
 }
-import { activeAccountId, addKeyAccount, providerAccounts, removeAccount, renameAccount, setActiveAccount } from "./settings_store.ts"; // P-ACCT.1 (ADR-0375)
+import { activeAccountId, addKeyAccount, keepSlotKey, providerAccounts, removeAccount, renameAccount, setActiveAccount } from "./settings_store.ts"; // P-ACCT.1 (ADR-0375)
 import { activateOauthIdentity, disconnectOauthIdentity, listOauthRows, parkAllOauth } from "./auth_vault.ts"; // P-ACCT.1: omp-vault appliers
 import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, oauthAccountId, switchOffer, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation; P-ACCT.2: the usage-limit offer
 import { GATEWAY, MAJORS, OTHERS, type Provider as ProviderDesc } from "./auth_status.ts";
@@ -6664,6 +6665,9 @@ return Bun.serve({
         const prov = providerById(String(b.providerId ?? ""));
         const accountId = String(b.accountId ?? "");
         if (!prov) return json({ ok: false, error: "unknown provider" });
+        // The restart below would end the running answer.
+        const busy = backend.switchBlocker();
+        if (busy) return json({ ok: false, error: `Wait for it to finish, or stop it: ${busy}.` });
         if (accountId.startsWith("oauth:")) {
           // Disconnect ONE identity: rows (token blob included) gone; other accounts untouched.
           const idk = accountId.slice("oauth:".length);
@@ -6678,7 +6682,7 @@ return Bun.serve({
           if (rec?.key && (loadSettings().keys ?? {})[prov.env] === rec.key) setKey(prov.env, "");
         }
         removeAccount(prov.id, accountId);
-        try { await settingsSaved(); } finally { backend.restart(); } // the credential is gone either way
+        try { await settingsSaved(); } finally { backend.restartKeepingSession(); } // the credential is gone either way
         return json({ ok: true, data: accountsSnapshot() });
       }
       if (p === "/api/accounts/switch" && req.method === "POST") {
@@ -6688,18 +6692,25 @@ return Bun.serve({
         if (!prov) return json({ ok: false, error: "unknown provider" });
         const view = (accountsSnapshot()[prov.id] ?? []).find((a) => a.id === accountId);
         if (!view) return json({ ok: false, error: "unknown account" });
+        const busy = backend.switchBlocker();
+        if (busy) return json({ ok: false, error: `Wait for it to finish, or stop it: ${busy}.` });
         if (view.kind === "oauth") {
           // Stored OAuth outranks an env key in omp, so unparking the identity is sufficient.
           const idk = accountId.slice("oauth:".length);
           activateOauthIdentity(prov.oauthId, idk === "unknown" ? null : idk);
         } else {
+          const rec = providerAccounts(prov.id).find((a) => a.id === accountId);
+          // The key in the field is kept before this account's key is written over it; if it cannot be, nothing changes.
+          if (rec?.key) {
+            try { keepSlotKey(prov.id, prov.env, rec.key); }
+            catch (e) { return json({ ok: false, error: clientError(e, "the key in use could not be stored first - the account was not switched") }); }
+          }
           // A key account only wins once NO active oauth row remains (omp precedence), so park them all.
           parkAllOauth(prov.oauthId);
-          const rec = providerAccounts(prov.id).find((a) => a.id === accountId);
           if (rec?.key) setKey(prov.env, rec.key); // legacy slot already holds its own key
         }
         setActiveAccount(prov.id, accountId);
-        try { await settingsSaved(); } finally { backend.restart(); } // the credential has changed either way
+        try { await settingsSaved(); } finally { backend.restartKeepingSession(); } // the credential has changed either way
         return json({ ok: true, data: accountsSnapshot() });
       }
       // P-IMG.1 (ADR-0208): "Send to preview" for a chat image. Validate the image through the strict gate,
@@ -8533,6 +8544,8 @@ return Bun.serve({
           const error = files.error;
           return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: error }); emit({ type: "done" }); }, req.signal);
         }
+        const noAccount = await noAccountInUse(backend.activeModelName(), [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env, signedInToOmp);
+        if (noAccount) return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: noAccount }); emit({ type: "done" }); }, req.signal);
         // P-VISION.1 (ADR-0136): pasted-image content blocks ride alongside the text (defensively filtered).
         const imgs = Array.isArray(images)
           ? images.filter((im): im is { data: string; mimeType: string } => !!im && typeof (im as { data?: unknown }).data === "string" && typeof (im as { mimeType?: unknown }).mimeType === "string").slice(0, 6)
