@@ -47,6 +47,7 @@ pub mod link;
 pub mod local;
 pub mod log;
 pub mod market;
+pub mod netstat;
 pub mod old_engine;
 pub mod owner_switch;
 pub mod owners;

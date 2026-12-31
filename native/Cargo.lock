@@ -3240,6 +3240,7 @@ dependencies = [
  "lucid-settings",
  "lucid-shell",
  "lucid-skills",
+ "lucid-updater",
  "lucid-vault",
  "lucid-workspace",
  "rusqlite",

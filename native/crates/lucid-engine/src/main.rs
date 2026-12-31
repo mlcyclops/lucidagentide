@@ -51,6 +51,7 @@ use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
 use lucid_engine::market::Market;
+use lucid_engine::netstat::{NetStatus, system_web};
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
@@ -435,6 +436,7 @@ fn local_groups(group: &Config, folder: &Path, calls: InternalCalls) -> Vec<Arc<
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let settings = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    let (group_env, probe_settings) = (env.clone(), settings.clone());
     vec![
         Arc::new(FleetBoards::new(&group.home, folder, data_root)),
         Arc::new(Folders::new(
@@ -454,6 +456,7 @@ fn local_groups(group: &Config, folder: &Path, calls: InternalCalls) -> Vec<Arc<
         )),
         Arc::new(System::default()),
         Arc::new(Market::new(VaultStore::new(key_vault(&group.home, folder)))),
+        Arc::new(NetStatus::new(&group_env, probe_settings, system_web)),
     ]
 }
 
