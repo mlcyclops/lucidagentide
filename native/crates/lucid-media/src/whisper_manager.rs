@@ -11,6 +11,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use lucid_base::leftover_reaper::{ProcRow, ProcessOps as _, QUERY_LIMIT, SystemProcesses};
+use lucid_base::processes::started_with;
 use serde::{Deserialize, Serialize};
 
 use crate::whisper_install::{WhisperModel, looks_like_whisper_model};
@@ -98,65 +100,26 @@ pub fn resolve_whisper_bin(io: &BinResolveIo<'_>) -> Option<ResolvedBin> {
 /// In the environment of a server on Linux and macOS: the process id of the engine that started it.
 const STARTED_BY: &str = "LUCID_WHISPER_STARTED_BY";
 
-/// The servers of engines that have ended without stopping them, on any port, from `/proc` on Linux and from `ps` on
-/// macOS. A server holds the process id of its engine in its environment, and it gets another parent only when that
-/// engine has ended. Empty on Windows, where a server ends with its engine.
+/// The servers of engines that have ended without stopping them, on any port. A server holds the process id of its engine
+/// in its environment, and it gets another parent only when that engine has ended. Empty on Windows, where a server ends
+/// with its engine, and when the processes cannot be listed.
 pub fn left_whisper_servers() -> Vec<u32> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let args = crate::whisper_install::whisper_server_args("", 0);
-    let args = &args[2..args.len() - 1];
-    if cfg!(target_os = "macos") {
-        let args = args.join(" ");
-        // The user's own processes with their environments. The system shows none for its own programs.
-        let listed = Command::new("/bin/ps")
-            .args(["-xwwE", "-o", "pid=,ppid=,command="])
-            .stdin(Stdio::null())
-            .output();
-        return listed.map_or_else(
-            |_| Vec::new(),
-            |ps| {
-                let lines = String::from_utf8_lossy(&ps.stdout);
-                lines.lines().filter_map(|l| left_in_ps(l, &args)).collect()
-            },
-        );
-    }
-    if !cfg!(target_os = "linux") {
-        return Vec::new();
-    }
-    let args = args.join("\0");
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
+    let args = args[2..args.len() - 1].join(" ");
+    let rows = SystemProcesses::new().list(None, QUERY_LIMIT);
+    let is_left = |row: &ProcRow| {
+        row.command.as_ref().is_some_and(|c| c.contains(&args))
+            && started_with(row.pid, STARTED_BY)
+                .is_some_and(|engine| engine != row.ppid.to_string())
     };
-    entries
-        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| is_left(*pid, &args).unwrap_or(false))
+    rows.unwrap_or_default()
+        .iter()
+        .filter(|row| is_left(row))
+        .map(|row| row.pid)
         .collect()
-}
-
-/// The process id in a line of `ps` (process, parent, arguments and environment) when it is a server that is left.
-fn left_in_ps(line: &str, args: &str) -> Option<u32> {
-    let (pid, rest) = line.trim_start().split_once(' ')?;
-    let (parent, command) = rest.trim_start().split_once(' ')?;
-    let (_, env) = command.split_once(args)?;
-    let (_, engine) = env.split_once(&format!(" {STARTED_BY}="))?;
-    let engine = engine.split(' ').next()?;
-    (engine != parent).then(|| pid.parse().ok())?
-}
-
-/// `None` when it has ended or is another user's.
-fn is_left(pid: u32, args: &str) -> Option<bool> {
-    let read = |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).ok();
-    if !String::from_utf8_lossy(&read("cmdline")?).contains(args) {
-        return Some(false);
-    }
-    let environ = read("environ")?;
-    let prefix = format!("{STARTED_BY}=");
-    let engine = environ
-        .split(|b| *b == 0)
-        .find_map(|e| e.strip_prefix(prefix.as_bytes()))?;
-    let stat = String::from_utf8_lossy(&read("stat")?).into_owned();
-    // The parent is the second field after the name, which is in brackets and may hold anything.
-    let parent = stat.get(stat.rfind(')')? + 2..)?.split(' ').nth(1)?;
-    Some(engine != parent.as_bytes())
 }
 
 /// Start the native server without a shell (stdin/stdout ignored, stderr piped and bounded to its last

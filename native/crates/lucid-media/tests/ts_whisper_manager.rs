@@ -759,7 +759,7 @@ fn char_whisper_manager_a_killed_server_is_reaped_not_left_a_zombie() {
 /// A process whose command line holds the server's arguments, so that it reads as a whisper-server.
 #[cfg(target_os = "linux")]
 const SERVER: &str = r#"sh -c "sleep 60; :" sh --host 127.0.0.1 --port 1"#;
-/// `ps` shows no environment for the programs of the system, so `sh` will not do.
+/// macOS shows no environment for its own programs, so `sh` will not do.
 #[cfg(target_os = "macos")]
 const SERVER: &str = r#"bun -e "setTimeout(() => {}, 60000)" -- --host 127.0.0.1 --port 1"#;
 
@@ -819,7 +819,7 @@ fn ts_whisper_manager_left_whisper_servers_names_a_server_once_the_engine_that_s
 #[test]
 fn char_whisper_manager_a_spawned_server_names_this_engine_and_is_not_left() {
     let server = ["--host", "127.0.0.1", "--port", "1"];
-    // `ps` of macOS shows no environment for the programs of the system.
+    // macOS shows no environment for its own programs.
     let (bin, first): (_, &[&str]) = if cfg!(target_os = "macos") {
         ("bun", &["-e", "setTimeout(() => {}, 60000)", "--"])
     } else {
@@ -827,19 +827,10 @@ fn char_whisper_manager_a_spawned_server_names_this_engine_and_is_not_left() {
     };
     let args: Vec<String> = first.iter().chain(&server).map(|&a| a.to_owned()).collect();
     let proc = spawn_whisper_server(bin, &args);
-    let want = format!("LUCID_WHISPER_STARTED_BY={}", std::process::id());
+    let own = std::process::id().to_string();
     let has = || {
-        if cfg!(target_os = "macos") {
-            let ps = std::process::Command::new("/bin/ps")
-                .args(["-wwE", "-o", "command=", "-p", &proc.pid.to_string()])
-                .output()
-                .expect("ps runs");
-            let line = String::from_utf8_lossy(&ps.stdout).into_owned();
-            // Until it has started the program, a child reads as this one.
-            return line.contains("--port 1") && line.split_ascii_whitespace().any(|e| e == want);
-        }
-        std::fs::read(format!("/proc/{}/environ", proc.pid))
-            .is_ok_and(|env| env.split(|b| *b == 0).any(|e| e == want.as_bytes()))
+        lucid_base::processes::started_with(proc.pid, "LUCID_WHISPER_STARTED_BY").as_ref()
+            == Some(&own)
     };
     // Until it has started the program, a child has the environment of this one.
     let deadline = Instant::now() + Duration::from_secs(30);
