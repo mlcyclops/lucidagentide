@@ -102,6 +102,24 @@ fn strings(settings: &Object, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The names of the saved keys in the answer of `GET /api/vault/list`.
+pub(crate) fn saved_names(status: StatusCode, body: &[u8]) -> Result<Vec<String>, String> {
+    let answer: Option<Value> = serde_json::from_slice(body).ok();
+    let entries = answer
+        .as_ref()
+        .filter(|a| status == StatusCode::OK && a["ok"] == true)
+        .and_then(|a| a["data"]["entries"].as_array());
+    entries
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|e| e["ref"].as_str()?.strip_prefix("key:"))
+                .map(str::to_owned)
+                .collect()
+        })
+        .ok_or_else(|| "the saved keys cannot be read".to_owned())
+}
+
 impl ReportHost for Host<'_> {
     fn git(&self) -> Option<PathBuf> {
         git_exe::find(&self.reports.config.env).map(PathBuf::from)
@@ -242,20 +260,7 @@ impl Reports {
         let (status, body) = timeout(NAMES_WAIT, asked)
             .await
             .map_err(|_| Refusal::Broken("it did not name the saved keys in time".to_owned()))??;
-        let answer: Option<Value> = serde_json::from_slice(&body).ok();
-        let entries = answer
-            .as_ref()
-            .filter(|a| status == StatusCode::OK && a["ok"] == true)
-            .and_then(|a| a["data"]["entries"].as_array());
-        Ok(entries
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|e| e["ref"].as_str()?.strip_prefix("key:"))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .ok_or_else(|| "the saved keys cannot be read".to_owned()))
+        Ok(saved_names(status, &body))
     }
 
     /// The repositories of the picker, and whether `gh` is signed in. Blocks.
