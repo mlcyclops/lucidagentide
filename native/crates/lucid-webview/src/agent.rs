@@ -128,8 +128,18 @@ pub struct Page {
     pub title: String,
     /// Its address.
     pub url: String,
-    /// The host of the last navigation that was stopped, until the next page.
-    pub stopped: Option<String>,
+    /// The last navigation that was stopped, until the next page.
+    pub stopped: Option<Stopped>,
+}
+
+/// A navigation that was stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(clippy::exhaustive_structs, reason = "plain data the app reads")]
+pub struct Stopped {
+    /// Where it would have gone, in few words.
+    pub at: String,
+    /// A `browser_open` that the user approves may go there.
+    pub may_open: bool,
 }
 
 /// The answer to one [`Do`].
@@ -231,6 +241,35 @@ impl fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
+
+impl Refused {
+    /// What is told of a page that wanted to go to `to`, whose words it chose itself.
+    #[cfg(any(test, web_host))]
+    pub(crate) fn stopped(&self, to: &str) -> Stopped {
+        let url = Url::parse(to).ok();
+        let (at, may_open) = match self {
+            Self::NeedsApproval(place) => (place.clone(), true),
+            Self::Engine => ("LUCID itself".to_owned(), false),
+            Self::Credentials => {
+                let host = url.as_ref().and_then(Url::host_str).unwrap_or("a site");
+                (format!("{host} with a password in the address"), false)
+            }
+            Self::NotWeb => (
+                url.map_or_else(
+                    || "an address that is none".to_owned(),
+                    |u| {
+                        format!(
+                            "a {}: link",
+                            u.scheme().chars().take(20).collect::<String>()
+                        )
+                    },
+                ),
+                false,
+            ),
+        };
+        Stopped { at, may_open }
+    }
+}
 
 /// Decides every navigation of the window, its frames and redirects included.
 pub struct Gate {
@@ -482,6 +521,27 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_page_is_told_in_words_that_are_true() {
+        let g = gate();
+        let told = |to: &str| {
+            let s = g.navigate(to).expect_err("stopped").stopped(to);
+            (s.at, s.may_open)
+        };
+        assert_eq!(told("http://nas:8080/x?y"), ("nas:8080".into(), true));
+        // `browser_open` would refuse these too, so nobody is sent there.
+        assert_eq!(
+            told("http://127.0.0.1:5319/api"),
+            ("LUCID itself".into(), false)
+        );
+        assert_eq!(told("mailto:a@b.c"), ("a mailto: link".into(), false));
+        let secret = told("https://u:T-MARKER@example.com/");
+        assert_eq!(
+            secret,
+            ("example.com with a password in the address".into(), false)
+        );
+    }
+
+    #[test]
     fn a_frame_shows_its_own_documents_and_no_other_scheme() {
         let g = gate();
         for own in [
@@ -507,7 +567,10 @@ mod tests {
         let page = Page {
             title: "T \"x\"".into(),
             url: "https://example.com/".into(),
-            stopped: Some("localhost:3000".into()),
+            stopped: Some(Stopped {
+                at: "localhost:3000".into(),
+                may_open: true,
+            }),
         };
         for said in [
             Said::Page(page.clone()),

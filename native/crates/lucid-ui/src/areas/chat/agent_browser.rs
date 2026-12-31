@@ -39,6 +39,11 @@ const GAP: f32 = 8.0;
 const PAD_LEFT: f32 = 12.0;
 const PAD_RIGHT: f32 = 8.0;
 const ICON: f32 = 14.0;
+/// Room under which the label is left out: a few letters of it need this much.
+const LABEL_MIN: f32 = 40.0;
+/// Around the two glyph buttons of the stacked form, and around each one's glyph.
+const STACK_PAD: f32 = 4.0;
+const GLYPH_PAD: f32 = 5.0;
 /// Characters of page text that reach the label.
 const TEXT_MAX: usize = 200;
 /// Characters of the address that reach the tooltip.
@@ -60,8 +65,17 @@ pub struct AgentBrowser {
     pub url: String,
     /// Screenshots taken so far.
     pub shots: u32,
-    /// The host LUCID did not open, when the agent is stopped there.
-    pub stopped: Option<String>,
+    /// Where LUCID did not let the page go, until the next page.
+    pub stopped: Option<StoppedAt>,
+}
+
+/// An address the page wanted to go to and LUCID did not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedAt {
+    /// Its host, or a few words for it.
+    pub host: String,
+    /// The agent may ask for it with `browser_open`; else it is never opened there.
+    pub may_open: bool,
 }
 
 /// What was set, and the words made from it.
@@ -74,14 +88,14 @@ struct View {
 
 impl View {
     fn new(raw: AgentBrowser) -> Self {
-        let (label, tip) = if let Some(host) = &raw.stopped {
-            let host = clean(host, TEXT_MAX);
-            (
-                format!("Agent browser - stopped at {host}"),
-                format!(
-                    "LUCID did not open {host}: the agent has to ask for it with browser_open."
-                ),
-            )
+        let (label, tip) = if let Some(at) = &raw.stopped {
+            let host = clean(&at.host, TEXT_MAX);
+            let tip = if at.may_open {
+                format!("LUCID did not open {host}: the agent has to ask for it with browser_open.")
+            } else {
+                format!("The page wanted to open {host}. LUCID never opens that in this window.")
+            };
+            (format!("Agent browser - did not open {host}"), tip)
         } else {
             let title = clean(&raw.title, TEXT_MAX);
             let address = clean(&raw.url, ADDRESS_MAX);
@@ -152,6 +166,8 @@ struct State {
     stopping: bool,
     /// A close call failed and nobody was told yet.
     failed: bool,
+    /// What the row took when the pill was last drawn.
+    row: f32,
 }
 
 /// Which button made the close call.
@@ -196,11 +212,7 @@ pub fn set_agent_browser(ctx: &Context, now: Option<AgentBrowser>) {
 
 /// What the pill's row takes off the top of the conversation column: nothing while it is hidden.
 pub(super) fn row_height(ctx: &Context) -> f32 {
-    if edit(ctx, |s| s.view.is_some()) {
-        ROW
-    } else {
-        0.0
-    }
+    edit(ctx, |s| s.view.as_ref().map_or(0.0, |_| s.row.max(ROW)))
 }
 
 /// `POST /api/browser/close`; a failure is told on the next frame that draws the conversation.
@@ -246,6 +258,82 @@ fn paint_body(painter: &Painter, rect: Rect, ring: Ring, now: f64) {
     painter.rect_stroke(rect, radius, border, StrokeKind::Inside);
 }
 
+/// Draws the pill at the top of `column`: icon, label and both buttons; without the label where
+/// not even a few letters fit; and in a column narrower than the two buttons, their icons one
+/// over the other. Returns its height and the button that was pressed.
+fn pill(ui: &mut Ui, column: Rect, view: &View, state: &State, now: f64) -> (f32, Option<Press>) {
+    let egui = ui.ctx().clone();
+    let l = look(&egui);
+    let mut close = Button::new("Close tab").tip("Close the agent's browser window");
+    let mut stop = Button::new("Stop agent")
+        .kind(ButtonKind::Danger)
+        .tip("Close the window and stop the agent's turn");
+    // Without the label. The two pixels are the border.
+    let bare = 2.0 + PAD_LEFT + ICON + 2.0 * GAP + close.measure(ui) + stop.measure(ui) + PAD_RIGHT;
+    let stacked = bare > column.width();
+    let room = (column.width() * SHARE).min(WIDEST) - bare - GAP;
+    let label_w = (!stacked && room >= LABEL_MIN).then(|| {
+        let text = SMALL.one_line(&egui, &view.label, l.txt, f32::INFINITY);
+        text.size().x.ceil().min(room)
+    });
+    let size = if stacked {
+        close = close.icon("close").glyph(Vec2::splat(GLYPH_PAD));
+        stop = stop.icon("square").glyph(Vec2::splat(GLYPH_PAD));
+        let side = close.measure(ui);
+        vec2(side, 2.0 * side + GAP) + Vec2::splat(2.0 * STACK_PAD)
+    } else {
+        vec2(bare + label_w.map_or(0.0, |w| w + GAP), HEIGHT)
+    };
+    // A column something left short keeps the pill inside it, off what lies below.
+    let top = (column.top() + TOP)
+        .min(column.bottom() - size.y)
+        .max(column.top());
+    let left = (column.center().x - size.x / 2.0).round();
+    let rect = Rect::from_min_size(pos2(left, top), size);
+
+    let painter = ui.painter_at(column);
+    paint_body(&painter, rect, state.ring, now);
+
+    let layout = if stacked {
+        Layout::top_down(Align::Center)
+    } else {
+        Layout::left_to_right(Align::Center)
+    };
+    let mut body = ui.new_child(
+        UiBuilder::new()
+            .id_salt("agent-browser")
+            .max_rect(rect)
+            .layout(layout),
+    );
+    body.spacing_mut().item_spacing = Vec2::splat(GAP);
+    if stacked {
+        body.add_space(STACK_PAD);
+    } else {
+        body.add_space(1.0 + PAD_LEFT);
+        let (icon, resp) = body.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
+        paint_icon(&painter, icon, "eye", l.accent);
+        if let Some(label_w) = label_w {
+            let label = Label::new(SMALL.job(&egui, &view.label, l.txt, label_w))
+                .truncate()
+                .selectable(false)
+                .show_tooltip_when_elided(false);
+            let label = body.add_sized(vec2(label_w, SMALL.line_px()), label);
+            tooltip(label, &view.tip);
+        } else {
+            // The words that did not fit: the address, or what was not opened.
+            tooltip(resp, &view.tip);
+        }
+    }
+    let close = body.add_enabled(!state.closing, close);
+    let stop = body.add_enabled(!state.stopping, stop);
+    let pressed = if stop.clicked() {
+        Some(Press::Stop)
+    } else {
+        close.clicked().then_some(Press::Close)
+    };
+    (size.y, pressed)
+}
+
 /// Draws the pill in its row at the top of the conversation column and takes that row from `ui`:
 /// what is laid out next starts under it.
 pub(super) fn ui(chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -273,67 +361,21 @@ pub(super) fn ui(chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     }
     let Some(view) = &state.view else { return };
 
-    let l = look(&egui);
     // The column reaches past the 26 by 8 the shell keeps free around an area.
     let column = ui
         .max_rect()
         .expand2(vec2(26.0, 8.0))
         .intersect(ui.clip_rect());
-    let close = Button::new("Close tab").tip("Close the agent's browser window");
-    let stop = Button::new("Stop agent")
-        .kind(ButtonKind::Danger)
-        .tip("Close the window and stop the agent's turn");
-    let (close_w, stop_w) = (close.measure(ui), stop.measure(ui));
-    // The two pixels are the border.
-    let fixed = 2.0 + PAD_LEFT + ICON + 3.0 * GAP + close_w + stop_w + PAD_RIGHT;
-    let text = SMALL.one_line(&egui, &view.label, l.txt, f32::INFINITY);
-    let label_w = text
-        .size()
-        .x
-        .ceil()
-        .min((column.width() * SHARE).min(WIDEST) - fixed)
-        .max(0.0);
-    let size = vec2(fixed + label_w, HEIGHT);
-    // A column something left short keeps the pill inside it, off what lies below.
-    let top = (column.top() + TOP)
-        .min(column.bottom() - HEIGHT)
-        .max(column.top());
-    let left = (column.center().x - size.x / 2.0).round();
-    let rect = Rect::from_min_size(pos2(left, top), size);
-
-    let painter = ui.painter_at(column);
-    paint_body(&painter, rect, state.ring, now);
-
-    let mut pill = ui.new_child(
-        UiBuilder::new()
-            .id_salt("agent-browser")
-            .max_rect(rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    pill.spacing_mut().item_spacing.x = GAP;
-    pill.add_space(1.0 + PAD_LEFT);
-    let (icon, _) = pill.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
-    paint_icon(&painter, icon, "eye", l.accent);
-    let label = Label::new(SMALL.job(&egui, &view.label, l.txt, label_w))
-        .truncate()
-        .selectable(false)
-        .show_tooltip_when_elided(false);
-    tooltip(
-        pill.add_sized(vec2(label_w, SMALL.line_px()), label),
-        &view.tip,
-    );
-    let close = pill.add_enabled(!state.closing, close);
-    let stop = pill.add_enabled(!state.stopping, stop);
-    if close.clicked() {
-        close_window(&egui, ctx, Press::Close);
-    }
-    if stop.clicked() {
-        close_window(&egui, ctx, Press::Stop);
-        if chat.busy() {
+    let (height, pressed) = pill(ui, column, view, &state, now);
+    if let Some(press) = pressed {
+        close_window(&egui, ctx, press);
+        if matches!(press, Press::Stop) && chat.busy() {
             chat.press_stop(ctx);
         }
     }
-    ui.add_space(ui.available_height().clamp(0.0, ROW));
+    let row = TOP + height + TOP;
+    edit(&egui, |s| s.row = row);
+    ui.add_space(ui.available_height().clamp(0.0, row));
 }
 
 #[cfg(test)]
@@ -373,5 +415,7 @@ mod tests {
             ..AgentBrowser::default()
         });
         assert_eq!(piped.tip, r"https://a.example/?q=a\|b");
+        let empty = View::new(AgentBrowser::default());
+        assert_eq!(empty.label, "Agent browser - loading");
     }
 }

@@ -96,6 +96,19 @@ impl ApiEngine {
         (self.repaint)();
     }
 
+    /// Calls the engine and waits for its answer, without asking for a frame: for a thread of the app's own, never the
+    /// window's.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::call`] replies.
+    pub fn ask(&self, call: EngineCall) -> Result<String, EngineError> {
+        if !self.is_running() {
+            return Err(down());
+        }
+        self.rt.block_on(Self::send(&self.client, call))
+    }
+
     /// Asks for a frame: something changed that the window reads itself.
     pub fn wake(&self) {
         (self.repaint)();

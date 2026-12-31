@@ -21,7 +21,7 @@ use egui::{
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use lucid_ui::areas::chat::ChatArea;
-use lucid_ui::areas::chat::agent_browser::{AgentBrowser, set_agent_browser};
+use lucid_ui::areas::chat::agent_browser::{AgentBrowser, StoppedAt, set_agent_browser};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
     StreamCall,
@@ -35,6 +35,8 @@ const SIZES: [Vec2; 4] = [
     vec2(1920.0, 1080.0),
     vec2(2560.0, 1440.0),
 ];
+/// The old main window goes down to 384x340 (main.ts); this shell's own minimum is 940x600.
+const SMALL_WINDOW: Vec2 = vec2(420.0, 340.0);
 const THEMES: [&str; 2] = ["lucid-dark", "lucid-light"];
 const CLOSE: &str = "/api/browser/close";
 const CANCEL: &str = "/api/chat/cancel";
@@ -296,6 +298,165 @@ fn each_button_is_on_top_and_makes_its_calls_in_every_layout() {
     }
 }
 
+/// What the audit finds, without its numbering.
+fn findings<S>(h: &Harness<'static, S>) -> Vec<String> {
+    let report = audit_harness(h);
+    report.violations.into_iter().map(|v| v.message).collect()
+}
+
+/// At 420x340 with both panels open the chat column is about 40px: the shell's own audit fails
+/// there, and the pill must add nothing to it.
+#[test]
+fn in_the_small_window_both_buttons_stay_whole_and_on_top() {
+    for theme in THEMES {
+        let engine = FakeEngine::default();
+        let mut h = shell(&engine, theme, SMALL_WINDOW);
+        let without = findings(&h);
+        println!("{theme} {SMALL_WINDOW:?}, shell alone: {without:#?}");
+        show(&mut h, Some(page("Example docs", 0)));
+        assert_eq!(findings(&h), without, "{theme}: nothing from the pill");
+        // No room for a label: gone, not cut to nothing.
+        assert!(
+            h.query_by_label_contains("Agent browser").is_none(),
+            "{theme}"
+        );
+        let (close, stop) = (rect(&h, "Close tab"), rect(&h, "Stop agent"));
+        let window = Rect::from_min_size(egui::Pos2::ZERO, SMALL_WINDOW);
+        assert!(
+            window.contains_rect(close) && window.contains_rect(stop),
+            "{theme}"
+        );
+        assert!(close.bottom() < stop.top(), "{theme}: {close:?} {stop:?}");
+        for button in ["Close tab", "Stop agent"] {
+            let mark = engine.posted();
+            click(&mut h, button);
+            assert_eq!(engine.since(mark), [CLOSE], "{theme} {button}");
+        }
+    }
+}
+
+/// With the sessions panel away the small window has a usable column: the buttons stand side by
+/// side and the label, with no room for letters, is gone.
+#[test]
+fn in_the_small_window_without_the_sessions_panel_the_buttons_are_side_by_side() {
+    let engine = FakeEngine::default();
+    let mut h = shell(&engine, "lucid-dark", SMALL_WINDOW);
+    click(&mut h, "Collapse panel");
+    let without = findings(&h);
+    show(&mut h, Some(page("Example docs", 0)));
+    assert_eq!(findings(&h), without, "nothing from the pill");
+    let (close, stop) = (rect(&h, "Close tab"), rect(&h, "Stop agent"));
+    assert!(close.right() < stop.left(), "{close:?} {stop:?}");
+    if let Some(label) = h.query_by_label_contains("Agent browser") {
+        assert!(label.rect().width() >= 40.0, "{:?}", label.rect());
+    }
+    let mark = engine.posted();
+    click(&mut h, "Stop agent");
+    assert_eq!(engine.since(mark), [CLOSE]);
+}
+
+fn focused<S>(h: &Harness<'static, S>, label: &str) -> bool {
+    h.query_by_label(label)
+        .is_some_and(|n| n.accesskit_node().is_focused())
+}
+
+#[test]
+fn tab_goes_from_close_tab_to_stop_agent_and_escape_leaves_the_pill() {
+    for size in SIZES {
+        let engine = FakeEngine::default();
+        let mut h = shell(&engine, "lucid-dark", size);
+        show(&mut h, Some(page("Example docs", 0)));
+        for _ in 0..200 {
+            h.key_press(Key::Tab);
+            h.run();
+            if focused(&h, "Close tab") {
+                break;
+            }
+        }
+        assert!(focused(&h, "Close tab"), "{size:?}");
+        h.key_press(Key::Tab);
+        h.run();
+        assert!(focused(&h, "Stop agent"), "{size:?}: next in reading order");
+
+        let mark = engine.posted();
+        h.key_press(Key::Escape);
+        h.run();
+        assert!(
+            h.query_by_label("Close tab").is_some(),
+            "{size:?}: no overlay"
+        );
+        assert!(engine.since(mark).is_empty(), "{size:?}");
+    }
+}
+
+#[test]
+fn focus_and_typing_survive_the_pill_coming_and_going() {
+    let engine = FakeEngine::default();
+    let mut h = shell(&engine, "lucid-dark", SIZES[1]);
+    let field_value = |h: &Harness<'static, Shell>| {
+        let field = h.get_by_role(Role::MultilineTextInput);
+        assert!(
+            field.accesskit_node().is_focused(),
+            "the message box keeps focus"
+        );
+        field.value().unwrap_or_default()
+    };
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    for (text, browser) in [
+        ("ab", None),
+        ("cd", Some(page("Example docs", 0))),
+        ("ef", None),
+    ] {
+        show(&mut h, browser);
+        h.event(Event::Text(text.to_owned()));
+        h.run();
+    }
+    assert_eq!(field_value(&h), "abcdef");
+
+    // Focus on a button of the pill, then the pill goes: Tab still reaches the message box.
+    show(&mut h, Some(page("Example docs", 0)));
+    for _ in 0..200 {
+        h.key_press(Key::Tab);
+        h.run();
+        if focused(&h, "Close tab") {
+            break;
+        }
+    }
+    assert!(focused(&h, "Close tab"));
+    show(&mut h, None);
+    let reached = (0..200).any(|_| {
+        h.key_press(Key::Tab);
+        h.run();
+        let field = h.get_by_role(Role::MultilineTextInput);
+        field.accesskit_node().is_focused()
+    });
+    assert!(reached, "the message box is reachable by Tab");
+}
+
+#[test]
+fn each_button_has_a_name_and_a_tooltip_and_the_label_shows_the_address() {
+    let engine = FakeEngine::default();
+    let mut h = shell(&engine, "lucid-dark", SIZES[1]);
+    show(&mut h, Some(page("Example docs", 0)));
+    let (_, label) = pill_label(&h);
+    for (at, tip) in [
+        (
+            h.get_by_role_and_label(Role::Button, "Close tab").rect(),
+            "Close the agent's browser window",
+        ),
+        (
+            h.get_by_role_and_label(Role::Button, "Stop agent").rect(),
+            "Close the window and stop the agent's turn",
+        ),
+        (label, "https://example.com/docs"),
+    ] {
+        h.hover_at(at.center());
+        h.run_steps(90);
+        assert!(h.query_by_label(tip).is_some(), "{tip}");
+    }
+}
+
 #[test]
 fn both_buttons_work_by_tab_and_enter() {
     for size in [SIZES[0], SIZES[1]] {
@@ -515,17 +676,34 @@ fn long_page_text_stays_on_one_line_inside_the_pill() {
 fn a_stopped_host_is_named_with_what_to_do() {
     let engine = FakeEngine::default();
     let mut h = shell(&engine, "lucid-dark", SIZES[1]);
-    let stopped = AgentBrowser {
-        stopped: Some("evil.example".to_owned()),
-        ..page("Example docs", 0)
-    };
-    show(&mut h, Some(stopped));
-    let (text, label) = pill_label(&h);
-    assert_eq!(text, "Agent browser - stopped at evil.example");
-    h.hover_at(label.center());
-    h.run_steps(90);
-    let tip = "LUCID did not open evil.example: the agent has to ask for it with browser_open.";
-    assert!(h.query_by_label_contains(tip).is_some());
+    for (host, may_open, tip) in [
+        (
+            "nas:8080",
+            true,
+            "LUCID did not open nas:8080: the agent has to ask for it with browser_open.",
+        ),
+        // `browser_open` would not help, so the words do not send anyone there.
+        (
+            "LUCID itself",
+            false,
+            "The page wanted to open LUCID itself. LUCID never opens that in this window.",
+        ),
+    ] {
+        let stopped = AgentBrowser {
+            stopped: Some(StoppedAt {
+                host: host.to_owned(),
+                may_open,
+            }),
+            ..page("Example docs", 0)
+        };
+        h.hover_at(egui::pos2(1.0, 1.0));
+        show(&mut h, Some(stopped));
+        let (text, label) = pill_label(&h);
+        assert_eq!(text, format!("Agent browser - did not open {host}"));
+        h.hover_at(label.center());
+        h.run_steps(90);
+        assert!(h.query_by_label_contains(tip).is_some(), "{host}");
+    }
 }
 
 #[test]
@@ -545,6 +723,11 @@ fn the_pressed_button_waits_for_its_call() {
         [CLOSE],
         "one call while it is under way"
     );
+    // Five seconds with no answer: still waiting, still shown, nothing claimed.
+    h.run_steps(300);
+    assert!(disabled(&h, "Close tab"));
+    assert!(h.query_by_label_contains("Agent browser - ").is_some());
+    assert!(h.query_by_label_contains("did not close").is_none());
     engine.release(CLOSE, &Ok(()));
     h.run();
     assert!(!disabled(&h, "Close tab"));
@@ -667,20 +850,17 @@ fn it_breathes_slowly_rings_on_a_new_shot_and_holds_still_with_reduced_motion() 
 #[ignore = "writes pictures to look at: PILL_PICS=<dir> ... -- --ignored"]
 fn pictures() {
     let dir = std::path::PathBuf::from(std::env::var_os("PILL_PICS").expect("PILL_PICS"));
-    for (theme, size, name) in [
-        ("lucid-dark", SIZES[1], "pill-dark-1320x860"),
-        ("lucid-dark", SIZES[0], "pill-dark-940x600"),
-        ("lucid-light", SIZES[1], "pill-light-1320x860"),
+    let title = "Release notes for version 4.2 - Example project documentation";
+    for (theme, size, name, browser) in [
+        ("lucid-dark", SMALL_WINDOW, "pill-dark-420x340", Some(title)),
+        ("lucid-dark", SIZES[0], "pill-dark-940x600", Some(title)),
+        ("lucid-dark", SIZES[1], "pill-dark-1320x860", Some(title)),
+        ("lucid-light", SIZES[1], "pill-light-1320x860", Some(title)),
+        ("lucid-dark", SIZES[1], "before-dark-1320x860", None),
     ] {
         let engine = FakeEngine::streaming(RUNNING);
         let mut h = shell(&engine, theme, size);
-        show(
-            &mut h,
-            Some(page(
-                "Release notes for version 4.2 - Example project documentation",
-                0,
-            )),
-        );
+        show(&mut h, browser.map(|t| page(t, 0)));
         start_turn(&mut h, "Read the release notes and list what changed");
         h.run();
         let picture = h.render().expect("render");

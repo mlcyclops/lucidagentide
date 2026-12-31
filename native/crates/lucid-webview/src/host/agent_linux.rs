@@ -66,14 +66,21 @@ impl Window {
         view.connect_close(move |_| closing.closed());
         // The system's own menu, which no picture shows. The page's own still opens.
         view.connect_context_menu(|_, _, _, _| true);
+        let sent_on = Rc::clone(told);
+        view.connect_load_changed(move |_, event| {
+            if event == webkit2gtk::LoadEvent::Redirected {
+                sent_on.redirected();
+            }
+        });
         let failing = Rc::clone(told);
         view.connect_load_failed(move |_, _, _, error| {
-            match error.code() {
-                CANCELLED if error.domain().as_str() == "WebKitNetworkError" => failing.went_on(),
-                INTERRUPTED if error.domain().as_str() == "WebKitPolicyError" => {
-                    failing.failed("it is a download, and the agent browser saves no files")
-                }
-                _ => failing.failed(error.message()),
+            let kind = error.domain().as_str();
+            if error.code() == CANCELLED && kind == "WebKitNetworkError" {
+                failing.went_on();
+            } else if error.code() == INTERRUPTED && kind == "WebKitPolicyError" {
+                failing.failed("it is a download, and the agent browser saves no files");
+            } else {
+                failing.failed(error.message());
             }
             false
         });

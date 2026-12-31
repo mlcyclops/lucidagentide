@@ -3102,6 +3102,8 @@ dependencies = [
  "libloading",
  "lucid-api",
  "lucid-base",
+ "lucid-features",
+ "lucid-relay-client",
  "lucid-shell",
  "lucid-ui",
  "lucid-ui-kit",

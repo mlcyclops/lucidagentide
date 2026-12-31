@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{Value, json};
+use url::Url;
 use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebContext, WebViewBuilder};
 
 use super::native::Say;
@@ -25,6 +26,8 @@ pub(super) struct Told {
     page: RefCell<Page>,
     /// The [`Do::Load`] that waits for its page.
     loading: Cell<Option<u64>>,
+    /// The address it waits for, until that or a redirect of it is there: an end before that is of another page.
+    awaited: RefCell<Option<Awaited>>,
     /// Addresses the page wanted in a new window: they load in this one, at the next turn.
     next: RefCell<Vec<String>>,
     /// A page has loaded and has no glow yet.
@@ -32,6 +35,13 @@ pub(super) struct Told {
     /// The page moved on by itself: the end of the load it left says nothing.
     left: Cell<bool>,
     closed: Cell<bool>,
+}
+
+/// `WebKitGTK` does not say which page has ended, and a page may go elsewhere by itself just when an address is loaded.
+struct Awaited {
+    url: Url,
+    /// Another page came first, so it was asked for again. Then any end counts.
+    again: bool,
 }
 
 impl Told {
@@ -60,18 +70,17 @@ impl Told {
         match self.gate.navigate(to) {
             Ok(()) => true,
             Err(why) => {
-                let at = match &why {
-                    agent::Refused::NeedsApproval(host) => host.clone(),
-                    // A page may offer a link of any scheme and length.
-                    _ => to.chars().take(80).collect(),
-                };
-                self.change(|p| p.stopped = Some(at));
+                self.change(|p| p.stopped = Some(why.stopped(to)));
                 false
             }
         }
     }
 
     pub(super) fn moved(&self, url: String) {
+        let there = Url::parse(&url).ok();
+        if self.awaited.borrow().as_ref().map(|a| &a.url) == there.as_ref() {
+            self.awaited.replace(None);
+        }
         self.change(|p| {
             if p.url != url {
                 *p = Page {
@@ -82,14 +91,47 @@ impl Told {
         });
     }
 
+    /// Whether `url`, which the window was just given, is a place on the page it has: `WebKit` goes there without a load
+    /// and tells of no end. `WebView2` does tell.
+    fn within_page(&self, url: String) {
+        let page_of = |url: &str| {
+            let mut url = Url::parse(url).ok()?;
+            let place = url.fragment().is_some();
+            url.set_fragment(None);
+            Some((url, place))
+        };
+        let now = page_of(&self.page.borrow().url);
+        let here = matches!((now, page_of(&url)), (Some((now, _)), Some((to, true))) if now == to);
+        if cfg!(windows) || !here {
+            return;
+        }
+        self.awaited.replace(None);
+        self.change(|p| p.url = url);
+        if let Some(n) = self.loading.take() {
+            self.answer(n, Ok(Value::Null));
+        }
+    }
+
     fn titled(&self, title: String) {
         self.change(|p| p.title = title);
+    }
+
+    /// The server sent the window on: what comes is the page that was asked for.
+    #[cfg(target_os = "linux")]
+    pub(super) fn redirected(&self) {
+        self.awaited.replace(None);
     }
 
     /// The page has loaded.
     pub(super) fn loaded(&self) {
         if self.left.take() {
             return;
+        }
+        if let Some(awaited) = self.awaited.take().filter(|a| !a.again) {
+            self.next.borrow_mut().push(awaited.url.to_string());
+            let again = true;
+            self.awaited.replace(Some(Awaited { again, ..awaited }));
+            return self.say.wake();
         }
         self.bare.set(true);
         self.say.wake();
@@ -100,13 +142,14 @@ impl Told {
 
     /// The page could not be loaded.
     pub(super) fn failed(&self, why: &str) {
+        self.awaited.replace(None);
         if let Some(n) = self.loading.take() {
             let stopped = self.page.borrow().stopped.clone();
             self.answer(
                 n,
                 Err(stopped.map_or_else(
                     || why.to_owned(),
-                    |to| format!("LUCID stopped a redirect to {to}"),
+                    |to| format!("LUCID stopped a redirect to {}", to.at),
                 )),
             );
         }
@@ -148,6 +191,7 @@ impl Agent {
             gate: Gate::new(a.engine_port),
             page: RefCell::default(),
             loading: Cell::default(),
+            awaited: RefCell::default(),
             next: RefCell::default(),
             bare: Cell::default(),
             left: Cell::default(),
@@ -184,7 +228,10 @@ impl Agent {
         if let Some(guarded) = self.guarded.take() {
             if let Some((n, url)) = self.first.take() {
                 match &guarded {
-                    Ok(()) => self.window.load(&url),
+                    Ok(()) => {
+                        self.window.load(&url);
+                        self.told.within_page(url);
+                    }
                     // Without its guard the window loads nothing.
                     Err(why) => {
                         self.told.loading.set(None);
@@ -216,6 +263,12 @@ impl Agent {
                 Ok(url) => {
                     self.told.loading.set(Some(n));
                     self.told.change(|p| p.stopped = None);
+                    #[cfg(target_os = "linux")]
+                    self.told.awaited.replace(
+                        Url::parse(&url)
+                            .ok()
+                            .map(|url| Awaited { url, again: false }),
+                    );
                     self.told.left.set(false);
                     self.first = Some((n, url));
                 }

@@ -14,6 +14,7 @@
 // An installed app opens no console window beside its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_browser;
 mod boot;
 mod calls;
 mod dialogs;
@@ -49,6 +50,7 @@ use lucid_ui::areas::{
 use lucid_ui::engine::ApiEngine;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
 use lucid_updater as _;
+use lucid_webview::agent::AgentWindow;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
 use screens::FailureChoice;
@@ -470,6 +472,7 @@ fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
 fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
+    seat: Arc<agent_browser::Seat>,
     end: Ending,
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
     let (tx, rx) = mpsc::channel();
@@ -482,6 +485,12 @@ fn start_engine(
             let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
             let engine = w.engine.clone();
             std::thread::spawn(move || watch(&run, &engine, &ending));
+            let window = AgentWindow {
+                engine_port: lock(&w.run).port(),
+                store: launch.user_data.join("agent-browser"),
+            };
+            let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
+            std::thread::spawn(move || agent_browser::serve(engine, &seat, window, &ending));
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
@@ -536,9 +545,11 @@ fn main() -> eframe::Result {
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
+    let seat = Arc::<agent_browser::Seat>::default();
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
-            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
+            let (thread, rx) =
+                start_engine(l, Arc::clone(&ctx_cell), Arc::clone(&seat), ending.clone());
             (Some(thread), Some(rx), None)
         }
         Err(why) => (None, None, Some(why)),
@@ -577,7 +588,7 @@ fn main() -> eframe::Result {
         prefs_set_aside,
         restarting: None,
     };
-    let r = show(app, ctx_cell, offers_old);
+    let r = show(app, ctx_cell, offers_old, seat);
     let second = std::env::current_exe().ok().and_then(|exe| {
         let args = std::env::args_os().skip(1);
         software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
@@ -599,6 +610,7 @@ fn show(
     mut app: App,
     ctx_cell: Arc<OnceLock<egui::Context>>,
     offers_old: Option<(web::Engine, &'static [lucid_ui::areas::AreaId])>,
+    seat: Arc<agent_browser::Seat>,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -619,6 +631,7 @@ fn show(
             Ok(Box::new(web::Window::new(
                 &cc.egui_ctx,
                 offers_old,
+                &seat,
                 move |ui| {
                     app.frame(ui);
                 },

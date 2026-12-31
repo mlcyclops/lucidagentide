@@ -22,7 +22,7 @@ use lucid_webview::window::OldWindow;
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
-use crate::calls;
+use crate::{agent_browser, calls};
 
 /// The engine the old window talks to; `None` while there is none.
 pub(crate) type Engine = Arc<Mutex<Option<OldEngine>>>;
@@ -90,6 +90,7 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
     pub(crate) fn new(
         ctx: &egui::Context,
         old: Option<(Engine, &'static [AreaId])>,
+        agent: &agent_browser::Seat,
         draw: F,
     ) -> Self {
         let views = Views::default();
@@ -101,6 +102,7 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
             open_file: Arc::new(|path| opener::reveal_path(path, &opener::SystemOpener)),
         }
         .install(ctx);
+        let _ = agent.set((ctx.clone(), host.is_some().then(|| views.clone())));
         if let (Some((engine, without)), true) = (old, host.is_some()) {
             OldWindows {
                 views,
@@ -115,6 +117,13 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
 }
 
 impl<F: FnMut(&mut egui::Ui)> eframe::App for Window<F> {
+    /// Also while LUCID's own window is hidden: the agent's is another one, and goes on.
+    fn logic(&mut self, _: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(host) = &mut self.host {
+            host.run(frame);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         (self.draw)(ui);
         if let Some(host) = &mut self.host {

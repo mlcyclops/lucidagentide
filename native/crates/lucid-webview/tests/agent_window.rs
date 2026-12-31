@@ -67,6 +67,9 @@ fn page(path: &str, elsewhere: u16) -> (String, String) {
     let to = |url: String| (format!("302 Found\r\nLocation: {url}"), String::new());
     match path {
         "/" => html(HOME.to_owned()),
+        "/form" => html(
+            "<title>Form</title><form action=/next><input name=q autofocus style='position:absolute;left:10px;top:10px;width:300px;height:40px'></form>".to_owned(),
+        ),
         "/next" => html("<title>Next</title>next".to_owned()),
         "/hop" => to("/next".to_owned()),
         "/js-hop" => html("<title>Hop</title><script>location.href = '/next'</script>".to_owned()),
@@ -189,6 +192,10 @@ impl Rig {
         done
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "the error is the window's answer; no answer fails the test"
+    )]
     fn ask(&mut self, what: Do) -> Result<Value, String> {
         self.n += 1;
         let label = format!("{what:?}");
@@ -262,6 +269,11 @@ impl Rig {
             self.mouse(Mouse::Drag, at(from.0, to.0), at(from.1, to.1));
             std::thread::sleep(Duration::from_millis(16));
         }
+        // As the app does it: a drop needs the target's answer to the last move.
+        for _ in 0..3 {
+            self.mouse(Mouse::Drag, to.0, to.1);
+            std::thread::sleep(Duration::from_millis(50));
+        }
         self.mouse(Mouse::LeftUp, to.0, to.1);
     }
 }
@@ -296,6 +308,7 @@ fn press_x(name: &str) {
 /// GTK lives on one thread, so all of it is one test.
 #[test]
 #[ignore = "needs WebKitGTK and a screen"]
+#[expect(clippy::too_many_lines, reason = "one window goes through all of it")]
 fn the_agents_window() {
     let store = std::env::temp_dir().join(format!("lucid-agent-window-{}", std::process::id()));
     let engine = site(0);
@@ -371,22 +384,27 @@ fn the_agents_window() {
 
     // Drag and drop between elements.
     rig.js("void window.scrollTo(0, 0)");
-    rig.drag((650.0, 130.0), (900.0, 160.0));
-    std::thread::sleep(Duration::from_millis(300));
-    let dropped = rig.js("document.body.dataset.drop");
-
+    for n in 0..5 {
+        rig.js("void (document.body.dataset.drop = '')");
+        rig.drag((650.0, 130.0), (900.0, 160.0));
+        rig.becomes("document.body.dataset.drop", &json!("card"));
+        assert!(!rig.closed, "drag {n}");
+    }
     // The window still answers to the mouse after it.
     rig.js("void (document.body.dataset.clicks = '')");
     std::thread::sleep(Duration::from_millis(600));
     rig.click(200.0, 130.0);
     assert!(rig.noted("clicks").starts_with("true:0:"), "after a drag");
-    assert_eq!(dropped, json!("card"), "drag and drop");
 
     // Redirects: its own go on, one to the engine does not.
     rig.load(&at("/hop")).expect("a redirect");
     assert_eq!(rig.page.url, at("/next"));
     rig.load(&at("/js-hop")).expect("a redirect by the page");
     rig.wait("the second page", |r| r.page.url == at("/next"));
+    // A place on the page that is there already.
+    rig.load(&at("/")).expect("loads");
+    rig.load(&at("/#below")).expect("a place on the same page");
+    assert_eq!(rig.page.url, at("/#below"));
     let far = rig.load(&at("/far-hop")).expect_err("the engine");
     assert!(far.contains("LUCID stopped a redirect"), "{far}");
 
@@ -403,6 +421,20 @@ fn the_agents_window() {
         rig.load(&format!("http://127.0.0.1:{}/", engine.port)),
         Err("LUCID's own address is not opened".to_owned())
     );
+
+    // A page that goes elsewhere by itself: a picture of it comes all the same, and the next load is answered by its own
+    // page and not by the end of that one.
+    for wait in 0..12 {
+        rig.load(&at("/form")).expect("loads");
+        rig.click(100.0, 30.0);
+        rig.ask(Do::Text("red\n".to_owned())).expect("typed");
+        std::thread::sleep(Duration::from_millis(wait * 5));
+        if wait % 2 == 0 {
+            rig.ask(Do::Shot(1100)).expect("a picture");
+        }
+        rig.load(&at("/open")).expect("loads");
+        assert_eq!(rig.page.url, at("/open"), "after {} ms", wait * 5);
+    }
 
     // A new window opens in this one.
     rig.load(&at("/open")).expect("loads");
@@ -426,6 +458,9 @@ fn the_agents_window() {
     assert!(!gone.is_empty(), "a reason");
     rig.load(&at("/next")).expect("and the window still works");
 
+    for _ in 0..5 {
+        rig.turn();
+    }
     // The user's X. The window says whose page it shows.
     press_x(&format!(
         "LUCID agent browser: http://127.0.0.1:{}",
