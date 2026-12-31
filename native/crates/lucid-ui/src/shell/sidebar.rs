@@ -44,6 +44,10 @@ impl Shell {
     /// `toggleSidebar()`.
     pub(super) fn toggle_sidebar(&mut self) {
         let open = !self.frame.sidebar.open;
+        // His own press: the panel stays as he leaves it.
+        if self.ask_side == super::AskSide::TookSidebar {
+            self.ask_side = super::AskSide::Docked;
+        }
         self.frame.show_sidebar(open, self.prefs.as_ref());
     }
 

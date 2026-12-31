@@ -275,4 +275,15 @@ fn docked_right_he_leaves_the_chat_its_message_box() {
         .map(|n| n.rect())
         .find(|r| r.left() > composer.right() && r.height() < 24.0);
     assert!(title.is_some_and(|r| r.width() > 60.0), "{title:?}");
+    // Docked elsewhere, the sessions panel he put away is back.
+    assert!(
+        h.query_by_label("Export or import session history")
+            .is_none()
+    );
+    h.get_by_label("Dock bottom").click();
+    h.run_steps(6);
+    assert!(
+        h.query_by_label("Export or import session history")
+            .is_some()
+    );
 }

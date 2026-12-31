@@ -18,7 +18,7 @@ use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
 use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, PANEL_TITLE, ROW_TITLE, SMALL, TITLE};
-use lucid_ui_kit::widgets::{ToastOpts, clipboard_menu, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, clipboard_menu, keep_clear, tooltip};
 use serde_json::{Value as Json, json};
 
 use super::super::composer::slash::SkillChip;
@@ -821,7 +821,7 @@ impl Form {
                     let top = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO);
                     ui.scroll_to_rect_animation(top, Some(Align::TOP), ScrollAnimation::none());
                 }
-                ui.horizontal(|ui| {
+                let head = ui.horizontal(|ui| {
                     title(ui, "bolt", "Run a goal loop");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (label, tip) = if self.guided {
@@ -841,6 +841,7 @@ impl Form {
                         }
                     });
                 });
+                keep_clear(ui.ctx(), head.response.rect);
                 note(
                     ui,
                     "The agent iterates until a verifiable condition holds. A separate checker grades each round; the security gate scans every action.",
