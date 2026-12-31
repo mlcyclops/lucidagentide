@@ -194,8 +194,10 @@ async function prove() {
     const odd = ["a b", 'say "hi"', "C:\\with blank\\", "C:\\plain\\", 'ends \\\\"', "", "%PATH%", "a&b|c<d>^e", "'one'", "ä漢"];
     const s = scenario("args", "exit");
     const r = run(s, ["--", ...odd]);
-    const args = existsSync(join(s.ws, "seen.json")) ? s.seen().args : r.stderr.slice(-1500);
+    const ran = existsSync(join(s.ws, "seen.json"));
+    const args = ran ? s.seen().args : r.stderr.slice(-1500);
     check("every argument reaches the agent as it was given", JSON.stringify(args) === JSON.stringify(odd), args);
+    if (ran) await leaves(s.seen().away);
   }
   {
     const s = scenario("required", "exit", { LUCID_MANAGED_CONFIG: policy });
