@@ -86,6 +86,12 @@ jobs:
           RUSTFLAGS: --cfg lucid_webkitgtk
         run: |
           xvfb-run -a cargo test --locked -p lucid-webview --test page_window -- --ignored
+          # The agent's browser loads no page without a sandbox around it, and a runner that is a container itself may
+          # not make one. The two tests then run by hand on a computer (PORTING.md), and this says so.
+          if ! bwrap --unshare-pid --ro-bind / / --proc /proc --dev /dev /usr/bin/true; then
+            echo "::warning title=Agent's browser not tested::bubblewrap makes no sandbox on this runner; run agent_window and a_goal_is_worked by hand"
+            exit 0
+          fi
           xvfb-run -a cargo test --locked -p lucid-webview --test agent_window -- --ignored
           xvfb-run -a cargo test --locked -p lucid-app --bin lucid-app a_goal_is_worked -- --ignored
       - name: delete the build (macOS, Windows)
