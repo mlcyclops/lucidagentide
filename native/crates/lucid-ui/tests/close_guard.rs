@@ -218,23 +218,33 @@ fn says(h: &Harness<'static, Shell>, words: &str) -> bool {
     h.query_by_label_contains(words).is_some()
 }
 
-/// Ask Lucid, docked or floating, keeps a draft of its own: closing names it.
+/// Ask Lucid keeps a draft of its own, and closing names it. He floats above every dialog by
+/// default, so the question has to lie above him: a real press reaches its buttons.
 #[test]
 fn unsent_text_in_ask_lucid_is_asked_about() {
-    for size in [MIN_SIZE, START_SIZE] {
-        let mut h = open(&Hung::default(), "lucid-dark", size);
-        h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
-        h.run_steps(4);
-        h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
-            .type_text("how do I");
-        h.run_steps(3);
-        assert!(close(&mut h));
-        assert!(says(
-            &h,
-            "You have unsent text in Ask Lucid. Closing now loses it."
-        ));
-        let report = audit_harness(&h);
-        assert!(report.is_clean(), "{size:?}: {report:?}");
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in [MIN_SIZE, START_SIZE, [1920.0, 1080.0], [2560.0, 1440.0]] {
+            let mut h = open(&Hung::default(), theme, size);
+            h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
+            h.run_steps(4);
+            h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                .type_text("how do I");
+            h.run_steps(3);
+            assert!(close(&mut h));
+            assert!(says(
+                &h,
+                "You have unsent text in Ask Lucid. Closing now loses it."
+            ));
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme} {size:?}: {report:?}");
+            let layer = |h: &Harness<'static, Shell>, button: &str| {
+                h.ctx.layer_id_at(h.get_by_label(button).rect().center())
+            };
+            assert_eq!(layer(&h, "Stay"), layer(&h, "Close anyway"));
+            h.get_by_label("Stay").click();
+            h.run_steps(3);
+            assert_eq!(asks(&h), 0, "{theme} {size:?}: the press reached Stay");
+        }
     }
 }
 

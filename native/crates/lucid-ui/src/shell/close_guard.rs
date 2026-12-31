@@ -5,7 +5,7 @@
 //! reaches the window as `close_requested`: the title bar's button, Alt+F4, the window manager and
 //! Cmd+Q (the app turns it into a close). The answer needs no engine, so a hung one holds nothing.
 
-use egui::{Id, Key, Modifiers, Ui, ViewportCommand};
+use egui::{Id, Key, LayerId, Modifiers, Order, Ui, ViewportCommand};
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, dialog_header};
 
 /// Work that closing the window would lose.
@@ -69,6 +69,8 @@ fn words(risks: &[AtRisk]) -> String {
 }
 
 const TITLE: &str = "Close LUCID?";
+/// The dialog's id, which is also its layer's.
+const LAYER: &str = "lucid-close-guard";
 
 /// The question while it is up.
 #[derive(Clone, Debug)]
@@ -158,13 +160,16 @@ impl CloseGuard {
         let Self::Asking(q) = self else { return };
         let (opener, focused) = (q.opener, q.focused);
         let mut open = true;
-        let pressed = Dialog::new(Id::unique("lucid-close-guard"), TITLE)
+        let pressed = Dialog::new(Id::unique(LAYER), TITLE)
             .show(ui.ctx(), &mut open, |ui| {
                 dialog_header(ui, "close", TITLE, &q.words);
                 buttons(ui, focused)
             })
             .flatten();
         q.focused = Focused::Yes;
+        // Ask Lucid floats above dialogs, moved there each frame: the question goes above him.
+        ui.ctx()
+            .move_to_top(LayerId::new(Order::Foreground, Id::unique(LAYER)));
         if pressed == Some(Choice::Close) {
             *self = Self::Allowed;
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
