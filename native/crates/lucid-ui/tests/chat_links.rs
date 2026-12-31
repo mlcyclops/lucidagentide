@@ -280,15 +280,31 @@ impl Window {
         self.h.query_by_role_and_label(Role::Dialog, name).is_some()
     }
 
-    /// The addresses the web view was told to load, and how many pages were closed since the last look.
+    /// The addresses the web view was told to play, and how many pages were closed since the last look.
     fn pages(&self) -> (Vec<String>, usize) {
         let mut loaded = Vec::new();
         let mut closed = 0;
         for command in self.views.take_commands() {
             match command {
-                Command::Load(_, Source::Remote { url, sandbox }) => {
-                    assert_eq!(sandbox, "", "a media page gets no grant");
-                    loaded.push(url);
+                Command::Load(
+                    _,
+                    Source::Document {
+                        mime,
+                        body,
+                        sandbox,
+                    },
+                ) => {
+                    assert_eq!(mime, lucid_webview::policy::MEDIA_PAGE);
+                    assert_eq!(sandbox, Some("allow-scripts"), "no origin of the engine's");
+                    let page = String::from_utf8(body).expect("utf-8");
+                    let src = page
+                        .split("src=\"")
+                        .nth(1)
+                        .and_then(|s| s.split('"').next());
+                    loaded.push(
+                        src.expect("an element with an address")
+                            .replace("&amp;", "&"),
+                    );
                 }
                 Command::Close(_) => closed += 1,
                 _ => {}

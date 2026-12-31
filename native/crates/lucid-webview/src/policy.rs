@@ -28,6 +28,15 @@ const PAGE_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-e
     worker-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; \
     sandbox allow-scripts allow-forms allow-modals";
 
+/// The type of the app's own document that plays one file of the engine in a `<video>` or `<audio>`.
+pub const MEDIA_PAGE: &str = "text/html; profile=media-player";
+
+/// What [`MEDIA_PAGE`] may do: load media from this machine, which is where the engine is. No code of a page
+/// runs; `allow-scripts` is for the media controls of `WebKit`, which are scripts of its own.
+const MEDIA_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; \
+    media-src http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'; \
+    sandbox allow-scripts";
+
 /// A PDF runs no code of ours or its own; the engine's viewer draws it.
 const PDF_CSP: &str = "script-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
@@ -35,6 +44,8 @@ const PDF_CSP: &str = "script-src 'none'; connect-src 'none'; form-action 'none'
 pub fn content_csp(mime: &str) -> &'static str {
     if mime == "application/pdf" {
         PDF_CSP
+    } else if mime == MEDIA_PAGE {
+        MEDIA_CSP
     } else {
         PAGE_CSP
     }
@@ -82,6 +93,16 @@ mod tests {
             url: url.into(),
             sandbox: "",
         })
+    }
+
+    #[test]
+    fn the_media_page_loads_media_from_this_machine_and_runs_no_code_of_its_own() {
+        let csp = content_csp(MEDIA_PAGE);
+        assert!(csp.contains("default-src 'none';"), "{csp}");
+        assert!(csp.contains("media-src http://127.0.0.1:*"), "{csp}");
+        for part in ["script-src", "connect-src", "allow-same-origin"] {
+            assert!(!csp.contains(part), "{part}: {csp}");
+        }
     }
 
     #[test]

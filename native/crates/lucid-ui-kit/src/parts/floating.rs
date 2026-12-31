@@ -463,12 +463,9 @@ pub fn dialog_actions(
         vec2(ui.available_width(), height.max(1.0)),
     );
     if pinned {
-        let l = look(ui.ctx());
-        if let Some(Fill::Solid(ground)) = l.dialog.rest.fills.first() {
-            let above = rect.with_min_y(rect.top() - 8.0);
-            ui.painter()
-                .rect_filled(above, 0.0, crate::look::over(*ground, l.bg_0));
-        }
+        // An opaque band over the text that scrolls under the row, in the color of the dialog's lower edge.
+        let band = rect.with_min_y(rect.top() - 8.0);
+        ui.painter().rect_filled(band, 0.0, look(ui.ctx()).bg_1);
     }
     // One child in both places, so that a button keeps its id and its focus while the body scrolls.
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(size_id).max_rect(rect));

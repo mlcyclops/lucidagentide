@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The player of a sound or video link (`playChatMedia`, app.ts). The window's web view plays the engine's
-//! `/api/chat/media`, as the `<video>` of the old app does. Under it, and alone in a window without web views,
-//! is the way to the system's player.
+//! The player of a sound or video link (`playChatMedia`, app.ts). A page of our own in the window's web view
+//! plays the engine's `/api/chat/media` in a `<video>` or `<audio>`, as the old app does. Under it, and alone in a
+//! window without web views, is the way to the system's player.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -15,6 +15,7 @@ use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::type_scale::TITLE;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button};
+use lucid_webview::policy::MEDIA_PAGE;
 use lucid_webview::views::{Event, Layout as PageLayout, Source, View};
 
 use crate::areas::AreaCtx;
@@ -116,7 +117,7 @@ impl Player {
             self.web = views
                 .zip(ctx.engine().src_url(&self.clip.address()))
                 .map_or(Web::None, |(views, url)| {
-                    Web::Page(views.open(Source::Remote { url, sandbox: "" }))
+                    Web::Page(views.open(element(self.clip.kind, &url)))
                 });
             if self.clip.place == Place::Outside {
                 let path = self.clip.path.clone();
@@ -245,6 +246,26 @@ fn page(ui: &mut Ui, view: &mut View, kind: Kind, name: &str) {
         n.set_role(role);
         n.set_label(name);
     });
+}
+
+/// The page that plays `url`, with the `<video>` attributes of the old app. A frame on the address alone is no
+/// way to do it: `WebKit` shows such a frame as a small still picture that never plays.
+fn element(kind: Kind, url: &str) -> Source {
+    let tag = match kind {
+        Kind::Video => "video",
+        Kind::Sound => "audio",
+    };
+    let src = url.replace('&', "&amp;").replace('"', "&quot;");
+    let body = format!(
+        "<!doctype html><meta charset=\"utf-8\"><style>html,body{{margin:0;height:100%}}\
+         video,audio{{display:block;width:100%}}video{{height:100%}}</style>\
+         <{tag} controls autoplay playsinline controlslist=\"nodownload noremoteplayback\" src=\"{src}\"></{tag}>"
+    );
+    Source::Document {
+        mime: MEDIA_PAGE,
+        body: body.into_bytes(),
+        sandbox: Some("allow-scripts"),
+    }
 }
 
 fn not_played(ctx: &AreaCtx<'_>) {

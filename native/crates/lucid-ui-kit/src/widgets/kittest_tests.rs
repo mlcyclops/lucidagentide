@@ -132,7 +132,11 @@ fn a_secret_fields_menu_keeps_cut_and_copy_off() {
         h.run();
         assert!(h.get_by_label("Cut Ctrl+X").accesskit_node().is_disabled());
         assert!(h.get_by_label("Copy Ctrl+C").accesskit_node().is_disabled());
-        assert!(!h.get_by_label("Paste Ctrl+V").accesskit_node().is_disabled());
+        assert!(
+            !h.get_by_label("Paste Ctrl+V")
+                .accesskit_node()
+                .is_disabled()
+        );
     }
 }
 
@@ -145,7 +149,7 @@ fn a_tall_dialogs_button_stays_in_the_window() {
             .build_ui_state(
                 |ui, pressed: &mut u32| {
                     let mut open = true;
-                    crate::parts::Dialog::new(egui::Id::new("tall"), "Tall").show(
+                    crate::parts::Dialog::new(egui::Id::unique("tall"), "Tall").show(
                         ui.ctx(),
                         &mut open,
                         |ui| {
@@ -179,7 +183,7 @@ fn toasts_stand_left_of_the_right_inset() {
             .build_ui_state(
                 move |ui, stack: &mut super::ToastStack| {
                     stack.set_right_inset(inset);
-                    stack.show(ui.ctx(), &crate::theme::lucid_dark());
+                    stack.show(ui.ctx(), crate::theme::lucid_dark());
                 },
                 super::ToastStack::default(),
             );
