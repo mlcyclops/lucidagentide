@@ -235,6 +235,16 @@ fn is_typing(e: &egui::Event) -> bool {
     }
 }
 
+/// Whether `typed` wrote anything: a key alone, or blanks, leave no prompt.
+fn writes(typed: &[egui::Event]) -> bool {
+    typed.iter().any(|e| match e {
+        egui::Event::Text(t)
+        | egui::Event::Paste(t)
+        | egui::Event::Ime(egui::ImeEvent::Commit(t)) => !t.trim().is_empty(),
+        _ => false,
+    })
+}
+
 /// Enter, with or without Shift, down or up.
 fn is_enter(e: &egui::Event) -> bool {
     matches!(
@@ -387,10 +397,14 @@ impl Shell {
     /// minimized or covered: a close that would lose work is held back.
     pub fn logic(&mut self, ctx: &egui::Context) {
         let (areas, agents) = (&self.areas, self.working_agents);
+        let ahead = writes(&self.ahead);
         let engine = self.engine.as_ref();
         self.close.hold(ctx, || {
             let agent = (agents > 0).then_some(AtRisk::Agent);
+            // Typed under the splash: the message box gets it only later.
+            let waits = ahead.then_some(AtRisk::Composer);
             let found = areas.iter().flat_map(|a| a.at_risk()).chain(agent);
+            let found = found.chain(waits);
             // With the engine gone nothing runs any more; only unsent text is left to lose.
             let runs = engine.is_running();
             found
@@ -583,6 +597,11 @@ impl Shell {
     pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
         self.ahead
             .extend(typed.into_iter().filter(|e| !is_enter(e)));
+    }
+
+    /// Takes back what [`Shell::type_ahead`] brought and no message box has yet, for the shell that comes next.
+    pub fn take_typed_ahead(&mut self) -> Vec<egui::Event> {
+        std::mem::take(&mut self.ahead)
     }
 
     /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.

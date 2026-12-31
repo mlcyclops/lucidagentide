@@ -30,8 +30,8 @@ pub const MAY_STILL_RUN: &str =
 /// The answer text of a send the engine refused because a turn was running.
 pub const NOT_SENT_BUSY: &str =
     "Not sent: the engine reported that another turn was still running. Checking the engine.";
-/// How the engine's refusal of a send with no account in use ends.
-pub const NO_ACCOUNT: &str = " account is in use. Pick one in Providers, then send again.";
+/// The engine's refusal of a send while a turn runs (`TURN_ALREADY_RUNNING` in `acp_backend.ts`).
+pub const SEND_REFUSED_BUSY: &str = "A chat turn is already running";
 /// The card's title when the session did not start.
 pub const DID_NOT_START: &str = "The agent did not start";
 /// Whether a stream's error is a session that did not start (`harness/omp/protection_refusal.ts`).

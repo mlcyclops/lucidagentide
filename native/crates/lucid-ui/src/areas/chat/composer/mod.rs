@@ -34,9 +34,7 @@ use self::attachments::{
 };
 use self::kinds::StagedAttachment;
 use self::slash::{Prepared, SkillChip, Slash};
-use self::tray::{
-    AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of, off_thread,
-};
+use self::tray::{AddFrom, PickedFile, Tray, base64, folder_drop_note, mime_of, off_thread};
 use super::super::{AreaCtx, AreaId};
 use crate::areas::settings::form::clicked_once;
 
@@ -200,7 +198,7 @@ impl Composer {
     }
 
     /// Takes what goes with the send just made: the strip's images (cleared) and the ready
-    /// files (held as sending until a [`Settler`] settles them).
+    /// files (held as sending until [`Tray::settle`]).
     pub fn take_outgoing(&mut self) -> Outgoing {
         let images = prompt_image_blocks(&self.images);
         Outgoing {
@@ -237,12 +235,6 @@ impl Composer {
             }
         }
         all.split_off(held.len())
-    }
-
-    /// Settles held files from an engine reply.
-    #[must_use]
-    pub fn settler(&self) -> Settler {
-        self.tray.settler()
     }
 
     /// Starts reading the image files the tray routed here (`stageImageFiles`): one that is over

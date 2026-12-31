@@ -159,7 +159,7 @@ jobs:
         run: |
           built=0
           cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
-          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 16 || 4 }}
+          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 16 || runner.os == 'Windows' && 8 || 4 }}
           exit "$built"
       # The tests of lucid-cli that run the TypeScript launcher beside the built program need this checkout's
       # packages. They are installed only now: with them, the tests of lucid-models that start a real omp run

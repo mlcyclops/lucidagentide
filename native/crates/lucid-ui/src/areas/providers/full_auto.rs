@@ -33,8 +33,10 @@ const GUEST_NAME: &str = "Prompts from the edit link follow my full auto";
 const GUEST_WARNING: &str =
     "While this chat is in full auto, anyone with that link can run commands on this computer.";
 const GUEST_READING: &str = "Reading the full auto setting\u{2026}";
-const GUEST_UNREAD: &str = "Could not read this setting";
-const GUEST_OFF: &str = "Off, each risky step waits for you at this desk.";
+const GUEST_UNREAD: &str = "Could not read the full auto setting";
+const GUEST_OFF: &str = "Off, each risky step in this chat waits for you at this desk.";
+/// How long a call may take, in seconds, before it is said that nothing came.
+const GUEST_WITHIN: f64 = 10.0;
 
 /// `FullAutoState` of a mode answer. The default is what nobody answered: not offered, nothing accepted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -163,10 +165,10 @@ type Inbox = Arc<Mutex<Vec<(u64, Result<Value, String>)>>>;
 /// Share's switch (`guestAutoHtml`): whether prompts from an edit link follow the main chat's full auto.
 #[derive(Debug, Default)]
 pub(crate) struct GuestSwitch {
-    /// The engine's last word; `None` before one, and after a read that failed.
+    /// The engine's last word; `None` before one, and after a call that got no answer.
     on: Option<bool>,
-    /// The number of the call that is out.
-    out: Option<u64>,
+    /// The number of the call that is out, and until when it may take.
+    out: Option<(u64, f64)>,
     sent: u64,
     /// The pass it was last drawn in: a gap means the panel was closed, and it reads again.
     pass: Option<u64>,
@@ -174,9 +176,14 @@ pub(crate) struct GuestSwitch {
 }
 
 impl GuestSwitch {
-    fn send(&mut self, ctx: &AreaCtx<'_>, call: EngineCall) {
+    /// Whether the engine has said how it stands, and no change is on its way. The switch and its warning are drawn then.
+    pub(crate) fn is_known(&self) -> bool {
+        self.on.is_some() && self.out.is_none()
+    }
+
+    fn send(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, call: EngineCall) {
         self.sent += 1;
-        self.out = Some(self.sent);
+        self.out = Some((self.sent, ui.input(|i| i.time) + GUEST_WITHIN));
         let (n, inbox) = (self.sent, Arc::clone(&self.inbox));
         ctx.engine().call(
             call,
@@ -194,7 +201,7 @@ impl GuestSwitch {
         let answers =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for (n, data) in answers {
-            if self.out != Some(n) {
+            if self.out.is_none_or(|(out, _)| out != n) {
                 continue;
             }
             self.out = None;
@@ -223,10 +230,20 @@ impl GuestSwitch {
         let pass = ui.ctx().cumulative_pass_nr();
         if self.pass.is_none_or(|p| pass > p + 1) {
             self.on = None;
-            self.send(ctx, EngineCall::get("/api/modes"));
+            self.send(ui, ctx, EngineCall::get("/api/modes"));
         }
         self.pass = Some(pass);
         self.drain(ctx);
+        if let Some((_, until)) = self.out {
+            let left = until - ui.input(|i| i.time);
+            if left > 0.0 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(left));
+            } else {
+                // A change may have landed all the same: only another read tells.
+                (self.out, self.on) = (None, None);
+            }
+        }
         let l = look(ui.ctx());
         // Without the engine's word there is no box: an unchecked one would say "off", and it is on by default.
         let Some(mut on) = self.on else {
@@ -235,7 +252,7 @@ impl GuestSwitch {
             } else {
                 SMALL.label(ui, GUEST_UNREAD, l.red_txt);
                 if ui.button("Retry").clicked() {
-                    self.send(ctx, EngineCall::get("/api/modes"));
+                    self.send(ui, ctx, EngineCall::get("/api/modes"));
                 }
             }
             return;
@@ -243,7 +260,7 @@ impl GuestSwitch {
         let box_ = egui::Checkbox::new(&mut on, GUEST_NAME);
         if ui.add_enabled(self.out.is_none(), box_).changed() {
             let body = json!({ "on": on }).to_string();
-            self.send(ctx, EngineCall::post("/api/collab/guest-auto", body));
+            self.send(ui, ctx, EngineCall::post("/api/collab/guest-auto", body));
         }
         for (text, ink) in [(GUEST_WARNING, l.txt), (GUEST_OFF, l.txt_3)] {
             SMALL.label(ui, text, ink);
@@ -336,7 +353,10 @@ mod tests {
         h.run();
         let name = "Prompts from the edit link follow my full auto";
         assert!(h.query_by_label(name).is_none(), "no box without an answer");
-        assert!(h.query_by_label("Could not read this setting").is_some());
+        assert!(
+            h.query_by_label("Could not read the full auto setting")
+                .is_some()
+        );
         assert!(h.query_by_label("Retry").is_some());
     }
 

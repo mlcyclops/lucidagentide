@@ -245,10 +245,20 @@ impl Share {
         self.send(ctx, call, wrap);
     }
 
+    /// Whether what a guest may do is known and said. One who only watches needs no such words.
+    pub(super) fn is_told(&self) -> bool {
+        !self.allow_edit || self.guest_auto.is_known()
+    }
+
     /// Starts a share; guests may drive it when the box was ticked. The favorites go with it: a
     /// guest who may drive picks a model from them.
     pub(super) fn start(&mut self, ctx: &AreaCtx<'_>) {
-        if self.busy.is_some() || self.live() || self.cached || self.unread.is_some() {
+        if self.busy.is_some()
+            || self.live()
+            || self.cached
+            || self.unread.is_some()
+            || !self.is_told()
+        {
             return;
         }
         let favs = parse_favs(ctx.prefs().get(FAVS_KEY).as_deref());

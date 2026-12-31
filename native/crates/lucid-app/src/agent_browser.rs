@@ -60,6 +60,11 @@ fn limit(op: &str) -> Duration {
 const LOOK_LIMIT: Duration = Duration::from_millis(800);
 const NO_ANSWER: &str = "the browser window did not answer in time";
 
+/// How long the page may take to get ready for input. One that is on its way elsewhere never is, and the input would go to
+/// the page that comes next.
+const READY: Duration = Duration::from_secs(2);
+const NOT_READY: &str = "the page did not answer, so nothing was pressed or typed";
+
 /// How long the page has to take in what was typed or pressed, and for each key more. It ends early when the page has.
 const SEEN: Duration = Duration::from_millis(500);
 const SEEN_KEY: Duration = Duration::from_millis(100);
@@ -155,14 +160,21 @@ impl<W: Window> Hands<'_, W> {
         self.window.ask(what, limit.min(left))
     }
 
+    /// Has the page count `event`s. The error says that no input may follow.
+    fn ready(&mut self, event: &str) -> Result<(), String> {
+        match self.ask_for(Do::Script(arm(event)), READY) {
+            Err(why) if why == NO_ANSWER => Err(NOT_READY.to_owned()),
+            done => done.map(drop),
+        }
+    }
+
     /// Gives input and waits until the page has it: as many of `event` as `give` says.
     fn input(
         &mut self,
         event: &str,
         give: impl FnOnce(&mut Self) -> Result<u64, String>,
     ) -> Result<(), String> {
-        // A page that is on its way elsewhere answers neither; the input itself still counts.
-        let _ = self.ask_for(Do::Script(arm(event)), SEEN);
+        self.ready(event)?;
         let times = give(self)?;
         let limit = (SEEN + SEEN_KEY * u32::try_from(times).unwrap_or(0)).min(SEEN_MOST);
         match self.ask_for(Do::Script(seen(times, limit)), limit + SEEN) {
@@ -217,8 +229,10 @@ impl<W: Window> Hands<'_, W> {
     fn drag(&mut self, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
         let (x, y) = self.point(from.0, from.1)?;
         let (to_x, to_y) = self.point(to.0, to.1)?;
+        let mut pressed = false;
         let done = self.input("mouseup", |hands| {
             hands.ask(Do::Mouse(Mouse::Move, x, y))?;
+            pressed = true;
             hands.ask(Do::Mouse(Mouse::LeftDown, x, y))?;
             for i in 1..=STEPS {
                 let part = f64::from(i) / f64::from(STEPS);
@@ -233,7 +247,7 @@ impl<W: Window> Hands<'_, W> {
             }
             hands.ask(Do::Mouse(Mouse::LeftUp, to_x, to_y)).map(|_| 1)
         });
-        if done.is_err() {
+        if done.is_err() && pressed {
             // Cut short: the button does not stay down.
             let up = Do::Mouse(Mouse::LeftUp, to_x, to_y);
             let _ = self.window.ask(up, Duration::ZERO);
@@ -333,11 +347,19 @@ impl<W: Window> Hands<'_, W> {
                 let (Some(x), Some(y)) = (at["x"].as_f64(), at["y"].as_f64()) else {
                     return Err(stale("target changed or is covered"));
                 };
+                // The next decision is made on the page that has come.
+                let left = |why: String| match why.as_str() {
+                    NOT_READY => stale(NOT_READY),
+                    _ => why.into(),
+                };
                 // The script has chosen in a select already.
                 if action.kind != BrowserActionKind::Select {
-                    self.click_at((x.round(), y.round()), Button::Left)?;
+                    self.click_at((x.round(), y.round()), Button::Left)
+                        .map_err(left)?;
                 }
                 if action.kind == BrowserActionKind::Fill {
+                    // The click may have led elsewhere.
+                    self.ready("input").map_err(left)?;
                     self.ask(Do::Fill(text.to_owned()))?;
                 }
             }
@@ -831,6 +853,8 @@ mod tests {
         asked: Vec<Do>,
         scripts: Vec<Value>,
         fails: Option<&'static str>,
+        /// Another page is coming: no script of the waits around input is answered.
+        leaving: bool,
         page: Page,
     }
 
@@ -843,6 +867,9 @@ mod tests {
                 Do::Size => json!([1180.0, 800.0]),
                 Do::Shot(_) => json!({ "png": "iVBOR", "width": 1100 }),
                 // The waits around input and the flash are not of the test.
+                Do::Script(js) if self.leaving && js.contains("__lucidSeen") => {
+                    return Err(NO_ANSWER.to_owned());
+                }
                 Do::Script(js) if js.contains("__lucidSeen") || js.contains("snap-flash") => {
                     return Ok(Value::Null);
                 }
@@ -910,6 +937,38 @@ mod tests {
         let far = json!({ "op": "click", "x": 99_999, "y": 99_999, "button": "right" });
         run(&mut page, Some(1100), &far).0.expect("clicked");
         assert_eq!(mice(&page)[1], (Mouse::RightDown, 1179.0, 799.0));
+    }
+
+    /// What would be pressed then lands on the page that comes next.
+    #[test]
+    fn a_page_that_does_not_answer_gets_no_input() {
+        for command in [
+            json!({ "op": "click", "x": 1, "y": 1 }),
+            json!({ "op": "drag", "x": 1, "y": 1, "toX": 9, "toY": 9 }),
+            json!({ "op": "keys", "keys": "Enter" }),
+            json!({ "op": "type", "text": "a" }),
+        ] {
+            let mut page = Fake {
+                leaving: true,
+                ..Fake::default()
+            };
+            let why = why(run(&mut page, None, &command).0);
+            assert!(why.contains("nothing was pressed or typed"), "{why}");
+            let input = |d: &Do| !matches!(d, Do::Size);
+            assert!(!page.asked.iter().any(input), "{command}: {:?}", page.asked);
+        }
+        // A step of `browser_run` looks at the page again and decides anew.
+        let mut page = Fake {
+            leaving: true,
+            scripts: vec![json!([[2], ["g"]]), json!({ "x": 5, "y": 5 })],
+            ..Fake::default()
+        };
+        let action = json!({ "id": "e1", "kind": "click", "label": "L", "node": 3 });
+        let fresh = json!({ "page_key": [2], "guard": ["g"] });
+        let command = json!({ "op": "act", "action": action, "fresh": fresh, "text": "" });
+        let done = run(&mut page, None, &command).0;
+        assert!(done.expect_err("not done").stale);
+        assert_eq!(mice(&page), []);
     }
 
     #[test]

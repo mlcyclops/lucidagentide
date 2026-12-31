@@ -23,7 +23,8 @@ Differences from the Electron app:
 - What was read from the guest inbox before a stop is dropped, and so are guest prompts that still wait when the share ends.
 - A guest's prompt leaves the message box, its files and the staged prompts alone. One that comes while a turn runs waits in a row over the message box, with "Drop".
 - "Priya switched the model" and "... the folder" come after the engine confirmed it.
-- The first paint keeps only the relay's name, and offers no Start before the engine answered.
+- The first paint keeps only the relay's name, and offers no Start before the engine answered. For a guest who may
+  drive it also waits for the full auto setting (`../providers/PORTING.md`, "Full auto").
 - With the dock closed nothing is asked, unless guests may drive. An idle dock reads once, and again when the window comes to the front.
 - An action without an answer says so after 30 s; a late answer still counts.
 - Esc closes Session Share only while it was the last thing pressed. An open participants list closes first.

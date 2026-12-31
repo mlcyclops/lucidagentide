@@ -32,6 +32,9 @@ impl Engine for Fake {
                 "fullAuto": { "allowed": true, "accepted": false, "guests": true },
             } });
             reply(Ok(body.to_string()));
+        } else if call.path == "/api/session/busy" {
+            let body = json!({ "ok": true, "data": { "busy": null, "sessionId": null } });
+            reply(Ok(body.to_string()));
         } else {
             reply(Err(EngineError::NotStarted));
         }

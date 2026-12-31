@@ -98,8 +98,9 @@ impl Window {
             closing.closed();
             glib::Propagation::Stop
         });
+        // The page's `window.close()`. wry destroys the view then, before any `close` handler of ours is asked.
         let closing = Rc::clone(told);
-        view.connect_close(move |_| closing.closed());
+        view.connect_destroy(move |_| closing.closed());
         // The system's own menu, which no picture shows. The page's own still opens.
         view.connect_context_menu(|_, _, _, _| true);
         // The system's own dialogs are outside the page: no picture shows them, and keys meant for the page would go
@@ -209,6 +210,12 @@ impl Window {
 
     pub(super) fn load(&self, url: &str) {
         self.web.webview().load_uri(url);
+    }
+
+    /// The address of the page that is there. During a load the view already has the next one's.
+    pub(super) fn address(&self) -> Option<String> {
+        let view = self.web.webview();
+        view.uri().filter(|_| !view.is_loading()).map(Into::into)
     }
 
     pub(super) fn size(&self) -> (f64, f64) {
