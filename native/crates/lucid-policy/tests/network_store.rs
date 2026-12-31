@@ -213,10 +213,12 @@ impl Kind {
     }
 }
 
+/// The names in `dir`, the folder of the lock files aside.
 fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .expect("list")
         .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "locks")
         .collect();
     names.sort();
     names

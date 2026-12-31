@@ -7336,3 +7336,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** `lucid-engine-rs` answers and owns the group `settings` and the vault's routes; the TypeScript engine behind it sends its changes; a held file on Windows is tried again and a failed save keeps the old file.
 - **stubbed:** nine requests stay with TypeScript (Headroom, the AskSage lists and persona, the limits probe, the test of own model servers).
 - **next:** the chat's groups read settings and keys in Rust; Headroom and the AskSage lists move with them.
+
+## Rust engine: saved sessions (stage 4, group `history`)
+- **shipped:** `lucid-engine-rs` answers 11 session routes (list, search, transcript, timeline, restore, ingest sweep, export, import, transfer); standing answers of the exec and network prompts are saved under one lock in both engines.
+- **stubbed:** archive, delete, archive-now, archive-policy, subagents and session-mode stay with TypeScript, which holds the running chats; the Rust agent turn still saves an "always" answer without the lock.
+- **next:** move archive and delete with the chat; `agent_turn/rule.rs` takes `update_exec` and denies when it fails.

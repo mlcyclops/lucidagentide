@@ -14,7 +14,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-base` | 34 | 6109 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 8 | 1856 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
-| `lucid-policy` | 25 | 5359 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
+| `lucid-policy` | 26 | 5390 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
 | `lucid-models` | 26 | 4064 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
@@ -177,6 +177,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `managed_config.ts` | 851 | 1 | 57 in managed_config.test.ts | attach_kinds, exe_path, renderer/mcp_catalog | acp_backend, audit_export, browser_relay_host, checker_model, compliance_report, controller/openapi, dev, egress_policy (+13) |
 | `egress_policy.ts` | 230 | 2 | 28 in egress_policy.test.ts | managed_config, network_whitelist | acp_backend, compliance_report, dev, plugins/install, scripts/demo_p_netwl_1 (+2) |
 | `local_file_target.ts` | 22 | 0 | 3 in egress_policy.test.ts | - | acp_backend, browser_permission, fleet_lanes, preview_file, preview_resolve, scripts/demo_p_egress_2 |
+| `policy_lock.ts` | 31 | 1 | none (lucid-policy `tests/policy_lock.rs`) | common_lock | egress_policy, exec_policy |
 | `exec_policy.ts` | 568 | 2 | 71 in exec_policy.test.ts | managed_config | acp_backend, controller/remote_policy, dev, fleet_lanes, loop_report, scripts/demo_office, scripts/demo_p_exec_1, scripts/demo_p_goal_13 |
 | `command_words.ts` | 355 | 0 | none (policy_cases_more.test.ts) | - | controller/remote_policy, exec_policy |
 | `goal_dial.ts` | 37 | 0 | 3 in goal_dial.test.ts | - | acp_backend, exec_policy, renderer/app |

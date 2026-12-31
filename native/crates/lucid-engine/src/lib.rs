@@ -33,6 +33,7 @@ pub mod engine;
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
 mod health;
+pub mod history;
 pub mod incidents;
 pub mod internal;
 mod line;

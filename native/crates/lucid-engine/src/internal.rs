@@ -46,6 +46,8 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_MAX: usize = 64 * 1024;
 /// For the list of skills, which grows with what is installed.
 const SKILLS_MAX: usize = 4 * 1024 * 1024;
+/// For the recorded activity of a session, which grows with its turns.
+const STEPS_MAX: usize = 32 * 1024 * 1024;
 /// How many records are kept. The oldest goes first.
 const KEPT_MAX: usize = 200;
 /// Before a kept record goes again to an engine that stayed up and did not get it.
@@ -384,6 +386,50 @@ struct Session {
     session_id: Option<String>,
 }
 
+/// One lane of the fleet, as far as it decides who holds a session.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct LiveLane {
+    /// The lane's id.
+    pub id: String,
+    /// The name it is shown by.
+    pub name: String,
+    /// The session it runs, once it has one.
+    pub session_id: Option<String>,
+    /// As the fleet says it; `stopped` and `error` hold nothing.
+    pub status: String,
+}
+
+/// Which sessions the running chats hold, and which engine holds them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Live {
+    /// The version of that engine, which an export names.
+    pub app_version: String,
+    /// The main chat's session.
+    pub session_id: Option<String>,
+    /// Whether the main chat is at work, so that opening another session would stop something.
+    pub busy: bool,
+    /// The session of the lane the main composer drives.
+    pub driven: Option<String>,
+    /// Every lane of the fleet.
+    pub lanes: Vec<LiveLane>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StepsAsk<'a> {
+    session_id: &'a str,
+    user_total: u64,
+}
+
+#[derive(Deserialize)]
+struct Steps {
+    steps: Vec<serde_json::Value>,
+}
+
 #[derive(Deserialize)]
 struct Busy {
     busy: Option<String>,
@@ -656,6 +702,37 @@ impl InternalCalls {
             .data("/internal/session", &Nothing {}, ANSWER_MAX)
             .await?;
         Ok(session.ok_or_else(no_data)?.session_id)
+    }
+
+    /// Which sessions the main chat and the lanes hold.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn live_sessions(&self) -> Result<Live, CallError> {
+        let live = self
+            .data("/internal/history/live", &Nothing {}, SKILLS_MAX)
+            .await?;
+        live.ok_or_else(no_data)
+    }
+
+    /// The activity recorded beside a session, after the recorder of the chat counts on from `user_total`, the user
+    /// messages of its transcript.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn session_steps(
+        &self,
+        session_id: &str,
+        user_total: u64,
+    ) -> Result<Vec<serde_json::Value>, CallError> {
+        let ask = StepsAsk {
+            session_id,
+            user_total,
+        };
+        let found: Option<Steps> = self
+            .data("/internal/history/steps", &ask, STEPS_MAX)
+            .await?;
+        Ok(found.ok_or_else(no_data)?.steps)
     }
 
     /// What would be cut off if the engine ended now (a chat turn, an import, a render), or `None`.

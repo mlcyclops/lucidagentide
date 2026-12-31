@@ -27,6 +27,8 @@ export const CHAT_ASK = "/internal/chat/ask";
 export const CHAT_MODEL = "/internal/chat/startup-model";
 export const CHAT_ENDED = "/internal/chat/ended";
 export const CHAT_LIMIT = "/internal/chat/usage-limit";
+export const HISTORY_LIVE = "/internal/history/live";
+export const HISTORY_STEPS = "/internal/history/steps";
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
@@ -68,7 +70,12 @@ export interface InternalCalls {
   chatEnded(turn: EndedTurn): void;
   /** Whether a provider's error says that the account's limit is used up. */
   isUsageLimit(error: string): boolean;
+  /** Which sessions the main chat and the lanes hold. */
+  liveSessions(): InternalLive;
+  /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
+  sessionSteps(sessionId: string, userTotal: number): unknown[];
 }
+export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
 const done = (data: unknown = null): Response => Response.json({ ok: true, data });
@@ -156,6 +163,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
       ? done({ model: calls.chatStartupModel(configOptions, remembered) }) : bad("no models"); break;
     case CHAT_ENDED: run = (body) => { const t = endedOf(body); if (!t) return bad("not a turn"); calls.chatEnded(t); return done(); }; break;
     case CHAT_LIMIT: run = ({ error }) => typeof error === "string" ? done({ limited: calls.isUsageLimit(error) }) : bad("no error"); break;
+    case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
+    case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;
   }
   if (!tokenValid(req.headers.get(INTERNAL_HEADER), calls.token)) return new Response("forbidden", { status: 403 });

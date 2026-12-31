@@ -27,6 +27,8 @@ lucid-models.workspace = true
 # The group `incidents` (`src/incidents.rs`): the incident store is ported there.
 lucid-policy.workspace = true
 lucid-session.workspace = true
+# The group `history` (`src/history/`): search and the rules that tell a throwaway session.
+regex = "1"
 # The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
 lucid-media.workspace = true
 # The group `usage` starts omp and git as the TypeScript engine does: the start folder is ported in lucid-cli, host
@@ -58,7 +60,6 @@ socket2 = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
-regex = "1"
 lucid-shell.workspace = true
 socket2 = "0.6"
 tokio = { workspace = true, features = ["test-util"] }

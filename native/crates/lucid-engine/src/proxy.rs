@@ -38,6 +38,7 @@ use crate::chat::routes::{self, ChatGroup};
 use crate::chat::stream::Lines;
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
+use crate::history::{self, History};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
@@ -165,6 +166,8 @@ pub struct FrontDoor {
     voice: Option<Arc<Voice>>,
     /// The group `skills`, for when the table gives it to this program.
     skills: Option<Arc<Skills>>,
+    /// The group `history`, for when the table gives it to this program.
+    history: Option<Arc<History>>,
     settings: Option<Arc<SettingsGroup>>,
     /// The group `chat`, for when the table gives it to this program.
     chat: Option<Arc<ChatGroup>>,
@@ -196,6 +199,7 @@ impl FrontDoor {
             incidents: None,
             voice: None,
             skills: None,
+            history: None,
             settings: None,
             chat: None,
             compare: None,
@@ -269,6 +273,14 @@ impl FrontDoor {
         self
     }
 
+    /// Answers the routes of the group `history` with `history` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_history(mut self, history: Arc<History>) -> Self {
+        self.history = Some(history);
+        self
+    }
+
     /// Answers the routes of the group `settings` with `settings` when the table gives the group to this program.
     /// Without it they are answered with 501.
     #[must_use]
@@ -305,6 +317,9 @@ impl FrontDoor {
         let door = Arc::new(self);
         if let Some(skills) = door.skills.clone() {
             door.once_up(move || skills.engine_is_up());
+        }
+        if let Some(history) = door.history.clone() {
+            door.once_up(move || history.engine_is_up());
         }
         if let Some(reports) = door.reports.clone() {
             reports.ask_with(door.ask_engine());
@@ -456,6 +471,7 @@ impl FrontDoor {
                 "reports",
                 "incidents",
                 "skills",
+                "history",
                 "settings",
                 "chat",
             ]
@@ -506,6 +522,7 @@ impl FrontDoor {
             Some("incidents") => return self.start_incidents(request, &path),
             Some("chat") => return self.start_chat(request, &path),
             Some("skills") => return self.start_skills(request, &path),
+            Some("history") => return self.start_history(request, &path),
             _ => {}
         }
         if owner == Some(Owner::Rust) && name == Some("settings") {
@@ -924,25 +941,34 @@ impl FrontDoor {
         Ok(Started::Own(self.answer_whole(
             request,
             "skills",
-            move |body| {
-                match skills.answer(plan, body) {
-                    skills::Answer::Json(body) => data_reply(Bytes::from(body)),
-                    // `Response.json` of the engine.
-                    skills::Answer::Status(status, body) => {
-                        reply(status, "application/json;charset=utf-8", body)
-                    }
-                    skills::Answer::NotFound => reply(
-                        StatusCode::NOT_FOUND,
-                        "text/plain;charset=utf-8",
-                        "not found".to_owned(),
-                    ),
-                    skills::Answer::Unasked(why) => match &*engine.borrow() {
-                        EngineState::Up(_) => Refusal::Silent(why),
-                        EngineState::Down(reason) => Refusal::EngineDown(reason.clone()),
-                    }
-                    .response(),
-                }
-            },
+            move |body| group_reply(skills.answer(plan, body), &engine),
+        )))
+    }
+
+    /// A request of the group `history`, which this program answers.
+    fn start_history(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        let asked = asked(&request, path);
+        let plan = History::plan(asked.method, asked.path, asked.query);
+        let (Some(history), Some(plan)) = (self.history.as_ref(), plan) else {
+            return Err(Refusal::NotServed);
+        };
+        if !history.opens(asked.token) {
+            return Err(Refusal::Unauthorized);
+        }
+        // As a request that is passed on to an engine that is starting.
+        if plan.needs_workspace()
+            && !history.engine_came_up()
+            && let EngineState::Down(reason) = &*self.engine.borrow()
+        {
+            return Err(Refusal::EngineDown(reason.clone()));
+        }
+        let query = asked.query.map(str::to_owned);
+        let history: Arc<history::History> = Arc::clone(history);
+        let engine = self.engine.clone();
+        Ok(Started::Own(self.answer_whole(
+            request,
+            "history",
+            move |body| group_reply(history.answer(plan, query.as_deref(), body), &engine),
         )))
     }
 
@@ -1368,6 +1394,27 @@ fn small<B: Body>(request: &Request<B>, max: u64) -> bool {
 fn recorded(reply: &[u8]) -> bool {
     lucid_base::json::from_slice::<serde_json::Value>(reply)
         .is_ok_and(|v| v["data"]["recorded"] == true)
+}
+
+/// The answer of a group's handler, as the TypeScript engine writes it.
+fn group_reply(answer: skills::Answer, engine: &watch::Receiver<EngineState>) -> Response<Reply> {
+    match answer {
+        skills::Answer::Json(body) => data_reply(Bytes::from(body)),
+        // `Response.json` of the engine.
+        skills::Answer::Status(status, body) => {
+            reply(status, "application/json;charset=utf-8", body)
+        }
+        skills::Answer::NotFound => reply(
+            StatusCode::NOT_FOUND,
+            "text/plain;charset=utf-8",
+            "not found".to_owned(),
+        ),
+        skills::Answer::Unasked(why) => match &*engine.borrow() {
+            EngineState::Up(_) => Refusal::Silent(why),
+            EngineState::Down(reason) => Refusal::EngineDown(reason.clone()),
+        }
+        .response(),
+    }
 }
 
 /// An answer of this program, with the headers of the engine's.

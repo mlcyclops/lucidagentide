@@ -17,7 +17,8 @@ import { discoveryDir, discoveryPath, readDiscovery } from "./engine_discovery.t
 import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
-import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, SKILLS_DISCOVER } from "./internal_routes.ts";
+import { APP_VERSION } from "./version.ts";
+import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -377,7 +378,7 @@ describe("the real engine", () => {
     }
     expect(wrong).toEqual([]);
     // What it still owns works, and reaches some of the files from its side.
-    for (const p of ["/api/health", "/api/security", "/api/fleet/status", "/api/processes", "/api/workspace", "/api/build-info", "/api/sessions"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
+    for (const p of ["/api/health", "/api/security", "/api/fleet/status", "/api/processes", "/api/workspace", "/api/build-info", "/api/sessions/archive-policy"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
     // Without a token the answer is the usual one.
     expect((await ask(e, "POST", "/api/skills/remove", {})).status).toBe(403);
     expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"');
@@ -528,7 +529,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -568,7 +569,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -652,6 +653,10 @@ describe("internal calls", () => {
     expect((await call(CHAT_LIMIT, {})).status).toBe(400);
     expect((await call(CHAT_LIMIT, { error: "You have hit your usage limit" })).json.data).toEqual({ limited: true });
     expect((await call(CHAT_LIMIT, { error: "no route to host" })).json.data).toEqual({ limited: false });
+    // Which sessions are held, and the activity recorded beside one.
+    expect((await call(HISTORY_LIVE)).json).toEqual({ ok: true, data: { appVersion: APP_VERSION, sessionId: session, busy: false, driven: null, lanes: [] } });
+    for (const bad of [{}, { sessionId: 1, userTotal: 0 }, { sessionId: session }]) expect((await call(HISTORY_STEPS, bad)).status).toBe(400);
+    expect((await call(HISTORY_STEPS, { sessionId: session, userTotal: 1 })).json).toEqual({ ok: true, data: { steps: expect.any(Array) } });
 
     // Another program changed one stored value and removed one.
     expect(agents()[0]!.env).toMatchObject({ ASKSAGE_BASE_URL: "http://127.0.0.1:9/one", ASKSAGE_PERSONA: "7" });

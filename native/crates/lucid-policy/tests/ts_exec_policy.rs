@@ -1170,7 +1170,8 @@ fn changes_of_the_store_file_at_once_keep_each_other() {
                         let mut next = store.clone();
                         next.allow_programs.push(format!("p{thread}-{n}"));
                         next
-                    });
+                    })
+                    .expect("saved");
                 }
             });
         }

@@ -105,8 +105,7 @@ const isShut = (path: string): boolean => { try { return (statSync(path).mode & 
 /** One attempt on a group's lock file. On Linux and macOS the file has no access rights except while somebody opens it for
  *  its lock: the holder must not open it a second time, and like this it cannot. "crossed" when the open was refused and
  *  that is shown to be another try's doing: somebody shut the file between our giving it its rights and the open. */
-async function tryGroupLock(path: string): Promise<FileLock | null | "crossed"> {
-  const Sqlite = await sqlite();
+function tryGroupLock(Sqlite: OpenDb, path: string): FileLock | null | "crossed" {
   let db: Db, hadRights = false;
   // Nothing waits in here, which keeps the moment short.
   try {
@@ -128,15 +127,14 @@ async function tryGroupLock(path: string): Promise<FileLock | null | "crossed"> 
  *  crossed tries go on for at most as long. */
 const ERRORS_MS = 250;
 
-/** The writer lock of one group of files, or null when another process still holds it, or still tries for it, after
- *  `waitMs`: then do not write. `folder` is where the files lie, so everybody who shares them meets at the same lock. */
-export async function groupLock(folder: string, group: string, waitMs: number): Promise<FileLock | null> {
+/** The tries for a group's lock, one per `next()`: a caller waits a moment after each and calls again. */
+function* groupTries(Sqlite: OpenDb, folder: string, group: string, waitMs: number): Generator<void, FileLock | null, void> {
   if (!/^[a-z0-9-]{1,64}$/.test(group)) throw new Error(`bad lock group name ${JSON.stringify(group)}`);
   mkdirSync(join(folder, "locks"), { recursive: true });
   let errorsSince: number | undefined;
   for (const deadline = performance.now() + waitMs; ;) {
     try {
-      const lock = await tryGroupLock(lockFile(folder, group));
+      const lock = tryGroupLock(Sqlite, lockFile(folder, group));
       // Crossed: somebody else is at the lock, and may not have it yet.
       if (lock === "crossed") { if (performance.now() >= deadline + ERRORS_MS) return null; }
       else if (lock || performance.now() >= deadline) return lock;
@@ -145,7 +143,28 @@ export async function groupLock(folder: string, group: string, waitMs: number): 
       errorsSince ??= performance.now();
       if (performance.now() - errorsSince >= ERRORS_MS) throw e;
     }
+    yield;
+  }
+}
+
+/** The writer lock of one group of files, or null when another process still holds it, or still tries for it, after
+ *  `waitMs`: then do not write. `folder` is where the files lie, so everybody who shares them meets at the same lock. */
+export async function groupLock(folder: string, group: string, waitMs: number): Promise<FileLock | null> {
+  const tries = groupTries(await sqlite(), folder, group, waitMs);
+  for (let step = tries.next(); ; step = tries.next()) {
+    if (step.done) return step.value;
     await pause();
+  }
+}
+
+/** `groupLock` for a caller that cannot await, with the runtime's SQLite class at hand: the thread stands while it
+ *  waits, so this is for locks that are held for one change of a small file. */
+export function groupLockSync(Sqlite: OpenDb, folder: string, group: string, waitMs: number): FileLock | null {
+  const tries = groupTries(Sqlite, folder, group, waitMs);
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (let step = tries.next(); ; step = tries.next()) {
+    if (step.done) return step.value;
+    Atomics.wait(nap, 0, 0, 5 + Math.random() * 20);
   }
 }
 
