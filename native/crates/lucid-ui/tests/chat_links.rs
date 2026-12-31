@@ -469,9 +469,15 @@ fn a_web_view_that_does_not_start_offers_the_system_player() {
     w.settle();
     assert!(w.dialog("cut.mp4"), "the dialog stays");
     assert!(w.h.query_by_label("Open in system player").is_some());
+    assert_eq!(
+        w.system.lock().expect("log").len(),
+        0,
+        "nothing opens without a press"
+    );
 }
 
 /// A folder with a real `cut.mp4`, as its own path names it.
+#[cfg(unix)]
 fn media_folder(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("lucid-links-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("folder");
@@ -516,15 +522,20 @@ fn without_web_views_the_file_goes_to_the_system_player() {
     std::fs::remove_dir_all(&folder).expect("cleanup");
 }
 
-/// The question, the player and the player of a window without web views, in both themes, smallest and wide.
+/// Every new control pressed and every new state drawn, in both themes, from the smallest window to the largest.
 #[test]
 fn link_states_fit_every_window() {
-    for (theme, size, tag) in [
-        ("lucid-dark", NARROW, "narrow-dark"),
-        ("lucid-light", NARROW, "narrow-light"),
-        ("lucid-dark", WIDE, "wide-dark"),
-        ("lucid-light", WIDE, "wide-light"),
-    ] {
+    let sizes = [
+        (NARROW, "940x600"),
+        (WIDE, "1320x860"),
+        (Vec2::new(1920.0, 1080.0), "1920x1080"),
+        (Vec2::new(2560.0, 1440.0), "2560x1440"),
+    ];
+    for (theme, (size, name)) in ["lucid-dark", "lucid-light"]
+        .into_iter()
+        .flat_map(|theme| sizes.map(|size| (theme, size)))
+    {
+        let tag = format!("{name}-{theme}");
         let engine = Fake::new("/work");
         let mut w = window(&engine, theme, size, Player::WebView);
         w.shot(&format!("{tag}-0-answer"));
@@ -534,19 +545,32 @@ fn link_states_fit_every_window() {
         w.press("export");
         w.audit(&format!("{tag} ask"));
         w.shot(&format!("{tag}-2-ask"));
+        w.press("Cancel");
+        assert!(!w.says(ASK), "{tag}");
+        w.press("export");
         w.press("Play once");
         w.audit(&format!("{tag} video"));
         w.shot(&format!("{tag}-3-video"));
-        w.h.key_press(Key::Escape);
-        w.settle();
+        w.press("Close");
+        assert!(!w.dialog(LONG), "{tag}");
         w.press("sound");
         w.audit(&format!("{tag} sound"));
         w.shot(&format!("{tag}-4-sound"));
+        w.h.key_press(Key::Escape);
+        w.settle();
+        assert!(!w.dialog("theme.mp3"), "{tag}");
 
         let mut w = window(&engine, theme, size, Player::System);
         w.press("export");
         w.press("Play once");
         w.audit(&format!("{tag} system"));
         w.shot(&format!("{tag}-5-system"));
+        // There is no such file on this machine, so the system is handed nothing.
+        w.press("Open in system player");
+        assert!(w.says("Couldn't play the file"), "{tag}");
+        w.audit(&format!("{tag} not played"));
+        w.shot(&format!("{tag}-6-not-played"));
+        w.press("Close");
+        assert!(!w.dialog(LONG), "{tag}");
     }
 }
