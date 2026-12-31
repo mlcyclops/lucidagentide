@@ -342,6 +342,28 @@ fn a_failed_account_switch_sends_nothing_and_can_be_pressed_again() {
 }
 
 #[test]
+fn an_account_is_not_switched_under_a_running_turn() {
+    // The second turn has no scripted answer, so it keeps running.
+    let engine = Script::new(&[LIMIT]).answer("/api/accounts/after-limit", OFFER);
+    let mut h = wide(engine.clone());
+    send(&mut h, "first");
+    send(&mut h, "second");
+    h.get_by_label("Continue on Home").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("Continue on Home").click();
+    settle(&mut h);
+    assert_eq!(engine.posts("/api/accounts/switch"), 0);
+    assert!(
+        h.state()
+            .requests
+            .take_toasts()
+            .iter()
+            .any(|t| t.title == "A turn is still running")
+    );
+    assert!(!disabled(&h, "Continue on Home"), "stays for later");
+}
+
+#[test]
 fn without_another_account_the_card_stays_as_it_was() {
     let mut h = wide(Script::new(&[LIMIT]));
     send(&mut h, "p");

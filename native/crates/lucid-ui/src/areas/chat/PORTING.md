@@ -365,10 +365,10 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - APPA-265: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
 - APPA-266: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
 - APPA-289: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back
-- APPA-296: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-297: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-298: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-299: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
+- APPA-296: done, tests/chat_cards.rs::a_usage_limit_after_output_adds_its_own_card
+- APPA-297: done, tests/chat_cards.rs::a_usage_limit_offers_the_other_account_and_sends_the_prompt_exactly_once
+- APPA-298: done, tests/chat_cards.rs::an_account_is_not_switched_under_a_running_turn
+- APPA-299: done, tests/chat_cards.rs::a_failed_account_switch_sends_nothing_and_can_be_pressed_again
 - APPA-300: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
 - APPA-301: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
 - APPA-302: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
