@@ -22,8 +22,8 @@ use common::{AGAIN, Conn, Folder, connect_when_up, door, free_port, repo, soon, 
 use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::{
-    Block, CallError, CommandEvent, CommandMode, CreatorMode, EndedTurn, InternalCalls, Ran,
-    ReachoutKind,
+    Block, CallError, ChatAsk, CommandEvent, CommandMode, CreatorMode, EndedTurn, InternalCalls,
+    Ran, ReachoutKind,
 };
 use lucid_engine::link::SocketFolder;
 use lucid_engine::old_engine::DataFolder;
@@ -90,6 +90,7 @@ const calls = {
     return { skills: workspace + "/skills.json", env: { LUCID_KB_RETRIEVE_URL: "http://127.0.0.1:1/x?t=agent" }, mcpServers: [{ name: "one", key: "sk-1" }] };
   },
   chatPreamble: async (session, creator) => session + " " + creator,
+  chatAsk: async (asked, model) => asked.no ? { refused: "not " + model } : { text: model + asked.text, shown: asked.text, note: "" },
   chatEnded: (turn) => note("calls", JSON.stringify(turn)),
   isUsageLimit: (error) => error.includes("limit"),
   currentSession: () => session,
@@ -2133,6 +2134,23 @@ fn engine_args(data: &Path) -> Vec<String> {
 async fn a_turn_is_told(calls: &InternalCalls, done: &Path) {
     let before = calls.chat_preamble("s 1", CreatorMode::On).await;
     assert_eq!(before, Ok("s 1 true".to_owned()), "both are handed on");
+    let message = |body: Value| body.as_object().expect("an object").clone();
+    assert_eq!(
+        calls.chat_ask("p/m", &message(json!({ "no": 1 }))).await,
+        Ok(ChatAsk::Refused {
+            refused: "not p/m".to_owned()
+        }),
+        "why it goes nowhere"
+    );
+    assert_eq!(
+        calls.chat_ask("m ", &message(json!({ "text": "x" }))).await,
+        Ok(ChatAsk::Ready {
+            text: "m x".to_owned(),
+            shown: "x".to_owned(),
+            note: String::new()
+        }),
+        "what it is for whom"
+    );
     for (error, limited) in [("a limit", true), ("no route", false)] {
         assert_eq!(calls.is_usage_limit(error).await, Ok(limited), "{error}");
     }
@@ -2224,6 +2242,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     for path in [
         "/internal/agent/prepare",
         "/internal/agent/restart",
+        "/internal/chat/ask",
         "/internal/chat/ended",
         "/internal/chat/preamble",
         "/internal/chat/usage-limit",

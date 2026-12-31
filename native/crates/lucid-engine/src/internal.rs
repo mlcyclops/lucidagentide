@@ -37,6 +37,10 @@ const HEADER: &str = "x-lucid-internal";
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// For everything but a clone, which takes as long as the network does.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// For the files of a message, which are scanned.
+const FILES_WAIT: Duration = Duration::from_mins(2);
+/// A message with the text of its files.
+const MESSAGE_MAX: usize = 32 * 1024 * 1024;
 /// For the question whether it is busy. One that is silent for longer hangs.
 const BUSY_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_MAX: usize = 64 * 1024;
@@ -154,6 +158,37 @@ pub struct PreparedAgent {
     /// `mcpServers` of a session, some with a key.
     #[serde(rename = "mcpServers")]
     pub mcp_servers: serde_json::Value,
+}
+
+/// What the TypeScript engine makes of a message of the window.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+#[expect(clippy::exhaustive_enums, reason = "the caller must handle both")]
+pub enum ChatAsk {
+    /// It does not go to the agent.
+    Refused {
+        /// Why, for the person.
+        refused: String,
+    },
+    /// It goes to the agent.
+    Ready {
+        /// What the agent gets.
+        text: String,
+        /// What the windows show.
+        shown: String,
+        /// What a turn that runs already gets instead. May be empty.
+        note: String,
+    },
+}
+
+/// Without the texts, which are the person's.
+impl std::fmt::Debug for ChatAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Refused { .. } => "Refused",
+            Self::Ready { .. } => "Ready",
+        })
+    }
 }
 
 /// Whether the window is in Creator mode, which has rules of its own for the agent.
@@ -501,6 +536,26 @@ impl InternalCalls {
             )
             .await?;
         prepared.ok_or_else(no_data)
+    }
+
+    /// What `asked`, the body of a message without its images, is for the agent and the windows: its files read and
+    /// scanned, and who watches. `model` is the one it would run on.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_ask(
+        &self,
+        model: &str,
+        asked: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<ChatAsk, CallError> {
+        #[derive(Serialize)]
+        struct Message<'a> {
+            model: &'a str,
+            asked: &'a serde_json::Map<String, serde_json::Value>,
+        }
+        let body = Message { model, asked };
+        let answer = self.ask("/internal/chat/ask", &body, Some(FILES_WAIT), MESSAGE_MAX);
+        taken(answer.await?)?.ok_or_else(no_data)
     }
 
     /// What stands before the text of the next turn in `session`: persona, skill, profile and the rest that engine

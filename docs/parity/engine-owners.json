@@ -394,6 +394,19 @@
       ]
     },
     {
+      "name": "chat",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "POST /api/chat",
+        "POST /api/chat/attach",
+        "POST /api/chat/cancel",
+        "POST /api/chat/permission",
+        "GET /api/chat/status"
+      ],
+      "files": []
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -472,15 +485,10 @@
         "POST /api/browser/type",
         "POST /api/buddy/suggest",
         "ANY /api/build-info",
-        "POST /api/chat",
-        "POST /api/chat/attach",
-        "POST /api/chat/cancel",
         "GET /api/chat/file-link",
         "POST /api/chat/file-link",
         "GET /api/chat/media",
         "POST /api/chat/media",
-        "POST /api/chat/permission",
-        "GET /api/chat/status",
         "GET /api/checker-model",
         "POST /api/checker-model",
         "POST /api/checkin",
@@ -693,6 +701,7 @@
         "ANY /internal/agent/prepare",
         "ANY /internal/agent/restart",
         "ANY /internal/busy",
+        "ANY /internal/chat/ask",
         "ANY /internal/chat/ended",
         "ANY /internal/chat/preamble",
         "ANY /internal/chat/usage-limit",

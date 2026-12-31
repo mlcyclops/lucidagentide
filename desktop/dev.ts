@@ -664,7 +664,7 @@ import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
-import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
+import { handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
@@ -2467,6 +2467,34 @@ async function promptWithAttachments(prompt: string, rawIds: unknown): Promise<{
   return r.ok ? { ok: true, text: withAttachmentBlock(prompt, r.text), block: r.text, textPaths: r.textPaths } : r;
 }
 
+/** What a message to the main chat is for the model, the windows and a turn that runs already, or why it goes nowhere.
+ *  `model` is the one it would run on. The Rust engine asks for the same (/internal/chat/ask). */
+async function askOfChat({ text, share, attachments }: Record<string, unknown>, model: string): Promise<ChatAsk> {
+  // P-ATTACH.1 (ADR-0598): the staged files' block, built and scanned now. It goes to the MODEL after the typed
+  // text; the clean text stays what guests are mirrored and what the turn records.
+  const files = await promptWithAttachments("", attachments);
+  if (!files.ok) return { refused: files.error };
+  const noAccount = await noAccountInUse(model, [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env, signedInToOmp);
+  if (noAccount) return { refused: noAccount };
+  const shown = String(text ?? "");
+  // P-PREVIEW-PWA.3 (ADR-0240): while guests watch, the MODEL sees a trusted awareness preamble (counts only, guest
+  // names are untrusted and withheld). The relay's roster is read here; a direct P2P share that the window hosts sends
+  // its counts in the body (validated). Rebuilt per turn, so it goes with the last guest.
+  let bodyShare: ShareCounts | null = null;
+  if (share && typeof share === "object" && "view" in share && "edit" in share) {
+    const view = Number(share.view), edit = Number(share.edit);
+    if (Number.isFinite(view) && Number.isFinite(edit)) bodyShare = { view, edit };
+  }
+  const awareness = buildShareAwareness(collabManager.active ? accessCounts(collabManager.status().participants) : bodyShare);
+  const withFiles = withAttachmentBlock(shown, files.block);
+  return {
+    text: awareness ? `${awareness}\n\n${withFiles}` : withFiles,
+    shown,
+    // An interjection holds at most a few thousand characters, so it names the files' text by path.
+    note: withAttachmentReference(shown, files.textPaths).trim(),
+  };
+}
+
 /** P-ATTACH.1: delete staged copies past the policy's retention: two minutes after start, then every six
  *  hours (scheduleAskLucidSweep's cadence). Unref'd: it never keeps the engine alive. */
 function scheduleAttachmentSweep(): void {
@@ -3312,6 +3340,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}), ...masterSecretRequestEnv() }, mcpServers: mcpServersForAcp() };
   },
   chatPreamble: (session, creator) => backend.preambleFor(session, creator),
+  chatAsk: askOfChat,
   chatEnded: (turn) => backend.turnEnded(turn),
   isUsageLimit: matchesUsageLimitText,
   currentSession: () => backend.currentSessionId() ?? null,
@@ -8546,39 +8575,18 @@ return Bun.serve({
       if (p === "/api/chat" && req.method === "POST") {
         const { text, images, from, share, requestId, attachments } = await readBody<{ text?: unknown; images?: unknown; from?: unknown; share?: unknown; requestId?: unknown; attachments?: unknown }>(req);
         if (requestId !== undefined && typeof requestId !== "string") return Response.json({ ok: false, error: "requestId must be a string" }, { status: 400 });
-        // P-ATTACH.1 (ADR-0598): the staged files' block, built and scanned now. It goes to the MODEL after the
-        // typed text; the clean prompt below stays what guests are mirrored and what the turn records.
-        const files = await promptWithAttachments("", attachments);
-        if (!files.ok) {
-          const error = files.error;
-          return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: error }); emit({ type: "done" }); }, req.signal);
-        }
-        const noAccount = await noAccountInUse(backend.activeModelName(), [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env, signedInToOmp);
-        if (noAccount) return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: noAccount }); emit({ type: "done" }); }, req.signal);
+        const asked = await askOfChat({ text, share, attachments }, backend.activeModelName());
+        if ("refused" in asked) return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: asked.refused }); emit({ type: "done" }); }, req.signal);
         // P-VISION.1 (ADR-0136): pasted-image content blocks ride alongside the text (defensively filtered).
         const imgs = Array.isArray(images)
           ? images.filter((im): im is { data: string; mimeType: string } => !!im && typeof (im as { data?: unknown }).data === "string" && typeof (im as { mimeType?: unknown }).mimeType === "string").slice(0, 6)
           : undefined;
-        const prompt = String(text ?? "");
+        const { text: modelPrompt, shown: prompt, note: noteText } = asked;
         // P-COLLAB.3 (ADR-0192): when a share is live, mirror this turn to view-only guests. The tap is a
         // best-effort passthrough — a collab failure must never break the local chat stream.
         // P-COLLAB.15: `from` (present for a guest-driven turn) attributes the broadcast; else the host authors it.
         const turnFrom = typeof from === "string" && from.trim() ? String(from).slice(0, 48) : undefined;
         if (collabManager.active) { try { collabManager.tapUserTurn(prompt, turnFrom); } catch { /* non-fatal */ } }
-        // P-PREVIEW-PWA.3 (ADR-0240): while guests watch, the MODEL sees a trusted awareness preamble (counts
-        // only - guest names are untrusted and withheld); the CLEAN prompt above is what guests get mirrored
-        // (P-COLLAB.15) and what the user typed. Relay roster is read here; a renderer-hosted direct-P2P share
-        // sends its counts in the body (validated). Rebuilt per turn -> appears/vanishes with the roster.
-        let bodyShare: ShareCounts | null = null;
-        if (share && typeof share === "object" && "view" in share && "edit" in share) {
-          const v = Number(share.view);
-          const e = Number(share.edit);
-          if (Number.isFinite(v) && Number.isFinite(e)) bodyShare = { view: v, edit: e };
-        }
-        const counts = collabManager.active ? accessCounts(collabManager.status().participants) : bodyShare;
-        const awareness = buildShareAwareness(counts);
-        const withFiles = withAttachmentBlock(prompt, files.block); // P-ATTACH.1
-        const modelPrompt = awareness ? `${awareness}\n\n${withFiles}` : withFiles;
         // P-REATTACH.1 + P-INTERJECT.1: a prompt that arrives while the master turn is RUNNING is an
         // INTERJECTION, not a superseding turn. The old path called backend.prompt() unconditionally,
         // which silently stole the running turn's listener and raced a second session/prompt onto the
@@ -8605,8 +8613,6 @@ return Bun.serve({
         };
         const activeTurn = backend.turnStatus();
         if (activeTurn?.running) {
-          // P-ATTACH.1: an interjection is capped at a few thousand characters, so it names the files' text by path.
-          const noteText = withAttachmentReference(prompt, files.textPaths).trim();
           return ndjsonStream("chat-interject", async (emit, connectionAbort) => {
             const attachment = backend.attachTurn(emit, activeTurn.turnId, connectionAbort);
             if (!attachment.attached || !attachment.running) { attachment.detach(); await runPrompt(emit, connectionAbort); return; }

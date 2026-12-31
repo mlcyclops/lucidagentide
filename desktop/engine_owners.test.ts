@@ -17,7 +17,7 @@ import { discoveryDir, discoveryPath, readDiscovery } from "./engine_discovery.t
 import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
-import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ENDED, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, SKILLS_DISCOVER } from "./internal_routes.ts";
+import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -357,9 +357,11 @@ describe("the real engine", () => {
     // Another program writes the settings, and is away.
     Object.assign(h.env, { LUCID_SETTINGS_ROLE: "sender", LUCID_SETTINGS_OWNER_URL: "http://127.0.0.1:9/internal/settings/change" });
     const before = snapshot(...places(h));
-    const e = await boot(h, { owners: without(...GIVEABLE), settingsToken: token() });
+    // It keeps the chat, whose turns must not write files of the others.
+    const given = GIVEABLE.filter((g) => g !== "chat");
+    const e = await boot(h, { owners: without(...given), settingsToken: token() });
 
-    const requests: [string, string][] = TABLE.groups.filter((g) => g.name !== "center").flatMap((g) => g.routes.filter((r) => !r.includes(" /internal/")).flatMap((r): [string, string][] => {
+    const requests: [string, string][] = TABLE.groups.filter((g) => given.includes(g.name)).flatMap((g) => g.routes.filter((r) => !r.includes(" /internal/")).flatMap((r): [string, string][] => {
       const [method, path] = r.split(" ") as [string, string];
       const real = path.replace(/\*+$/, "x").replaceAll("*", "x");
       return method === "ANY" ? [["GET", real], ["POST", real]] : [[method, real]];
@@ -526,7 +528,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ENDED, CHAT_LIMIT]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -633,6 +635,12 @@ describe("internal calls", () => {
     for (const bad of [{}, { session: "", creator: true }, { session: "s" }]) expect((await call(CHAT_PREAMBLE, bad)).status).toBe(400);
     at(join(h.ws, "DESIGN.md"), "Buttons are square.");
     expect((await call(CHAT_PREAMBLE, { session: "s", creator: false })).json.data.preamble).toContain("Buttons are square.");
+    // A message of its window, as /api/chat makes it.
+    for (const bad of [{}, { model: "p/m" }, { model: "p/m", asked: [] }, { model: 1, asked: {} }]) expect((await call(CHAT_ASK, bad)).status).toBe(400);
+    expect((await call(CHAT_ASK, { model: "p/m", asked: { text: " hi " } })).json.data).toEqual({ text: " hi ", shown: " hi ", note: "hi" });
+    const watched = (await call(CHAT_ASK, { model: "p/m", asked: { text: "hi", share: { view: 2, edit: 0 } } })).json.data;
+    expect(watched).toMatchObject({ text: expect.stringMatching(/^<session-share guests="2">.*<\/session-share>\n\nhi$/), shown: "hi", note: "hi" });
+    expect((await call(CHAT_ASK, { model: "p/m", asked: { text: "hi", attachments: Array.from({ length: 999 }, (_, i) => `f${i}`) } })).json.data).toEqual({ refused: expect.stringContaining("999 files") });
     const ran = { startedAt: 1_700_000_000_000, tookMs: 900, firstMs: 200, ok: true, tokensIn: 7 };
     const ended = { session: "rust-1", asked: "what?", answer: "a".repeat(100_000), model: "p/m", ran };
     for (const bad of [{}, { ...ended, answer: 1 }, { ...ended, ran: { ...ran, ok: 1 } }, { ...ended, ran: { ...ran, firstMs: "1" } }, { ...ended, ran: 1 }]) expect((await call(CHAT_ENDED, bad)).status).toBe(400);
