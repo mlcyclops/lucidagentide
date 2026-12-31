@@ -85,6 +85,7 @@ jobs:
         env:
           RUSTFLAGS: --cfg lucid_webkitgtk
         run: |
+          xvfb-run -a cargo test --locked -p lucid-webview --test page_window -- --ignored
           xvfb-run -a cargo test --locked -p lucid-webview --test agent_window -- --ignored
           xvfb-run -a cargo test --locked -p lucid-app --bin lucid-app a_goal_is_worked -- --ignored
       - name: delete the build (macOS, Windows)
