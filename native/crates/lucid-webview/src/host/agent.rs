@@ -37,8 +37,9 @@ pub(super) struct Told {
     closed: Cell<bool>,
 }
 
-/// `WebKitGTK` does not say which load has ended or failed, and its address is already the next one's. So what is told of
-/// the load that was asked for is heard from its start on, and it is under way until its page is there.
+/// The page before can end a load, or go elsewhere, after this one was asked for. So what is told is heard from the start
+/// of the load that was asked for on, and that one is under way until its page is there. `WebKitGTK` does not say which
+/// load has ended or failed, and its address is already the next one's; `WebView2` numbers them.
 struct Awaited {
     url: Url,
     stage: Stage,
@@ -147,16 +148,36 @@ impl Told {
         )
     }
 
+    /// Whether a load was asked for whose page is not there yet.
+    #[cfg(windows)]
+    pub(super) fn awaits(&self) -> bool {
+        self.awaited.borrow().is_some()
+    }
+
     /// The page wanted something that does not open in this window.
     pub(super) fn not_opened(&self, what: String) {
         self.change(|p| p.stopped = Some(what));
     }
 
-    pub(super) fn moved(&self, url: String) {
-        // Its page is there.
+    /// The page of the load that was asked for is there.
+    pub(super) fn came(&self) {
         self.awaited
             .borrow_mut()
             .take_if(|a| a.stage == Stage::Started);
+    }
+
+    /// The page has another address and has not loaded anything: a place on it, or one it gave itself.
+    fn at(&self, url: String) {
+        self.change(|p| {
+            // An empty window has none.
+            if !p.url.is_empty() {
+                p.url = url;
+            }
+        });
+    }
+
+    /// Another page is there.
+    pub(super) fn moved(&self, url: String) {
         self.change(|p| {
             if p.url != url {
                 *p = Page {
@@ -183,7 +204,7 @@ impl Told {
             return;
         }
         self.awaited.replace(None);
-        self.change(|p| p.url = url);
+        self.at(url);
         if let Some(n) = self.loading.take() {
             self.answer(n, Ok(Value::Null));
         }
@@ -193,14 +214,12 @@ impl Told {
         self.change(|p| p.title = title);
     }
 
-    /// A load has started.
-    #[cfg(target_os = "linux")]
-    pub(super) fn started(&self) {
-        if let Some(a) = self.awaited.borrow_mut().as_mut()
-            && a.stage == Stage::Asked
-        {
-            a.stage = Stage::Started;
-        }
+    /// A load has started. True when it is the one that was asked for.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn started(&self) -> bool {
+        let mut awaited = self.awaited.borrow_mut();
+        let ours = awaited.as_mut().filter(|a| a.stage == Stage::Asked);
+        ours.map(|a| a.stage = Stage::Started).is_some()
     }
 
     /// The server's answer to the load that has started is no page.
@@ -369,6 +388,9 @@ impl Agent {
         if self.told.closed.get() {
             return false;
         }
+        if let Some(url) = self.window.address() {
+            self.told.at(url);
+        }
         self.window.turn(&self.told);
         if let Some(guarded) = self.guarded.take() {
             if let Some((n, url)) = self.first.take() {
@@ -401,6 +423,10 @@ impl Agent {
     }
 
     pub(super) fn ask(&mut self, n: u64, what: Do) {
+        // The view may be gone already, and the next turn says so.
+        if self.told.closed.get() {
+            return;
+        }
         let told = Rc::clone(&self.told);
         let answer: Answer = Box::new(move |result| told.answer(n, result));
         match what {
@@ -408,7 +434,7 @@ impl Agent {
                 Ok(url) => {
                     self.told.loading.set(Some(n));
                     self.told.change(|p| p.stopped = None);
-                    #[cfg(target_os = "linux")]
+                    #[cfg(not(target_os = "macos"))]
                     match Url::parse(&url) {
                         Ok(url) => drop(self.told.awaited.replace(Some(Awaited::new(url)))),
                         Err(_) => drop(self.told.awaited.take()),
@@ -478,7 +504,10 @@ fn rules<'a>(builder: WebViewBuilder<'a>, told: &Rc<Told>) -> WebViewBuilder<'a>
         .with_permission_handler(|_| PermissionResponse::Deny)
         .with_document_title_changed_handler(move |title| titled.titled(title))
         .with_on_page_load_handler(move |event, url| match event {
-            PageLoadEvent::Started => loads.moved(url),
+            PageLoadEvent::Started => {
+                loads.came();
+                loads.moved(url);
+            }
             PageLoadEvent::Finished => loads.loaded(),
         })
 }

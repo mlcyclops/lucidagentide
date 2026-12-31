@@ -322,7 +322,11 @@ impl LockWatch {
 pub(super) fn question(ui: &mut Ui, server: &Server, palette: &Palette) -> bool {
     strip(ui, palette, |ui, color| {
         ui.add(Label::new(RichText::new(ASK).size(13.0).color(color)).wrap());
-        button(ui, &format!("Open {}", server.origin())).clicked()
+        // Another server is another button: a press that began on the last one's name is not for it.
+        ui.push_id(server.origin(), |ui| {
+            button(ui, &format!("Open {}", server.origin())).clicked()
+        })
+        .inner
     })
 }
 

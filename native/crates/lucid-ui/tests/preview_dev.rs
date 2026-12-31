@@ -10,6 +10,7 @@ use base64::Engine as _;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use lucid_ui::areas::fleet::MainMoved;
 use lucid_ui::areas::preview::{PickedElement, set_engine_port};
 use lucid_ui::areas::{Area, AreaCtx, ShellEvent};
 use lucid_ui_kit::audit::audit_harness;
@@ -312,6 +313,76 @@ fn the_agents_local_server_waits_for_the_users_press() {
     assert!(has(&h, "Open http://127.0.0.1:8000"));
 }
 
+/// Another folder starts a new conversation, and so does a takeover in the Agents rail. It has to ask again: for a new
+/// address of the agent's, and for the page that was put away and loads again when its tab shows.
+#[test]
+fn another_folder_forgets_what_the_agent_may_open() {
+    forgets_after(&ShellEvent::WorkspaceOpened("/other".into()));
+    forgets_after(&ShellEvent::of(MainMoved));
+}
+
+fn forgets_after(event: &ShellEvent) {
+    let mut h = dev("lucid-dark", WIDE);
+    let moves = |h: &mut Panel| {
+        let s = h.state_mut();
+        let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
+        s.area.on_event(event, &ctx);
+    };
+    agent(&mut h, "http://127.0.0.1:8000/app");
+    h.run_steps(5);
+    click(&mut h, "Agent");
+    click(&mut h, "Open http://127.0.0.1:8000");
+    h.run_steps(5);
+    let id = loads(&commands(&h)).last().expect("loaded").0;
+
+    click(&mut h, "Yours");
+    page(&mut h, id, Event::Closed);
+    moves(&mut h);
+    click(&mut h, "Agent");
+    h.run_steps(5);
+    assert_eq!(loads(&commands(&h)), [], "the page that was put away");
+    click(&mut h, "Open http://127.0.0.1:8000");
+    h.run_steps(5);
+    assert_eq!(remote(&h).len(), 1, "allowed in this conversation");
+
+    moves(&mut h);
+    agent(&mut h, "http://127.0.0.1:8000/again");
+    h.run_steps(5);
+    assert_eq!(loads(&commands(&h)), [], "a new conversation");
+    assert!(has(&h, "Open http://127.0.0.1:8000"), "asked again");
+}
+
+/// The button went down on one server's name. The agent names another before it comes up.
+#[test]
+fn a_press_on_one_server_does_not_open_the_next() {
+    let mut h = dev("lucid-dark", WIDE);
+    agent(&mut h, "http://localhost:8000");
+    h.run_steps(5);
+    click(&mut h, "Agent");
+    h.run_steps(3);
+    let at = h.get_by_label("Open http://localhost:8000").rect().center();
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    agent(&mut h, "http://localhost:8001");
+    let next = h.get_by_label("Open http://localhost:8001").rect();
+    assert!(next.contains(at), "the new button is under the pointer");
+    h.drop_at(at);
+    h.run_steps(5);
+    assert_eq!(remote(&h), [], "nothing was agreed to");
+    // A whole press opens it.
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(5);
+    assert_eq!(
+        remote(&h),
+        [("http://localhost:8001/".to_owned(), OWN_ORIGIN)]
+    );
+}
+
 #[test]
 fn every_way_the_agent_names_this_computer_loads_nothing() {
     for target in [
@@ -362,6 +433,30 @@ fn lockdown_turned_on_closes_an_open_local_server() {
         "the page is closed"
     );
     assert!(has(&h, "CUI lockdown is on"));
+}
+
+/// The agent has offered a file, so its server's page waits behind the tab to be replaced, and still runs.
+#[test]
+fn lockdown_closes_a_local_server_that_waits_to_be_replaced() {
+    let mut h = dev("lucid-dark", WIDE);
+    agent(&mut h, "http://127.0.0.1:8000/app");
+    h.run_steps(5);
+    click(&mut h, "Agent");
+    click(&mut h, "Open http://127.0.0.1:8000");
+    h.run_steps(5);
+    let id = loads(&commands(&h)).last().expect("loaded").0;
+    click(&mut h, "Yours");
+    agent(&mut h, "/tmp/page.html");
+    h.run_steps(5);
+    let before = commands(&h);
+    assert!(!before.contains(&Command::Close(id)), "it is kept");
+    answer(&h, "/api/managed", ok(&json!({"asksageOnly": true})));
+    h.run_steps(40);
+    assert!(commands(&h).contains(&Command::Close(id)));
+    // The file is still there to be shown.
+    click(&mut h, "Agent");
+    h.run_steps(5);
+    assert_eq!(loads(&commands(&h)).len(), 1);
 }
 
 /// Opens a served page whose bridge is there, and returns its view.

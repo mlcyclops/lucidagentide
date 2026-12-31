@@ -1337,6 +1337,72 @@ fn ux_share_notes_are_quiet_while_the_status_is_unknown() {
     }
 }
 
+const FOLLOWS: &str = "Prompts from the edit link follow my full auto";
+const WARNING: &str =
+    "While this chat is in full auto, anyone with that link can run commands on this computer.";
+const UNREAD: &str = "Could not read the full auto setting";
+
+/// A share that a guest may drive starts under its warning. Watching needs none.
+#[test]
+fn a_driven_share_waits_for_the_full_auto_state_and_a_watched_one_does_not() {
+    let starts = |e: &Fake| e.sent("/api/collab/start").len();
+    let slow = Fake::configured();
+    lock(&slow.0).hold = Some("/api/modes");
+    let mut h = harness(slow.clone());
+    click(&mut h, DRIVE_BOX);
+    click(&mut h, "Start sharing");
+    assert!(!has(&h, WARNING));
+    assert_eq!(starts(&slow), 0, "the state is not known");
+    let Held(reply, body) = lock(&slow.0).held.pop().expect("a held read");
+    reply(Ok(body));
+    h.run_steps(3);
+    assert!(has(&h, WARNING) && has(&h, FOLLOWS));
+    // A change on its way is not the engine's word yet.
+    lock(&slow.0).hold = Some("/api/collab/guest-auto");
+    click(&mut h, FOLLOWS);
+    click(&mut h, "Start sharing");
+    assert_eq!(starts(&slow), 0, "the change is not known to have landed");
+    let Held(reply, body) = lock(&slow.0).held.pop().expect("a held change");
+    reply(Ok(body));
+    h.run_steps(3);
+    click(&mut h, "Start sharing");
+    assert_eq!(starts(&slow), 1);
+
+    let watched = Fake::with(|w| {
+        w.relay = Some("wss://192.168.1.5:8790".to_owned());
+        w.broken = Some("/api/modes");
+    });
+    let mut h = harness(watched.clone());
+    click(&mut h, "Start sharing");
+    assert_eq!(starts(&watched), 1, "view only");
+}
+
+#[test]
+fn a_full_auto_state_that_does_not_come_is_said_and_asked_for_again() {
+    for silent in [false, true] {
+        let engine = Fake::configured();
+        if silent {
+            lock(&engine.0).hold = Some("/api/modes");
+        } else {
+            lock(&engine.0).broken = Some("/api/modes");
+        }
+        let mut h = harness(engine.clone());
+        click(&mut h, DRIVE_BOX);
+        // Ten seconds and a bit.
+        h.run_steps(if silent { 210 } else { 3 });
+        assert!(has(&h, UNREAD), "silent {silent}");
+        click(&mut h, "Start sharing");
+        assert_eq!(engine.sent("/api/collab/start").len(), 0);
+        shot(&mut h, "share-guest-unread");
+        lock(&engine.0).broken = None;
+        click(&mut h, "Retry");
+        assert!(has(&h, WARNING), "silent {silent}");
+        shot(&mut h, "share-guest-read");
+        click(&mut h, "Start sharing");
+        assert_eq!(engine.sent("/api/collab/start").len(), 1);
+    }
+}
+
 /// In full auto, what guests get is said where the box is ticked, above Start, in view as the dock
 /// opens, and nothing claims that their prompts wait for an approval.
 #[test]

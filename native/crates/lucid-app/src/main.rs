@@ -207,8 +207,6 @@ struct App {
     wire: Option<Wire>,
     /// Set when the launch itself failed (no engine to retry).
     failed: Option<String>,
-    /// Typed before there was an engine to make the shell over.
-    typed: Vec<egui::Event>,
     product: &'static str,
     last_check: Instant,
     relaunch: RelaunchCell,
@@ -236,12 +234,14 @@ impl App {
 
     /// What is typed under the splash is kept for the message box. An Enter among it sends nothing.
     fn keep_typed(&mut self, ui: &egui::Ui) {
-        let typed = Shell::typed(ui);
-        if self.wire.is_some() {
-            self.shell.type_ahead(typed);
-        } else {
-            self.typed.extend(typed);
-        }
+        self.shell.type_ahead(Shell::typed(ui));
+    }
+
+    /// Another shell, over `engine`. What was typed so far goes along.
+    fn new_shell(&mut self, engine: Box<dyn Engine>) {
+        let typed = self.shell.take_typed_ahead();
+        self.shell = (self.make_shell)(engine);
+        self.shell.type_ahead(typed);
     }
 
     /// Takes the engine, or why there is none, once the thread that starts it has said so.
@@ -252,8 +252,7 @@ impl App {
             self.arriving = None;
             match came {
                 Ok(Ok(w)) => {
-                    self.shell = (self.make_shell)(Box::new(w.engine.clone()));
-                    self.shell.type_ahead(mem::take(&mut self.typed));
+                    self.new_shell(Box::new(w.engine.clone()));
                     let mut run = lock(&w.run);
                     *lock(&self.old) = run.take_old();
                     self.port = Some(run.port());
@@ -629,7 +628,6 @@ fn shells(
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "one start-up, top to bottom")]
 fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
@@ -708,7 +706,6 @@ fn main() -> eframe::Result {
         make_shell: Box::new(make_shell),
         wire: None,
         failed,
-        typed: Vec::new(),
         product,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
@@ -914,7 +911,6 @@ mod tests {
             make_shell: Box::new(Shell::new),
             wire: None,
             failed: Some("The engine stopped.".to_owned()),
-            typed: Vec::new(),
             product: "LUCID",
             last_check: Instant::now(),
             relaunch: RelaunchCell::default(),
@@ -975,6 +971,53 @@ mod tests {
             .push(egui::ViewportEvent::Close);
         h.run_steps(4);
         assert!(h.query_by_label_contains("unsent prompt").is_some());
+    }
+
+    /// The shell of the start holds the text while the engine is on its way, when it does not come, and the shell over
+    /// the engine that came takes it along.
+    #[test]
+    fn a_close_before_the_engine_is_there_asks_about_what_was_typed() {
+        use egui_kittest::kittest::Queryable as _;
+        let (coming, arriving) = mpsc::channel();
+        let app = App {
+            shell: Shell::new(Box::new(NoEngine)),
+            arriving: Some(arriving),
+            failed: None,
+            ..failed_app()
+        };
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::from(START_SIZE))
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    app.heed(ui.ctx());
+                    app.frame(ui);
+                },
+                app,
+            );
+        let asks = |h: &mut egui_kittest::Harness<'_, App>| {
+            let window = h.input_mut().viewports.entry(egui::ViewportId::ROOT);
+            let events = &mut window.or_default().events;
+            events.push(egui::ViewportEvent::Close);
+            h.run_steps(4);
+            let asked = h.query_by_label_contains("unsent prompt").is_some();
+            if asked {
+                h.key_press(egui::Key::Escape);
+                h.run_steps(4);
+            }
+            asked
+        };
+        h.run_steps(2);
+        assert!(!asks(&mut h), "nothing typed");
+        h.event(egui::Event::Text("fix the login test".to_owned()));
+        h.run_steps(2);
+        assert_eq!(h.state().phase(), Phase::Starting);
+        assert!(asks(&mut h), "on its way");
+        h.state_mut().new_shell(Box::new(NoEngine));
+        assert!(asks(&mut h), "in the next shell");
+        drop(coming);
+        h.run_steps(2);
+        assert!(matches!(h.state().phase(), Phase::Failed(_)));
+        assert!(asks(&mut h), "it did not come");
     }
 
     /// Text only, no picture: the notice stays until it is dismissed.
