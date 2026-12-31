@@ -22,7 +22,7 @@ type Panel = Harness<'static, State>;
 
 const OWN_ORIGIN: &str = "allow-scripts allow-same-origin allow-forms allow-modals";
 
-fn ok(data: Value) -> String {
+fn ok(data: &Value) -> String {
     json!({"ok": true, "data": data}).to_string()
 }
 
@@ -35,13 +35,17 @@ fn answer(h: &Panel, start: &'static str, body: String) {
 /// A panel whose engine says that nothing is locked, the address is allowed and a server answers.
 fn dev(theme: &str, size: Vec2) -> Panel {
     let h = with_web(theme, size);
-    answer(&h, "/api/asksage", ok(json!({"only": false})));
-    answer(&h, "/api/managed", ok(json!({"asksageOnly": false})));
-    answer(&h, "/api/preview/egress-check?", ok(json!({"allow": true})));
+    answer(&h, "/api/asksage", ok(&json!({"only": false})));
+    answer(&h, "/api/managed", ok(&json!({"asksageOnly": false})));
+    answer(
+        &h,
+        "/api/preview/egress-check?",
+        ok(&json!({"allow": true})),
+    );
     answer(
         &h,
         "/api/preview/probe?",
-        ok(json!({"resolves": true, "kind": "remote", "status": 200, "bytes": 90})),
+        ok(&json!({"resolves": true, "kind": "remote", "status": 200, "bytes": 90})),
     );
     h
 }
@@ -208,7 +212,7 @@ fn a_server_that_is_not_up_is_asked_again_then_said_and_reload_finds_it() {
     answer(
         &h,
         "/api/preview/probe?",
-        ok(json!({"resolves": false, "error": "connection refused or timed out"})),
+        ok(&json!({"resolves": false, "error": "connection refused or timed out"})),
     );
     open(&mut h, "http://localhost:5173");
     h.run_steps(40);
@@ -222,7 +226,7 @@ fn a_server_that_is_not_up_is_asked_again_then_said_and_reload_finds_it() {
     answer(
         &h,
         "/api/preview/probe?",
-        ok(json!({"resolves": true, "kind": "remote", "status": 200})),
+        ok(&json!({"resolves": true, "kind": "remote", "status": 200})),
     );
     click(&mut h, "Reload");
     h.run_steps(3);
@@ -245,7 +249,7 @@ fn the_agents_server_passes_the_curtain_onto_its_own_tab() {
     answer(
         &h,
         "/api/preview/probe?",
-        ok(json!({"resolves": false, "error": "connection refused or timed out"})),
+        ok(&json!({"resolves": false, "error": "connection refused or timed out"})),
     );
     offer(
         &mut h,
@@ -274,7 +278,7 @@ fn served(h: &mut Panel) -> ViewId {
 }
 
 /// Answers the last question put to the page.
-fn replies(h: &mut Panel, id: ViewId, result: Value) -> Value {
+fn replies(h: &mut Panel, id: ViewId, result: &Value) -> Value {
     let posted = calls(&commands(h), "post");
     let asked = posted
         .iter()
@@ -293,15 +297,16 @@ fn replies(h: &mut Panel, id: ViewId, result: Value) -> Value {
 fn armed(h: &mut Panel) -> ViewId {
     let id = served(h);
     click(h, "Pick");
-    let command = replies(h, id, json!({"ok": true, "picking": true}));
-    assert_eq!(command, json!({"pick": "start"}));
+    let command = replies(h, id, &json!({"ok": true, "picking": true}));
+    assert_eq!(command, json!({"pick": "start"}), "Pick arms the page");
     id
 }
 
 fn picture() -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_fn(800, 600, |x, y| {
-        image::Rgb([(x / 4) as u8, (y / 3) as u8, 160])
+        let shade = |v: u32| u8::try_from(v).expect("a byte");
+        image::Rgb([shade(x / 4), shade(y / 3), 160])
     })
     .write_to(&mut out, image::ImageFormat::Png)
     .expect("png");
@@ -410,7 +415,7 @@ fn escape_closes_the_card_first_and_the_shortcut_toggles() {
     let id = served(&mut h);
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::C);
     h.run_steps(3);
-    replies(&mut h, id, json!({"ok": true}));
+    replies(&mut h, id, &json!({"ok": true}));
     choose(&mut h, id);
     h.key_press(Key::Escape);
     h.run_steps(3);
@@ -484,8 +489,8 @@ fn capture(h: &mut Panel, id: ViewId) {
     click(h, "More preview actions");
     h.get_by_label_contains("Capture frames").click();
     h.run_steps(3);
-    let ping = replies(h, id, json!({"title": "scene"}));
-    assert_eq!(ping, json!({"what": "title"}));
+    let ping = replies(h, id, &json!({"title": "scene"}));
+    assert_eq!(ping, json!({"what": "title"}), "the bridge is pinged first");
 }
 
 fn pass(h: &mut Panel, id: ViewId) -> usize {

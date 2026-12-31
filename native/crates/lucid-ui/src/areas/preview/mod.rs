@@ -742,8 +742,62 @@ impl PreviewArea {
         }
     }
 
+    /// What Pick element, "Capture frames" and the agent's tools hear from a page; gives back what
+    /// is not theirs.
+    fn tool_signal(
+        &mut self,
+        tab: Tab,
+        signal: Signal,
+        ui: &Ui,
+        ctx: &AreaCtx<'_>,
+    ) -> Option<Signal> {
+        let shown = tab == self.tab;
+        let now = ui.input(|i| i.time);
+        match signal {
+            Signal::Escape if shown && self.pick.on() => {
+                let mut pick = std::mem::take(&mut self.pick);
+                pick.escape(self.page_of(tab));
+                self.pick = pick;
+            }
+            Signal::PickExit if self.pick.tab() == Some(tab) => self.stop_pick(),
+            Signal::PickToggle if shown => self.toggle_pick(now, ctx),
+            Signal::Picked(detail, at) if shown => {
+                let mut pick = std::mem::take(&mut self.pick);
+                if let Some(page) = self.doc_of(tab).page() {
+                    pick.selected(tab, &detail, at, page, ctx);
+                }
+                self.pick = pick;
+            }
+            Signal::Shot(For::Pick, png) => {
+                let mut pick = std::mem::take(&mut self.pick);
+                if let Some(page) = self.page_of(tab) {
+                    pick.shot(ui, png, page);
+                }
+                self.pick = pick;
+            }
+            Signal::Answer(id, result) => {
+                let mut pick = std::mem::take(&mut self.pick);
+                let mut frames = std::mem::take(&mut self.frames);
+                let mine = self.page_of(tab).is_some_and(|page| {
+                    pick.answered(tab, &id, &result, page, ctx)
+                        || frames.answered(tab, &id, result.clone(), page, ui, ctx)
+                });
+                (self.pick, self.frames) = (pick, frames);
+                if !mine && tab == Tab::Agent && self.relay.answered(&id, &result, self.device, ctx)
+                {
+                    self.shoot_at = Some(now + PAINT_S);
+                }
+            }
+            other => return Some(other),
+        }
+        None
+    }
+
     fn signal(&mut self, tab: Tab, signal: Signal, now: f64, ui: &Ui, ctx: &AreaCtx<'_>) {
         let shown = tab == self.tab;
+        let Some(signal) = self.tool_signal(tab, signal, ui, ctx) else {
+            return;
+        };
         match signal {
             Signal::Loaded => {
                 let mut pick = std::mem::take(&mut self.pick);
@@ -770,41 +824,7 @@ impl PreviewArea {
                 self.doc_of(tab).shown = Shown::Note(format!("Can't show this page - {why}."));
             }
             Signal::Wheel(pixels) if shown => self.wheel_by(&[pixels]),
-            Signal::Escape if shown && self.pick.on() => {
-                let mut pick = std::mem::take(&mut self.pick);
-                pick.escape(self.page_of(tab));
-                self.pick = pick;
-            }
             Signal::Escape if shown && self.pan == Pan::On => self.pan = Pan::Left,
-            Signal::PickExit if self.pick.tab() == Some(tab) => self.stop_pick(),
-            Signal::PickToggle if shown => self.toggle_pick(now, ctx),
-            Signal::Picked(detail, at) if shown => {
-                let mut pick = std::mem::take(&mut self.pick);
-                if let Some(page) = self.doc_of(tab).page() {
-                    pick.selected(tab, &detail, at, page, ctx);
-                }
-                self.pick = pick;
-            }
-            Signal::Shot(For::Pick, png) => {
-                let mut pick = std::mem::take(&mut self.pick);
-                if let Some(page) = self.page_of(tab) {
-                    pick.shot(ui, png, page);
-                }
-                self.pick = pick;
-            }
-            Signal::Answer(id, result) => {
-                let mut pick = std::mem::take(&mut self.pick);
-                let mut frames = std::mem::take(&mut self.frames);
-                let mine = self.page_of(tab).is_some_and(|page| {
-                    pick.answered(tab, &id, &result, page, ctx)
-                        || frames.answered(tab, &id, result.clone(), page, now, ui, ctx)
-                });
-                (self.pick, self.frames) = (pick, frames);
-                if !mine && tab == Tab::Agent && self.relay.answered(&id, &result, self.device, ctx)
-                {
-                    self.shoot_at = Some(now + PAINT_S);
-                }
-            }
             Signal::Shot(For::Chat, png) => Self::to_chat(png, ctx),
             Signal::Shot(For::Agent, png) => {
                 // Without one the tool says that there is no screenshot.
@@ -1230,6 +1250,57 @@ fn field_id() -> Id {
     Id::unique("lucid-preview-path")
 }
 
+/// The Pick button (`pickButtonHtml`); true when it was pressed.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a private helper of the head"
+)]
+fn pick_button(ui: &mut Ui, on: bool, bare: bool) -> bool {
+    let pick_tip = if cfg!(target_os = "macos") {
+        "Pick element · ⌘⇧C|Hover the page and click an element to attach its selector, HTML, \
+             styles and a screenshot to the chat. Pick as many as you like; Esc stops."
+    } else {
+        "Pick element · Ctrl+Shift+C|Hover the page and click an element to attach its selector, \
+             HTML, styles and a screenshot to the chat. Pick as many as you like; Esc stops."
+    };
+    Button {
+        bare,
+        on,
+        ..Button::new(Glyph::Svg(PICK_SVG), "Pick", pick_tip)
+    }
+    .show(ui)
+    .clicked()
+}
+
+/// The speaker (`#prevMute`); true when it was pressed.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a private helper of the head"
+)]
+fn mute_button(ui: &mut Ui, muted: bool) -> bool {
+    let (glyph, tip) = if muted {
+        (
+            Glyph::Svg(VOLUME_OFF),
+            "Sound is off|Pages in this panel play silently, also while the agent tests them. \
+                 Click to turn their sound on.",
+        )
+    } else {
+        (
+            Glyph::Icon("volume"),
+            "Mute the preview|Silence pages in this panel, also while the agent tests them. \
+                 LUCID's own voice is not affected.",
+        )
+    };
+    // No label: the header holds seven buttons beside its title.
+    Button {
+        bare: true,
+        on: muted,
+        ..Button::new(glyph, "Mute the preview", tip)
+    }
+    .show(ui)
+    .clicked()
+}
+
 fn data_url(png: &[u8]) -> String {
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     format!("data:image/png;base64,{data}")
@@ -1310,21 +1381,7 @@ impl Area for PreviewArea {
         )
         .show(ui)
         .clicked();
-        let picking = self.pick.on();
-        let pick_tip = if cfg!(target_os = "macos") {
-            "Pick element · ⌘⇧C|Hover the page and click an element to attach its selector, HTML, \
-             styles and a screenshot to the chat. Pick as many as you like; Esc stops."
-        } else {
-            "Pick element · Ctrl+Shift+C|Hover the page and click an element to attach its selector, \
-             HTML, styles and a screenshot to the chat. Pick as many as you like; Esc stops."
-        };
-        let pick = Button {
-            bare,
-            on: picking,
-            ..Button::new(Glyph::Svg(PICK_SVG), "Pick", pick_tip)
-        }
-        .show(ui)
-        .clicked();
+        let pick = pick_button(ui, self.pick.on(), bare);
         let doc = match self.tab {
             Tab::Yours => &self.yours,
             Tab::Agent => &self.agent,
@@ -1346,27 +1403,7 @@ impl Area for PreviewArea {
                 .inner
                 .clicked();
         let muted = self.muted == Some(true);
-        let (glyph, tip) = if muted {
-            (
-                Glyph::Svg(VOLUME_OFF),
-                "Sound is off|Pages in this panel play silently, also while the agent tests them. \
-                 Click to turn their sound on.",
-            )
-        } else {
-            (
-                Glyph::Icon("volume"),
-                "Mute the preview|Silence pages in this panel, also while the agent tests them. \
-                 LUCID's own voice is not affected.",
-            )
-        };
-        // No label: the header holds seven buttons beside its title.
-        let mute = Button {
-            bare: true,
-            on: muted,
-            ..Button::new(glyph, "Mute the preview", tip)
-        }
-        .show(ui)
-        .clicked();
+        let mute = mute_button(ui, muted);
         device::button(ui, &mut picked, menu, bare);
         let reload = icon("refresh", "Reload", "Reload the preview")
             .show(ui)

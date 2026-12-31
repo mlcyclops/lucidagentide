@@ -21,11 +21,15 @@ impl ChatPart for Part {
             // The tray stages and scans them, fail closed, as any attachment.
             let mut files = vec![PickedFile::held(
                 picked.file_name.clone(),
-                picked.document.clone(),
+                std::sync::Arc::clone(&picked.document),
                 Some(picked.selector.clone()),
             )];
             if let Some((name, png)) = &picked.shot {
-                files.push(PickedFile::held(name.clone(), png.clone(), None));
+                files.push(PickedFile::held(
+                    name.clone(),
+                    std::sync::Arc::clone(png),
+                    None,
+                ));
             }
             chat.composer.add_files(files, AddFrom::Files, ctx);
         }

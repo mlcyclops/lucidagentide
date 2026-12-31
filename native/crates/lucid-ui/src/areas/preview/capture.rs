@@ -171,10 +171,10 @@ impl Capture {
         id: &str,
         result: Value,
         page: &WebPage,
-        now: f64,
         ui: &Ui,
         ctx: &AreaCtx<'_>,
     ) -> bool {
+        let now = ui.input(|i| i.time);
         if !id.starts_with("cap-") {
             return false;
         }

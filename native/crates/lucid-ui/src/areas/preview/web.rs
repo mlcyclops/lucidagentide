@@ -254,6 +254,10 @@ impl WebPage {
     }
 
     /// Turns the page's sound off or on; nothing is sent when it already is so.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
     pub(super) fn mute(&mut self, on: bool) {
         if self.muted != Some(on) {
             self.muted = Some(on);

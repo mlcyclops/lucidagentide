@@ -496,7 +496,9 @@ mod tests {
 
     #[test]
     fn the_crop_is_the_element_in_the_pictures_own_pixels() {
-        let picture = image::RgbaImage::from_fn(200, 100, |x, _| image::Rgba([x as u8, 0, 0, 255]));
+        let picture = image::RgbaImage::from_fn(200, 100, |x, _| {
+            image::Rgba([u8::try_from(x).expect("under 256"), 0, 0, 255])
+        });
         let mut png = std::io::Cursor::new(Vec::new());
         picture
             .write_to(&mut png, image::ImageFormat::Png)

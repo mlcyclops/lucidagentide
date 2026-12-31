@@ -88,6 +88,10 @@ struct Replies {
     /// The user's and the organization's lock; `Err` when unreadable.
     only: Option<Result<bool, ()>>,
     managed: Option<Result<bool, ()>>,
+    #[expect(
+        clippy::option_option,
+        reason = "not answered yet, unreadable, or yes or no"
+    )]
     allowed: Option<Option<bool>>,
     /// Why the server is not ready, or `None` for one that is; with whether to ask again.
     probe: Option<Result<(), (String, bool)>>,

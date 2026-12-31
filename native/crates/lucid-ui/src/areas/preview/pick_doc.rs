@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-//! The renderer side of the Preview element picker (desktop/preview_pick.ts): narrows and caps the
+//! The renderer side of the Preview element picker (`desktop/preview_pick.ts`): narrows and caps the
 //! page-derived pick the frame reports, and writes the context document staged for the composer.
-//! All caps count UTF-16 units, as the TypeScript does.
+//! All caps count UTF-16 units, as the `TypeScript` does.
 
 use serde_json::Value;
 
@@ -60,6 +60,7 @@ fn num(v: &Value) -> i64 {
     let floor = n.floor();
     let rounded = if n - floor >= 0.5 { floor + 1.0 } else { floor };
     #[expect(
+        clippy::as_conversions,
         clippy::cast_possible_truncation,
         reason = "rounded to a whole number; out of range saturates"
     )]

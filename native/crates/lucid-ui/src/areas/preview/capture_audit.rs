@@ -246,6 +246,10 @@ pub(super) struct Verdict {
     pub(super) earns: Option<Baseline>,
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the page's own yes or no, handed on"
+)]
 fn refuse(error: String, driven: bool) -> Verdict {
     Verdict {
         ok: false,
@@ -352,6 +356,7 @@ fn signature(image: &Image) -> Vec<u8> {
             }
             let mean = if n == 0.0 { 0.0 } else { (sum / n).round() };
             #[expect(
+                clippy::as_conversions,
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
                 reason = "a rounded mean of bytes lies in 0..=255"
@@ -594,6 +599,7 @@ fn audit(plan: &[Frame], marks: &[String]) -> (bool, String) {
 /// A reply dimension as a whole number.
 fn dimension(n: f64) -> u64 {
     #[expect(
+        clippy::as_conversions,
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "saturating: a negative size from the page reads as 0"
