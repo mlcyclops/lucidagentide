@@ -715,6 +715,73 @@ fn schedule_runs_unfold_under_their_last_line() {
     assert!(h.query_by_label("Succeeded").is_none());
 }
 
+#[test]
+fn schedule_run_times_read_on_the_local_clock() {
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| Some(-240));
+    show(&mut h, Screen::Schedule);
+    h.get_by_label("Last run Tue, Oct 6, 10:00 PM: Succeeded")
+        .click();
+    h.run();
+    assert!(
+        h.query_all_by_label("Tue, Oct 6, 2026, 10:00 PM")
+            .next()
+            .is_some()
+    );
+    assert!(h.query_by_label("Times shown in UTC.").is_none());
+}
+
+#[test]
+fn schedule_run_times_say_utc_without_a_local_zone() {
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| None);
+    show(&mut h, Screen::Schedule);
+    assert!(h.query_by_label("Times shown in UTC.").is_some());
+    assert!(
+        h.query_by_label("Last run Wed, Oct 7, 2:00 AM: Succeeded")
+            .is_some()
+    );
+}
+
+#[test]
+fn the_runs_panel_and_a_trace_read_on_the_local_clock() {
+    let (mut h, _) = harness_in("lucid-dark", WIDE, Agents::Up, |_| Some(-240));
+    press(&mut h, "Runs");
+    assert!(h.query_by_label("Times shown in UTC.").is_none());
+    let row = h.get_by_label_contains("Mon, Sep 21, 11:13 AM").rect();
+    // The row takes the press between its status and its line.
+    double_press::press_at(&mut h, egui::pos2(row.left() - 3.0, row.center().y));
+    h.run();
+    let trace = "Issue triage · Mon, Sep 21, 11:13 AM · 42s · model m";
+    assert!(h.query_by_label(trace).is_some(), "the trace");
+    let (mut h, _) = harness_in("lucid-dark", WIDE, Agents::Up, |_| None);
+    press(&mut h, "Runs");
+    assert!(h.query_by_label_contains("Mon, Sep 21, 3:13 PM").is_some());
+    assert!(h.query_by_label("Times shown in UTC.").is_some());
+}
+
+/// The schedule screen with a daily schedule at 9:00.
+fn at_nine(h: &mut Harness<'static, State>) {
+    h.get_by_label("Schedule this Agent").click();
+    h.run();
+    input(h, "Time of day").set_text_value_accesskit("09:00");
+    h.run();
+}
+
+/// "Next:" is found and written on the local clock, so it says the time that was picked.
+#[test]
+fn the_next_run_preview_reads_on_the_local_clock() {
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| Some(-240));
+    at_nine(&mut h);
+    let note = h.get_by_label_contains("Next: ");
+    let note = note.accesskit_node().value().unwrap_or_default();
+    assert!(note.contains(", 9:00 AM. LUCID"), "{note}");
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| None);
+    at_nine(&mut h);
+    assert!(
+        h.query_by_label_contains(", 9:00 AM (date by UTC).")
+            .is_some()
+    );
+}
+
 /// The new controls take real presses and keep their spacing at every size of the checklist.
 #[test]
 fn schedule_model_report_and_runs_take_real_presses_at_every_size() {
