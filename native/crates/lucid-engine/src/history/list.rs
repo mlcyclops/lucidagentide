@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use lucid_session::util::slice_utf16;
+use lucid_workspace::agent_folder::plain;
 use serde_json::{Map, Value, json};
 
 use super::index::{Index, Transcript, archive_root};
@@ -73,7 +74,12 @@ fn canonical_path(path: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut current = path;
     loop {
-        if let Ok(mut real) = std::fs::canonicalize(current) {
+        if let Ok(real) = std::fs::canonicalize(current) {
+            // Windows answers in the `\\?\` form. TypeScript does not name a folder by it, and `?` cannot be in a name.
+            let mut real = real
+                .into_os_string()
+                .into_string()
+                .map_or_else(PathBuf::from, |real| plain(real).into());
             real.extend(rest.iter().rev());
             return real;
         }

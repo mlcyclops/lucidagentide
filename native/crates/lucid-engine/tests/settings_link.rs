@@ -208,7 +208,8 @@ async fn a_damaged_master_key_refuses_a_secret_and_not_a_setting() {
     let said = answer(addr, "POST", "/api/vault/put", &put(FIRST, "FIRST_KEY")).await;
     assert_eq!(said["ok"], true, "{said}");
     program.kill().await.expect("ends");
-    let master = data.0.join("lucid-engine-vault").join("master.dpapi");
+    // The vault of an app that names no settings file is beside where that file always was.
+    let master = data.0.join("home/.omp/lucid-engine-vault/master.dpapi");
     assert!(master.is_file(), "the key is kept by DPAPI");
     std::fs::write(&master, b"not a DPAPI blob").expect("damaged");
 

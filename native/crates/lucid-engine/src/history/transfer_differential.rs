@@ -7,10 +7,11 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
+use lucid_workspace::agent_folder::plain;
 use serde_json::{Value, json};
 
 use super::differential::Home;
@@ -275,7 +276,13 @@ fn history_files_match_the_typescript_engine() {
     let home = Home(std::env::temp_dir().join(format!("lucid-transfer-{}", std::process::id())));
     let _ = fs::remove_dir_all(&home.0);
     fs::create_dir_all(home.0.join("work")).expect("a temporary folder");
-    let at = fs::canonicalize(&home.0).expect("there");
+    // As a user's folders are named: on Windows without the `\\?\` that `canonicalize` puts before them.
+    let at = PathBuf::from(plain(
+        fs::canonicalize(&home.0)
+            .expect("there")
+            .to_string_lossy()
+            .into_owned(),
+    ));
     let user = at.to_string_lossy().into_owned();
     let cwd = at.join("work").to_string_lossy().into_owned();
     let other = at.join("elsewhere").to_string_lossy().into_owned();
