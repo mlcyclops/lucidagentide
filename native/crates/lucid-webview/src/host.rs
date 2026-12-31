@@ -61,6 +61,10 @@ pub fn wait(fd: std::os::fd::RawFd, until: Option<std::time::Instant>) -> bool {
     crate::library::wait(fd, until)
 }
 
+/// In the web view library: the wake of its views, and what it left for the app.
+#[cfg(all(target_os = "linux", web_host))]
+pub(crate) use native::{ask_for_call, call_asked};
+
 /// The native views of one window.
 pub struct Host {
     #[cfg(web_host)]
@@ -312,8 +316,13 @@ mod native {
 
     impl Say {
         pub(super) fn event(&self, event: Event) {
+            self.tell(event);
+            self.wake();
+        }
+
+        /// Without waking the app: it hears it when it looks.
+        pub(super) fn tell(&self, event: Event) {
             self.views.push(self.id, event);
-            (self.wake)();
         }
 
         pub(super) fn wake(&self) {
@@ -381,6 +390,20 @@ mod native {
     #[cfg(target_os = "linux")]
     thread_local! {
         static WORK: Cell<Work> = const { Cell::new(Work::None) };
+        /// In the library: a view has something to say, which the app hears only when it calls. It ends [`wait`].
+        static CALL_ME: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// In the library: asks for a call of the app's.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn ask_for_call() {
+        CALL_ME.set(true);
+    }
+
+    /// In the library: whether a call was asked for since the last time.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn call_asked() -> bool {
+        CALL_ME.take()
     }
 
     #[cfg(target_os = "linux")]
@@ -411,7 +434,7 @@ mod native {
             })
         });
         let turns = glib::MainContext::default();
-        while !over.get() {
+        while !over.get() && !CALL_ME.get() {
             turns.iteration(true);
         }
         // A source that fired is gone already.

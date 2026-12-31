@@ -27,6 +27,9 @@ const CANCELLED: i32 = 302;
 /// `WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE`: stopped by us, or it turned out to be a download.
 const INTERRUPTED: i32 = 102;
 
+/// The longest text that is typed key by key.
+const KEYS_MOST: usize = 32;
+
 pub(super) struct Window {
     /// First, so the view goes before the window it is in.
     web: WebView,
@@ -240,9 +243,20 @@ impl Window {
     }
 
     pub(super) fn text(&self, text: &str, done: Answer) {
+        // `WebKit` takes the next key only when the page has answered the last one, and between two of LUCID's frames
+        // there is time for one or two. A long text goes in as one; the lines at its end stay Enter, which sends a form.
+        let body = text.trim_end_matches(['\n', '\r']);
+        let long = body.chars().count() > if body.contains('\n') { 200 } else { KEYS_MOST };
+        let keys = if long {
+            let view = self.web.webview();
+            view.execute_editing_command_with_argument("InsertText", body);
+            text.strip_prefix(body).unwrap_or_default()
+        } else {
+            text
+        };
         // SAFETY: a plain lookup.
         let value = |c: char| unsafe { gdk::ffi::gdk_unicode_to_keyval(c.into()) };
-        let typed = text.chars().try_for_each(|c| {
+        let typed = keys.chars().try_for_each(|c| {
             let value = if matches!(c, '\n' | '\r') {
                 key_value("Return").unwrap_or_default()
             } else {
@@ -250,7 +264,7 @@ impl Window {
             };
             self.press(value, &[])
         });
-        done(typed.map(Value::from));
+        done(typed.map(|()| keys.chars().count().into()));
     }
 
     pub(super) fn fill(&self, text: &str, done: Answer) {

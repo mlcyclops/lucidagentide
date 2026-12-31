@@ -276,7 +276,7 @@ impl Window {
                 self.press(&stroke, &[])
             })
         });
-        done(typed.map(|()| Value::Null));
+        done(typed.map(|()| text.chars().count().into()));
     }
 
     pub(super) fn fill(&self, text: &str, done: Answer) {

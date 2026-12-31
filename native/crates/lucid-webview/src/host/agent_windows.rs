@@ -363,6 +363,7 @@ impl Window {
         if let Err(e) = self.shown() {
             return done(Err(e));
         }
+        let mut keys = 0_u32;
         for c in text.chars() {
             let stroke = match c {
                 '\n' | '\r' => Stroke::named("Return"),
@@ -370,12 +371,15 @@ impl Window {
                 c => Stroke::on_keyboard(c),
             };
             match stroke {
-                Some(stroke) => self.press(&stroke, &[]),
+                Some(stroke) => {
+                    keys += 1;
+                    self.press(&stroke, &[]);
+                }
                 // No key of a US keyboard has it.
                 None => self.send("Input.insertText", &json!({ "text": c })),
             }
         }
-        done(Ok(Value::Null));
+        done(Ok(keys.into()));
     }
 
     pub(super) fn fill(&self, text: &str, done: Answer) {

@@ -81,7 +81,7 @@ pub enum Do {
     Mouse(Mouse, f64, f64),
     /// Presses and releases a key. Its name is Electron's (`Escape`, `F5`) or one character.
     Key(String, Vec<Modifier>),
-    /// Types characters into what has the focus.
+    /// Types characters into what has the focus. The value is how many keys that took: a long text may be put in as one.
     Text(String),
     /// Replaces all of what has the focus.
     Fill(String),

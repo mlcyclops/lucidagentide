@@ -50,8 +50,14 @@ impl Told {
         self.said(Said::Done(Done { n, result, page }));
     }
 
+    /// An answer wakes the app. A change of the page does not: a page can change its title with every key, and each
+    /// frame of the app's keeps the page from its next one.
     fn said(&self, said: Said) {
-        self.say.event(Event::Message(said.into_message()));
+        let wakes = matches!(said, Said::Done(_));
+        self.say.tell(Event::Message(said.into_message()));
+        if wakes {
+            self.say.wake();
+        }
     }
 
     fn change(&self, change: impl FnOnce(&mut Page)) {

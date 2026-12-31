@@ -49,7 +49,7 @@ const NO_ANSWER: &str = "the browser window did not answer in time";
 
 /// How long the page has to take in what was typed or pressed, and for each key more. It ends early when the page has.
 const SEEN: Duration = Duration::from_millis(500);
-const SEEN_KEY: Duration = Duration::from_millis(20);
+const SEEN_KEY: Duration = Duration::from_millis(100);
 /// The engine waits 15 s for the end of a long text.
 const SEEN_MOST: Duration = Duration::from_secs(13);
 
@@ -62,11 +62,11 @@ fn arm(event: &str) -> String {
     )
 }
 
-/// Ends when [`arm`] has counted `times`, or after `limit`: a click into a frame of another site is not seen here.
-fn seen(times: usize, limit: Duration) -> String {
+/// Ends when [`arm`] has counted `times`, or after `limit`, with the count: a click into a frame of another site is not seen here.
+fn seen(times: u64, limit: Duration) -> String {
     format!(
         "new Promise((r) => {{ const end = performance.now() + {}; const look = () => {{ const s = globalThis.__lucidSeen; \
-         if (!s || s.n >= {times} || performance.now() > end) r(); else setTimeout(look, 4); }}; look(); }})",
+         if (!s || s.n >= {times} || performance.now() > end) r(s?.n ?? null); else setTimeout(look, 4); }}; look(); }})",
         limit.as_millis()
     )
 }
@@ -126,22 +126,25 @@ impl<W: Window> Hands<'_, W> {
         self.window.ask(what, LIMIT)
     }
 
-    /// Gives input and waits until the page has it: `times` of `event`.
+    /// Gives input and waits until the page has it: as many of `event` as `give` says.
     fn input(
         &mut self,
         event: &str,
-        times: usize,
-        give: impl FnOnce(&mut Self) -> Result<(), String>,
+        give: impl FnOnce(&mut Self) -> Result<u64, String>,
     ) -> Result<(), String> {
         // A page that is on its way elsewhere answers neither; the input itself still counts.
         let _ = self.window.ask(Do::Script(arm(event)), SEEN);
-        give(self)?;
+        let times = give(self)?;
         let limit = (SEEN + SEEN_KEY * u32::try_from(times).unwrap_or(0)).min(SEEN_MOST);
         match self
             .window
             .ask(Do::Script(seen(times, limit)), limit + SEEN)
         {
             Err(why) if why == CLOSED => Err(why),
+            // None at all is a field in a frame of another site, or a page that went on: nobody can tell.
+            Ok(n) if n.as_u64().is_some_and(|n| n > 0 && n < times) => {
+                Err(format!("the page took only {n} of {times} keys in time"))
+            }
             _ => Ok(()),
         }
     }
@@ -171,11 +174,11 @@ impl<W: Window> Hands<'_, W> {
             Button::Left => (Mouse::LeftDown, Mouse::LeftUp),
             Button::Right => (Mouse::RightDown, Mouse::RightUp),
         };
-        self.input("mouseup", 1, |hands| {
+        self.input("mouseup", |hands| {
             for what in [Mouse::Move, down, up] {
                 hands.ask(Do::Mouse(what, x, y))?;
             }
-            Ok(())
+            Ok(1)
         })
     }
 
@@ -188,7 +191,7 @@ impl<W: Window> Hands<'_, W> {
     fn drag(&mut self, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
         let (x, y) = self.point(from.0, from.1)?;
         let (to_x, to_y) = self.point(to.0, to.1)?;
-        self.input("mouseup", 1, |hands| {
+        self.input("mouseup", |hands| {
             hands.ask(Do::Mouse(Mouse::Move, x, y))?;
             hands.ask(Do::Mouse(Mouse::LeftDown, x, y))?;
             for i in 1..=STEPS {
@@ -202,7 +205,7 @@ impl<W: Window> Hands<'_, W> {
                 hands.ask(Do::Mouse(Mouse::Drag, to_x, to_y))?;
                 hands.window.sleep(HOLD.1);
             }
-            hands.ask(Do::Mouse(Mouse::LeftUp, to_x, to_y)).map(drop)
+            hands.ask(Do::Mouse(Mouse::LeftUp, to_x, to_y)).map(|_| 1)
         })
     }
 
@@ -216,7 +219,7 @@ impl<W: Window> Hands<'_, W> {
             KeyModifier::Meta => Modifier::Meta,
         });
         let press = Do::Key(combo.key_code, held.collect());
-        self.input("keyup", 1, |hands| hands.ask(press).map(drop))
+        self.input("keyup", |hands| hands.ask(press).map(|_| 1))
             .map_err(named("key press"))
     }
 
@@ -342,8 +345,10 @@ impl<W: Window> Hands<'_, W> {
                 if command["pressEnter"] == true {
                     typed.push('\n');
                 }
-                let keys = typed.chars().count();
-                let done = self.input("keyup", keys, |hands| hands.ask(Do::Text(typed)).map(drop));
+                let done = self.input("keyup", |hands| {
+                    let keys = hands.ask(Do::Text(typed))?;
+                    Ok(keys.as_u64().unwrap_or(0))
+                });
                 done.map(none).map_err(named("type")).map_err(plain)
             }
             "snapshot" => self.snapshot().map_err(|why| {
@@ -502,6 +507,8 @@ struct Browser {
     live: Option<Live>,
     shot_width: Option<u32>,
     shots: u32,
+    /// A page has opened in the window, so the engine counts it as open.
+    opened: bool,
     /// What the engine and the pill know of the page.
     told: Page,
 }
@@ -553,6 +560,7 @@ impl Browser {
         self.live = None;
         self.shot_width = None;
         self.shots = 0;
+        self.opened = false;
         self.told = Page::default();
         // The host closes it on the window thread.
         self.ctx.request_repaint();
@@ -584,6 +592,7 @@ impl Browser {
         let done = live.ask(Do::Load(url.to_owned()), OPEN_LIMIT);
         // Its coordinates were of the page before.
         self.shot_width = None;
+        self.opened |= done.is_ok();
         done.map(|_| Extra::new())
             .map_err(fails)
             .map_err(Failed::from)
@@ -614,6 +623,11 @@ impl Browser {
             self.shots += 1;
         }
         let page = self.live.as_ref().map(Window::page).unwrap_or_default();
+        if !self.opened && self.live.as_ref().is_some_and(|live| live.over.is_none()) {
+            // The first page did not open. The engine says now that there is no window, so there is none: one left over
+            // could not be closed by the agent or from the chat. An end by the user is told below.
+            self.end();
+        }
         self.post("/api/browser/result", &result_body(id, done, page));
         self.look();
     }
@@ -667,6 +681,7 @@ pub(crate) fn serve(engine: ApiEngine, seat: &Seat, window: AgentWindow, ending:
         live: None,
         shot_width: None,
         shots: 0,
+        opened: false,
         told: Page::default(),
     };
     while goes_on() {
@@ -979,6 +994,25 @@ mod tests {
             "{title}"
         );
     }
+}
+
+/// With a real web view (`winit`, for the window's handle, is a dependency on Linux only).
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod real {
+    use super::*;
+
+    /// LUCID's own window, which the agent's is not asked for.
+    struct NoWindow;
+
+    impl winit::raw_window_handle::HasWindowHandle for NoWindow {
+        fn window_handle(
+            &self,
+        ) -> Result<winit::raw_window_handle::WindowHandle<'_>, winit::raw_window_handle::HandleError>
+        {
+            Err(winit::raw_window_handle::HandleError::Unavailable)
+        }
+    }
 
     /// The steps of `browser_run` on a real page in a real window. It needs a build with the web view and a screen:
     /// `RUSTFLAGS="--cfg lucid_webkitgtk" xvfb-run cargo test -p lucid-app a_goal_is_worked -- --ignored`.
@@ -1010,18 +1044,6 @@ mod tests {
         let mut host = lucid_webview::host::Host::new(views.clone(), std::sync::Arc::new(|| ()))
             .expect("a build with the web view");
         let worker = std::thread::spawn(move || goal(&views, &url));
-        /// The agent's window asks nothing of LUCID's.
-        struct NoWindow;
-        impl winit::raw_window_handle::HasWindowHandle for NoWindow {
-            fn window_handle(
-                &self,
-            ) -> Result<
-                winit::raw_window_handle::WindowHandle<'_>,
-                winit::raw_window_handle::HandleError,
-            > {
-                Err(winit::raw_window_handle::HandleError::Unavailable)
-            }
-        }
         while !worker.is_finished() {
             host.run(&NoWindow);
             std::thread::sleep(Duration::from_millis(2));

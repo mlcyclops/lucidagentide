@@ -353,6 +353,10 @@ fn the_agents_window() {
     rig.ask(Do::Text(text.to_owned())).expect("typed");
     let value = "document.getElementById('t').value";
     rig.becomes(value, &json!(text));
+    // A long text is there at once, its lines included, and in the order it was given.
+    let long = "0123456789\n".repeat(180);
+    rig.ask(Do::Text(format!("{long}end"))).expect("typed");
+    assert_eq!(rig.js(value), json!(format!("{text}{long}end")));
     rig.ask(Do::Key("a".into(), vec![Modifier::Control]))
         .expect("select all");
     rig.ask(Do::Text("new".to_owned())).expect("typed");

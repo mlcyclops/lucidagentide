@@ -471,3 +471,13 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 - `ShellEvent::FirstRoleChosen` turns the right column to the Agents once, for a profile that never chose a side.
   The first run step that raises it is not ported yet.
 - When the run line has no room for its phase, its buttons take a second line. The old app cuts them off.
+
+## The pill of the agent's browser (`agent_browser.rs`)
+
+`ensureBrowserPill` and `browserPillTick` of `app.ts`, `.browser-pill` of `styles.css`.
+
+- It has a row of its own at the top of the conversation. The old one floats there and covers the first message's
+  buttons in a small window.
+- No poll of `/api/browser/status`: the app knows its own window and says what the pill shows (`set_agent_browser`).
+- It names an address the page was not let go to. A failed "Close tab" says so; the old app is silent.
+- Sending the pictures on to the guests of a shared session (`browserAutoSendShot`) is not ported.
