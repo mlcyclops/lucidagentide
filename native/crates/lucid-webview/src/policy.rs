@@ -20,6 +20,11 @@ pub const ORIGIN: &str = "lucid-preview://localhost";
 /// Our page around the content.
 pub const FRAME_PAGE: &str = include_str!("frame.html");
 
+/// [`FRAME_PAGE`] with the ticket its messages carry.
+pub fn frame_page(ticket: &str) -> String {
+    FRAME_PAGE.replace("__LUCID_TICKET__", ticket)
+}
+
 /// `PREVIEW_FRAME_CSP` (`desktop/preview_resolve.ts`): inline code runs, nothing reaches a network.
 /// The `sandbox` at the end repeats the frame's attribute, so the document has an origin of its own
 /// however it is loaded.
@@ -82,6 +87,14 @@ mod tests {
             url: url.into(),
             sandbox: "",
         })
+    }
+
+    #[test]
+    fn everything_our_page_says_carries_the_ticket() {
+        let page = frame_page("K-1");
+        assert!(page.contains("var ticket='K-1';"));
+        // One way out, and it adds the ticket.
+        assert_eq!(page.matches("ipc.postMessage").count(), 1);
     }
 
     #[test]

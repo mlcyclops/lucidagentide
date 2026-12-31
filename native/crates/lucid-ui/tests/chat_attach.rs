@@ -1185,3 +1185,42 @@ fn a_second_press_takes_no_second_attachment() {
         3 - h.query_all_by_label("Remove n.txt").count()
     });
 }
+
+/// A picked element from the Preview goes on the main composer: the document is staged and scanned
+/// like any file, the picture goes to the image strip.
+#[test]
+fn a_picked_element_is_staged_under_lucids_own_name() {
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(4, 4, image::Rgb([1, 2, 3]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("png");
+    let picked = lucid_ui::areas::preview::PickedElement {
+        file_name: "picked-element-1.md".to_owned(),
+        selector: "#go > b".to_owned(),
+        document: Arc::from(&b"# Element picked"[..]),
+        shot: Some(("picked-element-1.png".to_owned(), png.into_inner().into())),
+    };
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+    s.area
+        .on_event(&lucid_ui::areas::ShellEvent::of(picked), &ctx);
+    h.run();
+    h.run();
+    let staged = eng.calls_to("/api/attachments");
+    assert_eq!(staged.len(), 1, "{staged:?}");
+    assert_eq!(staged[0]["name"], "picked-element-1.md");
+    assert_eq!(staged[0]["dataBase64"], "IyBFbGVtZW50IHBpY2tlZA==");
+    assert!(staged[0]["sourcePath"].is_null(), "{staged:?}");
+    assert!(
+        h.query_all_by_label_contains("#go > b").next().is_some(),
+        "the chip names the element"
+    );
+    assert!(
+        h.query_all_by_label_contains("picked-element-1.png")
+            .next()
+            .is_some(),
+        "the picture"
+    );
+}

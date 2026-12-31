@@ -781,6 +781,11 @@ impl EngineRun {
         Ok((run, client))
     }
 
+    /// The port the engine listens on.
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+
     /// Takes what the old window needs of this engine. It holds the token, so nothing else gets it.
     pub(crate) fn take_old(&mut self) -> Option<OldEngine> {
         self.old.take()

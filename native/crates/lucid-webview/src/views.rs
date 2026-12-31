@@ -172,7 +172,9 @@ impl Views {
     pub fn push(&self, view: ViewId, event: Event) {
         if let Some(events) = self.lock().events.get_mut(&view) {
             if events.len() >= EVENTS_MAX {
-                events.remove(0);
+                // A page that floods does not push out what the host has to say.
+                let oldest = events.iter().position(|e| matches!(e, Event::Message(_)));
+                events.remove(oldest.unwrap_or(0));
             }
             events.push(event);
         }
@@ -253,6 +255,24 @@ impl View {
     )]
     pub fn pan(&self, on: bool) {
         self.call(json!({ "pan": on }));
+    }
+
+    /// Silences what the page plays (`preview_mute.ts`).
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    pub fn mute(&self, on: bool) {
+        self.call(json!({ "mute": on }));
+    }
+
+    /// Draws the outline of the element the user is picking, or takes it away.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    pub fn pick(&self, on: bool) {
+        self.call(json!({ "pick": on }));
     }
 
     /// Moves the page by this many points.
@@ -363,6 +383,18 @@ mod tests {
         assert_eq!(events.len(), EVENTS_MAX);
         assert_eq!(events[0], Event::Failed("5".into()));
         assert_eq!(view.events(), []);
+    }
+
+    #[test]
+    fn a_flood_of_messages_keeps_the_hosts_events() {
+        let views = Views::default();
+        let view = views.open(page());
+        views.push(view.id(), Event::Shot(Ok(vec![1])));
+        let message = crate::message::parse(r#"{"__lucid":"k"}"#).expect("message");
+        for _ in 0..EVENTS_MAX + 5 {
+            views.push(view.id(), Event::Message(message.clone()));
+        }
+        assert_eq!(view.events()[0], Event::Shot(Ok(vec![1])));
     }
 
     #[test]

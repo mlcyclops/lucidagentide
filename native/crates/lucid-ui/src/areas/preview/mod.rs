@@ -4,14 +4,19 @@
 //! The `preview` area: the Yours, Agent and Ask Lucid tabs. Markdown, text and pictures are drawn
 //! here; pages, drawings, PDFs and approved sites are shown by the system web view. See `PORTING.md`.
 
+mod capture;
+mod capture_audit;
 mod desktop;
 mod device;
 mod doc;
 mod gate;
+mod local;
 mod markup;
 mod menu;
 mod notice;
 mod pan;
+mod pick;
+mod pick_doc;
 mod relay;
 mod tabs;
 mod tool;
@@ -19,20 +24,28 @@ mod view;
 mod web;
 
 pub use desktop::{Desktop, PathCall, place_of};
+pub use local::set_engine_port;
+pub use pick::PickedElement;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
-use egui::{Color32, Event, Id, Key, Modifiers, MouseWheelUnit, Rect, Ui, Vec2};
+use egui::{Color32, Event, Id, Key, Modifiers, MouseWheelUnit, Rect, Response, Ui, Vec2};
 use lucid_ui_kit::markdown;
 use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
+use lucid_webview::sandbox::LOCAL_SERVER_SANDBOX;
+use lucid_webview::views::Source;
 
+use self::capture::Capture as FrameCapture;
 use self::device::Device;
 use self::doc::{Loaded, Target};
 use self::gate::{Gate, Step};
+use self::local::{Check, Checked, LockWatch, Server};
 use self::markup::{Markup, Tool};
 use self::menu::{Menu, MenuPress};
 use self::pan::Pan;
+use self::pick::Pick;
 use self::relay::Relay;
 use self::tabs::{Strip, StripPress};
 use self::tool::{Glyph, Tool as Button};
@@ -90,6 +103,13 @@ impl std::fmt::Debug for Screenshot {
     }
 }
 
+/// `PREVIEW_MUTE_KEY`.
+const MUTE_KEY: &str = "lucid.previewMuted";
+/// `volumeOff` (`icons.ts`); the kit's table does not have it.
+const VOLUME_OFF: &str = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 9.5h3l4-3v11l-4-3H5z\"/><path d=\"M15.5 9.8l4.4 4.4\"/><path d=\"M19.9 9.8l-4.4 4.4\"/></svg>";
+/// `PICK_SVG` (`preview_pick_ui.ts`).
+const PICK_SVG: &str = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14.5 4.5H6A1.5 1.5 0 0 0 4.5 6v8.5\"/><path d=\"M4.5 18v.5A1.5 1.5 0 0 0 6 20h.5\"/><path d=\"M18 4.5h.5A1.5 1.5 0 0 1 20 6v.5\"/><path d=\"M11 11l8.5 3.3-3.7 1.4-1.4 3.7z\"/></svg>";
+
 /// How long the pill stays (`flashPreviewTesting`).
 const PILL_S: f64 = 4.5;
 
@@ -112,6 +132,10 @@ enum Shown {
     /// A web document that is fetched once its tab shows: no web view starts before that. With the
     /// page it replaces.
     Waiting(Option<Box<WebPage>>),
+    /// The agent's server on this computer, until the user presses Open.
+    Ask(Box<Server>),
+    /// A server on this computer on its way through [`local::Check`], with the page it replaces.
+    Checking(Box<Check>, Option<Box<WebPage>>),
     /// Being fetched, with the page it replaces.
     Loading(Inbox, Option<Box<WebPage>>),
     Web(Box<WebPage>),
@@ -156,7 +180,7 @@ impl Doc {
         self.name.clear();
         let old = match std::mem::replace(&mut self.shown, Shown::Waiting(None)) {
             Shown::Web(page) => Some(page),
-            Shown::Loading(_, old) | Shown::Waiting(old) => old,
+            Shown::Loading(_, old) | Shown::Checking(_, old) | Shown::Waiting(old) => old,
             _ => None,
         };
         let kind = doc::classify(&target);
@@ -199,12 +223,16 @@ impl Doc {
         };
     }
 
-    /// Fetches a web document that waited for its tab.
-    fn fetch(&mut self, ctx: &AreaCtx<'_>) {
+    /// Fetches a web document that waited for its tab. `own` is this window's engine port.
+    fn fetch(&mut self, own: Option<u16>, ctx: &AreaCtx<'_>) {
         let Shown::Waiting(old) = &mut self.shown else {
             return;
         };
         let old = old.take();
+        if let Some(server) = local::server(&self.path) {
+            self.shown = Shown::Checking(Box::new(Check::new(server, own, ctx)), old);
+            return;
+        }
         let inbox = Inbox::default();
         match web_kind(&self.path) {
             Some(kind) if doc::classify(&self.path) == Target::Local => {
@@ -215,14 +243,40 @@ impl Doc {
         self.shown = Shown::Loading(inbox, old);
     }
 
-    fn land(&mut self, ui: &Ui, desktop: Option<&Desktop>) {
-        let Shown::Loading(inbox, old) = &mut self.shown else {
-            return;
+    fn land(&mut self, ui: &Ui, desktop: Option<&Desktop>, own: Option<u16>, ctx: &AreaCtx<'_>) {
+        let (loaded, old) = match &mut self.shown {
+            Shown::Loading(inbox, old) => {
+                let Some(loaded) = inbox.lock().unwrap_or_else(PoisonError::into_inner).take()
+                else {
+                    return;
+                };
+                (loaded, old.take())
+            }
+            Shown::Checking(check, old) => {
+                let loaded = match check.poll(own, ctx) {
+                    Checked::Wait => {
+                        if let Some(wait) = check.due_in(ctx.time()) {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                        }
+                        return;
+                    }
+                    Checked::Ready => Loaded::Page(Source::Remote {
+                        url: check.server.url.clone(),
+                        sandbox: LOCAL_SERVER_SANDBOX,
+                    }),
+                    Checked::NotApproved => web::not_approved(&self.path),
+                    Checked::Refused(why) => {
+                        Loaded::Message(format!("Can't preview that - {why}."))
+                    }
+                    Checked::Down(why) => Loaded::Message(format!(
+                        "Can't preview that - {why}. Start the server, then press Reload."
+                    )),
+                };
+                (loaded, old.take())
+            }
+            _ => return,
         };
-        let Some(loaded) = inbox.lock().unwrap_or_else(PoisonError::into_inner).take() else {
-            return;
-        };
-        let old = old.take();
         self.shown = match loaded {
             Loaded::Markdown(doc) => Shown::Markdown(doc),
             Loaded::Text(text) => Shown::Text(text),
@@ -240,6 +294,14 @@ impl Doc {
         };
     }
 
+    /// Holds no page and is not about to: there is nothing to pick from.
+    fn ends_pick(&self) -> bool {
+        !matches!(
+            self.shown,
+            Shown::Web(_) | Shown::Waiting(_) | Shown::Loading(..) | Shown::Checking(..)
+        )
+    }
+
     fn page(&mut self) -> Option<&mut WebPage> {
         match &mut self.shown {
             Shown::Web(page) => Some(page),
@@ -254,6 +316,12 @@ impl Doc {
             Shown::Web(_) | Shown::Markdown(_) | Shown::Text(_) | Shown::Image(_)
         )
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MuteState {
+    Muted,
+    Sounding,
 }
 
 /// Whether this build can show web content.
@@ -318,6 +386,15 @@ pub struct PreviewArea {
     shoot_at: Option<f64>,
     /// The link a page asked to open.
     link: Option<(String, ToastAction)>,
+    pick: Pick,
+    frames: FrameCapture,
+    /// Pages play silently; read from the preferences when the panel first draws.
+    muted: Option<bool>,
+    /// This window's engine port.
+    engine_port: Option<u16>,
+    /// The origins the user let the agent show, in this conversation.
+    allowed: BTreeSet<String>,
+    lock: LockWatch,
 }
 
 impl Default for PreviewArea {
@@ -349,6 +426,12 @@ impl Default for PreviewArea {
             capture: Capture::default(),
             shoot_at: None,
             link: None,
+            pick: Pick::default(),
+            frames: FrameCapture::default(),
+            muted: None,
+            engine_port: None,
+            allowed: BTreeSet::new(),
+            lock: LockWatch::default(),
         }
     }
 }
@@ -442,9 +525,19 @@ impl PreviewArea {
 
     /// Loads `target` into `tab`.
     fn load(&mut self, tab: Tab, target: String, ctx: &AreaCtx<'_>) {
+        // Picking goes on over the new load; a capture cannot.
+        if self.pick.tab() == Some(tab) {
+            self.pick.reloading();
+        }
+        if self.frames.forget(tab) {
+            FrameCapture::interrupted(ctx);
+        }
         self.loads += 1;
         let (load, max_side, web) = (self.loads, self.max_side, self.web());
         self.doc_of(tab).open(target, load, max_side, web, ctx);
+        if tab == Tab::Agent {
+            self.hold_back();
+        }
         if tab == self.tab {
             self.sync_field = true;
             self.pan = Pan::Off;
@@ -455,6 +548,25 @@ impl PreviewArea {
         } else if tab == Tab::Agent {
             // A background load badges the tab instead of taking the view.
             self.agent_dot = true;
+        }
+    }
+
+    /// The agent may not open a server on this computer by itself: nothing is asked or loaded
+    /// before the user's press.
+    fn hold_back(&mut self) {
+        let doc = &mut self.agent;
+        if !matches!(doc.shown, Shown::Waiting(_)) || !local::points_here(&doc.path) {
+            return;
+        }
+        match local::server(&doc.path) {
+            Some(server) if self.allowed.contains(server.origin()) => {}
+            Some(server) => doc.shown = Shown::Ask(Box::new(server)),
+            None => {
+                doc.shown = Shown::Note(
+                    "Can't preview that - it names this computer in a way the agent may not open."
+                        .to_owned(),
+                );
+            }
         }
     }
 
@@ -482,7 +594,23 @@ impl PreviewArea {
         self.field.clone_from(&doc.path);
     }
 
+    /// Every tab's page gives the keyboard back; a hidden one would take it again when the window
+    /// next comes to the front.
+    fn blur_pages(&self) {
+        for tab in [Tab::Yours, Tab::Agent, Tab::AskLucid] {
+            if let Some(page) = self.page_of(tab) {
+                page.view.blur();
+            }
+        }
+    }
+
     fn switch(&mut self, tab: Tab) {
+        if tab != self.tab {
+            self.blur_pages();
+        }
+        if self.pick.tab().is_some_and(|picked| picked != tab) {
+            self.stop_pick();
+        }
         self.tab = tab;
         self.pan = Pan::Off;
         if tab == Tab::Agent {
@@ -502,6 +630,7 @@ impl PreviewArea {
     }
 
     fn close_ask(&mut self) {
+        self.frames.forget(Tab::AskLucid);
         self.ask_tab.clear();
         self.ask = Doc::default();
         if self.tab == Tab::AskLucid {
@@ -512,11 +641,82 @@ impl PreviewArea {
     /// The conversation ended: its Agent tab goes, the user's own stays (`resetAgentPreviewLane`).
     fn drop_agent(&mut self) {
         self.gate = None;
+        self.allowed.clear();
+        self.frames.forget(Tab::Agent);
         self.agent = Doc::default();
         self.agent_dot = false;
         if self.tab == Tab::Agent {
             self.switch(self.default_tab());
         }
+    }
+
+    fn doc_at(&self, tab: Tab) -> &Doc {
+        match tab {
+            Tab::Yours => &self.yours,
+            Tab::Agent => &self.agent,
+            Tab::AskLucid => &self.ask,
+        }
+    }
+
+    /// CUI lockdown turned on closes the pages of local servers: their tabs check again, and are
+    /// then refused.
+    fn watch_lock(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let open =
+            |doc: &Doc| matches!(doc.shown, Shown::Web(_)) && local::server(&doc.path).is_some();
+        let tabs = [Tab::Yours, Tab::Agent, Tab::AskLucid];
+        if !tabs.iter().any(|t| open(self.doc_at(*t))) {
+            self.lock = LockWatch::default();
+            return;
+        }
+        if !self.lock.locked(ui, ctx) {
+            return;
+        }
+        for tab in tabs {
+            if open(self.doc_at(tab)) {
+                self.frames.forget(tab);
+                self.doc_of(tab).shown = Shown::Waiting(None);
+            }
+        }
+        ui.ctx().request_repaint();
+    }
+
+    fn page_of(&self, tab: Tab) -> Option<&WebPage> {
+        match &self.doc_at(tab).shown {
+            Shown::Web(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn stop_pick(&mut self) {
+        let mut pick = std::mem::take(&mut self.pick);
+        pick.stop(pick.tab().and_then(|t| self.page_of(t)));
+        self.pick = pick;
+    }
+
+    /// The Pick button and Ctrl+Shift+C.
+    fn toggle_pick(&mut self, now: f64, ctx: &AreaCtx<'_>) {
+        if self.pick.on() {
+            self.stop_pick();
+            return;
+        }
+        // What lies over the page would take the pointer.
+        self.pan = Pan::Off;
+        self.markup.tool = Tool::Off;
+        let mut pick = std::mem::take(&mut self.pick);
+        let page = self.page_of(self.tab);
+        if page.is_none() && self.doc().is_drawn() {
+            pick::not_pickable(ctx);
+        } else {
+            pick.start(self.tab, page, now, ctx);
+        }
+        self.pick = pick;
+    }
+
+    fn set_muted(&mut self, on: MuteState, ctx: &AreaCtx<'_>) {
+        let on = on == MuteState::Muted;
+        self.muted = Some(on);
+        // What is in memory holds for this run; the store says itself when it cannot write.
+        let _ = ctx.prefs().set(MUTE_KEY, if on { "1" } else { "0" });
     }
 
     /// The zoom on screen: "Fit" is what [`preview_layout`] picks, which only shrinks a page that
@@ -565,7 +765,8 @@ impl PreviewArea {
                 return;
             }
             Shown::Note(note) => Page::Note(note),
-            Shown::Loading(..) | Shown::Waiting(_) => {
+            Shown::Ask(_) => Page::Note(""),
+            Shown::Loading(..) | Shown::Checking(..) | Shown::Waiting(_) => {
                 loading = if doc::classify(&doc.path) == Target::Remote {
                     format!("Checking whether {} is approved to load\u{2026}", doc.name)
                 } else {
@@ -624,13 +825,83 @@ impl PreviewArea {
         }
     }
 
+    /// What Pick element, "Capture frames" and the agent's tools hear from a page; gives back what
+    /// is not theirs.
+    fn tool_signal(
+        &mut self,
+        tab: Tab,
+        signal: Signal,
+        ui: &Ui,
+        ctx: &AreaCtx<'_>,
+    ) -> Option<Signal> {
+        let shown = tab == self.tab;
+        let now = ui.input(|i| i.time);
+        match signal {
+            Signal::Escape if shown && self.pick.on() => {
+                let mut pick = std::mem::take(&mut self.pick);
+                pick.escape(self.page_of(tab));
+                self.pick = pick;
+            }
+            Signal::PickExit if self.pick.tab() == Some(tab) => self.stop_pick(),
+            Signal::PickToggle if shown => self.toggle_pick(now, ctx),
+            Signal::Picked(detail, at) if shown => {
+                let mut pick = std::mem::take(&mut self.pick);
+                if let Some(page) = self.doc_of(tab).page() {
+                    pick.selected(tab, &detail, at, page, ctx);
+                }
+                self.pick = pick;
+            }
+            Signal::Shot(For::Pick, png) => self.pick.shot(ui, png),
+            Signal::TooLarge => self.frames.too_large(tab, ctx),
+            Signal::Copied(text) => ui.ctx().copy_text(text),
+            Signal::Refused => {
+                if let Some(page) = self.doc_of(tab).page() {
+                    page.refused = true;
+                }
+            }
+            Signal::Answer(id, result) => {
+                // A capture's reply can be tens of megabytes: it is handed on, not copied.
+                let captured = id.starts_with("cap-");
+                let mut pick = std::mem::take(&mut self.pick);
+                let mut frames = std::mem::take(&mut self.frames);
+                let mut result = Some(result);
+                if let Some(page) = self.page_of(tab) {
+                    if captured {
+                        if let Some(result) = result.take() {
+                            frames.answered(tab, &id, result, page, ui, ctx);
+                        }
+                    } else if let Some(answer) = &result
+                        && pick.answered(tab, &id, answer, page, ctx)
+                    {
+                        result = None;
+                    }
+                }
+                (self.pick, self.frames) = (pick, frames);
+                if let Some(result) = result
+                    && tab == Tab::Agent
+                    && self.relay.answered(&id, &result, self.device, ctx)
+                {
+                    self.shoot_at = Some(now + PAINT_S);
+                }
+            }
+            other => return Some(other),
+        }
+        None
+    }
+
     fn signal(&mut self, tab: Tab, signal: Signal, now: f64, ui: &Ui, ctx: &AreaCtx<'_>) {
         let shown = tab == self.tab;
+        let Some(signal) = self.tool_signal(tab, signal, ui, ctx) else {
+            return;
+        };
         match signal {
             Signal::Loaded => {
+                let mut pick = std::mem::take(&mut self.pick);
                 if let Some(page) = self.doc_of(tab).page() {
                     page.loaded = true;
+                    pick.reloaded(tab, page);
                 }
+                self.pick = pick;
                 let on = self.doc_of(tab).wheel_zoom;
                 self.wheel_mode(tab, on);
                 if tab == Tab::Agent {
@@ -638,6 +909,10 @@ impl PreviewArea {
                 }
             }
             Signal::Closed => {
+                if self.pick.tab() == Some(tab) {
+                    self.pick.stop(None);
+                }
+                self.frames.forget(tab);
                 // Its panel was put away; it loads again when the tab shows next.
                 self.doc_of(tab).shown = Shown::Waiting(None);
             }
@@ -646,11 +921,6 @@ impl PreviewArea {
             }
             Signal::Wheel(pixels) if shown => self.wheel_by(&[pixels]),
             Signal::Escape if shown && self.pan == Pan::On => self.pan = Pan::Left,
-            Signal::Answer(id, result) if tab == Tab::Agent => {
-                if self.relay.answered(&id, &result, self.device, ctx) {
-                    self.shoot_at = Some(now + PAINT_S);
-                }
-            }
             Signal::Shot(For::Chat, png) => Self::to_chat(png, ctx),
             Signal::Shot(For::Agent, png) => {
                 // Without one the tool says that there is no screenshot.
@@ -714,14 +984,16 @@ impl PreviewArea {
         let load = self.agent.load;
         if let Some(command) = self.relay.poll(ui, ctx, self.device, load) {
             if matches!(self.agent.shown, Shown::Waiting(_)) {
-                self.agent.fetch(ctx);
+                self.agent.fetch(self.engine_port, ctx);
             }
             match &self.agent.shown {
                 Shown::Web(page) if page.loaded => {
                     page.view.post("inspect", command.message());
                     self.relay.sent(command, now);
                 }
-                Shown::Web(_) | Shown::Loading(..) => self.relay.hold(command, now, load),
+                Shown::Web(_) | Shown::Loading(..) | Shown::Checking(..) => {
+                    self.relay.hold(command, now, load);
+                }
                 _ => self.relay.refuse(command, self.device, ctx),
             }
         }
@@ -1003,11 +1275,21 @@ impl PreviewArea {
         let wanted = self.reveal.take();
         if opened {
             self.pill = None;
+            // The pages were closed with the panel.
+            self.pick.stop(None);
+            self.frames.reset();
             self.switch(wanted.unwrap_or_else(|| self.default_tab()));
             if self.tab == Tab::Yours && self.yours.path.is_empty() {
                 ui.memory_mut(|m| m.request_focus(field_id()));
             }
         }
+        let now = ui.input(|i| i.time);
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C)) {
+            self.toggle_pick(now, ctx);
+        }
+        let mut pick = std::mem::take(&mut self.pick);
+        pick.keys(ui, pick.tab().and_then(|t| self.page_of(t)));
+        self.pick = pick;
         if self.pan == Pan::On && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.pan = Pan::Left;
         }
@@ -1022,13 +1304,36 @@ impl PreviewArea {
         {
             self.pan = Pan::Off;
         }
+        // A press that reaches the window is outside the page: the keyboard comes back from it.
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.blur_pages();
+        }
         self.pages(ui, ctx);
-        self.doc_mut().fetch(ctx);
+        let own = self.engine_port;
+        self.doc_mut().fetch(own, ctx);
         let desktop = self.desktop.clone();
+        let muted = *self
+            .muted
+            .get_or_insert_with(|| ctx.prefs().get(MUTE_KEY).as_deref() == Some("1"));
         for tab in [Tab::Yours, Tab::Agent, Tab::AskLucid] {
-            self.doc_of(tab).land(ui, desktop.as_ref());
+            let doc = self.doc_of(tab);
+            doc.land(ui, desktop.as_ref(), own, ctx);
+            if let Some(page) = doc.page() {
+                page.mute(muted);
+            }
         }
         self.agent_tools(ui, ctx);
+        self.watch_lock(ui, ctx);
+        // What was picked from is no page any more.
+        if self.pick.tab().is_some_and(|t| self.doc_at(t).ends_pick()) {
+            self.stop_pick();
+        }
+        let mut pick = std::mem::take(&mut self.pick);
+        pick.tick(ui, pick.tab().and_then(|t| self.page_of(t)), ctx);
+        self.pick = pick;
+        let mut frames = std::mem::take(&mut self.frames);
+        frames.tick(frames.tab().and_then(|t| self.page_of(t)), ui, ctx);
+        self.frames = frames;
         if self.pan == Pan::On {
             self.pan_keys(ui);
         }
@@ -1050,6 +1355,64 @@ impl PreviewArea {
 
 fn field_id() -> Id {
     Id::unique("lucid-preview-path")
+}
+
+/// The Pick button is to take the focus.
+#[derive(Clone, Copy)]
+struct Refocus;
+
+/// The Pick button (`pickButtonHtml`).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a private helper of the head"
+)]
+fn pick_button(ui: &mut Ui, on: bool, bare: bool, refocus: Option<Refocus>) -> Response {
+    let pick_tip = if cfg!(target_os = "macos") {
+        "Pick element · ⌘⇧C|Hover the page and click an element to attach its selector, HTML, \
+             styles and a screenshot to the chat. Pick as many as you like; Esc stops."
+    } else {
+        "Pick element · Ctrl+Shift+C|Hover the page and click an element to attach its selector, \
+             HTML, styles and a screenshot to the chat. Pick as many as you like; Esc stops."
+    };
+    let response = Button {
+        bare,
+        on,
+        ..Button::new(Glyph::Svg(PICK_SVG), "Pick", pick_tip)
+    }
+    .show(ui);
+    if refocus.is_some() {
+        response.request_focus();
+    }
+    response
+}
+
+/// The speaker (`#prevMute`); true when it was pressed.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a private helper of the head"
+)]
+fn mute_button(ui: &mut Ui, muted: bool) -> bool {
+    let (glyph, tip) = if muted {
+        (
+            Glyph::Svg(VOLUME_OFF),
+            "Sound is off|Pages in this panel play silently, also while the agent tests them. \
+                 Click to turn their sound on.",
+        )
+    } else {
+        (
+            Glyph::Icon("volume"),
+            "Mute the preview|Silence pages in this panel, also while the agent tests them. \
+                 LUCID's own voice is not affected.",
+        )
+    };
+    // No label: the header holds seven buttons beside its title.
+    Button {
+        bare: true,
+        on: muted,
+        ..Button::new(glyph, "Mute the preview", tip)
+    }
+    .show(ui)
+    .clicked()
 }
 
 fn data_url(png: &[u8]) -> String {
@@ -1084,6 +1447,7 @@ impl Area for PreviewArea {
     fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.max_side = ui.input(|i| i.max_texture_side);
         self.desktop = Desktop::of(ui.ctx());
+        self.engine_port = local::engine_port(ui.ctx());
         if let Some(wait) = self.gate.as_ref().and_then(|g| g.due_in(ctx.time())) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
@@ -1091,6 +1455,10 @@ impl Area for PreviewArea {
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        // What the user let the agent open counts for one conversation.
+        if matches!(event, ShellEvent::SessionOpened { .. }) {
+            self.allowed.clear();
+        }
         if matches!(event, ShellEvent::SessionReset) {
             self.drop_agent();
         } else if let Some(offer) = event.get::<Offer>() {
@@ -1109,14 +1477,17 @@ impl Area for PreviewArea {
     /// The panel's buttons (`.kg-tools`) and the shown file's name.
     fn head_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.begin(ui, ctx);
-        // `@container (max-width:520px)` of the head: only the glyphs stay.
-        let bare = ui.available_width() < 470.0;
+        // `@container (max-width:520px)` of the head: only the glyphs stay. Wider than there, as the
+        // labelled buttons with "Browser" (desktop only) need this much room.
+        let labelled = if self.desktop.is_some() { 640.0 } else { 560.0 };
+        let bare = ui.available_width() < labelled;
         ui.spacing_mut().item_spacing.x = 6.0;
         let armed = self.markup.tool;
         let mut picked = self.device;
         let wheel = self.doc().wheel_zoom;
         let (menu, markup) = (&mut self.menu, &mut self.markup);
-        let more = menu::show(ui, menu, markup, wheel);
+        let capturing = self.frames.busy();
+        let more = menu::show(ui, menu, markup, wheel, capturing);
         let icon = |name, label, tip| Button {
             bare,
             ..Button::new(Glyph::Icon(name), label, tip)
@@ -1128,6 +1499,10 @@ impl Area for PreviewArea {
         )
         .show(ui)
         .clicked();
+        let refocus = self.pick.take_refocus().then_some(Refocus);
+        let pick = pick_button(ui, self.pick.on(), bare, refocus);
+        self.pick.drew_button(ui, pick.id);
+        let pick = pick.clicked();
         let doc = match self.tab {
             Tab::Yours => &self.yours,
             Tab::Agent => &self.agent,
@@ -1148,6 +1523,8 @@ impl Area for PreviewArea {
                 })
                 .inner
                 .clicked();
+        let muted = self.muted == Some(true);
+        let mute = mute_button(ui, muted);
         device::button(ui, &mut picked, menu, bare);
         let reload = icon("refresh", "Reload", "Reload the preview")
             .show(ui)
@@ -1168,10 +1545,29 @@ impl Area for PreviewArea {
             Some(MenuPress::Browse) => self.browse(ctx),
             Some(MenuPress::WheelZoom) => self.wheel_mode(self.tab, !wheel),
             Some(MenuPress::ToPhone) => super::remote::phone::press(ui.ctx()),
+            Some(MenuPress::Capture) => {
+                let now = ui.input(|i| i.time);
+                let path = self.doc().path.clone();
+                let mut frames = std::mem::take(&mut self.frames);
+                frames.start(self.tab, &path, self.page_of(self.tab), now, ctx);
+                self.frames = frames;
+            }
             None => {}
         }
         if shot {
             self.screenshot(ui, ctx);
+        }
+        if pick {
+            let now = ui.input(|i| i.time);
+            self.toggle_pick(now, ctx);
+        }
+        if mute {
+            let to = if muted {
+                MuteState::Sounding
+            } else {
+                MuteState::Muted
+            };
+            self.set_muted(to, ctx);
         }
         if outside {
             self.open_outside(ctx);
@@ -1204,6 +1600,30 @@ impl Area for PreviewArea {
                 page.notice = None;
             }
         }
+        let mut open = None;
+        match &self.doc().shown {
+            Shown::Ask(server) => {
+                if local::question(ui, server, ctx.palette()) {
+                    open = Some(server.origin().to_owned());
+                }
+            }
+            Shown::Web(_) | Shown::Loading(..) | Shown::Checking(..)
+                if local::server(&path).is_some() =>
+            {
+                local::network_note(ui, ctx.palette());
+            }
+            _ => {}
+        }
+        if let Some(origin) = open {
+            self.allowed.insert(origin);
+            self.doc_mut().shown = Shown::Waiting(None);
+            ui.ctx().request_repaint();
+        }
+        if self.page_of(self.tab).is_some_and(|page| page.refused) {
+            local::refused_note(ui, ctx.palette());
+        }
+        self.frames.ui(ui, self.tab, ctx.palette());
+        self.pick.ui(ui, &path, ctx.palette(), ctx);
         let mut markup = std::mem::take(&mut self.markup);
         self.body(ui, &mut markup, ctx);
         self.markup = markup;

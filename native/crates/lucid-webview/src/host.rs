@@ -216,6 +216,7 @@ mod native {
         /// The calls a restarted view needs again.
         layout: Option<Value>,
         pan: Option<Value>,
+        mute: Option<Value>,
         /// The `frame-src` this view was built with.
         allowed: String,
         loads: u64,
@@ -469,6 +470,11 @@ mod native {
                                 open.layout = Some(call);
                             } else if call.get("pan").is_some() {
                                 open.pan = Some(call);
+                            } else if let Some(on) = call.get("mute").and_then(Value::as_bool) {
+                                // The frame tells a page the app serves; the view itself silences
+                                // every other page.
+                                silence(&open.web, on);
+                                open.mute = Some(call);
                             }
                         }
                     }
@@ -528,13 +534,17 @@ mod native {
             let mut open = match old {
                 Some(open) if open.allowed == allowed => open,
                 old => {
-                    let (layout, pan) = old.map_or((None, None), |o| (o.layout, o.pan));
+                    let (layout, pan, mute) =
+                        old.map_or((None, None, None), |o| (o.layout, o.pan, o.mute));
                     match self.start(window, id, allowed) {
                         Ok(mut open) => {
-                            for call in [&layout, &pan].into_iter().flatten() {
+                            for call in [&layout, &pan, &mute].into_iter().flatten() {
                                 open.call(call);
                             }
-                            (open.layout, open.pan) = (layout, pan);
+                            if let Some(on) = mute.as_ref().and_then(|m| m["mute"].as_bool()) {
+                                silence(&open.web, on);
+                            }
+                            (open.layout, open.pan, open.mute) = (layout, pan, mute);
                             open
                         }
                         Err(why) => {
@@ -562,9 +572,19 @@ mod native {
             let ready = Rc::new(Cell::new(false));
             let own = format!("{ORIGIN}/");
             gate.host_load(&own);
+            let ticket = ticket();
+            #[cfg(windows)]
+            let frames = Rc::clone(&gate);
             let web = {
                 let (gate, served, allowed) =
                     (Rc::clone(&gate), Arc::clone(&served), allowed.clone());
+                let (asked, expected) = (ticket.clone(), ticket);
+                let held_to = allowed.clone();
+                let told = Say {
+                    views: self.views.clone(),
+                    wake: Arc::clone(&self.wake),
+                    id,
+                };
                 let (views, wake) = (self.views.clone(), Arc::clone(&self.wake));
                 let (is_ready, loaded) = (Rc::clone(&ready), Rc::clone(&gate));
                 WebViewBuilder::new()
@@ -575,9 +595,16 @@ mod native {
                     .with_back_forward_navigation_gestures(false)
                     .with_bounds(OUT_OF_SIGHT)
                     .with_custom_protocol(SCHEME.to_owned(), move |_, request| {
-                        serve(request.uri().path(), &allowed, &served)
+                        serve(request.uri().path(), &allowed, &served, &asked)
                     })
-                    .with_navigation_handler(move |to| gate.navigate(&to) == NavDecision::Allow)
+                    .with_navigation_handler(move |to| {
+                        let ok = gate.navigate(&to) == NavDecision::Allow;
+                        if !ok && elsewhere(&to, &held_to) {
+                            told.views.push(id, Event::Message(refused()));
+                            (told.wake)();
+                        }
+                        ok
+                    })
                     .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
                     .with_download_started_handler(|_, _| false)
                     .with_permission_handler(|_| PermissionResponse::Deny)
@@ -588,9 +615,11 @@ mod native {
                     })
                     .with_ipc_handler(move |request| {
                         if request.body().len() > MESSAGE_MAX {
-                            return;
+                            // Its ticket is not read: the most a forged one does is say this.
+                            views.push(id, Event::Message(too_large()));
+                            return wake();
                         }
-                        let Ok(message) = message::parse(request.body()) else {
+                        let Some(message) = message::ticketed(request.body(), &expected) else {
                             return;
                         };
                         match message.kind.as_str() {
@@ -603,9 +632,15 @@ mod native {
                     .build_as_child(window)
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
+            // `WebView2` tells of a frame's navigations in an event of their own.
+            #[cfg(windows)]
+            super::frames_windows::guard(&web, move |to| {
+                frames.navigate(to) == NavDecision::Allow
+            })?;
             Ok(Open {
+                // Without this a click into the page keeps the keyboard there on X11.
                 #[cfg(target_os = "linux")]
-                keyboard: None,
+                keyboard: super::keyboard_x11::Keyboard::new(&web, window),
                 web,
                 gate,
                 old: None,
@@ -614,6 +649,7 @@ mod native {
                 waiting: Vec::new(),
                 layout: None,
                 pan: None,
+                mute: None,
                 allowed,
                 loads: 0,
                 bounds: None,
@@ -688,7 +724,7 @@ mod native {
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
             #[cfg(windows)]
-            super::frames_windows::guard(&web, gate)?;
+            super::frames_windows::guard(&web, move |to| gate.navigate(to))?;
             Ok(Open {
                 #[cfg(target_os = "linux")]
                 keyboard: super::keyboard_x11::Keyboard::new(&web, window),
@@ -700,6 +736,7 @@ mod native {
                 waiting: Vec::new(),
                 layout: None,
                 pan: None,
+                mute: None,
                 allowed: String::new(),
                 loads: 0,
                 bounds: None,
@@ -755,6 +792,73 @@ mod native {
         }
     }
 
+    /// Turns the sound of everything the view plays off or on.
+    #[cfg(target_os = "linux")]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that the caller has as a bool"
+    )]
+    fn silence(web: &WebView, on: bool) {
+        use webkit2gtk::WebViewExt as _;
+        use wry::WebViewExtUnix as _;
+        web.webview().set_is_muted(on);
+    }
+
+    /// Turns the sound of everything the view plays off or on.
+    #[cfg(windows)]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that the caller has as a bool"
+    )]
+    fn silence(web: &WebView, on: bool) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+        use windows::core::Interface as _;
+        use wry::WebViewExtWindows as _;
+        if let Ok(view) = web.webview().cast::<ICoreWebView2_8>() {
+            // SAFETY: called on the thread that made the view.
+            let _ = unsafe { view.SetIsMuted(on) };
+        }
+    }
+
+    /// wry has no call for it on this system: only a page the app serves is silenced, by its own
+    /// script.
+    #[cfg(not(any(windows, target_os = "linux")))]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that the caller has as a bool"
+    )]
+    fn silence(_web: &WebView, _on: bool) {}
+
+    /// Unguessable for a page: the standard library seeds its hashers from the system.
+    // ponytail: not a key; a random generator of the system when one is a dependency anyway.
+    fn ticket() -> String {
+        use std::hash::{BuildHasher as _, RandomState};
+        let part = || RandomState::new().hash_one(std::time::Instant::now());
+        format!("{:016x}{:016x}", part(), part())
+    }
+
+    /// A web address outside what the frame is held to (`frame_src`).
+    fn elsewhere(to: &str, held_to: &str) -> bool {
+        let origin = |s: &str| url::Url::parse(s).ok().map(|u| u.origin());
+        (to.starts_with("http://") || to.starts_with("https://")) && origin(to) != origin(held_to)
+    }
+
+    /// What the panel hears of an address that was not opened.
+    fn refused() -> message::LucidMessage {
+        message::LucidMessage {
+            kind: "host-refused".to_owned(),
+            fields: serde_json::Map::new(),
+        }
+    }
+
+    /// What the panel hears of a message that was dropped for its size.
+    fn too_large() -> message::LucidMessage {
+        message::LucidMessage {
+            kind: "host-too-large".to_owned(),
+            fields: serde_json::Map::new(),
+        }
+    }
+
     fn rect(b: Bounds) -> wry::Rect {
         wry::Rect {
             position: PhysicalPosition::new(b.x, b.y).into(),
@@ -792,7 +896,12 @@ mod native {
     }
 
     /// Answers the view's own scheme: our page at `/`, else the document shown now.
-    fn serve(path: &str, allowed: &str, served: &Served) -> Response<Cow<'static, [u8]>> {
+    fn serve(
+        path: &str,
+        allowed: &str,
+        served: &Served,
+        ticket: &str,
+    ) -> Response<Cow<'static, [u8]>> {
         let answer = |status, mime, csp: &str, body| {
             Response::builder()
                 .status(status)
@@ -804,7 +913,7 @@ mod native {
                 .unwrap_or_default()
         };
         if path == "/" {
-            let page = Cow::Borrowed(policy::FRAME_PAGE.as_bytes());
+            let page = Cow::Owned(policy::frame_page(ticket).into_bytes());
             return answer(
                 200,
                 "text/html; charset=utf-8",

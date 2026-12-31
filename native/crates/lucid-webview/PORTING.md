@@ -14,6 +14,9 @@ around `:11618` and `:12194`), `desktop/renderer/viz_artifact_popup.ts:13`.
 | `parent.postMessage({__lucid})` | `message::{BRIDGE_SCRIPT, parse, to_page_script}` | |
 | iframe layout in the DOM | `geom::visible_bounds` + egui `EmbeddedView` | A native view cannot sit under egui paint; it hides instead. |
 
+`frame.html` also draws the outline of Pick element and hands the mute to the page; the host mutes the view
+(`preview_mute.ts`). `sandbox::LOCAL_SERVER_SANDBOX` is for a developer's server on this computer only.
+
 `host` is the `wry` host for web pages; the Preview mounts it. On Linux it is built only with `--cfg lucid_webkitgtk` (CI has no WebKitGTK).
 Its content sits in a sandboxed iframe inside `frame.html`, so it has an origin of its own there. `examples/host` is the
 earlier spike, a standalone Cargo project. Rebuild it: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.
