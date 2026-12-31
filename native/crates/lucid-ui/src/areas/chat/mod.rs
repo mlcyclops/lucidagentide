@@ -1041,6 +1041,15 @@ impl ChatArea {
         self.send(text, ctx, now);
     }
 
+    /// The user pressed Send on `text`.
+    fn send_typed(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
+        // Sent, not re-staged: an Update's old slot no longer applies.
+        self.restage_before = None;
+        self.drop_held(&text);
+        self.send(text, ctx, now);
+        self.drain(ctx, now);
+    }
+
     /// Sends `text` with what the composer holds.
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
         // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
@@ -1098,7 +1107,7 @@ impl ChatArea {
         let key = guest_key(&text, &out.staged);
         let from = from.or_else(|| self.guest_of(&key));
         if let Some(who) = &from {
-            self.note_guest(key, who.clone());
+            self.note_guest(&key, who.clone());
         }
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
         let mut prompt = SendPrompt::new(wire)
@@ -1142,7 +1151,7 @@ impl ChatArea {
         found.map(|(_, who)| who.clone())
     }
 
-    fn note_guest(&mut self, key: String, who: String) {
+    fn note_guest(&mut self, key: &str, who: String) {
         let said = key.trim();
         if said.is_empty() {
             return;
@@ -1544,11 +1553,7 @@ impl Area for ChatArea {
                 self.wait_for_engine(text, ctx);
             }
             Some(ComposerAction::Send(text)) => {
-                // Sent, not re-staged: an Update's old slot no longer applies.
-                self.restage_before = None;
-                self.drop_held(&text);
-                self.send(text, ctx, now);
-                self.drain(ctx, now);
+                self.send_typed(text, ctx, now);
             }
             Some(ComposerAction::Stop) => {
                 let intent = stop_click_intent(StopClick {
