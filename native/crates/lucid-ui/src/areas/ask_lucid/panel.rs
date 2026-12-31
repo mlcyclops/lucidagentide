@@ -543,7 +543,11 @@ impl AskLucid {
                                 self.attach.ask_policy(ctx);
                             }
                             // Electron focuses the field each time the panel is shown.
-                            if std::mem::take(&mut self.window.focus_pending) {
+                            // Not in the unseen first pass of a new window: nothing keeps the
+                            // focus there.
+                            if !ui.is_sizing_pass()
+                                && std::mem::take(&mut self.window.focus_pending)
+                            {
                                 resp.request_focus();
                             }
                         });

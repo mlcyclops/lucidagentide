@@ -1138,6 +1138,15 @@ impl EngineRun {
         self.sup.door().engine_is_down()
     }
 
+    /// The system ends the session and may not let the program return: a deliberate exit, put
+    /// on record before the stop, which may be cut off (`markRunClean`, `main.ts`).
+    fn session_ends(&mut self) {
+        self.book.claim(None);
+        self.book.ledger.clean = true;
+        self.book.write();
+        self.end(QUIT_BUDGET);
+    }
+
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
     /// verified. What is left is in engine.log, and in the ledger for the next start to tell about.
     pub(crate) fn end(&mut self, budget: Duration) -> bool {
@@ -1157,7 +1166,9 @@ impl EngineRun {
             .is_some_and(|l| l.main_pid == self.book.ledger.main_pid);
         if still_ours {
             self.book.save(self.sup.recorded());
-            if report.verified {
+            // A run that dies of a panic ends through here too, and its engine is stopped; it
+            // did not exit cleanly, though, and the next start says so.
+            if report.verified && !std::thread::panicking() {
                 self.book.ledger.clean = true;
                 self.book.write();
             }
@@ -1196,6 +1207,18 @@ impl Drop for EndOnDrop {
             let mut run = lock(run);
             run.end(QUIT_BUDGET.saturating_sub(from.elapsed()));
         }
+    }
+}
+
+/// Ends the run of a session the system ends without letting the program return (Windows
+/// `WM_ENDSESSION`, macOS `applicationWillTerminate`). Never run on either.
+#[cfg_attr(
+    not(any(windows, target_os = "macos", test)),
+    expect(dead_code, reason = "unix hears signals and returns from `main`")
+)]
+pub(crate) fn session_ends(run: &OnceLock<Arc<Mutex<EngineRun>>>) {
+    if let Some(run) = run.get() {
+        lock(run).session_ends();
     }
 }
 
@@ -1908,6 +1931,43 @@ mod tests {
         let open = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
         assert!(open.keep_ledger && open.events.is_empty(), "{open:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The next start reads the ledger: a panic leaves it unclean, the session's end does not.
+    #[cfg(unix)]
+    #[test]
+    fn a_panic_is_no_clean_exit_and_a_session_end_is() {
+        let clean = |l: &Launch| {
+            let text = read_ledger_text(&run_ledger_path(&l.user_data)).expect("ledger");
+            RunLedger::parse(&text).expect("a ledger").clean
+        };
+        let started = |root: &Path| {
+            let l = no_engine(root);
+            let (run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+            let cell = Arc::new(OnceLock::new());
+            assert!(cell.set(Arc::new(Mutex::new(run))).is_ok(), "empty");
+            (l, cell)
+        };
+        let root = ShortFolder::new().expect("a folder");
+        let (l, run) = started(root.path());
+        let end = EndOnDrop {
+            run,
+            boot: None,
+            ending: Arc::default(),
+        };
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _end = end;
+            panic!("a fault of the window");
+        }));
+        assert!(
+            panicked.is_err() && !clean(&l),
+            "a panic was put down as clean"
+        );
+        let root = ShortFolder::new().expect("a folder");
+        let (l, run) = started(root.path());
+        assert!(!clean(&l), "a run in progress");
+        session_ends(&run);
+        assert!(clean(&l), "the session's end");
     }
 
     #[test]

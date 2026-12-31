@@ -37,9 +37,29 @@ impl Notifier for SystemNotifier {
     }
 
     fn show(&self, notice: &AttentionNotice, on_click: OnClick) -> io::Result<()> {
-        let mut cmd = std::process::Command::new("notify-send");
-        cmd.arg(format!("--app-name={}", self.app_name))
-            .args(["--wait", "--action=default=Open"]);
+        send(
+            "notify-send".as_ref(),
+            &self.app_name,
+            notice.clone(),
+            on_click,
+        )
+    }
+}
+
+/// Runs `program` as `notify-send`. libnotify before 0.7.10 knows neither `--wait` nor `--action`
+/// and fails on them: the notice is then sent without them, and has no click.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn send(
+    program: &std::path::Path,
+    app: &str,
+    notice: AttentionNotice,
+    on_click: OnClick,
+) -> io::Result<()> {
+    let app = app.to_owned();
+    let program = program.to_owned();
+    let command = move |click: &[&str]| {
+        let mut cmd = std::process::Command::new(&program);
+        cmd.arg(format!("--app-name={app}")).args(click);
         // Without a named sound most notification servers play none, whatever the setting says.
         cmd.arg(if notice.silent {
             "--hint=boolean:suppress-sound:true"
@@ -52,17 +72,21 @@ impl Notifier for SystemNotifier {
             .stdout(std::process::Stdio::piped())
             // With no notification server it says so there; that is not an error of this app.
             .stderr(std::process::Stdio::null());
-        let child = cmd.spawn()?;
-        std::thread::spawn(move || {
-            if child
-                .wait_with_output()
-                .is_ok_and(|o| o.stdout.trim_ascii() == b"default")
-            {
-                on_click();
-            }
-        });
-        Ok(())
-    }
+        cmd
+    };
+    let child = command(&["--wait", "--action=default=Open"]).spawn()?;
+    std::thread::spawn(move || {
+        let Ok(out) = child.wait_with_output() else {
+            return;
+        };
+        if out.stdout.trim_ascii() == b"default" {
+            on_click();
+        } else if !out.status.success() {
+            // Nobody is left to tell when this fails too.
+            let _ = command(&[]).output();
+        }
+    });
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -83,10 +107,12 @@ impl Notifier for SystemNotifier {
             q(&notice.body),
             q(&notice.title)
         );
-        std::process::Command::new("osascript")
+        let mut child = std::process::Command::new("osascript")
             .args(["-e", &script])
-            .spawn()
-            .map(|_| ())
+            .spawn()?;
+        // Waited for, or each notification leaves a dead process behind.
+        std::thread::spawn(move || child.wait());
+        Ok(())
     }
 }
 
@@ -108,7 +134,10 @@ fn toast_xml(notice: &AttentionNotice) -> String {
     let escape = |s: &str| {
         s.chars()
             // What XML 1.0 cannot hold at all would fail the whole toast.
-            .filter(|&c| c >= ' ' || matches!(c, '\t' | '\n' | '\r'))
+            .filter(|&c| {
+                (c >= ' ' || matches!(c, '\t' | '\n' | '\r'))
+                    && !matches!(c, '\u{fffe}' | '\u{ffff}')
+            })
             .collect::<String>()
             .replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -189,7 +218,7 @@ mod tests {
     fn a_toast_escapes_the_agents_name_and_says_when_it_is_silent() {
         let mut notice = AttentionNotice {
             lane_id: "l".into(),
-            title: "Agent \"<a & b>\u{1}\" finished its turn".into(),
+            title: "Agent \"<a & b>\u{1}\u{fffe}\u{ffff}\" finished its turn".into(),
             body: "Open it.".into(),
             silent: true,
         };
@@ -201,5 +230,32 @@ mod tests {
         assert!(xml.contains(r#"<audio silent="true"/>"#), "{xml}");
         notice.silent = false;
         assert!(!toast_xml(&notice).contains("<audio"));
+    }
+
+    /// A stand-in for a `notify-send` that refuses `--wait`: the notice goes out all the same.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn an_old_notify_send_still_shows_the_notice() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::os::test_dir::TempDir::new();
+        let (program, log) = (dir.0.join("notify-send"), dir.0.join("shown"));
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *--wait*) exit 1;; esac\necho \"$*\" > '{}'\n",
+            log.display()
+        );
+        std::fs::write(&program, script).expect("script");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let notice = AttentionNotice {
+            lane_id: "l".into(),
+            title: "An agent is waiting on you".into(),
+            body: "Open it.".into(),
+            silent: true,
+        };
+        send(&program, "LUCID", notice, Box::new(|| {})).expect("sent");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !std::fs::read_to_string(&log).is_ok_and(|s| s.contains("waiting on you")) {
+            assert!(std::time::Instant::now() < until, "never shown");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

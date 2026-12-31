@@ -5,7 +5,7 @@
 //! reaches the window as `close_requested`: the title bar's button, Alt+F4, the window manager and
 //! Cmd+Q (the app turns it into a close). The answer needs no engine, so a hung one holds nothing.
 
-use egui::{Id, Key, LayerId, Modifiers, Order, Ui, ViewportCommand};
+use egui::{Context, Id, Key, Modifiers, Ui, ViewportCommand};
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, dialog_header};
 
 /// Work that closing the window would lose.
@@ -22,6 +22,8 @@ pub enum AtRisk {
     FleetAgent(String),
     /// Ask Lucid's box holds unsent text.
     AskLucid,
+    /// A prompt staged behind a turn has not run.
+    Staged,
 }
 
 /// The words of the question: what runs, where unsent text is, and what closing does. A draft in
@@ -53,6 +55,9 @@ fn words(risks: &[AtRisk]) -> String {
     if risks.contains(&AtRisk::AskLucid) {
         places.push("Ask Lucid".to_owned());
     }
+    if risks.contains(&AtRisk::Staged) {
+        places.push("a staged prompt".to_owned());
+    }
     match places.as_slice() {
         [] => {}
         [one] if one == "the composer" => {
@@ -69,8 +74,6 @@ fn words(risks: &[AtRisk]) -> String {
 }
 
 const TITLE: &str = "Close LUCID?";
-/// The dialog's id, which is also its layer's.
-const LAYER: &str = "lucid-close-guard";
 
 /// The question while it is up.
 #[derive(Clone, Debug)]
@@ -109,17 +112,12 @@ impl CloseGuard {
         *self = Self::Allowed;
     }
 
-    /// Holds back a close asked for in this frame while `risk` says what it would lose. Asked
-    /// again while the question is up, the window stays and no second question opens.
-    pub(super) fn hold(&mut self, ui: &Ui, risks: impl FnOnce() -> Vec<AtRisk>) {
-        // Read before anything else takes the key: the question lies over all of it.
-        if let Self::Asking(q) = self
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            let opener = q.opener;
-            self.stay(ui, opener);
-        }
-        if matches!(self, Self::Allowed) || !ui.input(|i| i.viewport().close_requested()) {
+    /// Holds back a close asked for in this pass while `risks` names something it would lose.
+    /// Asked again while the question is up, the window stays and no second question opens. It
+    /// needs no drawing, so it works for a window that is minimized or covered, which is then
+    /// brought up.
+    pub(super) fn hold(&mut self, ctx: &Context, risks: impl FnOnce() -> Vec<AtRisk>) {
+        if matches!(self, Self::Allowed) || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
         if !self.is_asking() {
@@ -127,10 +125,10 @@ impl CloseGuard {
             if risks.is_empty() {
                 return;
             }
-            let opener = ui.memory(egui::Memory::focused);
+            let opener = ctx.memory(egui::Memory::focused);
             // Nothing typed now may reach the message box behind the question.
             if let Some(id) = opener {
-                ui.memory_mut(|m| m.surrender_focus(id));
+                ctx.memory_mut(|m| m.surrender_focus(id));
             }
             *self = Self::Asking(Question {
                 words: words(&risks),
@@ -138,12 +136,22 @@ impl CloseGuard {
                 focused: Focused::NotYet,
             });
         }
-        ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         // A close from the taskbar of a minimized window: the question must be seen.
-        ui.ctx()
-            .send_viewport_cmd(ViewportCommand::Minimized(false));
-        ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
-        ui.ctx().request_repaint();
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    /// Escape is "Stay". Read before anything else takes the key: the question lies over all of
+    /// it.
+    pub(super) fn escape(&mut self, ui: &Ui) {
+        if let Self::Asking(q) = self
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            let opener = q.opener;
+            self.stay(ui, opener);
+        }
     }
 
     fn stay(&mut self, ui: &Ui, opener: Option<Id>) {
@@ -160,16 +168,13 @@ impl CloseGuard {
         let Self::Asking(q) = self else { return };
         let (opener, focused) = (q.opener, q.focused);
         let mut open = true;
-        let pressed = Dialog::new(Id::unique(LAYER), TITLE)
+        let pressed = Dialog::new(Id::unique("lucid-close-guard"), TITLE)
             .show(ui.ctx(), &mut open, |ui| {
                 dialog_header(ui, "close", TITLE, &q.words);
                 buttons(ui, focused)
             })
             .flatten();
         q.focused = Focused::Yes;
-        // Ask Lucid floats above dialogs, moved there each frame: the question goes above him.
-        ui.ctx()
-            .move_to_top(LayerId::new(Order::Foreground, Id::unique(LAYER)));
         if pressed == Some(Choice::Close) {
             *self = Self::Allowed;
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);

@@ -23,20 +23,12 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// What the watch and the window tell each other.
 #[derive(Debug, Default)]
 pub(crate) struct Watch {
-    /// The window has focus, as of its last frame.
-    focused: AtomicBool,
     working: AtomicUsize,
     /// The agent of a notification the user clicked.
     clicked: Mutex<Option<String>>,
 }
 
 impl Watch {
-    /// Notes what the window knows; call it each frame.
-    pub(crate) fn see(&self, ctx: &Context) {
-        let focused = ctx.input(|i| i.viewport().focused) == Some(true);
-        self.focused.store(focused, Ordering::Relaxed);
-    }
-
     /// Fleet agents at work, as last read.
     pub(crate) fn working(&self) -> usize {
         self.working.load(Ordering::Relaxed)
@@ -58,15 +50,17 @@ pub(crate) fn raise(ctx: &Context) {
     ctx.request_repaint();
 }
 
-/// Looks at the engine every [`ATTENTION_POLL_MS`] until `ending`.
+/// Looks at the engine every [`ATTENTION_POLL_MS`] until `ending`; notifications go out as
+/// `app`'s.
 pub(crate) fn run(
     watch: &Arc<Watch>,
     engine: &ApiEngine,
     window: &OnceLock<Context>,
     ending: &AtomicBool,
+    app: &str,
 ) {
     let notifier = SystemNotifier {
-        app_name: "LUCID".to_owned(),
+        app_name: app.to_owned(),
     };
     let mut tracker = AttentionTracker::default();
     while !ending.load(Ordering::SeqCst) {
@@ -79,10 +73,7 @@ pub(crate) fn run(
         if let Some(n) = ask(engine, "/api/fleet/status").as_ref().and_then(working) {
             watch.working.store(n, Ordering::Relaxed);
         }
-        if let Some(mut feed) = ask(engine, "/api/attention") {
-            // `viewing` is the engine's promoted agent, which no view of this window shows:
-            // holding its news back would drop it unseen.
-            feed["viewing"] = Value::Null;
+        if let Some(feed) = ask(engine, "/api/attention") {
             notify(watch, &mut tracker, &notifier, &feed, ctx);
         }
     }
@@ -126,8 +117,10 @@ fn notify(
     feed: &Value,
     ctx: &Context,
 ) {
+    // No view of this window shows one agent, so none is held back as looked at (`viewing` is
+    // the engine's promoted one).
     let now = TickContext {
-        focused: watch.focused.load(Ordering::Relaxed),
+        focused: false,
         supported: notifier.is_supported(),
     };
     for notice in tracker.tick(feed, now) {

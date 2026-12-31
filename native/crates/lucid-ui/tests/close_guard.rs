@@ -294,6 +294,55 @@ fn unsent_text_in_a_fleet_agents_box_is_named() {
     ));
 }
 
+/// A minimized or covered window is not drawn: eframe runs `App::logic` only, and the close is
+/// decided there. The question shows once the window is up again.
+#[test]
+fn a_hidden_window_is_held_and_asks_when_shown() {
+    let mut h = open(&Hung::default(), "lucid-dark", START_SIZE);
+    type_prompt(&mut h, "a draft");
+    let mut input = egui::RawInput::default();
+    let hidden = input.viewports.entry(ViewportId::ROOT).or_default();
+    hidden.minimized = Some(true);
+    hidden.events.push(ViewportEvent::Close);
+    let ctx = h.ctx.clone();
+    let shell = h.state_mut();
+    let out = ctx.run_logic(&input, |ctx| shell.logic(ctx));
+    let sent = &out.viewport_commands[&ViewportId::ROOT];
+    for command in [
+        ViewportCommand::CancelClose,
+        ViewportCommand::Minimized(false),
+        ViewportCommand::Focus,
+    ] {
+        assert!(sent.contains(&command), "{command:?}: {sent:?}");
+    }
+    h.run_steps(3);
+    assert!(says(&h, DRAFT));
+}
+
+/// A second prompt sent mid-turn is in neither the box nor the thread: first in the
+/// hold-or-push choice, then staged above the box.
+#[test]
+fn a_prompt_that_waits_is_asked_about() {
+    let engine = Hung::default();
+    let mut h = open(&engine, "lucid-dark", START_SIZE);
+    for text in ["first", "second"] {
+        type_prompt(&mut h, text);
+        h.key_press(Key::Enter);
+        h.run_steps(4);
+    }
+    assert_eq!(engine.turns.lock().expect("lock").len(), 1, "one was sent");
+    for stage in ["Queue for next turn", ""] {
+        assert!(close(&mut h));
+        assert!(says(&h, "unsent text in a staged prompt"));
+        h.get_by_label("Stay").click();
+        h.run_steps(3);
+        if !stage.is_empty() {
+            h.get_by_label(stage).click();
+            h.run_steps(4);
+        }
+    }
+}
+
 #[test]
 fn a_restart_the_app_asked_for_is_not_asked_about() {
     let mut h = open(&Hung::default(), "lucid-dark", START_SIZE);
