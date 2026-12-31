@@ -6,7 +6,7 @@
 //! `desktop/mxc_runtime.ts`).
 //!
 //! The helper and the executor run outside every sandbox, so both are taken only from LUCID's own folder, and only when
-//! [`super::lookup::distrust`] has nothing against them. Not from PATH, `LUCID_MXC_DIR` or `~/.omp`.
+//! `lookup::distrust` has nothing against them. Not from PATH, `LUCID_MXC_DIR` or `~/.omp`.
 
 use std::cell::LazyCell;
 use std::path::Path;
