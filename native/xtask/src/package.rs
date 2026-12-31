@@ -13,6 +13,7 @@
 
 mod feed;
 mod fetch;
+mod glibc;
 mod icons;
 mod linux;
 mod sign;

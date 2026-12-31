@@ -9,7 +9,7 @@ use std::process::Command;
 
 use lucid_base::version::APP_VERSION;
 
-use super::{Result, Staged, copy, fetch, icons, run};
+use super::{Result, Staged, copy, fetch, glibc, icons, run};
 
 /// The released Electron app's package, command, menu entry and icon name.
 const PACKAGE: &str = "lucidagentide-desktop";
@@ -62,6 +62,7 @@ pub(super) fn packages(staged: &Staged<'_>) -> Result<Vec<PathBuf>> {
     let absolute = |p: &Path| std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
     let work = absolute(staged.work)?;
     let folder = absolute(staged.folder)?;
+    glibc::check(&folder)?;
     let files = absolute(staged.scratch)?.join("linux");
     let icons_dir = files.join("icons");
     fs::create_dir_all(&icons_dir).map_err(|e| format!("{}: {e}", icons_dir.display()))?;
