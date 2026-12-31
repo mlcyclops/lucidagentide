@@ -10,7 +10,7 @@
 // loopback exemption (`lucid-appcontainer.exe --register-loopback`) has to be registered before, and SCANNER_PYTHON set.
 // Works in a home folder of its own; exits 1 when a check fails.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ async function agent(ask: Ask) {
 async function prove() {
   const [lucid, kind] = process.argv.slice(2);
   if (!lucid || !kind) throw new Error("usage: windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none>");
-  const root = join(tmpdir(), `lucid-proof-${process.pid}`), home = join(root, "home");
+  const root = join(realpathSync.native(tmpdir()), `lucid-proof-${process.pid}`), home = join(root, "home");
   const failed: string[] = [];
   const check = (what: string, ok: boolean, saw: unknown = "") => {
     console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok && !saw ? "" : `: ${typeof saw === "string" ? saw : JSON.stringify(saw)}`}`);
@@ -134,8 +134,9 @@ async function prove() {
   if (kind !== "none") {
     const s = scenario("kill", "wait");
     const p = spawn(lucid, ["acp"], { env: s.env, cwd: root, stdio: ["pipe", "ignore", "inherit"] });
-    check("the agent runs", await until(join(s.ws, "seen.json")));
-    const { pids } = s.seen();
+    const runs = await until(join(s.ws, "seen.json"));
+    check("the agent runs", runs);
+    const pids = runs ? s.seen().pids : [];
     const before = processes(s.ws, pids);
     check("the processes are seen while it runs", before.length >= 3, before);
     p.kill("SIGKILL");
@@ -147,8 +148,9 @@ async function prove() {
     // A console of its own, 97 by 33, with this one's environment.
     const start = `$p = Start-Process cmd -PassThru -WindowStyle Hidden -WorkingDirectory '${root}' -ArgumentList '/c mode con cols=97 lines=33 & "${lucid}" acp'; $null = $p.Handle; Set-Content '${join(s.ws, "console")}' $p.Id; $p.WaitForExit(); Set-Content '${join(s.ws, "code")}' $p.ExitCode`;
     spawn("powershell", ["-NoProfile", "-Command", start], { env: s.env, stdio: "ignore" });
-    check("the agent runs in a console", await until(join(s.ws, "seen.json")));
-    const seen = s.seen();
+    const runs = await until(join(s.ws, "seen.json"));
+    check("the agent runs in a console", runs);
+    const seen = runs ? s.seen() : { pids: [], size: [] };
     check("the agent has the terminal and its size", seen.tty && seen.size[0] === 97 && seen.size[1] === 33, [seen.tty, seen.size]);
     const console_ = readFileSync(join(s.ws, "console"), "utf8").trim();
     const press = () => {

@@ -376,6 +376,56 @@ fn a_token_file_in_a_folder_a_container_is_given_starts_nothing() {
 }
 
 #[test]
+fn what_an_mxc_session_is_started_with_is_out_of_its_reach_and_does_not_stay() {
+    let (home, local) = (r"C:\Users\u", r"C:\Users\u\AppData\Local");
+    let fallback = mxc::request_dir(None, local, home);
+    assert_eq!(fallback, format!(r"{local}\LucidAgentIDE\mxc-requests"));
+    // A session may write everything in ~/.omp.
+    let in_omp = mxc::request_dir(Some(r"C:\Users\U\.omp\data"), local, home);
+    assert_eq!(in_omp, fallback);
+    assert_eq!(
+        mxc::request_dir(Some(r"D:\data"), local, home),
+        r"D:\data\mxc-requests"
+    );
+
+    let name = format!("lucid-mxc-{}", std::process::id());
+    let dir = std::env::temp_dir().join(name).join("mxc-requests");
+    let requests = dir.to_string_lossy().into_owned();
+    let mxc = Mxc {
+        requests: requests.clone(),
+        ..executor()
+    };
+    let argv = [r"C:\bun.exe".to_owned()];
+    let caps = ProfileCaps::TRUSTED_LOCAL;
+    let ctx = ctx_of(&json!({ "ctx": { "workspace": requests } }));
+    let why = mxc::wrap(&mxc, &argv, caps, &ctx).expect_err("its own folder");
+    assert!(why.contains(&requests) && !dir.exists(), "{why}");
+
+    let ctx = ctx_of(&json!({ "ctx": { "workspace": r"D:\ws" } }));
+    std::fs::create_dir_all(&dir).expect("folder");
+    let hour = std::time::Duration::from_hours(1);
+    let old = std::time::SystemTime::now() - hour;
+    let (stale, other) = (dir.join(format!("{:032x}.json", 7)), dir.join("notes.json"));
+    for path in [&stale, &other] {
+        let file = std::fs::File::create(path).expect("file");
+        file.set_modified(old).expect("its time");
+    }
+    let first = mxc::wrap(&mxc, &argv, caps, &ctx).expect("a plan");
+    let second = mxc::wrap(&mxc, &argv, caps, &ctx).expect("a plan");
+    assert!(!stale.exists() && other.exists());
+    // The first start's file is of now, so the second leaves it to its executor.
+    let there = |plan: &super::SandboxPlan| std::path::Path::new(&plan.args[1]).exists();
+    assert!(there(&first) && there(&second));
+    mxc::release(&first.args);
+    assert!(!there(&first) && there(&second));
+    // The arguments of no plan of this module name a file to delete.
+    let foreign = ["--config", &other.to_string_lossy(), "--"].map(str::to_owned);
+    mxc::release(&foreign);
+    assert!(other.exists());
+    std::fs::remove_dir_all(dir.parent().expect("parent")).expect("removed");
+}
+
+#[test]
 fn a_session_without_a_container_is_never_said_to_have_failed_a_check_it_did_not_take() {
     for case in cases("resolutions") {
         let Some(why) = fallback_of(&case["out"]["fallback"][0]) else {

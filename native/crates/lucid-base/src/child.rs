@@ -372,6 +372,28 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    #[test]
+    fn a_held_run_gives_both_streams_and_ends_what_it_started_at_the_timeout_or_the_limit() {
+        let long = Duration::from_secs(10);
+        let out = run_held(sh("echo out; echo err >&2; exit 3"), long, 16).expect("runs");
+        assert_eq!(
+            (out.code, out.stdout.as_slice(), out.stderr.as_slice()),
+            (Some(3), &b"out\n"[..], &b"err\n"[..])
+        );
+        // The grandchild writes the file when it outlives the run.
+        let left = std::env::temp_dir().join(format!("lucid-held-{}", std::process::id()));
+        let script = format!("(sleep 1; echo x > '{}') & wait", left.display());
+        let late = run_held(sh(&script), Duration::from_millis(200), 16).expect_err("late");
+        assert_eq!(late.kind(), io::ErrorKind::TimedOut);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!left.exists());
+        for stream in ["", " >&2"] {
+            let script = format!("echo 12345678901234567890{stream}");
+            let much = run_held(sh(&script), long, 16).expect_err("too much");
+            assert_eq!(much.kind(), io::ErrorKind::FileTooLarge, "{stream}");
+        }
+    }
+
     /// Gives `left` once, then fails.
     struct Failing {
         left: &'static [u8],
