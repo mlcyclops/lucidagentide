@@ -23,6 +23,7 @@
 // clean -f / push --force) prompts despite a standing program allow or this-turn scope. Full auto (danger mode;
 // a T4 loop dial; Fleet full auto-mode) runs it too: P-AUTO.FULL1 (ADR-0639). Only managed policy stops full auto.
 
+import { isRuled } from "../harness/omp/web_targets.ts";
 import type { DialRow } from "./goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
 import { existsSync, readFileSync } from "node:fs";
 import { readStoreFile, writeStoreFile } from "./network_whitelist.ts";
@@ -1159,6 +1160,31 @@ export function execManagedDeny(toolCall: unknown, store: ExecStore, ...requestT
 const textsIn = (input: Record<string, unknown>, keys: readonly string[]): string | null =>
   [...new Set(keys.map((k) => input[k]).filter((v): v is string => typeof v === "string" && v.trim() !== "").map((v) => v.trim()))].join("\n") || null;
 
+/** The tools of omp that start a program without being given a command (web_targets.ts isRuled), and what they start;
+ *  `UNKNOWN_PROGRAM` when the call does not say. */
+const STARTS: Readonly<Record<string, string>> = { debug: UNKNOWN_PROGRAM, lsp: UNKNOWN_PROGRAM, security_scan: UNKNOWN_PROGRAM, github: "gh", gitlab: "glab" };
+const quoted = (word: string): string => (/^[\w./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** A call of one of them. It always asks, unless every command is allowed: no program's name stands for what it does.
+ *  A program for a debugger is also rated as the command it is, so what no standing answer covers there is not covered here. */
+function classifyStart(tool: string, input: Record<string, unknown>): { cls: ExecClass; shown: string } {
+  const args = Array.isArray(input.args) ? input.args.map(String) : [];
+  const command = typeof input.program === "string" && input.program.trim() ? [input.program, ...args].map(quoted).join(" ") : null;
+  const rest = Object.entries(input).filter(([k]) => command === null || (k !== "program" && k !== "args"));
+  const listed = rest.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  const shown = [...(command === null ? [] : [command]), `tool: ${tool}`, ...listed].join("\n");
+  const inner = command === null ? null : classifyCommand(command);
+  const fatal = Buffer.byteLength(shown) > MAX_COMMAND ? WHY.size : inner?.alwaysPrompt ? inner.reason : command === null ? fatalInCode(shown, 0, { left: MAX_READ, seen: new Set() }) : null;
+  return {
+    cls: {
+      risk: "risky", tier: fatal ? "T4" : "T3", key: null, alwaysPrompt: fatal !== null,
+      reason: fatal ?? (command === null ? `${tool} can start a program` : `${tool} starts a program`),
+      programs: [...new Set([tool, ...(inner?.programs ?? []), STARTS[tool]!])],
+    },
+    shown,
+  };
+}
+
 /** The class of an exec permission ask and the text to show for it, or null when the ask is not an exec ask. A
  *  `command`, `cmd` or `script` string is always rated as a command (ADR-0841): the tool name holds the title, which the
  *  agent writes, so it picks the eval class only for an ask that carries code. Different commands in one ask are rated as
@@ -1166,6 +1192,8 @@ const textsIn = (input: Record<string, unknown>, keys: readonly string[]): strin
 export function classifyExecAsk(toolCall: unknown, toolName: string): { cls: ExecClass; shown: string } | null {
   const tc = record(toolCall);
   const input = record(tc.rawInput ?? tc.input);
+  const starts = [tc.kind, tc.name, tc.toolName].find((t): t is string => typeof t === "string" && Object.hasOwn(STARTS, t));
+  if (starts && isRuled(starts, input)) return classifyStart(starts, input);
   const command = textsIn(input, ["command", "cmd", "script"]);
   if (/\beval\b/.test(toolName)) {
     const code = textsIn(input, ["code", "source", "input"]);

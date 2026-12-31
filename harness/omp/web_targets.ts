@@ -6,10 +6,36 @@
 // omp's `read`, `grep` and `ast_grep` take a web address wherever they take a path, alone or in a list, and never ask
 // about it. An MCP tool takes one as `url`. PURE and import-free: it runs in omp's process for every tool call.
 
-/** The tools LUCID has its own rule for in every mode: a command, a website, a folder grant. `acp_config.yml` makes
+/** The tools LUCID has its own rule for in every mode: a command, a program a debugger or another tool starts, a
+ *  website, a folder grant. `acp_config.yml` makes
  *  omp ask about each of them (`tools.approval`); a test keeps the two lists equal. Any other tool omp asks about
  *  only changes something, and there the mode decides (Ask asks, Agent goes on). */
-export const RULED_TOOLS: ReadonlySet<string> = new Set(["bash", "eval", "browser", "web_search", "web", "fetch", "browser_open", "sandbox_grant_dir"]);
+export const RULED_TOOLS: ReadonlySet<string> = new Set(["bash", "eval", "browser", "web_search", "web", "fetch", "browser_open", "sandbox_grant_dir",
+  "debug", "security_scan", "github", "gitlab"]);
+
+/** What a tool that starts programs also does without starting one: it looks, or goes on with what a person allowed.
+ *  An operation that is not named here is asked about, one a newer omp adds too. */
+const NO_PROGRAM: Readonly<Record<string, ReadonlySet<string>>> = {
+  debug: new Set(["output", "threads", "stack_trace", "scopes", "variables", "disassemble", "read_memory", "loaded_sources", "modules", "sessions",
+    "set_breakpoint", "remove_breakpoint", "set_instruction_breakpoint", "remove_instruction_breakpoint", "data_breakpoint_info", "set_data_breakpoint",
+    "remove_data_breakpoint", "continue", "step_over", "step_in", "step_out", "pause", "terminate"]),
+  lsp: new Set(["diagnostics", "definition", "type_definition", "implementation", "references", "hover", "symbols", "status", "capabilities",
+    "rename", "rename_file", "reload"]),
+  github: new Set(["repo_view", "file_read", "search_issues", "search_prs", "search_code", "search_commits", "search_repos", "run_watch"]),
+  gitlab: new Set(["repo_view", "file_read", "issue_view", "mr_discussions", "search_mrs", "search_issues", "search_code", "search_commits",
+    "search_projects", "pipeline_list", "pipeline_view", "pipeline_watch", "job_log"]),
+};
+
+/** Whether LUCID's own rules decide about this call; otherwise the mode does. A language server runs commands for a raw
+ *  request and for a code action that is applied, and a debugger reads a breakpoint's condition as code. */
+export function isRuled(tool: string, input: unknown): boolean {
+  if (!RULED_TOOLS.has(tool) && tool !== "lsp") return false;
+  const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const operation = String(args.action ?? args.op ?? "").toLowerCase();
+  if (tool === "lsp" && operation === "code_actions") return args.apply !== false && args.apply !== undefined;
+  if (tool === "debug" && [args.condition, args.hit_condition].some((c) => c !== undefined && c !== "")) return true;
+  return !(Object.hasOwn(NO_PROGRAM, tool) && NO_PROGRAM[tool]!.has(operation));
+}
 
 export interface WebTarget {
   /** The address without omp's line selector. Not checked: one that is no valid URL is for the rule to refuse. */
