@@ -78,6 +78,7 @@ fn put(path: &Path, content: &[u8]) {
     fs::write(path, content).expect("written");
 }
 
+#[cfg(unix)]
 fn transcript_total(home: &Home, id: &str) -> Value {
     list::transcript(&Index::default(), &home.root, id, 0).0["total"].clone()
 }

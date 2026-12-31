@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The group `history` of the owner table: the routes that read, search, restore and tidy the saved sessions, as
-//! `desktop/dev.ts` answers them. What only a running chat knows (which sessions are held, the activity it records)
-//! is asked of the TypeScript engine; archive and delete stay with that engine, which holds the chats.
+//! The group `history` of the owner table: the routes that read, search, restore, tidy, export and import the saved
+//! sessions, as `desktop/dev.ts` answers them. What only a running chat knows (which sessions are held, the activity
+//! it records) is asked of the TypeScript engine; archive and delete stay with that engine, which holds the chats.
 //!
 //! Every route takes the UI token in its header only.
 
