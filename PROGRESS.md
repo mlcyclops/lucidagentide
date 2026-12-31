@@ -7341,3 +7341,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** `lucid-engine-rs` answers 11 session routes (list, search, transcript, timeline, restore, ingest sweep, export, import, transfer); standing answers of the exec and network prompts are saved under one lock in both engines.
 - **stubbed:** archive, delete, archive-now, archive-policy, subagents and session-mode stay with TypeScript, which holds the running chats; the Rust agent turn still saves an "always" answer without the lock.
 - **next:** move archive and delete with the chat; `agent_turn/rule.rs` takes `update_exec` and denies when it fails.
+
+## Rust engine: saved sessions, review fixes (stage 4, group `history`)
+- **shipped:** a session file that can't be read is listed as such and never counted as damaged; both windows say why a damaged or unreadable row does not open; an export names what it left out; 18,000 sessions list, search and open as fast as in TypeScript.
+- **stubbed:** restoring an archived session in the TypeScript engine still reads every head in the sessions folder first (under 1 s at 18,000).
+- **next:** move archive and delete with the chat.
