@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_HANDOFF, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
+import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_HANDOFF, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -529,7 +529,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_HANDOFF]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -569,7 +569,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_HANDOFF, { title: "t", args: {} }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_ANSWER, { id: "i", allow: false, reason: "" }], [CHAT_HANDOFF, { title: "t", args: {} }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -670,6 +670,24 @@ describe("internal calls", () => {
     await Bun.sleep(100);
     await named("c3");
     expect((await other).json.data.events).toEqual([{ type: "tool-meta", id: "c3", name: "own" }]);
+    // A call the agent asks about waits for the answer of that turn, and is a no when the turn is over.
+    for (const bad of [{}, { id: "i", allow: 1, reason: "" }]) expect((await call(CHAT_ANSWER, bad)).status).toBe(400);
+    expect((await call(CHAT_ANSWER, { id: "none", allow: true, reason: "" })).json.data).toEqual({ taken: false });
+    const agent = (path: string, body: object): Promise<{ json: any }> => ui(e, "POST", path, { target: "master", ...body });
+    const next = async (session = "rust-2"): Promise<any> => (await call(CHAT_EVENTS, { session })).json.data.events[0];
+    expect((await agent("/api/agent/tool-approval", { tool: "write", input: { path: "a" } })).json.data).toEqual({ allow: true, reason: "" });
+    const search = agent("/api/agent/tool-approval", { tool: "web_search", input: { query: "q" } });
+    const wanted = await next();
+    expect(wanted).toEqual({ type: "decide", id: expect.any(String), tool: "web_search", input: { query: "q" } });
+    expect((await call(CHAT_ANSWER, { id: wanted.id, allow: true, reason: "" })).json.data).toEqual({ taken: true });
+    expect((await call(CHAT_ANSWER, { id: wanted.id, allow: false, reason: "" })).json.data).toEqual({ taken: false });
+    expect((await search).json.data).toEqual({ allow: true, reason: "" });
+    const read = agent("/api/agent/web-read", { tool: "read", targets: [{ url: "https://a.example/" }] });
+    expect(await next()).toMatchObject({ type: "decide", targets: [{ url: "https://a.example/", direct: false }] });
+    const after = call(CHAT_EVENTS, { session: "rust-3" });
+    expect((await read).json.data).toMatchObject({ allow: false });
+    await named("c4");
+    await after;
     for (const bad of [{}, { title: 1 }]) expect((await call(CHAT_HANDOFF, bad)).status).toBe(400);
     const draft = { name: "standup", description: "Today", body: "Say what changed", mode: "send" };
     expect((await call(CHAT_HANDOFF, { title: "x", args: { commandJson: JSON.stringify(draft) } })).json.data.events).toEqual([{ type: "slash-command-created", command: expect.objectContaining(draft) }]);

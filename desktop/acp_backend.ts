@@ -1237,6 +1237,7 @@ class Backend {
 
   /** The turn of the chat while the Rust engine runs it. */
   readonly outside = new OutsideTurn<ChatEvent>();
+  private get outsideRuns(): boolean { return !this.listener && this.outside.running !== null; }
   /** Show what the agent's tools and extensions told this engine, in the turn that runs, here or there. */
   private show(e: ChatEvent): void { if (this.listener) this.emit(e); else this.outside.push(e); }
 
@@ -1313,7 +1314,7 @@ class Backend {
    *  dropped here rather than drawn under the wrong reply. Returns false when it was not delivered so the
    *  route can say so; nothing acts on it, a dropped trace costs one table row and nothing else. */
   noteJudgment(report: JudgmentReport): boolean {
-    if (report.target !== "master" || (!this.listener && this.outside.running === null)) return false;
+    if (report.target !== "master" || (!this.listener && !this.outsideRuns)) return false;
     this.show({ type: "judgment", report });
     return true;
   }
@@ -2180,6 +2181,7 @@ class Backend {
    *  with `tool`. The browser's rules and the browser's card decide. `mine` is false for an omp without a chat of its
    *  own: nobody can be asked for it, and lockdown counts it as a CUI session. */
   webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
+    if (mine && this.outsideRuns) return this.outside.decide({ tool, targets }, signal);
     const audit = (reason: string, severity: "high" | "medium") => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity, tool: "web-read", reason: reason.slice(0, 200), sessionId: this.sessionId ?? undefined });
     const diag = (t: WebTarget, decision: string) => this.recordGateDiag({ kind: "egress", tool: tool.slice(0, 40), target: t.url.slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision });
     const rule = (t: WebTarget): WebRule => {
@@ -2205,13 +2207,14 @@ class Backend {
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
-  async approveCall(tool: string, input: unknown, mine: boolean): Promise<WebAnswer> {
+  async approveCall(tool: string, input: unknown, mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
     const row = dialRow(tool, "", input);
     if (mine && (row === "edit" || row === "delete" || row === "subagent")) {
       return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
+    if (mine && this.outsideRuns) return this.outside.decide({ tool, input }, signal);
     const ask = mine ? this.acp?.onRequest : undefined;
     const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
     return { allow, reason: allow ? "" : `this ${tool} call was not allowed. Go on without it, or ask the user` };

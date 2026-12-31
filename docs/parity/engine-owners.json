@@ -710,6 +710,7 @@
         "ANY /internal/agent/prepare",
         "ANY /internal/agent/restart",
         "ANY /internal/busy",
+        "ANY /internal/chat/answer",
         "ANY /internal/chat/ask",
         "ANY /internal/chat/ended",
         "ANY /internal/chat/events",

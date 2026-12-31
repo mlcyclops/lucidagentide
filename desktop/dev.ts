@@ -3351,6 +3351,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
   chatEnded: (turn) => backend.turnEnded(turn),
   chatEvents: (session) => backend.outside.next(session),
+  chatAnswer: (id, answer) => backend.outside.answer(id, answer),
   isUsageLimit: matchesUsageLimitText,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
@@ -4637,7 +4638,7 @@ return Bun.serve({
         const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
         const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
         const lane = target !== "" && target !== "master";
-        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master")) });
+        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master", req.signal)) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));

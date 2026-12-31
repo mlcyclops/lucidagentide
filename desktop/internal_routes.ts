@@ -12,6 +12,7 @@ import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts";
 import { slashCommandCreateDraft } from "../harness/commands/handoff.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
+import type { WebAnswer } from "./web_read_policy.ts";
 
 export const INTERNAL_HEADER = "x-lucid-internal";
 export const AGENT_RESTART = "/internal/agent/restart";
@@ -30,6 +31,7 @@ export const CHAT_MODEL = "/internal/chat/startup-model";
 export const CHAT_ENDED = "/internal/chat/ended";
 export const CHAT_LIMIT = "/internal/chat/usage-limit";
 export const CHAT_EVENTS = "/internal/chat/events";
+export const CHAT_ANSWER = "/internal/chat/answer";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
@@ -74,6 +76,8 @@ export interface InternalCalls {
   chatEnded(turn: EndedTurn): void;
   /** What the agent's tools told this engine since the last call, for the turn of `session`; waits for the first. */
   chatEvents(session: string): Promise<unknown[]>;
+  /** Whether a call that was among those events may run. False when it does not wait (any more). */
+  chatAnswer(id: string, answer: WebAnswer): boolean;
   /** Whether a provider's error says that the account's limit is used up. */
   isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
@@ -95,9 +99,19 @@ function blockOf(b: Record<string, unknown>): InternalBlock | null {
 
 const isReason = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= REASON_MAX;
 
-/** What a report's reach-out to the network is audited as, or null. Nothing else can be put into the audit this way. */
+/** A decision about a call of the Rust engine's agent, or null. */
+function decisionOf({ decision, severity, tool, tier, reason, sessionId }: Record<string, unknown>, type: "exec_decision" | "egress_decision"): SecurityEventInput | null {
+  if ((decision !== "allow" && decision !== "block") || (severity !== "critical" && severity !== "high" && severity !== "medium")) return null;
+  if (!isReason(tool) || !isReason(reason) || (sessionId !== undefined && typeof sessionId !== "string")) return null;
+  if (tier !== undefined && (typeof tier !== "string" || !/^T[0-4]$/.test(tier))) return null;
+  return { category: type === "exec_decision" ? "exec" : "egress", type, decision, severity, tool, reason, tier, sessionId };
+}
+
+/** What a report's reach-out to the network or a decision about a call is audited as, or null. Nothing else can be put
+ *  into the audit this way. */
 function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, reason } = b;
+  if (type === "exec_decision" || type === "egress_decision") return decisionOf(b, type);
   if (type !== "report_fetch" && type !== "report_pr_list") return null;
   const tool = type === "report_fetch" ? "git" : "gh";
   if (b.tool !== tool || !isReason(reason)) return null;
@@ -179,6 +193,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_ENDED: run = (body) => { const t = endedOf(body); if (!t) return bad("not a turn"); calls.chatEnded(t); return done(); }; break;
     case CHAT_LIMIT: run = ({ error }) => typeof error === "string" ? done({ limited: calls.isUsageLimit(error) }) : bad("no error"); break;
     case CHAT_EVENTS: run = async ({ session }) => typeof session === "string" && session ? done({ events: await calls.chatEvents(session) }) : bad("not a turn"); break;
+    case CHAT_ANSWER: run = ({ id, allow, reason, anySite }) => typeof id === "string" && typeof allow === "boolean" && typeof reason === "string"
+      ? done({ taken: calls.chatAnswer(id, { allow, reason, ...(allow && anySite === true ? { anySite } : {}) }) }) : bad("not an answer"); break;
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
