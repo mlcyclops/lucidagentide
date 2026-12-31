@@ -147,10 +147,13 @@ export const MAX_STEPS = 40;
 export const MAX_RUNS_PER_WINDOW = 3;
 export const RUN_WINDOW_MS = 5 * 60_000;
 
+/** The engine's refusal of a send while a turn runs (TURN_ALREADY_RUNNING in acp_backend.ts, which the page cannot import). */
+export const SEND_REFUSED_BUSY = "A chat turn is already running";
+
 export type RecoveryTrigger =
   /** The chat stream reported its connection state (ndjson_stream onRecovery). */
   | { kind: "connection"; state: "reconnecting" | "failed" }
-  /** A send did not start a turn. `already-running` = the engine refused it with "A chat turn is already running". */
+  /** A send did not start a turn. `already-running` = the engine refused it with SEND_REFUSED_BUSY. */
   | { kind: "send-failed"; reason: "unreachable" | "already-running" };
 
 /** One look at the engine. `turnRunning` is null when the turn status could not be read. */

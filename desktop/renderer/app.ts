@@ -17,7 +17,7 @@ import { newlyStuck } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0
 import { attentionSettingChange, attentionSettingsHtml, initAttentionBell } from "./attention_bell.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" bell
 import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatus } from "./turn_restore.ts";
 // P-RECOVER.1 (ADR-0385): the pure recovery supervisor + the thread-tail recovery notice / incident Submit dialog.
-import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
+import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, SEND_REFUSED_BUSY, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
 import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNotice, showRecoveryNotice, type NoticeAction } from "./incident_notice.ts";
 import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
@@ -2818,10 +2818,10 @@ async function send(): Promise<void> {
   // A refusal (the lane is busy with a card or queue turn) arrives on the prompt stream as a lone error and
   // never on the watch, so a turn that produced nothing else releases the watch at once instead of hiding
   // the running turn's output for the grace period.
-  let laneRan = false;
+  let laneRan = false, laneFailed = false; // the `done` behind an error is no sign that the turn ran
   try { await renderChatTurn(text, (onEvent) => lane
     // P-FLEET.L19: pasted images ride the lane prompt as ACP image blocks (the lane's P-FLEET.L3 wire).
-    ? bridge.fleetPrompt(lane.laneId, sendText, (e: LaneEvent) => { if (e.type !== "error") { laneRan = true; settleFiles(true); } (onEvent as (e: LaneEvent) => void)(e); }, images.map((b) => ({ data: b.data, mimeType: b.mimeType })), withFiles)
+    ? bridge.fleetPrompt(lane.laneId, sendText, (e: LaneEvent) => { if (e.type === "error") laneFailed = true; else if (!laneFailed) { laneRan = true; settleFiles(true); } (onEvent as (e: LaneEvent) => void)(e); }, images.map((b) => ({ data: b.data, mimeType: b.mimeType })), withFiles)
     : bridge.sendPrompt(sendText, (e: ChatEvent) => { if (e.type === "turn-snapshot") settleFiles(true); onEvent(e); }, images, turnFrom ?? undefined, p2pShare, withFiles), { laneId: lane?.laneId }); }
   finally {
     settleFiles(false);
@@ -2843,8 +2843,8 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   // turn-snapshot say "Reconnected": a fresh send's own stream opens with a snapshot too.
   let rejoined = adopted;
   // P-RECOVER.1 (ADR-0385): a real prompt always opens with a turn-snapshot, so a stream error BEFORE one
-  // means the engine refused the send ("A chat turn is already running") and no turn exists.
-  let sawSnapshot = false, refused = false;
+  // means the engine refused the send and no turn exists. `failure` is that error, or one that ended a running turn.
+  let sawSnapshot = false, failure = "";
   state.streaming = true; state.streamStartedAt = Date.now(); setSendEnabled();
   renderQueued(); // a stack that came back with the composer says "Push now" while this turn runs
 
@@ -3144,16 +3144,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       if (!opts.laneId) superviseRecovery({ kind: "connection", state: e.state }, true, turnHooks);
       return;
     }
-    // The engine's stream-failure envelope ({type:"error"}) is outside ChatEvent, so compare the wire string.
-    const wireType: string = e.type;
-    if (wireType === "error" && !sawSnapshot && !adopted && !opts.laneId) { refused = true; return; }
+    if (e.type === "done" && terminal) return; // the `done` behind an error that already ended the turn here
+    if (e.type === "error" && !opts.laneId && !isStartRefusal(e.message)) { failure = e.message || "The chat stream failed."; return; }
     // A LANE turn ends on its own error with no `done` (fleet_lanes.prompt): a refusal (busy, stopped,
     // recovery failed) before anything ran, or a turn that died mid-way. Both were dropped here before, so
     // the bubble sat on "Connection lost; turn status unknown" and Send stayed blocked for a turn that
     // did not exist.
-    if (wireType === "error" && opts.laneId) {
+    if (e.type === "error" && opts.laneId) {
       terminal = true;
-      const why = ("message" in e && typeof e.message === "string" && e.message) || "the agent did not accept the prompt";
+      const why = e.message || "the agent did not accept the prompt";
       const started = buf.trim() || sawTool;
       stopThinkingCues(); finishHud(); setPhase(started ? "Failed" : "Not sent"); paintHud();
       if (started) { buf += `\n\n[turn ended in error: ${why}]`; (node as MsgNode)._md = buf; renderAnswerBody(streamEl, buf, marks); }
@@ -3161,20 +3160,23 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       state.streaming = false; setSendEnabled();
       return;
     }
-    if (e.type === "done" && refused) {
+    if (e.type === "done" && failure && !sawSnapshot && !adopted) {
       terminal = true;
       stopThinkingCues(); finishHud(); setPhase("Not sent"); paintHud();
-      streamEl.textContent = "Not sent: the engine reported that another turn was still running. Checking the engine.";
+      const busy = failure === SEND_REFUSED_BUSY;
+      streamEl.textContent = busy ? "Not sent: the engine reported that another turn was still running. Checking the engine." : `Not sent: ${failure}`;
       state.streaming = false; setSendEnabled();
-      superviseRecovery({ kind: "send-failed", reason: "already-running" }, false, masterRecoveryHooks(owner, {
-        onDone: () => {
-          const ta = $("#input") as HTMLTextAreaElement | null;
-          if (!ta || ta.value.trim() || !text) return undefined;
-          ta.value = text; autosize(ta); setSendEnabled();
-          return "Your message is back in the composer. Send it again when you are ready.";
-        },
+      const giveBack = (): string | undefined => {
+        const ta = $("#input") as HTMLTextAreaElement | null;
+        if (!ta || ta.value.trim() || !text) return undefined;
+        ta.value = text; autosize(ta); setSendEnabled();
+        return "Your message is back in the composer. Send it again when you are ready.";
+      };
+      if (busy) superviseRecovery({ kind: "send-failed", reason: "already-running" }, false, masterRecoveryHooks(owner, {
+        onDone: giveBack,
         retry: undefined, // the user's next send is the retry
       }));
+      else giveBack();
       return;
     }
     // P-TURN-RECOVERY-SNAPSHOT: canonical state replaces deltas and never becomes speech or P2P input.
@@ -3350,6 +3352,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       liveTurn.pending = e.pending ?? []; liveTurn.pendingAt = Date.now(); // P-INTERJECT.3: the freshest pending-call snapshot, aged locally by the Check-in card
       if (!slowNoticed) { slowNoticed = true; const c = slowToastCopy(e.waitedMs, e.pending); showToast({ tone: "warn", title: c.title, desc: c.desc, timeout: 9000 }); }
     }
+    else if (e.type === "note") { if (e.text) addNoteChip(e.text); }
     // P-HEALTH.1: the harness noticed this session go quiet and acted on it. Same treatment as `slow` - the
     // phase line names the wait; the transcript gets a note only when the user must act (P-HEALTH.3).
     else if (e.type === "health") { setPhase(e.action === "recover" ? "Recovering the session" : "Checking on the session"); paintHud(); noteHealth(e); }
@@ -3360,6 +3363,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);
+      if (failure) buf = `${buf}\n\n[turn ended in error: ${failure}]`.trim();
       if (!noResponse) netResend = null; // P-NETSTAT.1: a turn that answered ends any resend budget
       // Don't clobber the no-response notice with an empty answer body.
       if (!(noResponse && !buf.trim())) { const chipped = renderAnswerBody(streamEl, buf, marks); /* P-CHAT.A sections / P-CHAT.B chips */ if (chipped) dropThoughtsWindow(); }
