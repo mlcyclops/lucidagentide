@@ -113,6 +113,10 @@ impl Told {
     }
 
     /// The page went to another address before it had loaded. Its own redirect goes on; a stopped one is a failure.
+    #[cfg_attr(
+        target_os = "macos",
+        expect(dead_code, reason = "wry reports no load failure on macOS")
+    )]
     pub(super) fn went_on(&self) {
         if self.page.borrow().stopped.is_some() {
             self.failed("the page was left");

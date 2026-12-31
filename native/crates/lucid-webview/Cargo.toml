@@ -36,7 +36,62 @@ webkit2gtk = { version = "3", features = ["v2_40"] }
 # The event wry does not pass on (src/host/frames_windows.rs).
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation"] }
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# The agent's window (src/host/agent_macos.rs): the crates wry is built on.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSBitmapImageRep",
+  "NSEvent",
+  "NSGraphics",
+  "NSGraphicsContext",
+  "NSImage",
+  "NSImageRep",
+  "NSResponder",
+  "NSView",
+  "NSWindow",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "objc2-core-foundation",
+  "NSData",
+  "NSDictionary",
+  "NSError",
+  "NSGeometry",
+  "NSNotification",
+  "NSOperation",
+  "NSProcessInfo",
+  "NSRange",
+  "NSString",
+  "NSTimer",
+  "NSURL",
+  "NSValue",
+] }
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "objc2-app-kit",
+  "objc2-core-foundation",
+  "WKContentRuleList",
+  "WKContentRuleListStore",
+  "WKContentWorld",
+  "WKFrameInfo",
+  "WKPreferences",
+  "WKSnapshotConfiguration",
+  "WKUserContentController",
+  "WKWebView",
+  "WKWebViewConfiguration",
+] }
 
 # Loads the web view library of a package with the first page (src/library.rs).
 [target.'cfg(all(target_os = "linux", not(lucid_webkitgtk)))'.dependencies]

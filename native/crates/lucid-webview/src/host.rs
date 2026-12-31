@@ -737,7 +737,7 @@ mod native {
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
             #[cfg(windows)]
-            super::frames_windows::guard(&web, gate)?;
+            super::frames_windows::guard(&web, move |to| gate.navigate(to))?;
             Ok(Open {
                 #[cfg(target_os = "linux")]
                 keyboard: super::keyboard_x11::Keyboard::new(&web, window),
