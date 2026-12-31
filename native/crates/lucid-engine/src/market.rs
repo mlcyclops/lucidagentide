@@ -9,6 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use hyper::StatusCode;
+use lucid_vault::engine_vault::VaultState;
 use lucid_vault::market_auth_store::{MarketAuthStore, ReceiptPatch};
 use lucid_vault::market_token::{AuthView, parse_token_record};
 use lucid_vault::vault_store::VaultStore;
@@ -24,6 +25,8 @@ const RENEW: &str = "/api/market/auth/renew";
 /// The store's sign-in and receipts.
 pub struct Market {
     store: MarketAuthStore<Arc<VaultStore>>,
+    /// The vault under `store`, to say whether it opens.
+    vault: Arc<VaultStore>,
 }
 
 impl fmt::Debug for Market {
@@ -78,8 +81,23 @@ impl Market {
     /// The vault is opened at the first request that needs it.
     #[must_use]
     pub fn new(vault: VaultStore) -> Self {
+        let vault = Arc::new(vault);
         Self {
-            store: MarketAuthStore::new(Arc::new(vault)),
+            store: MarketAuthStore::new(Arc::clone(&vault)),
+            vault,
+        }
+    }
+
+    /// The answer to a write of the sign-in or the receipts that failed. On a key store that does not open
+    /// nothing was changed, and the answer says so.
+    fn not_written(&self, error: &str, cause: &std::io::Error) -> Outcome {
+        if self.vault.status().state == VaultState::Ok {
+            kept_not(error, cause)
+        } else {
+            kept_not(
+                "the key store could not be opened, so nothing was changed",
+                cause,
+            )
         }
     }
 
@@ -88,7 +106,7 @@ impl Market {
             return fail(StatusCode::BAD_REQUEST, "not a sign-in record");
         };
         if let Err(e) = self.store.set_market_auth(&record) {
-            return kept_not("the engine vault did not keep the sign-in", &e);
+            return self.not_written("the engine vault did not keep the sign-in", &e);
         }
         let mut data = json!({
             "signedIn": true,
@@ -128,7 +146,7 @@ impl Market {
             drop: drop.unwrap_or_default(),
         };
         self.store.write_receipts(&patch).map_or_else(
-            |e| kept_not("the engine vault did not keep the receipts", &e),
+            |e| self.not_written("the engine vault did not keep the receipts", &e),
             |count| done(&json!({ "count": count })),
         )
     }

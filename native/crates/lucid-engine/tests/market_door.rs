@@ -274,3 +274,52 @@ async fn renewing_is_left_to_typescript_and_the_token_is_needed() {
         "nothing opened a vault"
     );
 }
+
+#[tokio::test]
+async fn a_vault_that_does_not_open_refuses_a_change_and_stays_as_it_is() {
+    let dir = Folder::new();
+    let (auth, receipts) = ("/api/market/auth", "/api/market/receipts");
+    let signed_in = front(&dir.0).await;
+    let call = ("POST", auth, record(&json!({})));
+    assert_eq!(answer(&signed_in, &call).await[0], 200);
+    drop(signed_in);
+    std::fs::write(dir.0.join("master.bin"), [9u8; 32]).expect("another key");
+    let vault = dir.0.join("lucid-engine-vault");
+    let files = || {
+        let mut names: Vec<String> = std::fs::read_dir(&vault)
+            .expect("the vault folder")
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| name.starts_with("secrets.v1"))
+            .collect();
+        names.sort();
+        let bytes = std::fs::read(vault.join("secrets.v1.json")).expect("the vault");
+        (names, bytes)
+    };
+    let before = files();
+    let calls: Vec<(&str, &str, String)> = vec![
+        ("POST", auth, record(&json!({ "email": "b@example.com" }))),
+        ("POST", receipts, r#"{"set":{"w1":5}}"#.to_owned()),
+        ("POST", receipts, r#"{"drop":["w1"]}"#.to_owned()),
+    ];
+    let front = front(&dir.0).await;
+    let mut ours = Vec::new();
+    for call in &calls {
+        ours.push(answer(&front, call).await);
+        assert_eq!(files(), before, "after {} {}", call.1, call.2);
+    }
+    let theirs = bun(TYPESCRIPT, &json!({ "dir": dir.0, "calls": calls }));
+    assert_eq!(files(), before, "after TypeScript");
+    for (i, ours) in ours.iter().enumerate() {
+        assert_eq!(ours, &theirs[i], "{} {}", calls[i].1, calls[i].2);
+        assert_eq!(ours[0], 500);
+        assert_eq!(
+            ours[1]["error"],
+            "the key store could not be opened, so nothing was changed"
+        );
+    }
+}
