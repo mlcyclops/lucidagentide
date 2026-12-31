@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
 
+use crate::agent::{AgentWindow, Do};
 use crate::message::LucidMessage;
 use crate::window::OldWindow;
 
@@ -59,6 +60,8 @@ pub enum Source {
     },
     /// The whole old window. It has the engine's token, so it is no page's frame: see [`crate::window`].
     Window(Box<OldWindow>),
+    /// The agent's browser, a window of its own: see [`crate::agent`]. It takes only [`View::ask`].
+    Agent(AgentWindow),
 }
 
 /// Without the document or the address: either can carry a credential.
@@ -72,6 +75,7 @@ impl fmt::Debug for Source {
                 .finish_non_exhaustive(),
             Self::Remote { .. } => f.debug_struct("Remote").finish_non_exhaustive(),
             Self::Window(w) => w.fmt(f),
+            Self::Agent(a) => a.fmt(f),
         }
     }
 }
@@ -99,6 +103,8 @@ pub enum Command {
     Load(ViewId, Source),
     /// Hand this to the frame around the page.
     Call(ViewId, Value),
+    /// Ask the agent's window for this, under this number.
+    Ask(ViewId, u64, Do),
     /// Photograph what the view shows; answered with [`Event::Shot`].
     Shot(ViewId),
     /// The user pressed outside the page: the keyboard is the window's again.
@@ -269,6 +275,14 @@ impl View {
     /// Says `fields` to the old window (`lucidWindow` in `window.js`).
     pub fn tell(&self, fields: Map<String, Value>) {
         self.call(Value::Object(fields));
+    }
+
+    /// Asks the agent's window for `what`. [`crate::agent::Said::Done`] answers with the same `n`.
+    pub fn ask(&self, n: u64, what: Do) {
+        self.views
+            .lock()
+            .commands
+            .push(Command::Ask(self.id, n, what));
     }
 
     /// Gives the keyboard back to the window, for a press outside the page.

@@ -60,8 +60,8 @@ pub fn frame_src(source: &Source) -> String {
                         .replace(',', "%2C")
                 },
             ),
-        // Its document is the engine's, with a policy of its own.
-        Source::Window(_) => "'none'".to_owned(),
+        // Neither is in our page: one document is the engine's, the other window has none of ours.
+        Source::Window(_) | Source::Agent(_) => "'none'".to_owned(),
     }
 }
 

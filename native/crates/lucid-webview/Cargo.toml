@@ -12,6 +12,9 @@ trial = []
 
 [dependencies]
 lucid-base.workspace = true
+# Which hosts are near or stopped by the organization's lists (src/agent.rs).
+lucid-policy.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
 raw-window-handle = "0.6"
@@ -25,9 +28,10 @@ wry = "0.58"
 gdkx11 = "0.19"
 glib-unix = "0.22"
 gtk = "0.19"
+javascriptcore-rs = "2"
 x11rb = "0.13"
 png.workspace = true
-webkit2gtk = { version = "3", features = ["v2_38"] }
+webkit2gtk = { version = "3", features = ["v2_40"] }
 
 # The event wry does not pass on (src/host/frames_windows.rs).
 [target.'cfg(windows)'.dependencies]

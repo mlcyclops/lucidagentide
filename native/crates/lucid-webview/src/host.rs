@@ -151,12 +151,20 @@ impl Host {
     }
 }
 
+#[cfg(web_host)]
+#[path = "host/agent.rs"]
+mod agent;
 #[cfg(all(windows, web_host))]
 #[path = "host/frames_windows.rs"]
 mod frames_windows;
 #[cfg(all(target_os = "linux", web_host))]
 #[path = "host/keyboard_x11.rs"]
 mod keyboard_x11;
+#[cfg(web_host)]
+#[cfg_attr(target_os = "linux", path = "host/agent_linux.rs")]
+#[cfg_attr(windows, path = "host/agent_windows.rs")]
+#[cfg_attr(target_os = "macos", path = "host/agent_macos.rs")]
+mod system;
 
 #[cfg(web_host)]
 mod native {
@@ -176,6 +184,7 @@ mod native {
         WebViewBuilder,
     };
 
+    use super::agent::Agent;
     use super::{Scale, Wake};
     use crate::geom::Bounds;
     use crate::message;
@@ -285,6 +294,8 @@ mod native {
                 }
                 Source::Remote { url, sandbox } => (url, Some(sandbox)),
                 Source::Window(w) => return self.call(&json!({ "open": w.place })),
+                // Not a view of this kind (`Native::load`).
+                Source::Agent(_) => return,
             };
             let call = json!({ "frame": { "src": src, "sandbox": sandbox } });
             self.send(Some(src), &call);
@@ -293,15 +304,19 @@ mod native {
 
     /// Tells the panel of one view something.
     #[derive(Clone)]
-    struct Say {
+    pub(super) struct Say {
         views: Views,
         wake: Wake,
         id: ViewId,
     }
 
     impl Say {
-        fn event(&self, event: Event) {
+        pub(super) fn event(&self, event: Event) {
             self.views.push(self.id, event);
+            (self.wake)();
+        }
+
+        pub(super) fn wake(&self) {
             (self.wake)();
         }
     }
@@ -413,6 +428,8 @@ mod native {
         views: Views,
         wake: Wake,
         open: BTreeMap<ViewId, Open>,
+        /// The agent's windows. They are no part of LUCID's, so no panel's end closes them.
+        agents: BTreeMap<ViewId, Agent>,
         /// GTK gets its turns until then.
         #[cfg(target_os = "linux")]
         turns_until: Option<std::time::Instant>,
@@ -424,6 +441,7 @@ mod native {
                 views,
                 wake,
                 open: BTreeMap::new(),
+                agents: BTreeMap::new(),
                 #[cfg(target_os = "linux")]
                 turns_until: None,
             }
@@ -432,12 +450,17 @@ mod native {
         /// Whether GTK has work: for the open views, or for the end of the last one.
         #[cfg(target_os = "linux")]
         pub(super) fn turns(&self) -> bool {
-            !self.open.is_empty() || self.turns_until.is_some()
+            self.any_open() || self.turns_until.is_some()
+        }
+
+        #[cfg(target_os = "linux")]
+        fn any_open(&self) -> bool {
+            !self.open.is_empty() || !self.agents.is_empty()
         }
 
         #[cfg(target_os = "linux")]
         fn turn(&mut self) {
-            if !self.open.is_empty() {
+            if self.any_open() {
                 self.turns_until = Some(std::time::Instant::now() + LAST_TURNS);
             } else if self
                 .turns_until
@@ -472,6 +495,11 @@ mod native {
                             }
                         }
                     }
+                    Command::Ask(id, n, what) => {
+                        if let Some(agent) = self.agents.get_mut(&id) {
+                            agent.ask(n, what);
+                        }
+                    }
                     Command::Shot(id) => self.shot(id),
                     Command::Blur(id) => {
                         if let Some(text) = self.open.get(&id).and_then(Open::blur) {
@@ -481,9 +509,18 @@ mod native {
                     }
                     Command::Close(id) => {
                         self.open.remove(&id);
+                        self.agents.remove(&id);
                     }
                 }
             }
+            self.agents.retain(|id, agent| {
+                let stays = agent.turn();
+                if !stays {
+                    self.views.push(*id, Event::Closed);
+                    (self.wake)();
+                }
+                stays
+            });
             for open in self.open.values_mut() {
                 open.flush();
             }
@@ -494,7 +531,7 @@ mod native {
         #[cfg(target_os = "linux")]
         fn note_work(&self) {
             WORK.set(match self.turns_until {
-                _ if !self.open.is_empty() => Work::Open,
+                _ if self.any_open() => Work::Open,
                 Some(at) => Work::Until(at),
                 None => Work::None,
             });
@@ -505,6 +542,18 @@ mod native {
             #[cfg(target_os = "linux")]
             {
                 self.turns_until = Some(std::time::Instant::now() + LAST_TURNS);
+            }
+            if let Source::Agent(a) = &source {
+                let say = Say {
+                    views: self.views.clone(),
+                    wake: Arc::clone(&self.wake),
+                    id,
+                };
+                match Agent::open(a, say.clone()) {
+                    Ok(agent) => drop(self.agents.insert(id, agent)),
+                    Err(why) => say.event(Event::Failed(why)),
+                }
+                return;
             }
             if let Source::Window(w) = &source {
                 let at = self.open.get_mut(&id);
@@ -839,7 +888,7 @@ mod native {
 
     /// A cairo picture as PNG.
     #[cfg(target_os = "linux")]
-    fn encode(surface: gtk::cairo::Surface) -> Result<Vec<u8>, String> {
+    pub(super) fn encode(surface: gtk::cairo::Surface) -> Result<Vec<u8>, String> {
         use gtk::cairo::{Format, ImageSurface};
         let mut image = ImageSurface::try_from(surface).map_err(|_| "no picture".to_owned())?;
         if !matches!(image.format(), Format::ARgb32 | Format::Rgb24) {

@@ -1,0 +1,275 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The agent's window on every system: what it answers, and what of its page is let through. The window and the web view
+//! themselves are the system's part, `Window` in `agent_*.rs`.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use serde_json::{Value, json};
+use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebContext, WebViewBuilder};
+
+use super::native::Say;
+use super::system::Window;
+use crate::agent::{self, AgentWindow, Do, Done, GLOW, Gate, Page, Said};
+use crate::views::Event;
+
+/// How an answer reaches the one who asked.
+pub(super) type Answer = Box<dyn FnOnce(Result<Value, String>)>;
+
+/// What the system's part tells.
+pub(super) struct Told {
+    say: Say,
+    gate: Gate,
+    page: RefCell<Page>,
+    /// The [`Do::Load`] that waits for its page.
+    loading: Cell<Option<u64>>,
+    /// Addresses the page wanted in a new window: they load in this one, at the next turn.
+    next: RefCell<Vec<String>>,
+    /// A page has loaded and has no glow yet.
+    bare: Cell<bool>,
+    /// The page moved on by itself: the end of the load it left says nothing.
+    left: Cell<bool>,
+    closed: Cell<bool>,
+}
+
+impl Told {
+    fn answer(&self, n: u64, result: Result<Value, String>) {
+        let page = self.page.borrow().clone();
+        self.said(Said::Done(Done { n, result, page }));
+    }
+
+    fn said(&self, said: Said) {
+        self.say.event(Event::Message(said.into_message()));
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Page)) {
+        let mut page = self.page.borrow_mut();
+        let old = page.clone();
+        change(&mut page);
+        if *page != old {
+            let now = page.clone();
+            drop(page);
+            self.said(Said::Page(now));
+        }
+    }
+
+    /// Asks the gate about a navigation of the window or of a frame.
+    pub(super) fn may_go(&self, to: &str) -> bool {
+        match self.gate.navigate(to) {
+            Ok(()) => true,
+            Err(why) => {
+                let at = match &why {
+                    agent::Refused::NeedsApproval(host) => host.clone(),
+                    // A page may offer a link of any scheme and length.
+                    _ => to.chars().take(80).collect(),
+                };
+                self.change(|p| p.stopped = Some(at));
+                false
+            }
+        }
+    }
+
+    pub(super) fn moved(&self, url: String) {
+        self.change(|p| {
+            if p.url != url {
+                *p = Page {
+                    url,
+                    ..Page::default()
+                };
+            }
+        });
+    }
+
+    fn titled(&self, title: String) {
+        self.change(|p| p.title = title);
+    }
+
+    fn loaded(&self) {
+        if self.left.take() {
+            return;
+        }
+        self.bare.set(true);
+        self.say.wake();
+        if let Some(n) = self.loading.take() {
+            self.answer(n, Ok(Value::Null));
+        }
+    }
+
+    /// The page could not be loaded.
+    pub(super) fn failed(&self, why: &str) {
+        if let Some(n) = self.loading.take() {
+            let stopped = self.page.borrow().stopped.clone();
+            self.answer(
+                n,
+                Err(stopped.map_or_else(
+                    || why.to_owned(),
+                    |to| format!("LUCID stopped a redirect to {to}"),
+                )),
+            );
+        }
+    }
+
+    /// The page went to another address before it had loaded. Its own redirect goes on; a stopped one is a failure.
+    #[cfg_attr(
+        windows,
+        expect(dead_code, reason = "WebView2 reports one end per page")
+    )]
+    pub(super) fn went_on(&self) {
+        if self.page.borrow().stopped.is_some() {
+            self.failed("the page was left");
+        } else {
+            self.left.set(true);
+        }
+    }
+
+    /// The user closed the window, or the page closed itself.
+    pub(super) fn closed(&self) {
+        self.closed.set(true);
+        self.say.wake();
+    }
+}
+
+/// The agent's window.
+pub(super) struct Agent {
+    window: Window,
+    told: Rc<Told>,
+    /// Whether the engine is out of the page's reach, so pages may load. Until then the first address waits.
+    guarded: Rc<Cell<Option<Result<(), String>>>>,
+    first: Option<(u64, String)>,
+}
+
+impl Agent {
+    pub(super) fn open(a: &AgentWindow, say: Say) -> Result<Self, String> {
+        let told = Rc::new(Told {
+            say,
+            gate: Gate::new(a.engine_port),
+            page: RefCell::default(),
+            loading: Cell::default(),
+            next: RefCell::default(),
+            bare: Cell::default(),
+            left: Cell::default(),
+            closed: Cell::default(),
+        });
+        make_store(&a.store)?;
+        #[cfg(target_os = "linux")]
+        gtk::init().map_err(|e| format!("GTK could not start: {e}"))?;
+        let mut store = WebContext::new(Some(a.store.clone()));
+        let window = Window::open(a, rules(&mut store, &told), &told)?;
+        let guarded = Rc::new(Cell::new(None));
+        let (tell, wake) = (Rc::clone(&guarded), Rc::clone(&told));
+        window.keep_from(
+            a,
+            Box::new(move |r| {
+                tell.set(Some(r.map(drop)));
+                wake.say.wake();
+            }),
+        );
+        Ok(Self {
+            window,
+            told,
+            guarded,
+            first: None,
+        })
+    }
+
+    /// What there is to do between two questions. False once the window is closed.
+    pub(super) fn turn(&mut self) -> bool {
+        if self.told.closed.get() {
+            return false;
+        }
+        self.window.turn(&self.told);
+        if let Some(guarded) = self.guarded.take() {
+            if let Some((n, url)) = self.first.take() {
+                match &guarded {
+                    Ok(()) => self.window.load(&url),
+                    // Without its guard the window loads nothing.
+                    Err(why) => {
+                        self.told.loading.set(None);
+                        self.told
+                            .answer(n, Err(format!("the engine could not be kept apart: {why}")));
+                    }
+                }
+            }
+            self.guarded.set(Some(guarded));
+        }
+        for url in self.told.next.take() {
+            if self.told.may_go(&url) {
+                self.window.load(&url);
+            }
+        }
+        if self.told.bare.take() {
+            self.window.script(GLOW, Box::new(|_| ()));
+        }
+        let url = self.told.page.borrow().url.clone();
+        self.window.set_title(&agent::window_title(&url));
+        true
+    }
+
+    pub(super) fn ask(&mut self, n: u64, what: Do) {
+        let told = Rc::clone(&self.told);
+        let answer: Answer = Box::new(move |result| told.answer(n, result));
+        match what {
+            Do::Load(url) => match self.told.gate.open(&url) {
+                Ok(url) => {
+                    self.told.loading.set(Some(n));
+                    self.told.change(|p| p.stopped = None);
+                    self.told.left.set(false);
+                    self.first = Some((n, url));
+                }
+                Err(why) => answer(Err(why.to_string())),
+            },
+            Do::Mouse(mouse, x, y) => answer(self.window.mouse(mouse, x, y).map(Value::from)),
+            Do::Key(key, held) => answer(self.window.key(&key, &held).map(Value::from)),
+            Do::Text(text) => self.window.text(&text, answer),
+            Do::Fill(text) => self.window.fill(&text, answer),
+            Do::Script(js) => self.window.script(&js, answer),
+            Do::Shot(widest) => self.window.shot(widest, answer),
+            Do::Size => {
+                let (w, h) = self.window.size();
+                answer(Ok(json!([w, h])));
+            }
+        }
+    }
+}
+
+/// The folder of the window's cookies, for the user alone.
+fn make_store(folder: &std::path::Path) -> Result<(), String> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(folder).map_err(|e| {
+        format!(
+            "the browser's folder {} cannot be made: {e}",
+            folder.display()
+        )
+    })
+}
+
+/// What the page may do, the same on every system. No script bridge, no download, no permission, no second window.
+fn rules<'a>(store: &'a mut WebContext, told: &Rc<Told>) -> WebViewBuilder<'a> {
+    let [goes, opens, titled, loads] = std::array::from_fn(|_| Rc::clone(told));
+    WebViewBuilder::new_with_web_context(store)
+        .with_devtools(false)
+        .with_focused(true)
+        .with_hotkeys_zoom(false)
+        .with_back_forward_navigation_gestures(false)
+        .with_navigation_handler(move |to| goes.may_go(&to))
+        .with_new_window_req_handler(move |url, _| {
+            opens.next.borrow_mut().push(url);
+            opens.say.wake();
+            NewWindowResponse::Deny
+        })
+        .with_download_started_handler(|_, _| false)
+        .with_permission_handler(|_| PermissionResponse::Deny)
+        .with_document_title_changed_handler(move |title| titled.titled(title))
+        .with_on_page_load_handler(move |event, url| match event {
+            PageLoadEvent::Started => loads.moved(url),
+            PageLoadEvent::Finished => loads.loaded(),
+        })
+}
