@@ -236,7 +236,7 @@ fn again(
     let few = failed.len() <= FEW;
     for (job, line) in failed {
         let name = name_of(job);
-        if !few || name.contains("race") {
+        if !few || name.contains("_race") {
             still.push(line);
             continue;
         }
