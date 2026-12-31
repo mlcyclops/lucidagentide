@@ -209,3 +209,44 @@ fn char_code_graph_missing_root_is_an_empty_graph() {
     let g = build_code_graph(&t.path().join("nope"), 0);
     assert_eq!((g.file_count, g.edge_count), (0, 0));
 }
+
+#[test]
+fn char_code_graph_two_edges_whose_names_run_together_are_both_kept() {
+    let t = Tmp::new("cg");
+    t.write("a.ts", "import x from './xa.ts';");
+    t.write("a.tsx", "import y from './a.ts';");
+    t.write("xa.ts", "");
+    assert_eq!(build_code_graph(t.path(), 1).edge_count, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_code_graph_what_is_no_regular_file_is_left_out() {
+    let t = Tmp::new("cg");
+    t.write("b.ts", "");
+    let made = std::process::Command::new("mkfifo")
+        .arg(t.path().join("a.ts"))
+        .status();
+    assert!(made.is_ok_and(|s| s.success()));
+    std::os::unix::fs::symlink("a.ts", t.path().join("to-fifo.ts")).unwrap();
+    std::os::unix::fs::symlink("b.ts", t.path().join("to-file.ts")).unwrap();
+    let root = t.path().to_owned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(build_code_graph(&root, 1)));
+    let g = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a FIFO is not read");
+    let ids: Vec<_> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["b.ts", "to-file.ts"]);
+}
+
+#[test]
+fn char_code_graph_the_saved_graph_is_replaced_whole() {
+    let t = fixture();
+    t.write(".omp/codegraph.json", "old");
+    let held = t.path().join("held");
+    std::fs::hard_link(t.path().join(".omp/codegraph.json"), &held).unwrap();
+    ingest_code_graph(t.path(), 1);
+    assert_eq!(std::fs::read_to_string(held).unwrap(), "old");
+    assert!(code_graph_status(t.path()).ingested);
+}

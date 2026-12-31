@@ -12,6 +12,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { errCode, withRetry, writeAtomic } from "./atomic_file.ts";
+import { mustOwn } from "./engine_owners.ts";
 
 export type BoardLayout = "side" | "grid4" | "focus" | "free";
 export interface Board { id: string; name: string; agents: string[]; layout: BoardLayout; focus?: string }
@@ -256,6 +257,7 @@ export function openBoards(dir: string): BoardsStore {
       if (!r.ok) return r;
       const body = JSON.stringify(r.data, null, 2);
       if (body !== JSON.stringify(before, null, 2)) {
+        mustOwn("fleet-boards");
         mkdirSync(dir, { recursive: true });
         writeAtomic(path, body);
       }

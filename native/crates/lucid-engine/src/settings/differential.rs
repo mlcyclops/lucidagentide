@@ -7,9 +7,10 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
@@ -30,16 +31,11 @@ use crate::workspace::Workspace;
 /// Starts the engine, asks it what `INPUT` says and writes each answer with the settings file after it to `OUTPUT`.
 const SCRIPT: &str = r#"
 const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
-const { createServer } = await import("node:net");
 const { join } = await import("node:path");
 const { createHash, createHmac } = await import("node:crypto");
-const { REPO, INPUT, OUTPUT, SETTINGS, LOG } = process.env;
-const probe = createServer();
-await new Promise((r) => probe.listen(0, "127.0.0.1", r));
-const port = probe.address().port;
-probe.close();
+const { REPO, INPUT, OUTPUT, SETTINGS, LOG, PORT: port } = process.env;
 const token = "ui".padEnd(64, "0");
-const env = { ...process.env, PORT: String(port), LUCID_MAIN_TOKEN: token, LUCID_VAULT_MAIN_TOKEN: "vault-token" };
+const env = { ...process.env, LUCID_MAIN_TOKEN: token, LUCID_VAULT_MAIN_TOKEN: "vault-token" };
 const engine = Bun.spawn([process.execPath, "--preload", process.env.KEY_STORE, join(REPO, "desktop/dev.ts")], { env, cwd: process.env.HOME, stdin: "ignore", stdout: "ignore", stderr: Bun.file(LOG) });
 const nonce = Buffer.alloc(32, 7);
 const mac = (...parts) => createHmac("sha256", "vault-token").update(Buffer.concat(parts.map((p) => Buffer.from(p)))).digest("hex");
@@ -65,6 +61,21 @@ const KEY_STORE: &str = r#"
 import { _setVaultBackendForTest } from "REPO/desktop/engine_vault.ts";
 _setVaultBackendForTest(() => ({ kind: "libsecret", read: () => Buffer.alloc(32, 7), create: () => false }));
 "#;
+
+/// A free port that no other test of this program gets: engines of tests that run at once start on theirs.
+fn own_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let n = std::process::id()
+            .wrapping_mul(61)
+            .wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
+        // Below the ports the system gives out, and beside those of `tests/common`.
+        let port = 19_000 + u16::try_from(n % 1_000).expect("small");
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            return port;
+        }
+    }
+}
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
@@ -293,6 +304,7 @@ fn typescript(begin: &Begin, requests: &[Asked]) -> Vec<Seen> {
         .env("OUTPUT", at("output"))
         .env("SETTINGS", lucid.settings())
         .env("LOG", at("log"))
+        .env("PORT", own_port().to_string())
         .output()
         .expect("bun runs");
     let log = fs::read_to_string(at("log")).unwrap_or_default();

@@ -6,7 +6,9 @@
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::process::Command;
+use std::time::Duration;
 
+use lucid_base::child::run_held;
 use tokio::runtime::Runtime;
 
 use super::{Attachment, Engine, Host, Launch, SESSION, run_argv};
@@ -15,7 +17,8 @@ use crate::egress::{self, AuditFile};
 use crate::policy::{EngineKind, cli_master_session};
 use crate::preflight::resolve_scanner_env;
 use crate::repo::{Env, process_env, repo_root};
-use crate::sandbox::live_resolution;
+use crate::sandbox::windows::runtime_verdict;
+use crate::sandbox::{live_resolution, mxc, windows_host};
 use crate::scanner_probe::{PROBE_TIMEOUT, probe_scanner};
 use crate::signals::{Ended, Watch, run_unwatched};
 
@@ -45,16 +48,25 @@ impl Machine {
     }
 
     fn spawn(&self, launch: &Launch) -> io::Result<Ended> {
-        let mut cmd = Command::new(&launch.cmd);
-        cmd.args(&launch.args)
-            .current_dir(&launch.cwd)
-            .env_clear()
-            .envs(&launch.env);
-        match self.watch.borrow_mut().as_mut() {
-            Some(watch) => watch.run(&self.runtime, cmd),
-            None => run_unwatched(&self.runtime, cmd),
-        }
+        let cmd = command(launch);
+        // The request of a Windows container holds the session's variables: it is not left on the disk.
+        mxc::release_later(&launch.args);
+        let ended = match self.watch.borrow_mut().as_mut() {
+            Some(watch) => watch.run(&self.runtime, cmd, launch.breakaway),
+            None => run_unwatched(&self.runtime, cmd, launch.breakaway),
+        };
+        mxc::release(&launch.args);
+        ended
     }
+}
+
+fn command(launch: &Launch) -> Command {
+    let mut cmd = Command::new(&launch.cmd);
+    cmd.args(&launch.args)
+        .current_dir(&launch.cwd)
+        .env_clear()
+        .envs(&launch.env);
+    cmd
 }
 
 /// A line of the attach as the session writes it: the attach starts its lines as the TypeScript launcher
@@ -128,6 +140,10 @@ pub fn start_here(argv: &[String], err: &mut dyn Write) -> i32 {
         proxy: &|| {
             let file = machine.audit.borrow_mut().take()?;
             egress::start(&machine.runtime, file)
+        },
+        grants: &windows_host::grants,
+        boots: &|launch| {
+            runtime_verdict(run_held(command(launch), Duration::from_secs(60), 1 << 20))
         },
         spawn: &|launch| machine.spawn(launch),
     };

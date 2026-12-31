@@ -247,6 +247,78 @@ with a message and does not start: its engine finds a group in use that this pro
 engine still does, and the way there and back with the real engine. It does not show a second LUCID, an older release or
 `LUCID_ENGINE_DIRECT`.
 
+## The group `fleet-boards`
+
+The built-in table gives it to this program. It answers the eight `/api/fleet/boards*` routes over
+`<data folder>/fleet-boards.json` with `lucid_workspace::fleet_boards`. Every front door on a data folder may own the
+group at once: each change holds the lock `fleet-boards-write`. The TypeScript engine does not write the file while it
+does not own the group. Way back: `--owners` with `{"fleet-boards": "typescript"}`.
+
+Differences: a body that is no JSON gets 500 `{"ok":false,"error":"internal error"}`, where the engine's own server
+answers with its error page.
+
+## The group `folders`
+
+The built-in table gives it to this program. It answers `/api/fs/list` with `lucid_attach::fs_browse` inside the
+managed `workspaceRoots`, and `POST /api/fs/pickfolder` with the system's folder dialog. It has no state files.
+
+Differences: the one-dialog-at-a-time rule holds in each program by itself, so the TypeScript engine's dialog for a
+sandbox folder grant and this one can be open at once.
+
+## The group `goal-reads`
+
+The built-in table gives it to this program. It answers `/api/goal/reports`, `resumable`, `stats` and `scopes` from the
+loop files of the current workspace; the loop and the moves of reports are the TypeScript engine's. `scopes` runs git
+under host git's rules, with the saved key names the TypeScript engine gives (`GET /api/vault/list`).
+
+Differences: on a repository that borrows objects from outside itself (a `--shared` or `--reference` clone) this program
+does not run git (`lucid-workspace/PORTING.md`): `scopes` gives empty lists and says why in the log. The TypeScript
+engine lists its branches.
+
+## The group `code-graph`
+
+The built-in table gives it to this program. It answers `/api/codegraph` on the current workspace with
+`lucid_workspace::code_graph`: both levels are read, and the file graph is built and saved as `.omp/codegraph.json`.
+`POST` with `{"level": "symbol"}` is lent to the TypeScript engine, which alone writes `.omp/codegraph-symbol.json`.
+Every front door on a data folder may own the group at once: the file lies in the workspace, which apps on other data
+folders write as well, so a lock of the data folder would not keep it to one writer.
+
+Differences: this program lists a folder by name, the TypeScript engine under bun as the system gives it, so nodes and
+edges can come in another order.
+
+## The group `system`
+
+The built-in table gives it to this program. On Linux it answers `/api/system` from `/proc` and `ps`; on other systems
+the request is lent to the TypeScript engine. It has no state files.
+
+## The group `market`
+
+The built-in table gives it to this program. It answers the store sign-in and world receipt routes with
+`lucid_vault::market_auth_store`, on the engine vault, which every program writes under the vault's own lock.
+`POST /api/market/auth/renew` is lent to the TypeScript engine, which has the HTTPS client.
+
+When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
+the TypeScript engine. The vault is that of the group `settings`, opened once for both.
+
+## The group `git-ai`
+
+The built-in table gives it to this program. It answers `/api/git-ai/status` and `commit` (`src/git_ai.rs`, as
+`desktop/git_ai.ts`): git runs as the user with `lucid_workspace::host_git`, a commit runs the repository's hooks
+unless the organization's policy forbids it, and each decision goes to the TypeScript engine's audit. An agent's folder
+is asked of `GET /api/fleet/status`. `POST /api/git-ai/draft` asks a model and is lent to the TypeScript engine.
+
+Differences: the output of a hook that refused a commit is kept by this program, so it does not survive a change of the
+owner. While the TypeScript engine is down, status and commit answer 500.
+
+On a repository that borrows objects from outside itself (a `--shared` or `--reference` clone) this program does not run
+git (`lucid-workspace/PORTING.md`): status and commit refuse with the reason, where the TypeScript engine works.
+
+Kept as they are, also known: a hook that runs longer than 180 s is reported as a rejected commit, as by the TypeScript
+engine, even where git had already made the commit.
+
+Kept as they are, also known: the 500 of a status or commit without the TypeScript engine does not say that the engine
+is restarting.
+
 ## The group `incidents`
 
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,

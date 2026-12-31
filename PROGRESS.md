@@ -7336,3 +7336,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** `lucid-engine-rs` answers and owns the group `settings` and the vault's routes; the TypeScript engine behind it sends its changes; a held file on Windows is tried again and a failed save keeps the old file; several LUCIDs change one settings file in turn, and an agent that missed a change gets it later.
 - **stubbed:** nine requests stay with TypeScript (Headroom, the AskSage lists and persona, the limits probe, the test of own model servers).
 - **next:** the chat's groups read settings and keys in Rust; Headroom and the AskSage lists move with them.
+## Engine: groups with nothing in their way move to Rust
+- **shipped:** fleet boards, folder list, goal reads, code graph, system reads, store sign-in and the commit panel's status and commit are answered by `lucid-engine-rs`, each in a group of its own (`native/crates/lucid-engine/PORTING.md`); the TypeScript engine still answers all of them under `LUCID_ENGINE_DIRECT=1`.
+- **stubbed:** build-info and net-status stay in TypeScript (no version of one source, no HTTPS client in Rust), as do the routes of `assist` that need a model answer; renewing the store sign-in, the symbol graph and the commit draft are lent to it.
+- **next:** a TLS client for the Rust engine, or leave net-status and the sign-in renewal where they are.

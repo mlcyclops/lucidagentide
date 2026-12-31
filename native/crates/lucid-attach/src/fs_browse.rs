@@ -174,6 +174,9 @@ impl Pm {
             abs = a;
             let parts = self.parts(r, abs, true);
             return self.build(&device, abs, &parts);
+        } else if matches!(self, Pm::Win32) && device.is_empty() {
+            // `\folder` lies on the drive of the current folder.
+            device = self.split_root(&Self::cwd()).0;
         }
         if !abs {
             rest = p;

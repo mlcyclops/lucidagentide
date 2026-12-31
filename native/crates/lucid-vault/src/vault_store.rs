@@ -816,12 +816,40 @@ impl MarketVault for Arc<VaultStore> {
         Ok(entry.map(|e| e.value.expose().to_owned()))
     }
 
-    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
-        Ok(VaultStore::put(self, &typed_put(write))?.set_aside)
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<()> {
+        self.put_as(&typed_put(write), Unopenable::Refuse)?;
+        Ok(())
     }
 
-    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()> {
-        self.put_as(&typed_put(write), Unopenable::Refuse)?;
+    fn update(
+        &self,
+        reference: &str,
+        kind: VaultKind,
+        label: &str,
+        change: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> io::Result<()> {
+        let mut stored = false;
+        let written = self.vault.mutate_readable(|current| {
+            let held = current.get(reference).map(|e| &e.value);
+            let Some(value) = change(held.map(Secret::expose)) else {
+                return VaultDelta {
+                    del: held.map(|_| reference.to_owned()).into_iter().collect(),
+                    ..VaultDelta::default()
+                };
+            };
+            stored = true;
+            let value = Secret::from(value.as_str());
+            let meta = VaultMetaPatch {
+                kind: Some(kind),
+                label: Some(label.to_owned()),
+                rotated_at: held.filter(|held| **held != value).map(|_| js::now_ms()),
+                ..VaultMetaPatch::default()
+            };
+            one(reference, value, meta, Some(VaultSource::Typed))
+        })?;
+        if stored {
+            self.notify(&stored_meta(&written, reference)?);
+        }
         Ok(())
     }
 

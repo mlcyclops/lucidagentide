@@ -82,7 +82,7 @@ Kept in `parse_process_list`: a `ps` line whose command holds a line terminator 
 
 No TypeScript original. `OwnedChild` starts the engine in a process group (Linux, macOS) or a job object (Windows) of its own and says which processes of a listing are in it. On unix the child is not reaped before the value is dropped, so the group's id stays its own. `windows-sys` (Windows only) is there for this and for ending a process through its handle.
 
-Tests with real processes: `tests` on unix, `windows_tests` on Windows (an engine started suspended runs and its exit code arrives; a helper whose parent has ended stays in the job; a process with another creation time is left alone and the right one is ended). `lucid-app`'s `boot::tests` run real processes on both, on Windows through `windows_processes`.
+Tests with real processes: `tests` on unix, `windows_tests` on Windows (an engine started suspended runs and its exit code arrives; a helper whose parent has ended stays in the job; a process with another creation time is left alone and the right one is ended; a process leaves a `KillJob` only where `Breakaway` allows it). `lucid-app`'s `boot::tests` run real processes on both, on Windows through `windows_processes`.
 
 ### url_policy
 
