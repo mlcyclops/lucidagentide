@@ -99,37 +99,30 @@ Function .onInit
 FunctionEnd
 
 ; A version installed for all users lies in Program Files; only its own uninstaller, elevated, removes it. Without
-; that the installation stops, so that the computer never has two.
-Function RemoveForAllUsers
-  StrCpy $R9 "64"
-  ${Do}
-    SetRegView $R9
-    ReadRegStr $R2 HKLM "${UNINSTALL_KEY}" "UninstallString"
-    ${If} $R2 != ""
-      !insertmacro QuotedPath $R2 $R3
-      ExecShellWait "runas" "$R3" "/S /KEEP_APP_DATA /allusers --updated" SW_HIDE
-      ; The uninstaller goes on from a copy of itself; wait for its last step, two minutes at most.
-      ${For} $R4 1 120
-        ReadRegStr $R2 HKLM "${UNINSTALL_KEY}" "UninstallString"
-        ${If} $R2 == ""
-          ${ExitFor}
-        ${EndIf}
-        Sleep 1000
-      ${Next}
-      ${If} $R2 != ""
-        SetRegView default
-        MessageBox MB_OK|MB_ICONSTOP "The version of Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again." /SD IDOK
-        SetErrorLevel 2
-        Quit
+; that the installation stops, so that the computer never has two. SetRegView takes no variable: one copy per view.
+!macro RemoveForAllUsersIn VIEW
+  SetRegView ${VIEW}
+  ReadRegStr $R2 HKLM "${UNINSTALL_KEY}" "UninstallString"
+  ${If} $R2 != ""
+    !insertmacro QuotedPath $R2 $R3
+    ExecShellWait "runas" "$R3" "/S /KEEP_APP_DATA /allusers --updated" SW_HIDE
+    ; The uninstaller goes on from a copy of itself; wait for its last step, two minutes at most.
+    ${For} $R4 1 120
+      ReadRegStr $R2 HKLM "${UNINSTALL_KEY}" "UninstallString"
+      ${If} $R2 == ""
+        ${ExitFor}
       ${EndIf}
+      Sleep 1000
+    ${Next}
+    ${If} $R2 != ""
+      SetRegView default
+      MessageBox MB_OK|MB_ICONSTOP "The version of Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again." /SD IDOK
+      SetErrorLevel 2
+      Quit
     ${EndIf}
-    ${If} $R9 == "32"
-      ${ExitDo}
-    ${EndIf}
-    StrCpy $R9 "32"
-  ${Loop}
+  ${EndIf}
   SetRegView default
-FunctionEnd
+!macroend
 
 ; Ends what runs from the install folder, after asking unless the updater started this.
 Function StopApp
@@ -198,7 +191,8 @@ FunctionEnd
 
 Section "install"
   InitPluginsDir
-  Call RemoveForAllUsers
+  !insertmacro RemoveForAllUsersIn 64
+  !insertmacro RemoveForAllUsersIn 32
   Call StopApp
   Call RemoveOld
   SetOutPath "$INSTDIR"

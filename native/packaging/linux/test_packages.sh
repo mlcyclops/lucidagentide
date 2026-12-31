@@ -54,8 +54,12 @@ removed_ok() {
     [ -f "$mine" ] || fail "a file in the home folder is gone"
 }
 
+# A home of root's own: a CI container's HOME belongs to the runner's user, and lucid refuses such a folder.
+HOME=$(mktemp -d)
+export HOME
+
 # What a removal must leave alone.
-mine=${HOME:-/root}/.config/LucidAgentIDE/test-keeps-this
+mine=$HOME/.config/LucidAgentIDE/test-keeps-this
 mkdir -p "${mine%/*}"
 : >"$mine"
 
@@ -106,7 +110,8 @@ deb | rpm)
     ;;
 appimage)
     work=$(mktemp -d)
-    trap 'rm -rf -- "$work"' EXIT
+    # The app's last processes may still write there as they end.
+    trap 'rm -rf -- "$work" 2>/dev/null || true' EXIT
     cp -- "$dir/LucidAgent-x86_64.AppImage" "$work/app.AppImage"
     chmod +x "$work/app.AppImage"
     cd "$work"
