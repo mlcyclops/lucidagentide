@@ -224,7 +224,7 @@ jobs:
       - name: lucid-app --version smoke
         if: steps.tests.outputs.smoke != 'false'
         shell: bash
-        run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(cargo pkgid -p lucid-app | sed 's/.*[#@]//')"
+        run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(sed -n 's/^export const APP_VERSION = "\([^"]*\)";.*/\1/p' ../desktop/version.ts)"
       - name: delete the build (Windows)
         if: always() && runner.os == 'Windows'
         shell: bash
