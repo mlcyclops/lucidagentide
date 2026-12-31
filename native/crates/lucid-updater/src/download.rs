@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{self, Read as _, Write};
+use std::io::{self, Read as _, Seek as _, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha512};
@@ -289,10 +289,12 @@ impl Updates {
         };
         // A part that does not end in the right hash may be an older attempt's damage: once more from zero.
         for _ in 0..2 {
+            // Not `append`: Windows refuses to shorten a file opened so.
             let mut file = OpenOptions::new()
                 .read(true)
-                .append(true)
+                .write(true)
                 .create(true)
+                .truncate(false)
                 .open(part)
                 .map_err(disk)?;
             let mut hash = Sha512::new();
@@ -319,6 +321,7 @@ impl Updates {
                 if status != 206 && have > 0 {
                     // The server sends it all again.
                     file.set_len(0).map_err(disk)?;
+                    file.rewind().map_err(disk)?;
                     hash = Sha512::new();
                     have = 0;
                 }
