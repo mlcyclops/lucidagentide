@@ -763,7 +763,7 @@
         { "file": "omp:lucid-sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
         { "file": "omp:run/contained/**", "by": ["harness/runs/sandbox_exec.ts"] },
         { "file": "omp:run/daemon/", "by": ["harness/runs/sandbox_exec.ts"] },
-        { "file": "omp:lucid-exec.json", "by": ["desktop/exec_policy.ts"] },
+        { "file": "omp:lucid-exec.json", "by": ["desktop/network_whitelist.ts"] },
         { "file": "omp:lucid-egress.json", "by": ["desktop/network_whitelist.ts"] },
         { "file": "omp:lucid-whitelist.json", "by": ["desktop/network_whitelist.ts"] },
         { "file": "data:secret-intake.json", "by": ["desktop/secret_intake.ts"] },
