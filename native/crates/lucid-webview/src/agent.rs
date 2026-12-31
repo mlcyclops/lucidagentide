@@ -413,7 +413,7 @@ html.lucid-snap-flash { animation: lucidAgentBreathe 3.2s ease-in-out infinite, 
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 })()";
 
-/// Flashes the page once ([`GLOW`]).
+/// Flashes the page once, for a picture (`GLOW` has the animation).
 pub const FLASH: &str = r#"(() => { const h = document.documentElement; h.classList.remove("lucid-snap-flash"); void h.offsetWidth; h.classList.add("lucid-snap-flash"); setTimeout(() => h.classList.remove("lucid-snap-flash"), 500); })()"#;
 
 #[cfg(test)]
