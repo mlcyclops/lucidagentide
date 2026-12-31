@@ -8,7 +8,7 @@
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 300 bun native/crates/lucid-engine/tests/real_chat.ts BINARY'
 
-import { appendFileSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, lucid, until, type Door } from "./real_common.ts";
 
@@ -20,6 +20,11 @@ const L = await lucid((root) => {
   const steps = join(root, "steps.json");
   const call = { sessionUpdate: "tool_call", toolCallId: "c1", title: "Reading a.txt", kind: "read", status: "pending", rawInput: { path: "a.txt" } };
   const settled = { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: "alpha" } }] };
+  const start = (toolCallId: string, title: string, kind: string, rawInput: object): object => ({ update: { sessionUpdate: "tool_call", toolCallId, title, kind, status: "pending", rawInput } });
+  const end = (toolCallId: string, more: object = {}): object => ({ update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed", ...more } });
+  const rest = { pause: 60 }; // a call is open or ended in both when the progress is made
+  const spec = { spec_version: 1, spec_id: "reader", name: "Reader", description: "Reads", mode: "built-agent", tools: [], egress: [], selfEdit: "individual", nodes: [{ id: "a", kind: "prompt", label: "Read", prompt: "Read it" }], edges: [], created_at: 1, updated_at: 1 };
+  const cut = { details: { meta: { truncation: { totalBytes: 9000, outputBytes: 3000, artifactId: "7" } } } };
   writeFileSync(steps, JSON.stringify({
     chat: true,
     models: { offered: ["p/one", "p/two"], refuse: ["p/gone"] },
@@ -28,7 +33,18 @@ const L = await lucid((root) => {
     prompts: {
       hello: [{ thought: "hm" }, { chunk: "good " }, { chunk: "day" }],
       "with a tool": [{ update: call }, { update: settled }, { chunk: "read it" }],
+      "with others": [start("t1", "Two readers", "other", { tasks: [{ agent: "scout", name: "One", task: "## Goal\nRead  a" }, { agent: "scout", name: "Two", task: "Read b" }, { task: "Read c" }] }), rest, end("t1"),
+        rest, start("t2", "", "other", { op: "wait" }), rest, end("t2"), { chunk: "all read" }],
+      "with files": [start("f1", "Writing the page", "edit", { path: "out/page.html", content: "<p>1</p>" }), rest, end("f1", { rawOutput: cut }),
+        rest, start("f2", "Writing the design", "edit", { path: "DESIGN.md", content: "Square." }), rest, end("f2", { kind: "edit", title: "A picture", content: [{ type: "content", content: { type: "image", mimeType: "image/JPG", data: "aGk=" } }, { type: "image", mimeType: "text/html", data: "aGk=" }] }),
+        rest, start("f3", "preview_open: notes.md", "other", { path: "notes.md" }), rest, end("f3"), { chunk: "written" }],
+      "with drafts": [start("d1", "Opens the builder", "other", { specJson: JSON.stringify(spec) }), rest, end("d1"),
+        rest, start("d2", "Makes a command", "other", { commandJson: JSON.stringify({ name: "standup", description: "Today", body: "Say what changed", mode: "send" }) }), rest, end("d2"),
+        rest, start("d3", "Makes another", "other", { commandJson: "{" }), rest, end("d3"), { chunk: "drafted" }],
+      "with a block": [{ warn: "[BLOCKED tool_call:bash] severity=high findings=zero-width" }, { warn: '[LUCID_EXTENSION_LEFT_OUT] {"name":"viz_extension","reason":"no file"}' }, { pause: 700 }, { chunk: "blocked" }],
+      "with reports": [start("m1", "Looks at it", "other", { q: 1 }), { pause: 3000 }, end("m1"), { chunk: "seen" }],
       "a long one": [{ chunk: "it begins" }, { hang: true }],
+      "a session that did not start": [{ error: "omp: LUCID did not start this session: a part is missing. Reinstall LUCID to repair it: your settings and sessions stay. (1)" }],
       "a refusal": [{ error: "the model is away" }],
       nothing: [],
     },
@@ -47,8 +63,13 @@ const trace = join(L.root, "trace");
 function same(events: Event[]): unknown[] {
   const out: Event[] = [];
   for (const raw of events) {
-    if (raw.type === "ping" || raw.type === "progress" || raw.type === "usage") continue;
-    const event: Event = JSON.parse(JSON.stringify(raw, (key, value: unknown) => /^(turnId|sessionId|startedAt|elapsedMs|ts|at)$/.test(key) ? typeof value : value));
+    if (raw.type === "ping" || raw.type === "usage") continue;
+    // The one after a call. The others come by the clock.
+    if (raw.type === "progress" && out.at(-1)?.type !== "tool-meta") continue;
+    const event: Event = JSON.parse(JSON.stringify(raw, (key, value: unknown) => /^(turnId|sessionId|startedAt|elapsedMs|lastSignalMs|ts|at|created_at|updated_at)$/.test(key) ? typeof value : value));
+    if (event.type === "block") event.id = typeof event.id;
+    // How long earlier turns took is not the same for the second of the two.
+    if (raw.progress instanceof Object && "estimate" in raw.progress) event.progress = { ...raw.progress, elapsedMs: 0, lastSignalMs: 0, estimate: Object.keys(raw.progress.estimate as object).sort() };
     const last = out.at(-1);
     if (last?.type === event.type && (event.type === "token" || event.type === "thinking")) last.text = `${last.text}${event.text}`;
     else out.push(event);
@@ -111,6 +132,32 @@ async function choices(said: Record<string, unknown>): Promise<void> {
   said["a new omp"] = await answer("/api/config/refresh", {});
 }
 
+/** What the agent's tools and extensions tell LUCID while a turn runs. */
+async function reports(): Promise<unknown> {
+  const turn = await L.ask("POST", "/api/chat", { text: "with reports", requestId: "reports" });
+  await Bun.sleep(1000); // the call is open
+  const told = {
+    name: await answer("/api/tool/meta", { id: "m1", name: "mcp__see" }),
+    "no name": await answer("/api/tool/meta", { id: "m1" }),
+    preview: await answer("/api/preview/open", { path: "out/none.html" }),
+    "another session": await answer("/api/agent/beat", { session: "nope" }),
+  };
+  return { told, events: same(events(await turn.text())) };
+}
+
+/** omp writes down that the provider refused, and gives its words as the answer. */
+async function refused(): Promise<unknown> {
+  const { data } = await L.ask("GET", "/api/chat/status").then((r) => r.json());
+  const folder = join(L.root, "home", ".omp", "agent", "sessions", "real");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, `2026_${data.sessionId}.jsonl`);
+  const lines = [{ type: "session", id: data.sessionId, timestamp: new Date().toISOString(), cwd: L.root }, { type: "message", id: "a1", message: { role: "assistant", content: [], stopReason: "error", errorStatus: 429, errorMessage: "You have hit your usage limit", timestamp: Date.now() + 60_000 } }];
+  writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  const said = await answer("/api/chat", { text: "hello" });
+  rmSync(file);
+  return said;
+}
+
 async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; sent: unknown[] }> {
   writeFileSync(trace, "");
   const said: Record<string, unknown> = {};
@@ -132,6 +179,13 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   said["a file that is gone"] = await say("hello", { attachments: ["gone-1"] });
   said["who watches"] = await say("hello", { share: { view: 1, edit: 1 } });
   said.tool = await say("with a tool");
+  said["work for others"] = await say("with others");
+  said.files = await say("with files");
+  said.drafts = await say("with drafts");
+  said["a block of the gate"] = await say("with a block");
+  said.reports = await reports();
+  said["a provider's refusal"] = await refused();
+  said["not started"] = await say("a session that did not start");
   said.refusal = await say("a refusal");
   said.nothing = await say("nothing");
 
@@ -141,8 +195,8 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   check(`${owner}: the turn runs without its window`, status.data?.running === true, status);
   const second = L.ask("POST", "/api/chat", { text: "and this" }).then(async (r) => same(events(await r.text())));
   const long = L.ask("POST", "/api/chat", { text: "x".repeat(5000) }).then(async (r) => same(events(await r.text())));
-  // The window takes 45 s of silence for a lost connection. The progress view is not in Rust yet.
-  await first(await L.ask("POST", "/api/chat/attach", { requestId: "long" }), owner === "rust" ? "ping" : "progress");
+  // The window takes 45 s of silence for a lost connection.
+  await first(await L.ask("POST", "/api/chat/attach", { requestId: "long" }), "progress");
   const attached = await L.ask("POST", "/api/chat/attach", { requestId: "long" });
   await until("omp to have the prompt", async () => readFileSync(trace, "utf8").includes("a long one"));
   await Bun.sleep(300); // the second message is on its way
@@ -177,6 +231,9 @@ await L.run(async () => {
   for (const what of wrong) console.log(`${what}\n  typescript ${JSON.stringify(theirs.said[what])}\n  rust       ${JSON.stringify(ours.said[what])}`);
   for (const what of Object.keys(theirs.said).filter((w) => !wrong.includes(w))) console.log(`  ok  ${what}`);
   if (!Bun.deepEquals(theirs.sent, ours.sent)) console.log(`sent\n  typescript ${JSON.stringify(theirs.sent)}\n  rust       ${JSON.stringify(ours.sent)}`);
+  const seen = JSON.stringify(theirs.said);
+  for (const type of ["progress", "subagent", "tool-image", "preview-available", "preview-activity", "design-available", "agent-builder-open", "slash-command-created", "extension-left-out", "block", "error"]) check(`${type} is compared`, seen.includes(`"type":"${type}"`));
+  check("the refusal is compared", seen.includes('"providerStatus":429'));
   check("both say the same", wrong.length === 0, wrong);
   check("omp gets the same prompts", Bun.deepEquals(theirs.sent, ours.sent));
   await L.stop(door);

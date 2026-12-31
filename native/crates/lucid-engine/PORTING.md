@@ -464,6 +464,12 @@ the extensions.
 to the TypeScript engine (`/internal/chat/preamble`, `ended`, `usage-limit`), which still keeps the persona, the profile
 and the logs of turns.
 
+`src/chat/beside.rs` says what a turn makes besides its answer: the picture of how far it is (`turn_progress.ts`, sent
+after each call and every 5 s), previews, design documents, blocks of the gate and extensions left out (from the error
+output of omp), and why a provider refused. The agent's tools and extensions report to the TypeScript engine, which
+holds their tokens; it hands the reports on (`/internal/chat/events`, asked again and again while a turn runs) and
+checks the agents and slash commands a call drafts (`/internal/chat/handoff`).
+
 `src/chat/config.rs` keeps the models, modes and commands of omp and answers `/api/config`, `/api/config/refresh`,
 `/api/setConfig`, `/api/modes`, `/api/uimode` and `/api/commands`. It writes `omp-catalog.json` of
 `desktop/lean_start.ts` (blob `15221f0935bc4073c669c736baa454239096122f`), `lastModel`, `modelsSeen` and `mainFullAuto`.
@@ -488,4 +494,8 @@ On purpose different:
 - What came in the 4 ms after a write goes to the window in one piece. TypeScript writes one for each event. An answer
   of 100,000 pieces: some 240 reads for the window, and 12,000 with TypeScript.
 - A window that is 4,096 events behind is let go and attaches again. TypeScript keeps everything in memory.
+- A line omp writes to its error output counts also when it comes in two pieces. TypeScript misses it then.
+- How long earlier turns took is read from the end of `lucid-latency.jsonl` when the chat begins. A call that says
+  nothing is judged by its silence alone: whether its process works (`call_pulse.ts`) is not looked at yet.
+- The lines `[ASKSAGE_DIAG]` are not kept for the error of a turn yet.
 - On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet.

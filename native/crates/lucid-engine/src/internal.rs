@@ -644,6 +644,67 @@ impl InternalCalls {
         self.done("/internal/chat/ended", turn).await
     }
 
+    /// What the agent's tools told that engine for the turn in `session` since the last call: events of the window's
+    /// stream, and `{"type":"beat"}`. Waits for the first, but not for long.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_events(&self, session: &str) -> Result<Vec<serde_json::Value>, CallError> {
+        #[derive(Serialize)]
+        struct Turn<'a> {
+            session: &'a str,
+        }
+        self.events("/internal/chat/events", &Turn { session })
+            .await
+    }
+
+    /// The drafts for the user in a tool call of this title and these arguments, as events of the window's stream.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_handoff(
+        &self,
+        title: &str,
+        args: &serde_json::Value,
+    ) -> Result<Vec<serde_json::Value>, CallError> {
+        #[derive(Serialize)]
+        struct Call<'a> {
+            title: &'a str,
+            args: &'a serde_json::Value,
+        }
+        self.events("/internal/chat/handoff", &Call { title, args })
+            .await
+    }
+
+    async fn events(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<Vec<serde_json::Value>, CallError> {
+        #[derive(Deserialize)]
+        struct Came {
+            events: Vec<serde_json::Value>,
+        }
+        let came: Option<Came> = self.data(path, body, MESSAGE_MAX).await?;
+        Ok(came.ok_or_else(no_data)?.events)
+    }
+
+    /// Records a block and says its id, to show it with. [`record_block`](Self::record_block) keeps one that did not
+    /// get there.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn block_id(&self, block: &Block<'_>) -> Result<String, CallError> {
+        #[derive(Deserialize)]
+        struct Recorded {
+            id: String,
+        }
+        let recorded: Option<Recorded> = self
+            .data("/internal/security/block", block, ANSWER_MAX)
+            .await?;
+        Ok(recorded.ok_or_else(no_data)?.id)
+    }
+
     /// The model a new session starts on, of those in its `options` (omp's `configOptions`); "" leaves omp's.
     /// `last`: the one the chat ran on last.
     ///

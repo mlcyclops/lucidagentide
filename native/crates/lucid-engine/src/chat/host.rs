@@ -12,11 +12,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use lucid_cli::refusal::refusal_in;
 use lucid_models::acp::AcpClient;
 use lucid_models::omp_start::Ready;
-use lucid_session::turn_life::{App, Ask, Ended, Opened, Prepared};
+use lucid_session::turn_life::{App, Ask, Ended, Opened, Prepared, Say, Standing};
 use serde_json::{Map, Value};
 
+use super::beside::Beside;
 use super::config::{Chosen, Lists};
 use super::launch::{Launcher, models_of};
 use crate::internal::{CallError, ChatAsk, CreatorMode, EndedTurn, Ran};
@@ -29,6 +31,7 @@ pub struct Host {
     pub(super) lists: Arc<Mutex<Lists>>,
     /// Held while they are written down.
     pub(super) keeping: Arc<Mutex<()>>,
+    pub(super) beside: Arc<Beside>,
 }
 
 impl fmt::Debug for Host {
@@ -46,6 +49,7 @@ impl Host {
             launcher: Arc::new(launcher),
             lists: Arc::default(),
             keeping: Arc::default(),
+            beside: Arc::default(),
         }
     }
 
@@ -131,6 +135,34 @@ impl App for Host {
         })
     }
 
+    fn began(&self, session: &str, say: Say) {
+        self.turn_began(session, say);
+    }
+
+    fn beside(&self, call: &Value) -> Vec<Value> {
+        self.beside_call(call)
+    }
+
+    fn progress(&self, at: &Standing<'_>) -> Option<Value> {
+        self.how_far(at)
+    }
+
+    fn tool_ended(&self, name: &str, took: Duration) {
+        self.tool_took(name, took);
+    }
+
+    fn wrote(&self, session: Option<&str>, line: &str, say: &Say) {
+        self.stderr_line(session, line, say);
+    }
+
+    fn refusal(&self, error: &str) -> Option<String> {
+        refusal_in(error)
+    }
+
+    fn provider_refusal(&self, session: &str, since: u64) -> Option<(i64, String)> {
+        self.refused_by_provider(session, since)
+    }
+
     fn is_usage_limit(&self, error: &str) -> bool {
         let asked = self.launcher.calls().is_usage_limit(error);
         self.launcher.runtime().block_on(asked).unwrap_or(false)
@@ -154,6 +186,8 @@ impl App for Host {
                 cost_usd: last.usage.as_ref().and_then(|u| u.cost.as_f64()),
             }),
         };
+        let took = ended.last.filter(|last| last.ok).map(|last| last.took);
+        self.turn_ended(&turn.model, &turn.session, took);
         let calls = self.launcher.calls().clone();
         self.launcher.runtime().spawn(async move {
             if let Err(e) = calls.chat_ended(&turn).await {

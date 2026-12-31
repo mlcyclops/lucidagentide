@@ -332,6 +332,18 @@ impl Host {
         if !model.is_empty() && model != self.lists().model() {
             self.lists().next = Some(model.to_owned());
             self.change_model(client, session);
+            let (now, due) = {
+                let lists = self.lists();
+                (lists.model(), lists.next.is_some())
+            };
+            if now != model && !due {
+                let on = if now.is_empty() {
+                    String::new()
+                } else {
+                    format!(" This chat goes on with {now}.")
+                };
+                self.not_set_again(format!("The model {model} could not be set again.{on}"));
+            }
         }
         let now = self.lists().option("thinking").map(str::to_owned);
         if !thinking.is_empty()
@@ -340,6 +352,11 @@ impl Host {
         {
             log(format_args!(
                 "chat: the thinking {thinking} is not set again: {e}"
+            ));
+            let now = self.lists().option("thinking").map(str::to_owned);
+            self.not_set_again(format!(
+                "The thinking level {thinking} could not be set again. This chat goes on with {}.",
+                now.unwrap_or_default()
             ));
         }
     }

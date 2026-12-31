@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 base64 = "0.22"
+lucid-attach.workspace = true
 lucid-base.workspace = true
 # The group `reports` (`src/reports/`): the brief and the evaluations are ported there, the env names Settings >
 # Providers configures are the vault's.

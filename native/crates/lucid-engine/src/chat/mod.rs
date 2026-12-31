@@ -8,6 +8,7 @@
 //! offers and what is chosen of it, [`routes`] and [`stream`] are the way to the window. The turn itself is
 //! `lucid_session::turn_life`.
 
+mod beside;
 mod config;
 pub mod host;
 pub mod launch;

@@ -219,6 +219,10 @@ impl Launcher {
         last.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    pub(super) fn home(&self) -> &Path {
+        &self.config.home
+    }
+
     pub(super) fn calls(&self) -> &InternalCalls {
         &self.calls
     }
