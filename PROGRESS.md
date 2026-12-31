@@ -7334,3 +7334,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** An account switched twice, or while the agent starts, keeps the chat's session, mode and model; a model that cannot be set again is named in the chat; Bedrock, Vertex and Azure sign-ins let a prompt out; a refused prompt shows its reason and comes back to the composer; a click on a page's own section never leaves the preview.
 - **stubbed:** a `.env` file in the workspace that only omp reads is not looked at for a sign-in.
 - **next:** the Rust chat shows the reason of a refused attachment, not the "still busy" text.
+
+## Rust updater: review findings
+- **shipped:** a withdrawn release gives way to the one the feed names; an AppImage is replaced only when LUCID runs from it, and the old one comes back when the new one does not start; a user who goes back is told once and left alone; notices say why an install failed; SOCKS proxies work.
+- **stubbed:** a republished version with another hash keeps the card's file until the next start; macOS, MSI, deb and rpm still install by hand.
+- **next:** the preview check by package channel once the installers branch is in; installs by hand on Windows and from a real AppImage.
