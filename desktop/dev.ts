@@ -7279,11 +7279,14 @@ return Bun.serve({
       }
       // UI token only. A closed lane must never fall back to Main's copy of the file.
       if ((p === "/api/chat/file-link" && req.method === "POST") || (p === "/api/chat/media" && req.method === "GET")) {
-        const body = req.method === "POST" ? await readBody<{ href?: unknown; laneId?: unknown }>(req) : null;
+        const body = req.method === "POST" ? await readBody<{ href?: unknown; laneId?: unknown; confirmedPath?: unknown }>(req) : null;
         const laneId = body ? body.laneId : url.searchParams.get("laneId") ?? undefined;
         const root = laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === laneId)?.cwd;
         if (!body) return chatMediaResponse(root, url, req.headers.get("range"));
-        return json({ ok: true, data: await resolveChatLink(root, String(body.href ?? "")) });
+        return json({ ok: true, data: await resolveChatLink(root, String(body.href ?? ""), {
+          confirmedPath: typeof body.confirmedPath === "string" ? body.confirmedPath : undefined,
+          blockSystemOpen: !!managedPolicyDamaged() || managedWorkspaceRoots() !== null || asksageOnly() || managedAsksageOnly() || sessionMode(backend.currentSessionId() ?? "") === "cui",
+        }) });
       }
       // P-IDE.5 (ADR-0036): gated read/write for the in-app code editor. Reads + writes are confined to
       // the workspace; saves pass through the fail-closed scanner gate before anything touches disk.

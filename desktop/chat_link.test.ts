@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { chatMediaResponse, resolveChatLink } from "./chat_link.ts";
+import { chatMediaResponse, resolveChatLink, sameChatShare } from "./chat_link.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "chat-link-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -30,11 +30,68 @@ test("documents use Preview, source uses the editor, and URI components decode o
   }
 });
 
-test("missing, malformed and out-of-workspace targets do not resolve", async () => {
-  for (const href of ["docs", "gone.md", "%ZZ", "#top", "%00.md", "https://example.org/x", "//other/share/x", "../project-other/outside.md", "%2e%2e%5cproject-other%5coutside.md", join(other, "outside.md")]) {
+test("missing, malformed and relative escapes do not resolve", async () => {
+  for (const href of ["docs", "gone.md", "%ZZ", "#top", "%00.md", "https://example.org/x", "//other/share/x", "../project-other/outside.md", "%2e%2e%5cproject-other%5coutside.md"]) {
     expect(await resolveChatLink(root, href)).toHaveProperty("error");
   }
   expect(await resolveChatLink(undefined, "app.ts")).toHaveProperty("error");
+});
+
+test("an outside document needs a second request for the exact path; no grants, media or redirects", async () => {
+  const path = join(realpathSync.native(other), "report #2.PDF");
+  const href = pathToFileURL(path).href.replace("file:", "file%3A");
+  const proposal = { document: true, outside: true, path, confirmed: false };
+  expect(await resolveChatLink(root, href)).toEqual(proposal); // Does not exist yet.
+  expect(await resolveChatLink(root, href, { confirmedPath: path })).toHaveProperty("error");
+  writeFileSync(path, "report");
+  expect(await resolveChatLink(root, href, { confirmedPath: path + "x" })).toHaveProperty("error");
+  expect(await resolveChatLink(root, href, { confirmedPath: path, blockSystemOpen: true })).toHaveProperty("error");
+  expect(await resolveChatLink(undefined, href, { confirmedPath: path })).toHaveProperty("error");
+  expect(await resolveChatLink(root, href, { confirmedPath: path })).toEqual({ ...proposal, confirmed: true });
+  expect((await chatMediaResponse(root, mediaUrl(href, path, true), null)).status).toBe(403);
+  expect(await resolveChatLink(root, href)).toEqual(proposal);
+});
+
+test("office files and archives never go to the text editor; scripts and disguised paths are not offered", async () => {
+  for (const name of ["handout.docx", "results.xlsx", "slides.pptx", "bundle.zip"]) {
+    const path = join(root, name);
+    writeFileSync(path, "document");
+    expect(await resolveChatLink(root, name)).toEqual({ document: true, path, outside: false, confirmed: false });
+    expect(await resolveChatLink(root, name, { confirmedPath: path })).toHaveProperty("confirmed", true);
+  }
+  for (const bad of ["x.pdf.exe", "x.docm", "x.lnk", "x.url", "x.bat", "x.ps1", "x.pdf:zone", "secret%00.pdf", "s%E2%80%AE.pdf"]) {
+    expect(await resolveChatLink(root, join(other, bad))).toHaveProperty("error");
+  }
+  for (const bad of ["file:///tmp/a/%2e%2e/b.pdf", "file://other/share/document.pdf", "//other/share/document.docx", "%5C%5Cother%5Cshare%5Cdoc.pdf"]) {
+    expect(await resolveChatLink(root, bad)).toHaveProperty("error");
+  }
+  const redirect = join(tmp, "linked-folder");
+  symlinkSync(other, redirect, process.platform === "win32" ? "junction" : "dir");
+  const indirect = join(redirect, "outside.md");
+  expect(await resolveChatLink(root, indirect, { confirmedPath: indirect })).toHaveProperty("error");
+  const directory = join(other, "not-a-file.pdf");
+  mkdirSync(directory);
+  expect(await resolveChatLink(root, directory, { confirmedPath: directory })).toHaveProperty("error");
+});
+
+test("a share is not trusted because it has a matching prefix or server", () => {
+  const base = "\\\\storage\\Team Files\\project";
+  expect(sameChatShare(base, "//STORAGE/Team Files/exports/report.pdf")).toBe(true);
+  for (const path of ["//storage/Team Files 2/report.pdf", "//storage/Other/report.pdf", "//other/Team Files/report.pdf", "//?/C:/report.pdf"]) {
+    expect(sameChatShare(base, path)).toBe(false);
+  }
+  expect(sameChatShare("C:/project", "//storage/Team Files/report.pdf")).toBe(false);
+});
+
+if (process.platform === "win32") test("a Windows drive and a workspace share can propose a document without contacting it", async () => {
+  const base = "\\\\storage\\Team Files\\project";
+  for (const href of ["file%3A//storage/Team%20Files/exports/guide.pdf", "//storage/Team%20Files/exports/guide.pdf"]) {
+    expect(await resolveChatLink(base, href)).toEqual({ document: true, path: "\\\\storage\\Team Files\\exports\\guide.pdf", outside: true, confirmed: false });
+  }
+  expect(await resolveChatLink(base, "D%3A%5Cexports%5Cguide%20book.docx")).toEqual({ document: true, path: "D:\\exports\\guide book.docx", outside: true, confirmed: false });
+  for (const bad of ["D:/aux.pdf", "D:/ads:stream.pdf", "D:/bad./guide.pdf", "D:guide.pdf", "\\\\.\\C:\\guide.pdf"]) {
+    expect(await resolveChatLink(base, bad)).toHaveProperty("error");
+  }
 });
 
 function mediaUrl(href: string, path: string, approved = false): URL {

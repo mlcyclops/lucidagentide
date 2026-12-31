@@ -30481,6 +30481,8 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 
 **Amendment (P-CHATFLEET.1).** Audio and video play locally rather than going to the text editor. A full local media path outside the chat folder is a proposal, not permission to read. The window shows the path and asks **Play once** before requesting any bytes. Relative escapes, network shares, redirected outside paths and outside documents stay blocked. Playback does not grant folder access or launch a file association. The player uses the UI token, never an agent token, and rechecks the chat and the chosen path on each range request.
 
+**Amendment (2026-12-30).** A document link can offer **Open once** in the system viewer. The engine names the exact document before any outside lookup, rechecks the originating chat and real path after confirmation, and never changes workspace, editor or agent permissions. Office documents and ZIP archives use the same handoff instead of the text editor. The exception is limited to approved file types and explicit absolute paths outside the project, including the current workspace's own Windows share. Relative escapes, other shares and redirected paths are refused. Managed workspace restrictions, damaged policy and CUI lockdown turn off this new handoff. Fleet cards and Agent Worlds use their own transcript owner, not Main's folder. The existing HTTP(S) policy is unchanged.
+
 **Consequences.** The editor still opens files of the user's home folder only (ADR-0023). In a project outside it, documents open and a link to source says why it does not. A line number in a link (`#L3`) is not used yet.
 ## ADR-0865: P-AUTO.FULL2, Agent can run in full auto, and full auto covers sub-agents (2026-12-25)
 

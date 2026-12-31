@@ -13,30 +13,68 @@ const mediaTypes: Readonly<Record<string, string>> = {
   ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".wav": "audio/wav",
 };
 
+// A document may be offered to the system viewer, never read through the editor or media route.
+const documents = new Set([
+  ".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".rtf", ".txt", ".md", ".csv", ".tsv",
+  ".json", ".html", ".htm", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+]);
+
 export type ChatLink = { path: string; preview: boolean } | { error: string }
-  | { path: string; media: string; outside: boolean };
+  | { path: string; media: string; outside: boolean }
+  | { path: string; document: true; outside: boolean; confirmed: boolean };
+
+// No filesystem contact for a path on another share. A workspace on a NAS can link to its own share.
+export function sameChatShare(root: string, name: string): boolean {
+  const share = (s: string) => /^\/\/([^/?#.][^/:]*\/[^/:]+)\//.exec(s.replaceAll("\\", "/"))?.[1]?.toLowerCase();
+  const dest = share(name);
+  return !!dest && dest === share(root);
+}
+
+function validWindowsName(name: string): boolean {
+  return !name.replace(/^[a-z]:\//i, "").split("/").some(part => part !== "." && part !== ".." &&
+    (/[<>:"|?*]|[ .]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)));
+}
 
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
   return !!rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
-export async function resolveChatLink(root: string | undefined, href: string): Promise<ChatLink> {
+export async function resolveChatLink(root: string | undefined, href: string,
+  options: { confirmedPath?: string; blockSystemOpen?: boolean } = {}): Promise<ChatLink> {
   if (!root || !isAbsolute(root)) return { error: "This chat has no active workspace." };
   const invalid = { error: "Choose a file inside this chat's workspace." };
   let path: string;
   try {
-    // Split before decoding so an encoded # in a filename stays part of the name.
+    // Check the original segments before fileURLToPath collapses a URL's dot segments.
     const raw = href.trim().split(/[?#]/, 1)[0]!.replace(/^(file|[a-z])%3a/i, "$1:");
-    const name = (/^file:\/\//i.test(raw) ? fileURLToPath(raw) : decodeURIComponent(raw)).replaceAll("\\", "/");
-    if (!name || name.startsWith("//") || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(name) || name.replace(/^[a-z]:\//i, "").includes(":")) return invalid;
+    const decoded = decodeURIComponent(raw).replaceAll("\\", "/");
+    const fileUrl = /^file:\/\//i.test(raw);
+    const traversal = decoded.split("/").includes("..");
+    if (fileUrl && traversal || /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(decoded)) return invalid;
+    const name = fileUrl ? fileURLToPath(raw).replaceAll("\\", "/") : decoded;
+    const windows = process.platform === "win32";
+    const share = name.startsWith("//");
+    if (!name || (share && (!windows || !sameChatShare(root, name))) ||
+        (windows ? !validWindowsName(name) : name.includes(":"))) return invalid;
     path = resolve(root, name);
-    if (!inside(root, path)) {
-      // Only an explicit local media destination can be proposed. No stat, link traversal or
-      // network lookup on a Markdown click, even when the file is on another drive.
-      const media = mediaTypes[extname(path).toLowerCase()];
-      const absolute = process.platform === "win32" ? /^[a-z]:\//i.test(name) : name.startsWith("/");
-      return media && absolute && !name.split("/").includes("..") ? { path, media, outside: true } : invalid;
+    const outside = !inside(root, path);
+    const ext = extname(path).toLowerCase();
+    if (outside) {
+      const absolute = windows ? share || /^[a-z]:\//i.test(name) : name.startsWith("/");
+      if (!absolute || traversal) return invalid;
+      const media = mediaTypes[ext];
+      if (media && !share) return { path, media, outside: true };
+      if (!documents.has(ext)) return invalid;
+    }
+    // Office files and archives inside the workspace also need a viewer, not the text editor.
+    if (outside || (documents.has(ext) && !previewKindOf(path))) {
+      if (options.blockSystemOpen) return { error: "Opening documents in another app is disabled by policy." };
+      if (options.confirmedPath === undefined) return { path, document: true, outside, confirmed: false };
+      if (options.confirmedPath !== path || relative(path, await realpath(path)) || !(await stat(path)).isFile()) {
+        return { error: "The requested file is missing, redirected or has changed." };
+      }
+      return { path, document: true, outside, confirmed: true };
     }
   } catch { return invalid; }
   try {

@@ -1705,7 +1705,7 @@ export interface LucidBridge {
   // P-IMP.2: read-only pre-import estimate (counts) for the AI-mode token/time warning.
   personalImportEstimate(path: string): Promise<PersonalImportEstimate | null>;
   // P-IDE.5: in-app editor - read a workspace file, and save the buffer THROUGH the scanner gate.
-  chatFileLink(href: string, laneId?: string): Promise<ChatLink | null>;
+  chatFileLink(href: string, laneId?: string, confirmedPath?: string): Promise<ChatLink | null>;
   chatMediaUrl(href: string, link: Extract<ChatLink, { media: string }>, laneId?: string): string;
   editorRead(path: string): Promise<EditorReadResult | null>;
   editorSave(opts: { path: string; content: string; baseSha?: string; overwrite?: boolean }): Promise<EditorSaveResult | null>;
@@ -2862,7 +2862,7 @@ export const bridge: LucidBridge = {
   personalImportStatus: (jobId) => getData(`/api/personal/import/status${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ""}`),
   personalImportCancel: (jobId) => post("/api/personal/import/cancel", { jobId }),
   personalImportEstimate: (path) => post("/api/personal/import/estimate", { path }),
-  chatFileLink: (href, laneId) => post("/api/chat/file-link", { href, laneId }),
+  chatFileLink: (href, laneId, confirmedPath) => post("/api/chat/file-link", { href, laneId, confirmedPath }),
   chatMediaUrl: (href, link, laneId) => {
     const params = new URLSearchParams({ href, path: link.path, t: TOKEN });
     if (laneId !== undefined) params.set("laneId", laneId);
