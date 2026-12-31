@@ -7,19 +7,28 @@
 //! address, and whether the server answers (`/api/preview/probe?remote=1`, asked again for a server
 //! that is still starting). See `PORTING.md`.
 
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Context, Id};
+use egui::{Color32, Context, CornerRadius, Frame, Id, Label, Margin, RichText, Stroke, Ui};
 use lucid_api::knowledge::encode_uri_component;
 use lucid_base::url_policy::{PLUGIN_PORT_MAX, PLUGIN_PORT_MIN, external_http_url};
+use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::button;
 use serde_json::Value;
 
 use super::gate;
 use crate::areas::{AreaCtx, EngineCall};
 use crate::preview_curtain::{PROBE_RETRIES, PROBE_RETRY_MS, should_reprobe};
 
-/// Engine, relay and whisper ports of a LUCID on this computer, its own or another install's.
-const LUCID_PORTS: [u16; 6] = [5319, 5320, 8790, 8791, 9111, 9112];
+/// Engine, headroom, relay and whisper ports of a LUCID on this computer, its own or another
+/// install's.
+const LUCID_PORTS: [u16; 7] = [5319, 5320, 8787, 8790, 8791, 9111, 9112];
+/// Between two looks at the lockdown settings while a local server's page is open.
+const WATCH_S: f64 = 5.0;
+/// Said to the user before the agent's server opens, and over an open one.
+const ASK: &str = "The agent wants to show a server on this computer. Its page can use the network: it can send and receive data like any web page.";
+const NETWORK: &str = "A server on this computer: its page can use the network.";
 const NAMES: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 const LOCKED: &str = "CUI lockdown is on, and a local server's page can reach the network";
 const NO_LOCK_ANSWER: &str = "the lockdown settings could not be read";
@@ -28,11 +37,43 @@ const OWN_PORT: &str = "that port belongs to LUCID";
 /// An address of a server on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Server {
-    /// As typed.
-    typed: String,
-    /// What the web view loads.
+    /// What the web view loads, and what the egress rules and the probe are asked about.
     pub(super) url: String,
     port: u16,
+}
+
+impl Server {
+    /// Scheme, name and port: what the user allows the agent once.
+    pub(super) fn origin(&self) -> &str {
+        let after = self.url.find("://").map_or(0, |i| i + 3);
+        let end = self.url[after..]
+            .find('/')
+            .map_or(self.url.len(), |i| after + i);
+        &self.url[..end]
+    }
+}
+
+/// Whether `target` is an `http(s)` address of this computer in any spelling: also the ones that
+/// [`server`] refuses, such as `127.1`, `0.0.0.0` or `app.localhost`.
+pub(super) fn points_here(target: &str) -> bool {
+    // The URL rules spell every IPv4 form the same way.
+    let Some(url) = external_http_url(target) else {
+        return false;
+    };
+    let authority = url.split("://").nth(1).unwrap_or_default();
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    host.parse::<IpAddr>().is_ok_and(|ip| {
+        let ip = ip.to_canonical();
+        ip.is_loopback() || ip.is_unspecified()
+    })
 }
 
 /// The server `target` names, or `None` for anything that is not literally on this computer:
@@ -61,11 +102,7 @@ pub(super) fn server(target: &str) -> Option<Server> {
     if authority.starts_with('[') {
         url = url.replacen("[::1]", "localhost", 1);
     }
-    Some(Server {
-        typed: target.to_owned(),
-        url,
-        port,
-    })
+    Some(Server { url, port })
 }
 
 fn id() -> Id {
@@ -153,42 +190,14 @@ impl Check {
     fn ask(&mut self, ctx: &AreaCtx<'_>) {
         self.replies = Arc::default();
         self.probed = false;
-        self.read(ctx, "/api/asksage".to_owned(), |r, d| {
-            r.only = Some(flag(d, "only"));
-        });
-        self.read(ctx, "/api/managed".to_owned(), |r, d| {
-            r.managed = Some(flag(d, "asksageOnly"));
-        });
+        read_locks(&self.replies, ctx);
         let path = format!(
             "/api/preview/egress-check?url={}",
-            encode_uri_component(&self.server.typed)
+            encode_uri_component(&self.server.url)
         );
-        self.read(ctx, path, |r, d| {
+        read(&self.replies, ctx, path, |r, d| {
             r.allowed = Some(d.and_then(|d| d.get("allow")?.as_bool()));
         });
-    }
-
-    fn read(
-        &self,
-        ctx: &AreaCtx<'_>,
-        path: String,
-        land: impl FnOnce(&mut Replies, Option<&Value>) + Send + 'static,
-    ) {
-        let replies = Arc::clone(&self.replies);
-        ctx.engine().call(
-            EngineCall::get(path),
-            Box::new(move |r| {
-                let data = r.ok().and_then(|body| {
-                    let mut reply: Value = serde_json::from_str(&body).ok()?;
-                    (reply.get("ok")? == &Value::Bool(true)).then_some(())?;
-                    Some(reply.get_mut("data")?.take())
-                });
-                land(
-                    &mut replies.lock().unwrap_or_else(PoisonError::into_inner),
-                    data.as_ref(),
-                );
-            }),
-        );
     }
 
     fn probe(&mut self, ctx: &AreaCtx<'_>) {
@@ -196,7 +205,7 @@ impl Check {
         let replies = Arc::clone(&self.replies);
         let path = format!(
             "/api/preview/probe?path={}&remote=1",
-            encode_uri_component(&self.server.typed)
+            encode_uri_component(&self.server.url)
         );
         ctx.engine().call(
             EngineCall::get(path),
@@ -274,6 +283,105 @@ impl Check {
     }
 }
 
+/// Looks at the lockdown settings again while a local server's page is open.
+#[derive(Debug, Default)]
+pub(super) struct LockWatch {
+    next_at: f64,
+    replies: Arc<Mutex<Replies>>,
+}
+
+impl LockWatch {
+    /// True when the lock is on, or cannot be read: the page is not to stay.
+    pub(super) fn locked(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
+        let now = ui.input(|i| i.time);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(WATCH_S));
+        let (only, managed) = {
+            let r = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+            (r.only, r.managed)
+        };
+        if let (Some(only), Some(managed)) = (only, managed) {
+            self.replies = Arc::default();
+            return (only, managed) != (Ok(false), Ok(false));
+        }
+        // The page's own check has just read them.
+        if self.next_at == 0.0 {
+            self.next_at = now + WATCH_S;
+        }
+        if now >= self.next_at {
+            self.next_at = now + WATCH_S;
+            self.replies = Arc::default();
+            read_locks(&self.replies, ctx);
+        }
+        false
+    }
+}
+
+/// The question before the agent's server opens; true when the user pressed Open.
+pub(super) fn question(ui: &mut Ui, server: &Server, palette: &Palette) -> bool {
+    strip(ui, palette, |ui, color| {
+        ui.add(Label::new(RichText::new(ASK).size(13.0).color(color)).wrap());
+        button(ui, &format!("Open {}", server.origin())).clicked()
+    })
+}
+
+/// The line over an open local server's page.
+pub(super) fn network_note(ui: &mut Ui, palette: &Palette) {
+    strip(ui, palette, |ui, color| {
+        ui.add(Label::new(RichText::new(NETWORK).size(12.0).color(color)).wrap());
+        false
+    });
+}
+
+/// A box above the page.
+fn strip(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui, Color32) -> bool) -> bool {
+    let color = |name| palette.color(name).unwrap_or(Color32::GRAY);
+    Frame::new()
+        .outer_margin(Margin::symmetric(12, 6))
+        .inner_margin(Margin::symmetric(12, 8))
+        .corner_radius(CornerRadius::same(10))
+        .fill(color("bg-elev"))
+        .stroke(Stroke::new(1.0, color("line-strong")))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui, color("txt-2"))
+        })
+        .inner
+}
+
+/// Asks for both locks; the answers land in `replies`.
+fn read_locks(replies: &Arc<Mutex<Replies>>, ctx: &AreaCtx<'_>) {
+    read(replies, ctx, "/api/asksage".to_owned(), |r, d| {
+        r.only = Some(flag(d, "only"));
+    });
+    read(replies, ctx, "/api/managed".to_owned(), |r, d| {
+        r.managed = Some(flag(d, "asksageOnly"));
+    });
+}
+
+fn read(
+    replies: &Arc<Mutex<Replies>>,
+    ctx: &AreaCtx<'_>,
+    path: String,
+    land: impl FnOnce(&mut Replies, Option<&Value>) + Send + 'static,
+) {
+    let replies = Arc::clone(replies);
+    ctx.engine().call(
+        EngineCall::get(path),
+        Box::new(move |r| {
+            let data = r.ok().and_then(|body| {
+                let mut reply: Value = serde_json::from_str(&body).ok()?;
+                (reply.get("ok")? == &Value::Bool(true)).then_some(())?;
+                Some(reply.get_mut("data")?.take())
+            });
+            land(
+                &mut replies.lock().unwrap_or_else(PoisonError::into_inner),
+                data.as_ref(),
+            );
+        }),
+    );
+}
+
 /// A lock setting; a reply without it is a failed read, never "off".
 fn flag(data: Option<&Value>, key: &str) -> Result<bool, ()> {
     data.and_then(|d| d.get(key)?.as_bool()).ok_or(())
@@ -282,6 +390,30 @@ fn flag(data: Option<&Value>, key: &str) -> Result<bool, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_spelling_of_this_computer_is_known() {
+        for here in [
+            "https://localhost:1",
+            "https://127.9.9.9/",
+            "https://[::1]/",
+            "https://[::ffff:127.0.0.1]/",
+            "http://2130706433/",
+            "http://127.1/",
+            "http://0.0.0.0/",
+            "https://LOCALHOST./",
+            "https://a.localhost/",
+        ] {
+            assert!(points_here(here), "{here}");
+        }
+        for away in [
+            "https://example.com/",
+            "http://192.168.1.4/",
+            "https://localhost.example/",
+        ] {
+            assert!(!points_here(away), "{away}");
+        }
+    }
 
     #[test]
     fn only_the_three_literal_names_are_this_computer() {

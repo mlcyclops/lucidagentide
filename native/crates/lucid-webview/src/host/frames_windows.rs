@@ -3,16 +3,15 @@
 
 //! Asks the gate about the navigations of frames, which `WebView2` tells about in an event of their own.
 
-use std::rc::Rc;
-
 use webview2_com::{NavigationStartingEventHandler, take_pwstr};
 use windows::core::PWSTR;
 use wry::{WebView, WebViewExtWindows as _};
 
-use crate::window::WindowGate;
-
 /// Ask `gate` before any frame of `web` loads an address.
-pub(super) fn guard(web: &WebView, gate: Rc<WindowGate>) -> Result<(), String> {
+pub(super) fn guard(
+    web: &WebView,
+    navigate: impl Fn(&str) -> bool + 'static,
+) -> Result<(), String> {
     let mut token = 0;
     let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -22,7 +21,7 @@ pub(super) fn guard(web: &WebView, gate: Rc<WindowGate>) -> Result<(), String> {
             args.Uri(&raw mut uri)?;
             take_pwstr(uri)
         };
-        let ok = gate.navigate(&to);
+        let ok = navigate(&to);
         // SAFETY: as above.
         unsafe { args.SetCancel(!ok) }
     }));

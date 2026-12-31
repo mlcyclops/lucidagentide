@@ -72,6 +72,8 @@ Not ported:
 
 ## What a developer builds
 
+Every message of `frame.html` carries a ticket made for its view; the host drops the rest.
+
 Sources: `preview_pick.ts`, `renderer/preview_pick_ui.ts`, `preview_mute.ts`, `renderer/capture_driver.ts`,
 `harness/creator/frame_capture.ts`. `pick_doc.rs` and `capture_audit.rs` are checked against files the
 TypeScript wrote (`native/fixtures/preview/gen.ts`).
@@ -87,16 +89,24 @@ default engine, relay and whisper ports (5319, 5320, 8790, 8791, 9111, 9112), th
 47100-47899, every other spelling of this computer, and every other host over `http`.
 
 The page gets an origin of its own (`allow-same-origin`): module scripts and its own storage need it.
-It can reach the network as far as the server's own policy lets it, unlike a served file. A redirect
-or navigation to another origin is blocked by the frame's `frame-src` and the navigation gate. `[::1]` is
-loaded as `localhost`, as a policy cannot name an IPv6 address. Pick element does not work on such a page
-(the engine puts its bridge only into files it serves), as in the original.
+It can reach the network as far as the server's own policy lets it, unlike a served file, and a line
+above it says so. A redirect or navigation to another origin is blocked by the frame's `frame-src` and
+the navigation gate (on Windows also for frames). `[::1]` is loaded, approved and probed as `localhost`,
+as a policy cannot name an IPv6 address. Pick element does not work on such a page (the engine puts its
+bridge only into files it serves), as in the original.
+
+Ask before the agent opens a local server: for an agent's target nothing is asked or loaded until the
+user presses "Open http://localhost:PORT" on the Agent tab; the answer is kept per origin, for this
+conversation. Other spellings of this computer (`127.1`, `app.localhost`) are not opened for the agent.
+CUI lockdown is read again every five seconds while such a page is open, and closes it.
 
 ### Pick element (`pick.rs`)
 
 - The outline and its label are drawn by `frame.html`, which also measures where the element shows.
 - The card and the hint sit above the page, not beside the element: egui cannot draw over a web view.
-- The screenshot is cut from the web view's photograph, so it exists on Linux only.
+- The screenshot is cut from the web view's photograph, so it exists on Linux only. It is cut off the
+  window's thread.
+- Picked text is kept to one line in the document (the original keeps its breaks).
 
 ### Mute
 
@@ -106,5 +116,5 @@ Windows. On macOS a server or site plays on: wry has no call for it. The choice 
 
 ### Capture frames (`capture.rs`)
 
-Judged on a thread of its own. A reply over the web view's 32 MB message limit is dropped and the capture
-times out, where the original refused it at 64 MB.
+Judged on a thread of its own. A reply over the web view's 32 MB message limit is refused as too large,
+where the original refused it at 64 MB. A page's error text is cut to 300 characters.

@@ -15,7 +15,7 @@ use lucid_ui::areas::{Area, AreaCtx, ShellEvent};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_webview::message;
 use lucid_webview::views::{Command, Event, Source, ViewId, Views};
-use preview_fake::{State, WIDE, agent, click, has, offer, open, with_web};
+use preview_fake::{State, WIDE, agent, click, has, open, with_web};
 use serde_json::{Value, json};
 
 type Panel = Harness<'static, State>;
@@ -233,39 +233,118 @@ fn a_server_that_is_not_up_is_asked_again_then_said_and_reload_finds_it() {
     assert_eq!(remote(&h).len(), 1);
 }
 
+/// Calls that reach out for an address: the egress check and the probe.
+fn asked_about(h: &Panel) -> Vec<String> {
+    let calls = h.state().engine.calls.lock().expect("calls");
+    calls
+        .iter()
+        .filter(|p| {
+            p.starts_with("/api/preview/probe?") || p.starts_with("/api/preview/egress-check?")
+        })
+        .cloned()
+        .collect()
+}
+
+fn shows_nothing_of(h: &Panel) {
+    let loaded = loads(&commands(h));
+    assert_eq!(loaded, [], "nothing loads before the press");
+    assert_eq!(asked_about(h), Vec::<String>::new(), "nothing is asked");
+}
+
 #[test]
-fn the_agents_server_passes_the_curtain_onto_its_own_tab() {
+fn the_agents_local_server_waits_for_the_users_press() {
     let mut h = dev("lucid-dark", WIDE);
-    agent(&mut h, "http://127.0.0.1:8000/");
+    agent(&mut h, "http://127.0.0.1:8000/app");
     h.run_steps(5);
     click(&mut h, "Agent");
     h.run_steps(3);
+    assert!(has(&h, "can use the network"), "the question says so");
+    // The agent's own tools do not get past it either.
+    h.state()
+        .engine
+        .commands
+        .lock()
+        .expect("commands")
+        .push_back(json!({"id": "i1", "command": {"what": "title"}}));
+    h.run_steps(40);
+    shows_nothing_of(&h);
+
+    click(&mut h, "Open http://127.0.0.1:8000");
+    h.run_steps(5);
     assert_eq!(
         remote(&h),
-        [("http://127.0.0.1:8000/".to_owned(), OWN_ORIGIN)]
+        [("http://127.0.0.1:8000/app".to_owned(), OWN_ORIGIN)]
     );
 
+    // The same origin is remembered, another asks again, and a new conversation forgets.
+    agent(&mut h, "http://127.0.0.1:8000/other");
+    h.run_steps(5);
+    assert_eq!(remote(&h).len(), 1, "remembered");
+    agent(&mut h, "http://localhost:8001");
+    h.run_steps(5);
+    assert_eq!(loads(&commands(&h)), [], "another origin");
+    assert!(has(&h, "Open http://localhost:8001"));
+
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
+    s.area.on_event(&ShellEvent::SessionReset, &ctx);
+    agent(&mut h, "http://127.0.0.1:8000/app");
+    h.run_steps(5);
+    click(&mut h, "Agent");
+    assert_eq!(loads(&commands(&h)), [], "a new conversation");
+    assert!(has(&h, "Open http://127.0.0.1:8000"));
+}
+
+#[test]
+fn every_way_the_agent_names_this_computer_loads_nothing() {
+    for target in [
+        "https://localhost:8443",
+        "https://127.0.0.1:8443",
+        "https://[::1]:8443",
+        "https://127.1:8443",
+        "https://2130706433/",
+        "https://[::ffff:127.0.0.1]/",
+        "https://0.0.0.0:8443",
+        "https://localhost.:8443",
+        "https://app.localhost/",
+        "http://127.0.0.1.nip.io:8000",
+    ] {
+        let mut h = dev("lucid-dark", WIDE);
+        answer(
+            &h,
+            "/api/preview/egress-check?",
+            ok(&json!({"allow": true})),
+        );
+        agent(&mut h, target);
+        h.run_steps(8);
+        click(&mut h, "Agent");
+        h.run_steps(5);
+        assert_eq!(loads(&commands(&h)), [], "{target}");
+    }
+}
+
+#[test]
+fn the_users_own_server_says_that_it_can_use_the_network() {
     let mut h = dev("lucid-dark", WIDE);
-    answer(
-        &h,
-        "/api/preview/probe?",
-        ok(&json!({"resolves": false, "error": "connection refused or timed out"})),
-    );
-    offer(
-        &mut h,
-        lucid_ui::areas::preview::Offer::Agent {
-            path: "http://localhost:9999".to_owned(),
-            requested: true,
-        },
-    );
+    open(&mut h, "http://localhost:5173");
+    h.run_steps(5);
+    assert_eq!(remote(&h).len(), 1, "no question for the user's own");
+    assert!(has(&h, "can use the network"));
+}
+
+#[test]
+fn lockdown_turned_on_closes_an_open_local_server() {
+    let mut h = dev("lucid-dark", WIDE);
+    open(&mut h, "http://localhost:5173");
+    h.run_steps(5);
+    commands(&h);
+    answer(&h, "/api/managed", ok(&json!({"asksageOnly": true})));
     h.run_steps(40);
-    assert_eq!(
-        toast(&h),
-        (
-            "Preview unavailable".to_owned(),
-            "It could not be shown: connection refused or timed out.".to_owned()
-        )
+    assert!(
+        commands(&h).iter().any(|c| matches!(c, Command::Close(_))),
+        "the page is closed"
     );
+    assert!(has(&h, "CUI lockdown is on"));
 }
 
 /// Opens a served page whose bridge is there, and returns its view.
@@ -329,6 +408,15 @@ fn choose(h: &mut Panel, id: ViewId) {
         "a photograph is asked for"
     );
     page(h, id, Event::Shot(Ok(picture())));
+    // The picture is cut on a thread of its own.
+    for _ in 0..400 {
+        if has(h, "Picked element") {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    panic!("no card");
 }
 
 /// The picked elements the panel raised.
@@ -406,7 +494,11 @@ fn a_picked_element_goes_to_the_composer_with_note_and_picture() {
     h.key_press(Key::Escape);
     h.run_steps(3);
     assert!(!has(&h, "Esc stops."));
-    assert_eq!(calls(&commands(&h), "pick"), [json!(false)]);
+    assert_eq!(
+        calls(&commands(&h), "pick"),
+        [json!(true), json!(false)],
+        "hovering again after the card, then off"
+    );
 }
 
 #[test]
@@ -601,4 +693,58 @@ fn the_card_and_the_note_fit_in_both_themes() {
             }
         }
     }
+}
+
+/// The questions put to the page since the last look.
+fn asked(h: &Panel) -> Vec<Value> {
+    calls(&commands(h), "post")
+        .into_iter()
+        .filter(|m| m["__lucid"] == "inspect")
+        .map(|m| m["cmd"].clone())
+        .collect()
+}
+
+#[test]
+fn the_arrow_keys_still_drive_the_page_after_a_card() {
+    let mut h = dev("lucid-dark", WIDE);
+    let id = armed(&mut h);
+    choose(&mut h, id);
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    commands(&h);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(
+        asked(&h),
+        [
+            json!({"pick": "move", "dir": "next"}),
+            json!({"pick": "choose"})
+        ],
+        "with the focus on Pick"
+    );
+    assert!(has(&h, "Esc stops."), "Enter did not press the Pick button");
+}
+
+#[test]
+fn reload_keeps_picking_and_a_page_that_never_answers_stops_it() {
+    let mut h = dev("lucid-dark", WIDE);
+    let id = armed(&mut h);
+    click(&mut h, "Reload");
+    h.run_steps(5);
+    page(&mut h, id, Event::Loaded);
+    assert!(asked(&h).contains(&json!({"pick": "start"})), "armed again");
+    assert!(has(&h, "Esc stops."));
+    h.run_steps(10);
+    assert!(!has(&h, "Esc stops."), "no answer in time");
+}
+
+#[test]
+fn a_frame_too_large_for_the_view_is_said() {
+    let mut h = dev("lucid-dark", WIDE);
+    let id = served(&mut h);
+    capture(&mut h, id);
+    says(&mut h, id, &json!({"__lucid": "host-too-large"}));
+    assert!(toast(&h).1.contains("too large"), "{:?}", toast(&h));
 }

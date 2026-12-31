@@ -78,8 +78,8 @@ fn ask(seq: &mut u64, page: &WebPage, command: Value) -> String {
     id
 }
 
-fn refused(ctx: &AreaCtx<'_>, title: &str, why: String, tone: ToastTone, ms: f64) {
-    let toast = ToastOpts::new(title, why).tone(tone);
+fn refused(ctx: &AreaCtx<'_>, title: &str, why: String, ms: f64) {
+    let toast = ToastOpts::new(title, why).tone(ToastTone::Danger);
     ctx.toast(toast.action(ToastAction::new("OK")).timeout(ms));
 }
 
@@ -89,10 +89,35 @@ impl Capture {
         self.run.is_some() || self.judging.is_some()
     }
 
-    /// Drops the note and whatever runs on `tab`, which shows something else now.
-    pub(super) fn forget(&mut self, tab: Tab) {
-        self.run.take_if(|r| r.tab == tab);
+    /// Drops the note and whatever runs on `tab`, which shows something else now. True when a
+    /// capture was cut off.
+    pub(super) fn forget(&mut self, tab: Tab) -> bool {
         self.note.take_if(|(t, _)| *t == tab);
+        self.run.take_if(|r| r.tab == tab).is_some()
+    }
+
+    /// The load under a running capture changed: it gets no answer.
+    pub(super) fn interrupted(ctx: &AreaCtx<'_>) {
+        refused(
+            ctx,
+            "Capture: sampled only",
+            "The preview did not answer the capture request (the page was loaded again)."
+                .to_owned(),
+            7200.0,
+        );
+    }
+
+    /// The page of `tab` sent more than the view takes.
+    pub(super) fn too_large(&mut self, tab: Tab, ctx: &AreaCtx<'_>) {
+        if self.run.take_if(|r| r.tab == tab).is_some() {
+            refused(
+                ctx,
+                "Capture: too large",
+                "The frames are too large for this preview (over 32 MB). Capture a smaller canvas."
+                    .to_owned(),
+                7200.0,
+            );
+        }
     }
 
     /// The panel was put away: its pages are gone, the baselines stay.
@@ -123,7 +148,6 @@ impl Capture {
                 ctx,
                 "Capture",
                 "Open a local page in this agent first.".to_owned(),
-                ToastTone::Warn,
                 4200.0,
             );
             return;
@@ -199,13 +223,7 @@ impl Capture {
     fn ping_failed(&mut self, tries: u32, now: f64, ctx: &AreaCtx<'_>) {
         if tries + 1 >= PINGS {
             self.run = None;
-            refused(
-                ctx,
-                "Capture",
-                NOT_READY.to_owned(),
-                ToastTone::Warn,
-                6200.0,
-            );
+            refused(ctx, "Capture", NOT_READY.to_owned(), 6200.0);
         } else if let Some(run) = &mut self.run {
             run.step = Step::Pause {
                 tries: tries + 1,
@@ -275,7 +293,6 @@ impl Capture {
                     ctx,
                     "Capture: sampled only",
                     "The preview did not answer the capture request (timed out).".to_owned(),
-                    ToastTone::Warn,
                     7200.0,
                 );
             }
@@ -297,7 +314,7 @@ impl Capture {
             } else {
                 verdict.error
             };
-            refused(ctx, title, why, ToastTone::Warn, 7200.0);
+            refused(ctx, title, why, 7200.0);
             return;
         }
         if verdict.inconclusive {
@@ -307,7 +324,6 @@ impl Capture {
                 "This platform's readback stability could not be measured, so no baseline verdict \
                  was drawn. The capture itself is fine."
                     .to_owned(),
-                ToastTone::Warn,
                 7200.0,
             );
             return;

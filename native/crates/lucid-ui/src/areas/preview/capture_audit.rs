@@ -155,7 +155,8 @@ pub(super) struct NoiseFloor {
 pub(super) fn noise_floor(plan: &[Frame], reply: &Value, decode: Decode<'_>) -> Option<NoiseFloor> {
     let probe = probe_plan(plan);
     let raw = parse_reply(reply)?;
-    if raw.frames.len() != probe.len() {
+    // The same byte caps as the pass itself, before anything is decoded.
+    if raw.frames.len() != probe.len() || over_caps(&raw.frames) {
         return None;
     }
     let times = probe.len() / 2;
@@ -244,6 +245,14 @@ pub(super) struct Verdict {
     pub(super) note: String,
     /// The new baseline, only when `ok && driven` and none was given.
     pub(super) earns: Option<Baseline>,
+}
+
+/// `said` cut to 300 characters, control characters as spaces.
+fn plain(said: &str) -> String {
+    said.chars()
+        .take(300)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 #[expect(
@@ -608,6 +617,13 @@ fn dimension(n: f64) -> u64 {
     whole
 }
 
+/// A frame or the whole reply is over the byte caps.
+fn over_caps(frames: &[Wire<'_>]) -> bool {
+    let size = |f: &Wire<'_>| f.data_url.len() / 4 * 3;
+    frames.iter().any(|f| size(f) > MAX_FRAME_BYTES)
+        || frames.iter().map(size).sum::<usize>() > MAX_PASS_BYTES
+}
+
 /// Fingerprint and signature of every frame, within the byte caps; else the refusal text.
 fn read_frames(frames: &[Wire<'_>], decode: Decode<'_>) -> Result<Baseline, String> {
     let mut total = 0usize;
@@ -676,7 +692,8 @@ pub(super) fn judge(
     if let Some(said) = reply.get("error").and_then(Value::as_str)
         && !said.is_empty()
     {
-        return refuse(said.to_owned(), false);
+        // The page wrote it: one line, and not without end.
+        return refuse(plain(said), false);
     }
     let Some(raw) = parse_reply(reply) else {
         return refuse(
@@ -913,6 +930,13 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_pages_error_is_one_short_line() {
+        let long = format!("a\nb{}", "x".repeat(5000));
+        let got = plain(&long);
+        assert!(got.len() == 300 && got.starts_with("a bx"), "{got}");
     }
 
     #[test]

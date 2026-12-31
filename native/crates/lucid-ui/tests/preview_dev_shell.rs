@@ -183,6 +183,14 @@ fn choose(h: &mut Window, id: lucid_webview::views::ViewId) {
         .write_to(&mut png, image::ImageFormat::Png)
         .expect("png");
     h.state().1.push(id, Event::Shot(Ok(png.into_inner())));
+    // The picture is cut on a thread of its own.
+    for _ in 0..400 {
+        h.run_steps(1);
+        if shows(h, "Picked element") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     h.run_steps(6);
 }
 
@@ -225,6 +233,15 @@ fn pick_mute_and_capture_work_by_pointer_and_keys_at_every_size() {
             h.key_press(Key::Tab);
             h.run_steps(3);
             assert!(focused(&h, "Attach to chat"), "{at}: Tab to Attach");
+            h.key_press(Key::Tab);
+            h.run_steps(3);
+            assert!(
+                focused(&h, "Note for the agent (optional)"),
+                "{at}: Tab stays in the card"
+            );
+            h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+            h.run_steps(3);
+            assert!(focused(&h, "Attach to chat"), "{at}: Shift+Tab goes back");
 
             // Esc closes the card only, and the focus is back on Pick.
             h.key_press(Key::Escape);

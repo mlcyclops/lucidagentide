@@ -572,9 +572,13 @@ mod native {
             let ready = Rc::new(Cell::new(false));
             let own = format!("{ORIGIN}/");
             gate.host_load(&own);
+            let ticket = ticket();
+            #[cfg(windows)]
+            let frames = Rc::clone(&gate);
             let web = {
                 let (gate, served, allowed) =
                     (Rc::clone(&gate), Arc::clone(&served), allowed.clone());
+                let (asked, expected) = (ticket.clone(), ticket);
                 let (views, wake) = (self.views.clone(), Arc::clone(&self.wake));
                 let (is_ready, loaded) = (Rc::clone(&ready), Rc::clone(&gate));
                 WebViewBuilder::new()
@@ -585,7 +589,7 @@ mod native {
                     .with_back_forward_navigation_gestures(false)
                     .with_bounds(OUT_OF_SIGHT)
                     .with_custom_protocol(SCHEME.to_owned(), move |_, request| {
-                        serve(request.uri().path(), &allowed, &served)
+                        serve(request.uri().path(), &allowed, &served, &asked)
                     })
                     .with_navigation_handler(move |to| gate.navigate(&to) == NavDecision::Allow)
                     .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -598,9 +602,11 @@ mod native {
                     })
                     .with_ipc_handler(move |request| {
                         if request.body().len() > MESSAGE_MAX {
-                            return;
+                            // Its ticket is not read: the most a forged one does is say this.
+                            views.push(id, Event::Message(too_large()));
+                            return wake();
                         }
-                        let Ok(message) = message::parse(request.body()) else {
+                        let Some(message) = message::ticketed(request.body(), &expected) else {
                             return;
                         };
                         match message.kind.as_str() {
@@ -613,6 +619,11 @@ mod native {
                     .build_as_child(window)
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
+            // `WebView2` tells of a frame's navigations in an event of their own.
+            #[cfg(windows)]
+            super::frames_windows::guard(&web, move |to| {
+                frames.navigate(to) == NavDecision::Allow
+            })?;
             Ok(Open {
                 #[cfg(target_os = "linux")]
                 keyboard: None,
@@ -699,7 +710,7 @@ mod native {
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
             #[cfg(windows)]
-            super::frames_windows::guard(&web, gate)?;
+            super::frames_windows::guard(&web, move |to| gate.navigate(to))?;
             Ok(Open {
                 #[cfg(target_os = "linux")]
                 keyboard: super::keyboard_x11::Keyboard::new(&web, window),
@@ -804,6 +815,22 @@ mod native {
     )]
     fn silence(_web: &WebView, _on: bool) {}
 
+    /// Unguessable for a page: the standard library seeds its hashers from the system.
+    // ponytail: not a key; a random generator of the system when one is a dependency anyway.
+    fn ticket() -> String {
+        use std::hash::{BuildHasher as _, RandomState};
+        let part = || RandomState::new().hash_one(std::time::Instant::now());
+        format!("{:016x}{:016x}", part(), part())
+    }
+
+    /// What the panel hears of a message that was dropped for its size.
+    fn too_large() -> message::LucidMessage {
+        message::LucidMessage {
+            kind: "host-too-large".to_owned(),
+            fields: serde_json::Map::new(),
+        }
+    }
+
     fn rect(b: Bounds) -> wry::Rect {
         wry::Rect {
             position: PhysicalPosition::new(b.x, b.y).into(),
@@ -841,7 +868,12 @@ mod native {
     }
 
     /// Answers the view's own scheme: our page at `/`, else the document shown now.
-    fn serve(path: &str, allowed: &str, served: &Served) -> Response<Cow<'static, [u8]>> {
+    fn serve(
+        path: &str,
+        allowed: &str,
+        served: &Served,
+        ticket: &str,
+    ) -> Response<Cow<'static, [u8]>> {
         let answer = |status, mime, csp: &str, body| {
             Response::builder()
                 .status(status)
@@ -853,7 +885,7 @@ mod native {
                 .unwrap_or_default()
         };
         if path == "/" {
-            let page = Cow::Borrowed(policy::FRAME_PAGE.as_bytes());
+            let page = Cow::Owned(policy::frame_page(ticket).into_bytes());
             return answer(
                 200,
                 "text/html; charset=utf-8",

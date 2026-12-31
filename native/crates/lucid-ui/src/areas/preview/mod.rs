@@ -27,10 +27,11 @@ pub use desktop::{Desktop, PathCall, place_of};
 pub use local::set_engine_port;
 pub use pick::PickedElement;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
-use egui::{Color32, Event, Id, Key, Modifiers, MouseWheelUnit, Rect, Ui, Vec2};
+use egui::{Color32, Event, Id, Key, Modifiers, MouseWheelUnit, Rect, Response, Ui, Vec2};
 use lucid_ui_kit::markdown;
 use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
 use lucid_webview::sandbox::LOCAL_SERVER_SANDBOX;
@@ -40,7 +41,7 @@ use self::capture::Capture as FrameCapture;
 use self::device::Device;
 use self::doc::{Loaded, Target};
 use self::gate::{Gate, Step};
-use self::local::{Check, Checked};
+use self::local::{Check, Checked, LockWatch, Server};
 use self::markup::{Markup, Tool};
 use self::menu::{Menu, MenuPress};
 use self::pan::Pan;
@@ -131,6 +132,8 @@ enum Shown {
     /// A web document that is fetched once its tab shows: no web view starts before that. With the
     /// page it replaces.
     Waiting(Option<Box<WebPage>>),
+    /// The agent's server on this computer, until the user presses Open.
+    Ask(Box<Server>),
     /// A server on this computer on its way through [`local::Check`], with the page it replaces.
     Checking(Box<Check>, Option<Box<WebPage>>),
     /// Being fetched, with the page it replaces.
@@ -291,6 +294,14 @@ impl Doc {
         };
     }
 
+    /// Holds no page and is not about to: there is nothing to pick from.
+    fn ends_pick(&self) -> bool {
+        !matches!(
+            self.shown,
+            Shown::Web(_) | Shown::Waiting(_) | Shown::Loading(..) | Shown::Checking(..)
+        )
+    }
+
     fn page(&mut self) -> Option<&mut WebPage> {
         match &mut self.shown {
             Shown::Web(page) => Some(page),
@@ -381,6 +392,9 @@ pub struct PreviewArea {
     muted: Option<bool>,
     /// This window's engine port.
     engine_port: Option<u16>,
+    /// The origins the user let the agent show, in this conversation.
+    allowed: BTreeSet<String>,
+    lock: LockWatch,
 }
 
 impl Default for PreviewArea {
@@ -416,6 +430,8 @@ impl Default for PreviewArea {
             frames: FrameCapture::default(),
             muted: None,
             engine_port: None,
+            allowed: BTreeSet::new(),
+            lock: LockWatch::default(),
         }
     }
 }
@@ -462,7 +478,7 @@ impl PreviewArea {
         let Some(gate) = &mut self.gate else {
             return;
         };
-        let step = gate.poll(web, self.engine_port, ctx);
+        let step = gate.poll(web, ctx);
         if matches!(step, Step::Wait) {
             return;
         }
@@ -509,13 +525,19 @@ impl PreviewArea {
 
     /// Loads `target` into `tab`.
     fn load(&mut self, tab: Tab, target: String, ctx: &AreaCtx<'_>) {
+        // Picking goes on over the new load; a capture cannot.
         if self.pick.tab() == Some(tab) {
-            self.stop_pick();
+            self.pick.reloading();
         }
-        self.frames.forget(tab);
+        if self.frames.forget(tab) {
+            FrameCapture::interrupted(ctx);
+        }
         self.loads += 1;
         let (load, max_side, web) = (self.loads, self.max_side, self.web());
         self.doc_of(tab).open(target, load, max_side, web, ctx);
+        if tab == Tab::Agent {
+            self.hold_back();
+        }
         if tab == self.tab {
             self.sync_field = true;
             self.pan = Pan::Off;
@@ -526,6 +548,25 @@ impl PreviewArea {
         } else if tab == Tab::Agent {
             // A background load badges the tab instead of taking the view.
             self.agent_dot = true;
+        }
+    }
+
+    /// The agent may not open a server on this computer by itself: nothing is asked or loaded
+    /// before the user's press.
+    fn hold_back(&mut self) {
+        let doc = &mut self.agent;
+        if !matches!(doc.shown, Shown::Waiting(_)) || !local::points_here(&doc.path) {
+            return;
+        }
+        match local::server(&doc.path) {
+            Some(server) if self.allowed.contains(server.origin()) => {}
+            Some(server) => doc.shown = Shown::Ask(Box::new(server)),
+            None => {
+                doc.shown = Shown::Note(
+                    "Can't preview that - it names this computer in a way the agent may not open."
+                        .to_owned(),
+                );
+            }
         }
     }
 
@@ -576,6 +617,7 @@ impl PreviewArea {
     }
 
     fn close_ask(&mut self) {
+        self.frames.forget(Tab::AskLucid);
         self.ask_tab.clear();
         self.ask = Doc::default();
         if self.tab == Tab::AskLucid {
@@ -586,6 +628,8 @@ impl PreviewArea {
     /// The conversation ended: its Agent tab goes, the user's own stays (`resetAgentPreviewLane`).
     fn drop_agent(&mut self) {
         self.gate = None;
+        self.allowed.clear();
+        self.frames.forget(Tab::Agent);
         self.agent = Doc::default();
         self.agent_dot = false;
         if self.tab == Tab::Agent {
@@ -593,13 +637,38 @@ impl PreviewArea {
         }
     }
 
-    fn page_of(&self, tab: Tab) -> Option<&WebPage> {
-        let doc = match tab {
+    fn doc_at(&self, tab: Tab) -> &Doc {
+        match tab {
             Tab::Yours => &self.yours,
             Tab::Agent => &self.agent,
             Tab::AskLucid => &self.ask,
-        };
-        match &doc.shown {
+        }
+    }
+
+    /// CUI lockdown turned on closes the pages of local servers: their tabs check again, and are
+    /// then refused.
+    fn watch_lock(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let open =
+            |doc: &Doc| matches!(doc.shown, Shown::Web(_)) && local::server(&doc.path).is_some();
+        let tabs = [Tab::Yours, Tab::Agent, Tab::AskLucid];
+        if !tabs.iter().any(|t| open(self.doc_at(*t))) {
+            self.lock = LockWatch::default();
+            return;
+        }
+        if !self.lock.locked(ui, ctx) {
+            return;
+        }
+        for tab in tabs {
+            if open(self.doc_at(tab)) {
+                self.frames.forget(tab);
+                self.doc_of(tab).shown = Shown::Waiting(None);
+            }
+        }
+        ui.ctx().request_repaint();
+    }
+
+    fn page_of(&self, tab: Tab) -> Option<&WebPage> {
+        match &self.doc_at(tab).shown {
             Shown::Web(page) => Some(page),
             _ => None,
         }
@@ -683,6 +752,7 @@ impl PreviewArea {
                 return;
             }
             Shown::Note(note) => Page::Note(note),
+            Shown::Ask(_) => Page::Note(""),
             Shown::Loading(..) | Shown::Checking(..) | Shown::Waiting(_) => {
                 loading = if doc::classify(&doc.path) == Target::Remote {
                     format!("Checking whether {} is approved to load\u{2026}", doc.name)
@@ -768,22 +838,29 @@ impl PreviewArea {
                 }
                 self.pick = pick;
             }
-            Signal::Shot(For::Pick, png) => {
-                let mut pick = std::mem::take(&mut self.pick);
-                if let Some(page) = self.page_of(tab) {
-                    pick.shot(ui, png, page);
-                }
-                self.pick = pick;
-            }
+            Signal::Shot(For::Pick, png) => self.pick.shot(ui, png),
+            Signal::TooLarge => self.frames.too_large(tab, ctx),
             Signal::Answer(id, result) => {
+                // A capture's reply can be tens of megabytes: it is handed on, not copied.
+                let captured = id.starts_with("cap-");
                 let mut pick = std::mem::take(&mut self.pick);
                 let mut frames = std::mem::take(&mut self.frames);
-                let mine = self.page_of(tab).is_some_and(|page| {
-                    pick.answered(tab, &id, &result, page, ctx)
-                        || frames.answered(tab, &id, result.clone(), page, ui, ctx)
-                });
+                let mut result = Some(result);
+                if let Some(page) = self.page_of(tab) {
+                    if captured {
+                        if let Some(result) = result.take() {
+                            frames.answered(tab, &id, result, page, ui, ctx);
+                        }
+                    } else if let Some(answer) = &result
+                        && pick.answered(tab, &id, answer, page, ctx)
+                    {
+                        result = None;
+                    }
+                }
                 (self.pick, self.frames) = (pick, frames);
-                if !mine && tab == Tab::Agent && self.relay.answered(&id, &result, self.device, ctx)
+                if let Some(result) = result
+                    && tab == Tab::Agent
+                    && self.relay.answered(&id, &result, self.device, ctx)
                 {
                     self.shoot_at = Some(now + PAINT_S);
                 }
@@ -1223,7 +1300,14 @@ impl PreviewArea {
             }
         }
         self.agent_tools(ui, ctx);
-        self.pick.tick(ui, ctx);
+        self.watch_lock(ui, ctx);
+        // What was picked from is no page any more.
+        if self.pick.tab().is_some_and(|t| self.doc_at(t).ends_pick()) {
+            self.stop_pick();
+        }
+        let mut pick = std::mem::take(&mut self.pick);
+        pick.tick(ui, pick.tab().and_then(|t| self.page_of(t)), ctx);
+        self.pick = pick;
         let mut frames = std::mem::take(&mut self.frames);
         frames.tick(frames.tab().and_then(|t| self.page_of(t)), ui, ctx);
         self.frames = frames;
@@ -1254,12 +1338,12 @@ fn field_id() -> Id {
 #[derive(Clone, Copy)]
 struct Refocus;
 
-/// The Pick button (`pickButtonHtml`); true when it was pressed.
+/// The Pick button (`pickButtonHtml`).
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a private helper of the head"
 )]
-fn pick_button(ui: &mut Ui, on: bool, bare: bool, refocus: Option<Refocus>) -> bool {
+fn pick_button(ui: &mut Ui, on: bool, bare: bool, refocus: Option<Refocus>) -> Response {
     let pick_tip = if cfg!(target_os = "macos") {
         "Pick element · ⌘⇧C|Hover the page and click an element to attach its selector, HTML, \
              styles and a screenshot to the chat. Pick as many as you like; Esc stops."
@@ -1276,7 +1360,7 @@ fn pick_button(ui: &mut Ui, on: bool, bare: bool, refocus: Option<Refocus>) -> b
     if refocus.is_some() {
         response.request_focus();
     }
-    response.clicked()
+    response
 }
 
 /// The speaker (`#prevMute`); true when it was pressed.
@@ -1390,6 +1474,8 @@ impl Area for PreviewArea {
         .clicked();
         let refocus = self.pick.take_refocus().then_some(Refocus);
         let pick = pick_button(ui, self.pick.on(), bare, refocus);
+        self.pick.drew_button(ui, pick.id);
+        let pick = pick.clicked();
         let doc = match self.tab {
             Tab::Yours => &self.yours,
             Tab::Agent => &self.agent,
@@ -1486,6 +1572,25 @@ impl Area for PreviewArea {
             if !notice.show(ui, &path, ctx.palette(), ctx) {
                 page.notice = None;
             }
+        }
+        let mut open = None;
+        match &self.doc().shown {
+            Shown::Ask(server) => {
+                if local::question(ui, server, ctx.palette()) {
+                    open = Some(server.origin().to_owned());
+                }
+            }
+            Shown::Web(_) | Shown::Loading(..) | Shown::Checking(..)
+                if local::server(&path).is_some() =>
+            {
+                local::network_note(ui, ctx.palette());
+            }
+            _ => {}
+        }
+        if let Some(origin) = open {
+            self.allowed.insert(origin);
+            self.doc_mut().shown = Shown::Waiting(None);
+            ui.ctx().request_repaint();
         }
         self.frames.ui(ui, self.tab, ctx.palette());
         self.pick.ui(ui, &path, ctx.palette(), ctx);

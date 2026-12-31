@@ -203,6 +203,8 @@ pub(super) enum Signal {
     PickExit,
     /// Ctrl+Shift+C was pressed in the frame around the page.
     PickToggle,
+    /// The page sent a message larger than the view takes.
+    TooLarge,
 }
 
 /// One page in its web view.
@@ -312,6 +314,7 @@ impl WebPage {
             }
             "host-escape" => Some(Signal::Escape),
             "host-pick" => Some(Signal::PickToggle),
+            "host-too-large" => Some(Signal::TooLarge),
             "pick-exit" => Some(Signal::PickExit),
             "pick-select" => {
                 let shown = Shown::of(m.fields.get("shown").unwrap_or(&Value::Null));

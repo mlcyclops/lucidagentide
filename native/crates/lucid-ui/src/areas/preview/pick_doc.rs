@@ -54,6 +54,21 @@ fn capped(v: &Value, max: usize) -> String {
     s[..end.unwrap_or(s.len())].to_owned()
 }
 
+/// [`capped`] as one line, so a page cannot write lines of the document itself. The `TypeScript`
+/// keeps the breaks.
+fn line(v: &Value, max: usize) -> String {
+    capped(v, max)
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// JavaScript's `Math.round` (halves toward positive infinity); 0 for a non-number.
 fn num(v: &Value) -> i64 {
     let Some(n) = v.as_f64() else { return 0 };
@@ -91,7 +106,7 @@ fn parse_rect(r: &Value) -> PickRect {
 
 /// The frame's pick-select detail as a [`Picked`], or `None` when it is not one.
 pub(super) fn parse(raw: &Value) -> Option<Picked> {
-    let selector = capped(&raw["selector"], 2000);
+    let selector = line(&raw["selector"], 2000);
     let selector = js_trim(&selector);
     if selector.is_empty() || raw["error"].is_string() {
         return None;
@@ -106,7 +121,7 @@ pub(super) fn parse(raw: &Value) -> Option<Picked> {
                 .iter()
                 .filter(|(k, v)| is_prop(k) && v.is_string())
                 .take(PROPS_MAX)
-                .map(|(k, v)| (k.clone(), capped(v, 200)))
+                .map(|(k, v)| (k.clone(), line(v, 200)))
                 .collect();
             (!props.is_empty()).then_some((title, props))
         })
@@ -118,9 +133,9 @@ pub(super) fn parse(raw: &Value) -> Option<Picked> {
     Some(Picked {
         selector: selector.to_owned(),
         unique: raw["unique"] == true,
-        tag: capped(&raw["tag"], 60),
-        label: capped(&raw["label"], 80),
-        text: capped(&raw["text"], 240),
+        tag: line(&raw["tag"], 60),
+        label: line(&raw["label"], 80),
+        text: line(&raw["text"], 240),
         html_truncated: raw["htmlTruncated"] == true || html_chars > shown,
         html,
         html_chars,
@@ -128,7 +143,7 @@ pub(super) fn parse(raw: &Value) -> Option<Picked> {
         rect: parse_rect(&raw["rect"]),
         scroll: (num(&scroll["x"]), num(&scroll["y"])),
         viewport: (num(&viewport["w"]).max(0), num(&viewport["h"]).max(0)),
-        hash: capped(&raw["hash"], 200),
+        hash: line(&raw["hash"], 200),
     })
 }
 

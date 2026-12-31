@@ -17,7 +17,9 @@ html,body{margin:0;height:100%;overflow:hidden}
 (function(){
   var view=document.getElementById('view'), stage=document.getElementById('stage'), pan=document.getElementById('pan'), page=null, zoom=1;
   var box=document.getElementById('pickbox'), tag=document.getElementById('picktag'), picking=false, muted=false;
-  function say(m){ window.ipc.postMessage(JSON.stringify(m)); }
+  // The host takes only what carries this view's ticket: the page inside cannot read it.
+  var ticket='__LUCID_TICKET__';
+  function say(m){ m.lucidTicket=ticket; window.ipc.postMessage(JSON.stringify(m)); }
   function tellMute(){ if(page&&page.contentWindow) page.contentWindow.postMessage({__lucid:'preview-mute',on:muted},'*'); }
   function unpick(){ box.hidden=true; tag.hidden=true; }
   function num(v){ return typeof v==='number'&&isFinite(v)?v:0; }
@@ -56,7 +58,7 @@ html,body{margin:0;height:100%;overflow:hidden}
       f.addEventListener('load',function(){ unpick(); tellMute(); say({__lucid:'host-loaded'}); });
       f.src=m.frame.src;
       if(page) page.remove();
-      stage.insertBefore(f,box); page=f; unpick();
+      stage.insertBefore(f,box); page=f; picking=false; unpick();
     }
     if(typeof m.mute==='boolean'){ muted=m.mute; tellMute(); }
     if(typeof m.pick==='boolean'){ picking=m.pick; unpick(); }
@@ -75,7 +77,8 @@ html,body{margin:0;height:100%;overflow:hidden}
     if(!page||e.source!==page.contentWindow||!d||typeof d.__lucid!=='string'||d.__lucid.indexOf('host-')===0) return;
     if(d.__lucid==='preview-mute-ready'){ tellMute(); return; }
     if(d.__lucid==='pick-hover'){ if(picking) hover(d); return; }
-    if(d.__lucid==='pick-select'){ if(picking) say({__lucid:'pick-select',detail:d.detail,shown:shown(d.detail&&d.detail.rect)}); return; }
+    // One pick: no outline follows until the host arms again, so none gets into the photograph.
+    if(d.__lucid==='pick-select'){ if(picking){ picking=false; say({__lucid:'pick-select',detail:d.detail,shown:shown(d.detail&&d.detail.rect)}); } return; }
     say(d);
   });
   window.addEventListener('wheel',wheel,{passive:false,capture:true});

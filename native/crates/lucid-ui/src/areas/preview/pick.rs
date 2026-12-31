@@ -6,23 +6,27 @@
 //! the keys, the note card above the page and what goes to the composer. Everything the page says
 //! is untrusted and goes through [`super::pick_doc`].
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use egui::{
-    Color32, CornerRadius, Frame, Image, Key, Label, Margin, Modifiers, RichText, Stroke, TextEdit,
-    TextureHandle, Ui, vec2,
+    Color32, ColorImage, CornerRadius, EventFilter, Frame, Id, Image, Key, Label, Margin,
+    Modifiers, RichText, Stroke, TextEdit, TextureHandle, Ui, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone, button, tooltip};
 use serde_json::{Map, Value, json};
 
+use super::Tab;
+use super::doc::PICTURE_SAMPLING;
 use super::pick_doc::{self, Picked};
 use super::web::{For, WebPage};
-use super::{Tab, view};
 use crate::areas::{AreaCtx, ShellEvent};
 
 /// `START_MS`.
 const START_S: f64 = 1.5;
+/// How long a reload gets to finish (`LOAD_TIMEOUT_MS`).
+const RELOAD_S: f64 = 9.0;
 const NOTE_MAX: usize = 1000;
 const HINT: &str = "Click an element to pick it, or use the arrow keys and Enter. Esc stops.";
 
@@ -71,6 +75,16 @@ impl Shown {
     }
 }
 
+/// A photograph being cut to its element, off the window's thread.
+type Cut = Arc<Mutex<Option<Result<(Vec<u8>, ColorImage), String>>>>;
+
+/// A page asked to arm again after a reload. `id` comes once it has loaded.
+#[derive(Debug)]
+struct Rearm {
+    id: Option<String>,
+    until: Option<f64>,
+}
+
 /// The note card.
 struct Card {
     picked: Picked,
@@ -105,11 +119,16 @@ pub(super) struct Pick {
     count: u32,
     /// The pick whose photograph is on its way.
     shooting: Option<(Picked, Shown)>,
+    /// The pick whose photograph is being cut.
+    cutting: Option<(Picked, Cut)>,
     card: Option<Card>,
-    /// The id of the question that re-arms a reloaded page.
-    rearm: Option<String>,
+    rearm: Option<Rearm>,
     /// The card closed, so the focus goes back to the Pick button.
     refocus: bool,
+    /// The page stopped after a pick and is to hover again.
+    resume: bool,
+    /// The Pick button, which keeps the page's keys while it has the focus.
+    button: Option<Id>,
 }
 
 impl Default for Pick {
@@ -122,6 +141,9 @@ impl Default for Pick {
             card: None,
             rearm: None,
             refocus: false,
+            cutting: None,
+            resume: false,
+            button: None,
         }
     }
 }
@@ -171,13 +193,28 @@ impl Pick {
         self.state = State::Starting(tab, id, now + START_S);
     }
 
+    /// The tab picked from takes another load: pick mode stays, what was picked goes.
+    pub(super) fn reloading(&mut self) {
+        if matches!(self.state, State::On(_)) {
+            self.card = None;
+            self.shooting = None;
+            self.cutting = None;
+            self.rearm = Some(Rearm {
+                id: None,
+                until: None,
+            });
+        }
+    }
+
     /// The page reloaded: it has forgotten that it was armed.
     pub(super) fn reloaded(&mut self, tab: Tab, page: &WebPage) {
         if self.tab() == Some(tab) && matches!(self.state, State::On(_)) {
-            self.card = None;
-            self.shooting = None;
+            self.reloading();
             page.view.pick(true);
-            self.rearm = Some(self.ask(page, json!({ "pick": "start" })));
+            self.rearm = Some(Rearm {
+                id: Some(self.ask(page, json!({ "pick": "start" }))),
+                until: None,
+            });
         }
     }
 
@@ -204,7 +241,12 @@ impl Pick {
                     not_pickable(ctx);
                 }
             }
-            State::On(_) if self.rearm.as_deref() == Some(id) => {
+            State::On(_)
+                if self
+                    .rearm
+                    .as_ref()
+                    .is_some_and(|r| r.id.as_deref() == Some(id)) =>
+            {
                 self.rearm = None;
                 if !ok {
                     self.stop(Some(page));
@@ -215,18 +257,76 @@ impl Pick {
         true
     }
 
-    /// Gives up on a page that never answered.
-    pub(super) fn tick(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+    /// Gives up on a page that never answered, arms the page again after a pick, and opens the
+    /// card once its picture is cut. `page` is the one picked from, when it shows.
+    pub(super) fn tick(&mut self, ui: &Ui, page: Option<&WebPage>, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        let wake = |left: f64| {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(left.max(0.0)));
+        };
         if let State::Starting(_, _, until) = self.state {
-            let left = until - ui.input(|i| i.time);
-            if left <= 0.0 {
+            if until <= now {
                 self.state = State::Off;
                 not_pickable(ctx);
             } else {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs_f64(left));
+                wake(until - now);
             }
         }
+        if let Some(rearm) = &mut self.rearm {
+            let wait = if rearm.id.is_some() {
+                START_S
+            } else {
+                RELOAD_S
+            };
+            let until = *rearm.until.get_or_insert(now + wait);
+            if until <= now {
+                self.stop(page);
+            } else {
+                wake(until - now);
+            }
+        }
+        if let Some(page) = page
+            && std::mem::take(&mut self.resume)
+            && self.on()
+        {
+            page.view.pick(true);
+        }
+        let cut = self
+            .cutting
+            .as_ref()
+            .and_then(|(_, c)| c.lock().unwrap_or_else(PoisonError::into_inner).take());
+        if let Some(cut) = cut
+            && let Some((picked, _)) = self.cutting.take()
+        {
+            self.open_card(ui, picked, cut);
+            if let Some(page) = page {
+                // The note is typed into the window, not into the page.
+                page.view.blur();
+            }
+        }
+    }
+
+    fn open_card(&mut self, ui: &Ui, picked: Picked, cut: Result<(Vec<u8>, ColorImage), String>) {
+        let (png, picture, why) = match cut {
+            Ok((png, pixels)) => {
+                let max = ui.input(|i| i.max_texture_side);
+                let picture = pixels.resolution().iter().all(|n| *n <= max).then(|| {
+                    ui.ctx()
+                        .load_texture("lucid-preview-pick", pixels, PICTURE_SAMPLING)
+                });
+                (Some(png), picture, String::new())
+            }
+            Err(why) => (None, None, why),
+        };
+        self.card = Some(Card {
+            picked,
+            png,
+            picture,
+            why,
+            note: String::new(),
+            fresh: true,
+        });
     }
 
     /// Ends pick mode; `page` is the one picked from, when it still shows.
@@ -240,7 +340,9 @@ impl Pick {
         self.state = State::Off;
         self.card = None;
         self.shooting = None;
+        self.cutting = None;
         self.rearm = None;
+        self.resume = false;
     }
 
     /// The page reports a click (or Enter) on an element.
@@ -255,6 +357,7 @@ impl Pick {
         if !matches!(self.state, State::On(t) if t == tab)
             || self.card.is_some()
             || self.shooting.is_some()
+            || self.cutting.is_some()
         {
             return;
         }
@@ -264,6 +367,7 @@ impl Pick {
                 "Try the element around it, or reload the preview.",
             );
             ctx.toast(toast.tone(ToastTone::Warn).timeout(3600.0));
+            self.resume = true;
             return;
         };
         self.shooting = Some((picked, shown));
@@ -271,31 +375,29 @@ impl Pick {
     }
 
     /// The photograph of the view for the element just picked.
-    pub(super) fn shot(&mut self, ui: &Ui, png: Result<Vec<u8>, String>, page: &WebPage) {
+    pub(super) fn shot(&mut self, ui: &Ui, png: Result<Vec<u8>, String>) {
         let Some((picked, shown)) = self.shooting.take() else {
             return;
         };
-        let (png, why) = match png {
-            Ok(png) => match crop(&png, shown) {
-                Ok(cut) => (Some(cut), String::new()),
-                Err(why) => (None, why),
-            },
-            Err(why) => (None, format!("the capture failed: {why}")),
-        };
-        let picture = png
-            .as_deref()
-            .and_then(|png| view::upload(ui, png).ok())
-            .map(|p| p.0);
-        self.card = Some(Card {
-            picked,
-            png,
-            picture,
-            why,
-            note: String::new(),
-            fresh: true,
+        let cut = Cut::default();
+        self.cutting = Some((picked, Arc::clone(&cut)));
+        let repaint = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let done = match png {
+                Ok(png) => crop(&png, shown),
+                Err(why) => Err(format!("the capture failed: {why}")),
+            };
+            *cut.lock().unwrap_or_else(PoisonError::into_inner) = Some(done);
+            repaint.request_repaint();
         });
-        // The note is typed into the window, not into the page.
-        page.view.blur();
+    }
+
+    /// The Pick button was drawn as `id`; while picking it does not let the arrows move the focus.
+    pub(super) fn drew_button(&mut self, ui: &Ui, id: Id) {
+        self.button = Some(id);
+        if self.on() {
+            ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows_stay()));
+        }
     }
 
     /// Esc closes the card, then stops; the arrow keys and Enter move in the page.
@@ -307,8 +409,9 @@ impl Pick {
             self.escape(page);
             return;
         }
-        // A focused control keeps its own keys.
-        if self.card.is_some() || ui.memory(|m| m.focused().is_some()) {
+        // A focused control keeps its own keys; Pick's own button is how one starts.
+        let focus = ui.memory(egui::Memory::focused);
+        if self.card.is_some() || focus.is_some_and(|id| Some(id) != self.button) {
             return;
         }
         let Some(page) = page.filter(|_| matches!(self.state, State::On(_))) else {
@@ -337,6 +440,7 @@ impl Pick {
     fn close_card(&mut self) -> Option<Card> {
         let card = self.card.take();
         self.refocus |= card.is_some();
+        self.resume |= card.is_some();
         card
     }
 
@@ -392,7 +496,11 @@ impl Pick {
                             .max_size(room),
                     );
                 } else {
-                    let why = format!("No screenshot: {}.", card.why);
+                    let why = if card.png.is_some() {
+                        "The screenshot is attached; it is too large to show here.".to_owned()
+                    } else {
+                        format!("No screenshot: {}.", card.why)
+                    };
                     let why = RichText::new(why).size(12.0).color(color("txt-3"));
                     ui.add(Label::new(why).wrap());
                 }
@@ -410,8 +518,11 @@ impl Pick {
                 }
                 attach = note.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 ui.horizontal(|ui| {
-                    close = button(ui, "Cancel").clicked();
-                    attach |= button(ui, "Attach to chat").clicked();
+                    let cancel = button(ui, "Cancel");
+                    let go = button(ui, "Attach to chat");
+                    close = cancel.clicked();
+                    attach |= go.clicked();
+                    stay_in_card(ui, [note.id, cancel.id, go.id]);
                 });
             });
         if attach {
@@ -451,6 +562,41 @@ impl Pick {
     }
 }
 
+fn arrows_stay() -> EventFilter {
+    EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..EventFilter::default()
+    }
+}
+
+/// The card is a dialog, so Tab and Shift+Tab stay among its controls.
+fn stay_in_card(ui: &Ui, stops: [Id; 3]) {
+    let filter = EventFilter {
+        tab: true,
+        ..EventFilter::default()
+    };
+    ui.memory_mut(|m| {
+        for id in stops {
+            m.set_focus_lock_filter(id, filter);
+        }
+    });
+    let Some(at) = ui
+        .memory(egui::Memory::focused)
+        .and_then(|f| stops.iter().position(|id| *id == f))
+    else {
+        return;
+    };
+    let by = if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
+        stops.len() - 1
+    } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
+        1
+    } else {
+        return;
+    };
+    ui.memory_mut(|m| m.request_focus(stops[(at + by) % stops.len()]));
+}
+
 /// A page that gives no element access.
 pub(super) fn not_pickable(ctx: &AreaCtx<'_>) {
     let toast = ToastOpts::new(
@@ -467,7 +613,7 @@ pub(super) fn not_pickable(ctx: &AreaCtx<'_>) {
 }
 
 /// The element's part of the view's photograph.
-fn crop(png: &[u8], shown: Shown) -> Result<Vec<u8>, String> {
+fn crop(png: &[u8], shown: Shown) -> Result<(Vec<u8>, ColorImage), String> {
     let outside = || "the element is outside the visible preview".to_owned();
     let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|_| "the capture failed".to_owned())?;
@@ -499,12 +645,13 @@ fn crop(png: &[u8], shown: Shown) -> Result<Vec<u8>, String> {
     if w == 0 || h == 0 {
         return Err(outside());
     }
+    let cut = picture.crop_imm(x, y, w, h).into_rgba8();
     let mut out = std::io::Cursor::new(Vec::new());
-    picture
-        .crop_imm(x, y, w, h)
-        .write_to(&mut out, image::ImageFormat::Png)
+    cut.write_to(&mut out, image::ImageFormat::Png)
         .map_err(|_| "the capture failed".to_owned())?;
-    Ok(out.into_inner())
+    let size = [cut.width(), cut.height()].map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+    let pixels = ColorImage::from_rgba_unmultiplied(size, cut.as_raw());
+    Ok((out.into_inner(), pixels))
 }
 
 #[cfg(test)]
@@ -522,7 +669,7 @@ mod tests {
             .expect("png");
         // The view is 100 wide and photographed at 2x; the element reaches past the right edge.
         let shown = Shown::of(&json!({"x": 80, "y": 10, "w": 40, "h": 20, "vw": 100}));
-        let cut = crop(png.get_ref(), shown).expect("cut");
+        let cut = crop(png.get_ref(), shown).expect("cut").0;
         let cut = image::load_from_memory(&cut).expect("png").into_rgba8();
         assert_eq!(cut.dimensions(), (40, 40));
         assert_eq!(cut.get_pixel(0, 0).0[0], 160);
