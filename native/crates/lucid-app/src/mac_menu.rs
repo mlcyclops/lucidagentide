@@ -54,6 +54,22 @@ pub(crate) fn heed(quit: impl Fn() + 'static, end: impl Fn() + 'static) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    let this = mtm.alloc::<Quit>().set_ivars(Asks {
+        quit: Box::new(quit),
+        end: Box::new(end),
+    });
+    // SAFETY: `init` of NSObject on a freshly allocated object.
+    let target: Retained<Quit> = unsafe { msg_send_id![super(this), init] };
+    // Neither a menu item nor the notification center keeps its target alive.
+    let target: &'static Quit = Box::leak(Box::new(target));
+    // SAFETY: a constant AppKit sets before the app runs.
+    let terminating = unsafe { NSApplicationWillTerminateNotification };
+    // SAFETY: the process's own notification center.
+    let center = unsafe { NSNotificationCenter::defaultCenter() };
+    // SAFETY: the observer lives for good and `lucidEnd:` takes a notification.
+    unsafe {
+        center.addObserver_selector_name_object(target, sel!(lucidEnd:), Some(terminating), None);
+    }
     // SAFETY: read on the main thread, which `mtm` proves.
     let Some(bar) = (unsafe { NSApplication::sharedApplication(mtm).mainMenu() }) else {
         return;
