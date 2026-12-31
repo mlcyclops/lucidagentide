@@ -285,6 +285,15 @@ edges can come in another order.
 The built-in table gives it to this program. On Linux it answers `/api/system` from `/proc` and `ps`; on other systems
 the request is lent to the TypeScript engine. It has no state files.
 
+## The group `market`
+
+The built-in table gives it to this program. It answers the store sign-in and world receipt routes with
+`lucid_vault::market_auth_store`, on the engine vault, which every program writes under the vault's own lock.
+`POST /api/market/auth/renew` is lent to the TypeScript engine, which has the HTTPS client.
+
+Differences: when the vault cannot be read, a change of the receipts is refused; the TypeScript engine sets the vault
+aside and starts a new one.
+
 ## The group `incidents`
 
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
