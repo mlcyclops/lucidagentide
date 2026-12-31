@@ -7343,3 +7343,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** fleet boards, folder list, goal reads, code graph, system reads, store sign-in and the commit panel's status and commit are answered by `lucid-engine-rs`, each in a group of its own (`native/crates/lucid-engine/PORTING.md`); the TypeScript engine still answers all of them under `LUCID_ENGINE_DIRECT=1`.
 - **stubbed:** build-info and net-status stay in TypeScript (no version of one source, no HTTPS client in Rust), as do the routes of `assist` that need a model answer; renewing the store sign-in, the symbol graph and the commit draft are lent to it.
 - **next:** a TLS client for the Rust engine, or leave net-status and the sign-in renewal where they are.
+## Rust updater: after the installers, and two routes on its HTTPS client
+- **shipped:** installers merged, one version from `desktop/version.ts`; a preview checks no feed; a Setup install beside an MSI installs nothing by itself; `/api/net-status` and the store sign-in renewal are answered by `lucid-engine-rs`.
+- **stubbed:** feed file names are checked against the package sources, not against a downloaded package run; `/api/net-status` without a model is lent to the TypeScript engine.
+- **next:** installs by hand on Windows (Setup over a running app, beside an MSI) and from a real AppImage; a SOCKS proxy with a real mirror.

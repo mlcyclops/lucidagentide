@@ -295,10 +295,21 @@ the request is lent to the TypeScript engine. It has no state files.
 
 The built-in table gives it to this program. It answers the store sign-in and world receipt routes with
 `lucid_vault::market_auth_store`, on the engine vault, which every program writes under the vault's own lock.
-`POST /api/market/auth/renew` is lent to the TypeScript engine, which has the HTTPS client.
+`POST /api/market/auth/renew` asks Google with the updates' HTTPS client (`lucid_updater::Web`): the system's
+certificates, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` and the system's proxy settings, no redirect followed.
 
 When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
 the TypeScript engine.
+
+## The group `net-status`
+
+The built-in table gives it to this program. `src/netstat.rs` answers `/api/net-status?model=` as
+`desktop/net_probe.ts` does, with the same client and proxy rules. A request without a model is lent to the TypeScript
+engine, which alone knows the chat's. The AskSage gateway is read from the settings file, then `ASKSAGE_BASE_URL`. It
+has no state files: the window of samples is in memory.
+
+Differences: a probe of a new target waits for one under way to end, where TypeScript answers it with an empty summary.
+An `https` proxy address is reached without TLS to the proxy itself, as the updates reach it.
 
 ## The group `git-ai`
 
