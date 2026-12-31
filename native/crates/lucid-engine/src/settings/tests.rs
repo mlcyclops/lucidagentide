@@ -175,3 +175,38 @@ fn only_who_knows_the_vaults_token_gets_a_signed_answer() {
         assert_eq!(group.answer(route, &asked), expected);
     }
 }
+
+#[test]
+fn what_the_agent_starts_with_is_given_to_it_when_it_changes() {
+    let begin = Begin {
+        settings: json!({ "judgmentProvider": "typesafe" }),
+        vault: true,
+        ..Begin::default()
+    };
+    let lucid = Lucid::new(&begin);
+    let (group, asked) = lucid.group(&begin);
+    let counts = || {
+        let count = |n: &std::sync::atomic::AtomicUsize| n.load(Ordering::Relaxed);
+        (count(&asked.reloads), count(&asked.restarts))
+    };
+    for (body, expected) in [
+        (json!({ "limit": 5 }), (0, 0)),
+        (json!({ "persona": "p" }), (1, 1)),
+        (json!({ "persona": "p" }), (1, 1)),
+        (json!({ "only": true }), (1, 2)),
+        (json!({ "only": false, "datasets": ["a"] }), (2, 3)),
+    ] {
+        ask(&group, "POST", "/api/asksage", &body);
+        assert_eq!(counts(), expected, "{body}");
+    }
+    let put = json!({ "ref": "embed", "value": "made-up", "kind": "apikey" });
+    ask(&group, "POST", "/api/vault/put", &put);
+    let endpoint = json!({ "config": { "baseUrl": "https://a.example", "model": "m", "authKind": "bearer", "vaultRef": "embed" } });
+    let saved = ask(&group, "POST", "/api/embeddings-config", &endpoint);
+    assert_eq!(saved["data"]["active"], true);
+    assert_eq!(
+        counts(),
+        (4, 3),
+        "the engine that asks the endpoint gets its key"
+    );
+}

@@ -11,6 +11,7 @@
 mod chat_background;
 #[cfg(all(test, unix))]
 mod differential;
+mod gateway;
 mod host_name;
 mod judgment;
 mod policy;
@@ -396,6 +397,9 @@ impl SettingsGroup {
             ("POST", "/api/local-providers/enable") => providers::local_providers_enable,
             (_, "/api/model-endpoints") => providers::model_endpoints,
             ("POST", "/api/model-endpoints/add") => providers::model_endpoints_add,
+            (_, "/api/asksage") => gateway::asksage,
+            (_, "/api/embeddings-config") => gateway::embeddings,
+            (_, "/api/ratelimits") => gateway::rate_limits,
             (_, "/api/voice-settings") => voice::settings,
             (_, "/api/voice/endpoints") => voice::endpoints,
             ("POST", "/api/voice/endpoints/import") => voice::import,

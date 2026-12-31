@@ -1207,3 +1207,88 @@ fn stores_of_the_organization() {
     );
     same(&Begin::default(), &requests);
 }
+
+#[test]
+fn the_gateway_of_the_organization() {
+    let path = "/api/asksage";
+    let requests = [
+        get(path),
+        post(path, &json!({})),
+        post(path, &json!([])),
+        ("POST", path, Some("null".to_owned())),
+        post(
+            path,
+            &json!({ "baseUrl": "https://gov.example/server//", "limit": 5.5, "only": 1 }),
+        ),
+        post(path, &json!({ "limit": 1e21, "only": true })),
+        post(
+            path,
+            &json!({ "limit": -5, "datasets": ["a", 5, null], "queryModel": "m", "persona": "p" }),
+        ),
+        post(
+            path,
+            &json!({ "limit": 0.4, "datasets": null, "queryModel": null }),
+        ),
+        get("/api/judgment"),
+        post(
+            path,
+            &json!({ "baseUrl": "", "datasets": [], "queryModel": "", "persona": "", "only": false, "limit": 0 }),
+        ),
+        get("/api/judgment"),
+        post("/api/ratelimits", &json!({ "enabled": 1 })),
+        post("/api/ratelimits", &json!({})),
+        post("/api/ratelimits", &json!([])),
+    ];
+    let begin = Begin {
+        settings: json!({ "keys": { "TYPESAFE_API_KEY": "made-up" }, "asksageBaseUrl": "" }),
+        env: vec![("ASKSAGE_API_KEY", "made-up")],
+        ..Begin::default()
+    };
+    same(&begin, &requests);
+    // Without a change the original writes an empty file where there was none.
+    same(&Begin::default(), &requests[4..]);
+}
+
+#[test]
+fn the_endpoint_for_searches_by_meaning() {
+    let path = "/api/embeddings-config";
+    let given = |config: Value| post(path, &json!({ "config": config }));
+    let base = "http://localhost:11434/v1";
+    let requests = [
+        get(path),
+        post(path, &json!({})),
+        given(json!("text")),
+        given(json!({ "baseUrl": " ", "model": "m" })),
+        given(json!({ "baseUrl": base, "model": 5 })),
+        given(json!({ "baseUrl": format!(" {base} "), "model": " m ", "dim": "768.9" })),
+        given(
+            json!({ "baseUrl": "https://out.example/v1", "model": "m", "dim": -5, "enabled": 0 }),
+        ),
+        post("/api/asksage", &json!({ "only": true })),
+        get(path),
+        given(json!({ "baseUrl": "http://gpu.lan/v1", "model": "m", "dim": 1 })),
+        given(json!({ "baseUrl": "http://off.lan/v1", "model": "m", "dim": 1 })),
+        post("/api/asksage", &json!({ "only": false })),
+        given(json!({ "baseUrl": base, "model": "m", "enabled": false })),
+        given(
+            json!({ "baseUrl": base, "model": "m", "authKind": "x", "headerName": 5, "vaultRef": "r" }),
+        ),
+        given(
+            json!({ "baseUrl": base, "model": "m", "authKind": "apikey", "headerName": "api-key", "vaultRef": "none" }),
+        ),
+        given(Value::Null),
+        given(Value::Null),
+    ];
+    let host = |url: &str, enabled: bool| json!({ "id": "x", "ompProvider": "x", "enabled": enabled, "enclave": true, "baseUrl": url });
+    let begin = Begin {
+        settings: json!({ "localProviders": [host("http://gpu.lan:8000/v1", true), host("http://off.lan/v1", false)] }),
+        ..Begin::default()
+    };
+    same(&begin, &requests);
+    let begin = Begin {
+        env: vec![("LUCID_EMBEDDINGS_KEY", "made-up")],
+        policy: Some(json!({ "models": { "asksageOnly": true } })),
+        ..begin
+    };
+    same(&begin, &requests);
+}

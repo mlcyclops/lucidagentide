@@ -3762,7 +3762,7 @@ return Bun.serve({
       // P10.3: live rate-limit probe for API-KEY providers (opt-in). GET returns probed limits
       // (cached 5 min; [] when off); POST {enabled} flips the opt-in.
       if (p === "/api/ratelimits") {
-        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); return json({ ok: true, data: setRateLimitProbe(!!b.enabled) }); }
+        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); setRateLimitProbe(!!b.enabled); await settingsSaved(); return json({ ok: true, data: { enabled: !!b.enabled } }); }
         // CUI lockdown: no direct-provider turns run, so the probe (a keyed request to api.anthropic.com /
         // api.openai.com) has nothing to measure and is not sent.
         const probeLocked = asksageOnly() || managedAsksageOnly();
