@@ -503,6 +503,19 @@ fn a_send_with_no_account_in_use_says_why() {
 }
 
 #[test]
+fn a_send_with_a_file_the_engine_cannot_read_says_why() {
+    const BODY: &str = "{\"type\":\"error\",\"message\":\"notes.md is no longer staged. Attach it again.\"}\n{\"type\":\"done\"}\n";
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "read it");
+    assert!(has(
+        &h,
+        "Not sent: notes.md is no longer staged. Attach it again."
+    ));
+    assert!(!has(&h, NOT_SENT_BUSY));
+}
+
+#[test]
 fn refused_send_pauses_then_gives_the_prompt_back() {
     // APPA-357, APPA-358, APPA-404, APPA-403
     const BODY: &str = "{\"type\":\"error\",\"message\":\"A chat turn is already running\"}\n{\"type\":\"done\"}\n";

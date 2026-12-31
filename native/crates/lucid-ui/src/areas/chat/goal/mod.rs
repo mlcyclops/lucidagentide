@@ -139,6 +139,7 @@ impl Part {
         chat.seq += 1;
         chat.last_prompt.clone_from(&launch.goal);
         chat.last_files = super::cards::Files::None;
+        chat.last_author = super::cards::Author::User;
         ctx.raise(ShellEvent::of(LoopStarted));
         let entry = chat.transcript.push_goal(launch.line.clone());
         let stream = ctx.engine().stream(StreamCall::Lines {

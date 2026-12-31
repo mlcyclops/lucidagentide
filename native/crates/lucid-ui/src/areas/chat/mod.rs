@@ -12,6 +12,8 @@ mod copy_menu;
 mod cull;
 pub mod events;
 pub(crate) mod goal;
+#[cfg(test)]
+mod held_tests;
 mod hero;
 pub mod hud;
 pub mod images;
@@ -72,7 +74,7 @@ use self::subagent::delegation_settled;
 use self::timeline::TimelineDock;
 use self::transcript::{Notice, NoticeKind, Slot, Transcript};
 use self::turn_end::{
-    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NO_ACCOUNT, NOT_SENT_BUSY, Reasoning,
+    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, Reasoning, SEND_REFUSED_BUSY,
 };
 use self::views::images::{Dest, Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
@@ -86,6 +88,7 @@ use super::{
 };
 use crate::shell::AtRisk;
 use composer::attachments::Attachment;
+use composer::kinds::StagedAttachment;
 
 /// Status checks after a refused send, one a second.
 const RECHECKS: u32 = 60;
@@ -213,8 +216,8 @@ pub struct ChatArea {
     seq: u64,
     /// The latest turn's stream. It outlives its read, because Stop goes through it.
     stream: Option<EngineStream>,
-    /// Ids of the files sent with that turn, until the engine took or refused them.
-    sent_files: Vec<String>,
+    /// The files sent with that turn, until the engine took or refused them.
+    sent_files: Vec<StagedAttachment>,
     /// Images sent with that turn, until the engine took them or they are given back.
     sent_images: Vec<Attachment>,
     turn_id: Option<String>,
@@ -234,11 +237,14 @@ pub struct ChatArea {
     last_prompt: String,
     /// That prompt's turn carried pictures or files.
     last_files: cards::Files,
+    last_author: cards::Author,
+    /// The share is stopping: no guest's prompt that waits runs.
+    guests_held: bool,
     /// Prompts guests wrote and who did, so one that goes out again is still theirs
     /// (app.ts `guestPrompts`). Edited by the user, it is the user's. The oldest go first.
     guests: VecDeque<(String, String)>,
-    /// A prompt the engine refused, held until a status check gives it back.
-    refused: Option<String>,
+    /// A prompt the engine refused, with its pictures and files, until a status check gives it back.
+    refused: Option<QueueEntry>,
     /// When to ask `/api/chat/status` again for [`Self::refused`].
     recheck_at: Option<f64>,
     rechecks: u32,
@@ -259,7 +265,8 @@ pub struct ChatArea {
     stop_holds: bool,
     /// The engine's goal loop is still read, and its turn is not in the thread.
     loop_unshown: bool,
-    /// Prompts staged before the session changed: only Send now runs them.
+    /// Staged prompts that only Send now runs: from before the session changed, one whose wait the
+    /// user stopped, a guest's after the share ended.
     from_before: Vec<QueueEntry>,
     /// Prompts the old window handed over: they were staged for the session Main is on, which this
     /// window opens next.
@@ -325,6 +332,8 @@ impl Default for ChatArea {
             stopping: false,
             last_prompt: String::new(),
             last_files: cards::Files::None,
+            last_author: cards::Author::User,
+            guests_held: false,
             guests: VecDeque::new(),
             refused: None,
             recheck_at: None,
@@ -490,11 +499,9 @@ impl ChatArea {
 
     /// The read ended. A turn still live then ended without a terminal event (app.ts `run`).
     fn on_end(&mut self, r: Result<(), EngineError>, ctx: &AreaCtx<'_>, now: f64) {
-        // Read before the failed send's files return to the tray.
-        let newer = self.composer.has_draft();
-        self.settle_files(false);
         // Stop ends the read at once; the engine's answer to it decides.
         if self.stopping || !self.transcript.is_running() {
+            self.settle_files(false);
             return;
         }
         match r {
@@ -503,13 +510,14 @@ impl ChatArea {
                 self.transcript.push_notice(failure_notice(&e));
                 self.finish_turn(ctx, now);
                 // A restore may replace the thread: the prompt returns to the composer.
-                let prompt = self.last_prompt.clone();
-                self.give_back(prompt, newer);
+                let unsent = self.take_unsent();
+                self.give_back(unsent);
                 return;
             }
             Err(e) if !self.lost => self.transcript.push_notice(failure_notice(&e)),
             _ => {}
         }
+        self.settle_files(false);
         self.hold_turn(now);
     }
 
@@ -544,9 +552,18 @@ impl ChatArea {
         if accepted {
             self.sent_images.clear();
         }
-        self.composer
-            .settler()
-            .settle(std::mem::take(&mut self.sent_files), accepted);
+        let sent = std::mem::take(&mut self.sent_files);
+        let ids: Vec<String> = sent.into_iter().map(|f| f.id).collect();
+        self.composer.tray_mut().settle(&ids, accepted);
+    }
+
+    /// The prompt just sent, which the engine did not take, with its pictures and files: they leave
+    /// the bar.
+    fn take_unsent(&mut self) -> QueueEntry {
+        let files = self.sent_files.clone();
+        let images = std::mem::take(&mut self.sent_images);
+        self.settle_files(true);
+        next_turn(self.last_prompt.clone(), images, files)
     }
 
     fn drain(&mut self, ctx: &AreaCtx<'_>, now: f64) {
@@ -784,14 +801,13 @@ impl ChatArea {
                 }
                 true
             }
-            // Before any snapshot: no account to send with (`noAccountInUse` in provider_error.ts).
-            ChatEvent::Error(why) if !self.saw_snapshot && why.ends_with(NO_ACCOUNT) => {
-                self.not_sent(format!("Not sent: {why}"), ctx, now);
-                true
-            }
             // Before any snapshot: the engine refused the send.
-            ChatEvent::Error(_) if !self.saw_snapshot => {
-                self.refused_send(ctx, now);
+            ChatEvent::Error(why) if !self.saw_snapshot => {
+                if why == SEND_REFUSED_BUSY {
+                    self.refused_send(ctx, now);
+                } else {
+                    self.not_sent(format!("Not sent: {why}"), ctx, now);
+                }
                 true
             }
             _ => false,
@@ -904,7 +920,7 @@ impl ChatArea {
             v.hud.set_phase("Not sent", now);
         }
         self.composer.pause();
-        self.refused = Some(self.last_prompt.clone());
+        self.refused = Some(self.take_unsent());
         self.rechecks = 0;
         self.check_status(ctx);
         true
@@ -935,23 +951,30 @@ impl ChatArea {
     /// Gives back the refused prompt still held, if any: the thread is about to change.
     fn return_refused(&mut self) {
         if let Some(prompt) = self.refused.take() {
-            let newer = self.composer.has_draft();
-            self.give_back(prompt, newer);
+            self.give_back(prompt);
         }
     }
 
-    /// Returns a prompt that was not sent to the composer; behind a newer draft it is staged
-    /// instead. Its images go back on the strip either way (a staged item cannot send them).
-    #[expect(clippy::fn_params_excessive_bools, reason = "`composerHasDraft`")]
-    fn give_back(&mut self, prompt: String, newer: bool) {
-        let images = std::mem::take(&mut self.sent_images);
-        self.composer.put_back_images(images);
-        if newer {
-            restage(&mut self.staged, 0, prompt);
-        } else {
-            self.composer.set_text(prompt);
-            self.add_note(BACK_IN_COMPOSER.to_owned());
+    /// Returns a prompt that was not sent, and says so when it is back in the composer.
+    fn give_back(&mut self, prompt: QueueEntry) {
+        match self.put_back(prompt) {
+            None => self.add_note(BACK_IN_COMPOSER.to_owned()),
+            Some(q) if self.last_author == cards::Author::GuestGone => self.from_before.push(q),
+            Some(_) => {}
         }
+    }
+
+    /// Puts a prompt that did not go out back whole: into the composer, or before the other staged
+    /// ones when that holds a newer draft. The staged one, if it went there.
+    fn put_back(&mut self, q: QueueEntry) -> Option<QueueEntry> {
+        if self.composer.has_draft() {
+            self.staged.insert(0, Arc::clone(&q));
+            return Some(q);
+        }
+        self.composer.put_back_images(q.atts.clone());
+        self.composer.tray_mut().restore(&q.files);
+        self.composer.set_text(q.text.clone());
+        None
     }
 
     /// The stream is gone but the turn may still run: keep it live (Stop, Reconnect).
@@ -1130,10 +1153,12 @@ impl ChatArea {
         };
         let key = guest_key(&text, &out.staged);
         let from = from.or_else(|| self.guest_of(&key));
+        self.last_author = cards::Author::User;
         if let Some(who) = &from {
+            self.last_author = cards::Author::Guest;
             self.note_guest(&key, who.clone());
         }
-        let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
+        let ids: Vec<String> = out.files.iter().map(|a| a.id.clone()).collect();
         let mut prompt = SendPrompt::new(wire)
             .with_images(
                 out.images
@@ -1141,7 +1166,7 @@ impl ChatArea {
                     .map(|b| ImageInput::new(b.data, b.mime_type))
                     .collect(),
             )
-            .with_attachments(ids.clone());
+            .with_attachments(ids);
         prompt.from = from;
         self.seq += 1;
         self.turn_id = None;
@@ -1161,7 +1186,7 @@ impl ChatArea {
         );
         self.last_prompt.clone_from(&text);
         self.transcript.push_user(text);
-        self.sent_files = ids;
+        self.sent_files = out.files;
         self.transcript
             .set_sent_images(out.staged.iter().map(|a| a.data_url.clone()));
         self.sent_images = out.staged;
@@ -1325,7 +1350,9 @@ impl Area for ChatArea {
 
     fn at_risk(&self) -> Vec<AtRisk> {
         let turn = self.busy().then_some(AtRisk::Turn);
-        let draft = self.composer.has_draft().then_some(AtRisk::Composer);
+        // Also a refused prompt on its way back to the message box.
+        let draft = self.composer.has_draft() || self.refused.is_some();
+        let draft = draft.then_some(AtRisk::Composer);
         // Also one whose hold-or-push choice is still open, or one the old window handed over.
         let held = !self.staged.is_empty() || self.chooser.is_some() || !self.came_along.is_empty();
         let staged = held.then_some(AtRisk::Staged);
@@ -1764,6 +1791,7 @@ impl ChatArea {
             .staged
             .iter()
             .filter(|q| !before.iter().any(|b| Arc::ptr_eq(b, q)))
+            .filter(|q| !self.guests_held || self.guest_of(&guest_key(&q.text, &q.atts)).is_none())
             .cloned()
             .collect();
         if let Some((next, _)) = next_hold(&here) {
@@ -2050,17 +2078,20 @@ fn steer_reply(text: String, at: usize, body: &str, moves: u64) -> Incoming {
     Incoming::SteerRefused(text, at, code, reason, moves)
 }
 
+/// A prompt that waits for the next turn, with its own pictures and files.
+fn next_turn(text: String, atts: Vec<Attachment>, files: Vec<StagedAttachment>) -> QueueEntry {
+    Arc::new(QueuedItem {
+        text,
+        mode: QueueMode::Hold,
+        atts,
+        files,
+    })
+}
+
 /// pushMidTurn(text, at): a refused Steer goes back to its old slot as a Hold (app.ts).
 fn restage(staged: &mut Vec<QueueEntry>, at: usize, text: String) {
-    staged.insert(
-        at.min(staged.len()),
-        Arc::new(QueuedItem {
-            text,
-            mode: QueueMode::Hold,
-            atts: Vec::new(),
-            files: Vec::new(),
-        }),
-    );
+    let q = next_turn(text, Vec::new(), Vec::new());
+    staged.insert(at.min(staged.len()), q);
 }
 
 #[cfg(test)]

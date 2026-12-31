@@ -137,6 +137,7 @@ impl ChatArea {
         self.return_refused();
         // "Approve & retry" sends it again: a turn that is taken over in the next view is not its turn.
         self.last_prompt.clear();
+        self.last_author = super::cards::Author::User;
         self.recheck_at = None;
         self.turn_done = false;
         self.turn_ended_at = None;

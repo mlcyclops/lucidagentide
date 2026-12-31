@@ -475,6 +475,7 @@
         "POST /api/checkin",
         "GET /api/checkin/reply",
         "GET /api/checkout/gate",
+        "POST /api/checkout/gate",
         "GET /api/checkout/peers",
         "GET /api/checkout/write",
         "ANY /api/codegraph",

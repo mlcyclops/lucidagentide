@@ -113,6 +113,8 @@ enum Known {
     /// A loop or schedule drives the chat and the engine says another mode than the chat's last one: it may
     /// be the loop's.
     Scheduled,
+    /// The engine says another mode than the chat's last one, and not whether a loop drives the chat.
+    Unsure,
     Is(UiMode),
 }
 
@@ -123,8 +125,8 @@ const SCHEDULE_HERE: &str = "Couldn't read the mode: a goal or schedule is runni
 enum Answer {
     /// The confirmed mode and full auto's state, or why there is none.
     Mode(Result<(UiMode, FullAutoState), EngineError>),
-    /// Whether a loop or schedule owns the chat.
-    Busy(bool),
+    /// Whether a loop or schedule owns the chat; `None` when the engine did not say.
+    Busy(Option<bool>),
 }
 
 /// The answers that came in, each with the number of its request.
@@ -154,7 +156,7 @@ pub(super) struct ModeSwitch {
     up: bool,
     /// When a failed read is due again.
     retry_at: Option<f64>,
-    /// Failed reads asked again since the last good answer.
+    /// Failed reads asked again since the mode was last known.
     retries: u8,
     /// Agent's two kinds are shown.
     kinds: bool,
@@ -177,7 +179,7 @@ impl ModeSwitch {
             Known::Is(UiMode::Auto) => ModeMark::Full,
             Known::Is(_) => ModeMark::Off,
             _ if was_full => ModeMark::UnreadWasFull,
-            Known::Scheduled => ModeMark::Unread,
+            Known::Scheduled | Known::Unsure => ModeMark::Unread,
             // A first read may come before the engine is ready: it says so once asking again failed too.
             Known::Failed if self.retries > 1 => ModeMark::Unread,
             Known::Failed | Known::Reading | Known::NoEngine => ModeMark::Off,
@@ -247,6 +249,15 @@ impl ModeSwitch {
         }
         self.last = mode;
         self.pending = None;
+        self.retries = 0;
+    }
+
+    /// Asks again in a while, a few times.
+    fn retry(&mut self, ctx: &AreaCtx<'_>) {
+        if self.retries < RETRIES {
+            self.retries += 1;
+            self.retry_at = Some(ctx.time() + RETRY_S);
+        }
     }
 
     fn send(&mut self, ctx: &AreaCtx<'_>, call: EngineCall) {
@@ -273,8 +284,7 @@ impl ModeSwitch {
         ctx.engine().call(
             EngineCall::get("/api/session/busy"),
             Box::new(move |r| {
-                // An answer that does not come leaves the mode as read.
-                let runs = reply_data(r).is_ok_and(|d| loop_owns(&d));
+                let runs = reply_data(r).ok().map(|d| loop_owns(&d));
                 push(&inbox, n, Answer::Busy(runs));
             }),
         );
@@ -290,13 +300,22 @@ impl ModeSwitch {
             match answer {
                 Answer::Mode(mode) => self.land(ctx, mode),
                 // Nothing is in doubt when the answer was the chat's own mode.
-                Answer::Busy(true) => {
+                Answer::Busy(Some(true)) => {
+                    self.retries = 0;
                     if self.pending.take().is_some() || self.known == Known::Scheduled {
                         self.known = Known::Scheduled;
                         self.retry_at = Some(ctx.time() + RETRY_S);
                     }
                 }
-                Answer::Busy(false) => {
+                Answer::Busy(None) => {
+                    if self.pending.take().is_some() {
+                        self.known = Known::Unsure;
+                        self.retry(ctx);
+                    } else if self.known == Known::Scheduled {
+                        self.retry(ctx);
+                    }
+                }
+                Answer::Busy(Some(false)) => {
                     if let Some(mode) = self.pending {
                         self.known = Known::Is(mode);
                         self.confirm(ctx, Some(mode));
@@ -314,7 +333,6 @@ impl ModeSwitch {
         let asked = self.asked.take();
         self.pending = None;
         let mode = if let Ok((mode, full)) = &answer {
-            self.retries = 0;
             self.full = *full;
             Some(*mode)
         } else {
@@ -323,9 +341,8 @@ impl ModeSwitch {
             } else {
                 Known::Failed
             };
-            if asked.is_none() && self.retries < RETRIES {
-                self.retries += 1;
-                self.retry_at = Some(ctx.time() + RETRY_S);
+            if asked.is_none() {
+                self.retry(ctx);
             }
             None
         };
@@ -334,6 +351,7 @@ impl ModeSwitch {
             if let Some(mode @ (UiMode::Agent | UiMode::Auto)) = mode {
                 if self.last == Some(mode) {
                     self.known = Known::Is(mode);
+                    self.retries = 0;
                 } else {
                     self.pending = Some(mode);
                 }
@@ -415,7 +433,11 @@ impl ModeSwitch {
                         one_line_label(ui, "Reading the mode\u{2026}");
                         return;
                     }
-                    (None, known @ (Known::Failed | Known::NoEngine | Known::Scheduled)) => {
+                    (
+                        None,
+                        known
+                        @ (Known::Failed | Known::NoEngine | Known::Scheduled | Known::Unsure),
+                    ) => {
                         let ink = ctx.palette().color("red").unwrap_or(egui::Color32::RED);
                         let why = if known == Known::Scheduled {
                             SCHEDULE_HERE

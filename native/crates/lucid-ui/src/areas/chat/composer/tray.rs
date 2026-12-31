@@ -526,7 +526,6 @@ enum Reply {
     Read(String, Result<String, String>),
     Policy(Option<Json>),
     Staged(String, Result<Json, EngineError>),
-    Settle(Vec<String>, bool),
     Described(Vec<String>, Option<Json>),
 }
 
@@ -540,20 +539,6 @@ fn push(inbox: &Inbox, r: Reply) {
 fn data_of(body: &str) -> Option<Json> {
     let v: Json = serde_json::from_str(body).ok()?;
     v.get("data").filter(|d| !d.is_null()).cloned()
-}
-
-/// Settles held files from an engine reply on another thread (see [`Tray::settler`]).
-#[derive(Debug, Clone)]
-pub struct Settler(Inbox);
-
-impl Settler {
-    /// Accepted: the held files leave the bar. Not accepted: they are ready again.
-    #[expect(clippy::fn_params_excessive_bools, reason = "the TS `accepted` flag")]
-    pub fn settle(&self, ids: Vec<String>, accepted: bool) {
-        if !ids.is_empty() {
-            push(&self.0, Reply::Settle(ids, accepted));
-        }
-    }
 }
 
 /// The tray of one prompt bar: what is on it, what the limits allow, what goes with a send.
@@ -841,7 +826,6 @@ impl Tray {
                     }
                     self.land(&key, r);
                 }
-                Reply::Settle(ids, accepted) => self.settle(&ids, accepted),
                 Reply::Described(ids, data) => self.adopt_described(&ids, data.as_ref()),
             }
         }
@@ -938,7 +922,7 @@ impl Tray {
             .count()
     }
 
-    /// Marks the ready files as sending and returns them; settle them with a [`Settler`].
+    /// Marks the ready files as sending and returns them; settle them with [`Tray::settle`].
     pub fn hold(&mut self) -> Vec<StagedAttachment> {
         let mut out = Vec::new();
         for i in &mut self.items {
@@ -948,12 +932,6 @@ impl Tray {
             }
         }
         out
-    }
-
-    /// A handle that settles held files from any thread.
-    #[must_use]
-    pub fn settler(&self) -> Settler {
-        Settler(Arc::clone(&self.inbox))
     }
 
     /// Accepted: the held files leave the bar. Not accepted: they are ready again.
@@ -983,6 +961,15 @@ impl Tray {
 
     /// Puts staged files back on the bar as ready.
     pub fn restore(&mut self, list: &[StagedAttachment]) {
+        self.put(list, ChipState::Ready);
+    }
+
+    /// Puts the files of a prompt that goes out now on the bar as sending; settle them as held ones.
+    pub fn restore_sending(&mut self, list: &[StagedAttachment]) {
+        self.put(list, ChipState::Sending);
+    }
+
+    fn put(&mut self, list: &[StagedAttachment], state: ChipState) {
         for a in list {
             if self
                 .items
@@ -994,7 +981,7 @@ impl Tray {
             let key = self.next_key();
             self.items.push(TrayItem {
                 key,
-                view: view_of_staged(a, ChipState::Ready),
+                view: view_of_staged(a, state),
                 staged: Some(a.clone()),
             });
         }

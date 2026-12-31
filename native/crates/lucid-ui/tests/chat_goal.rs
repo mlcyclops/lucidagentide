@@ -114,7 +114,9 @@ impl Engine for Fake {
         let body = self.answers.lock().expect("lock").get(&path).cloned();
         // Unless a test says otherwise, the chat is in Agent: the goal form runs nothing without the mode.
         let body = body
-            .or_else(|| (path == "/api/modes").then(|| mode_answer("agent", FullAutoIs::Accepted)));
+            .or_else(|| (path == "/api/modes").then(|| mode_answer("agent", FullAutoIs::Accepted)))
+            // Nor does a loop drive the chat.
+            .or_else(|| (path == "/api/session/busy").then(|| busy_answer("")));
         reply(body.ok_or(EngineError::NotStarted));
     }
 
@@ -1666,6 +1668,122 @@ fn a_scheduled_goal_does_not_turn_the_badge_off() {
     );
     h.run_steps(200);
     assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+}
+
+/// Whether a schedule runs could not be read, so whose mode the engine said is not known.
+#[test]
+fn a_mode_is_not_taken_for_the_chats_when_it_is_not_known_whose_it_is() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    set_answer(&engine, "/api/session/busy", UNREAD);
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(has(&h, "Full auto may be on: the mode could not be read"));
+    // Asked again after five seconds: no schedule ran, the chat is in Agent.
+    set_answer(&engine, "/api/session/busy", &busy_answer(""));
+    h.run_steps(200);
+    assert!(!badge_says_full_auto(&h));
+    assert!(!has(&h, "could not be read"), "{:?}", engine.paths());
+}
+
+/// The chat's own mode is in no doubt, whatever else could not be read.
+#[test]
+fn the_mode_the_chat_was_in_stays_when_the_rest_could_not_be_read() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", UNREAD);
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(badge_says_full_auto(&h));
+    assert!(!has(&h, "could not be read"));
+}
+
+#[test]
+fn a_window_at_rest_does_not_ask_for_ever_whose_mode_it_is() {
+    let engine = Fake::default().answer("/api/session/busy", UNREAD);
+    let mut h = harness(&engine);
+    h.run_steps(1500);
+    assert!(has(&h, "The mode could not be read"));
+    let asked = engine.count("/api/modes");
+    h.run_steps(1500);
+    assert_eq!(engine.count("/api/modes"), asked);
+    assert!(asked <= 4, "{asked}");
+}
+
+#[test]
+fn a_goal_form_promises_no_limits_when_it_is_not_known_whose_mode_it_is() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", UNREAD);
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert!(has(&h, "Couldn't read the mode"));
+    assert!(!has(&h, "runs read-only commands only"));
+    let run = h.get_by_role_and_label(Role::Button, "Run loop");
+    assert!(run.accesskit_node().is_disabled());
+}
+
+/// What the loop takes is what stood at the press: the fields rest until the mode is read.
+#[test]
+fn run_loop_runs_the_fields_as_they_stood_at_the_press() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "fix it");
+    let engine = engine
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .hold("/api/modes");
+    press(&mut h, "Run loop");
+    let rests = |h: &Harness<'static, Shell>, role, label: &str| {
+        let field = h.get_by_role_and_label(role, label);
+        field.accesskit_node().is_disabled()
+    };
+    assert!(
+        rests(&h, Role::ComboBox, "Schedule"),
+        "Daily cannot be picked"
+    );
+    assert!(rests(&h, Role::MultilineTextInput, "Goal"));
+    assert!(!rests(&h, Role::Button, "Cancel"));
+    assert_eq!(engine.stream_count(), 0);
+    engine.release();
+    settle(&mut h);
+    assert_eq!(engine.stream_count(), 1);
+    assert_eq!(engine.stream_at(0).1["goal"], "fix it");
+}
+
+#[test]
+fn the_fields_answer_again_when_the_mode_changed_or_could_not_be_read() {
+    for (answer, says) in [
+        (
+            mode_answer("auto", FullAutoIs::Accepted),
+            "The mode changed",
+        ),
+        (UNREAD.to_owned(), "Couldn't read the mode"),
+    ] {
+        let engine = Fake::default();
+        let mut h = harness(&engine);
+        open_advanced(&mut h);
+        type_in(&mut h, Role::MultilineTextInput, "Goal", "fix it");
+        set_answer(&engine, "/api/modes", &answer);
+        press(&mut h, "Run loop");
+        assert!(has(&h, says));
+        let schedule = h.get_by_role_and_label(Role::ComboBox, "Schedule");
+        assert!(!schedule.accesskit_node().is_disabled(), "{says}");
+        assert_eq!(engine.stream_count(), 0);
+    }
 }
 
 /// The user's own goal in full auto answers the mode the chat was in: nothing is in doubt.

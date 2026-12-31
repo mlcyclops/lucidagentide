@@ -51,6 +51,7 @@ use self::tabs::{Strip, StripPress};
 use self::tool::{Glyph, Tool as Button};
 use self::view::{At, Page, Picture, Row, RowPress, Zoom};
 use self::web::{For, Signal, WebPage};
+use super::fleet::MainMoved;
 use super::{
     Area, AreaCtx, AreaId, DialogTicket, EngineCall, FileDialog, FileDialogResult, FileFilter,
     ShellEvent,
@@ -314,6 +315,25 @@ impl Doc {
         }
     }
 
+    /// Whether a page of a server on this computer runs here, also one that waits to be replaced.
+    fn runs_local(&self) -> bool {
+        match &self.shown {
+            Shown::Web(page) => page.local,
+            Shown::Loading(_, old) | Shown::Checking(_, old) | Shown::Waiting(old) => {
+                old.as_ref().is_some_and(|page| page.local)
+            }
+            _ => false,
+        }
+    }
+
+    /// Closes that page. Its tab checks again; what was to replace it still comes.
+    fn close_local(&mut self) {
+        match &mut self.shown {
+            Shown::Loading(_, old) | Shown::Checking(_, old) => *old = None,
+            _ => self.shown = Shown::Waiting(None),
+        }
+    }
+
     /// There is something on screen to photograph or draw on.
     fn is_drawn(&self) -> bool {
         matches!(
@@ -567,7 +587,9 @@ impl PreviewArea {
     /// before the user's press.
     fn hold_back(&mut self) {
         let doc = &mut self.agent;
-        if !matches!(doc.shown, Shown::Waiting(_)) || !local::points_here(&doc.path) {
+        if !matches!(doc.shown, Shown::Waiting(_) | Shown::Checking(..))
+            || !local::points_here(&doc.path)
+        {
             return;
         }
         match local::server(&doc.path) {
@@ -673,10 +695,8 @@ impl PreviewArea {
     /// CUI lockdown turned on closes the pages of local servers: their tabs check again, and are
     /// then refused.
     fn watch_lock(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
-        let open =
-            |doc: &Doc| matches!(doc.shown, Shown::Web(_)) && local::server(&doc.path).is_some();
         let tabs = [Tab::Yours, Tab::Agent, Tab::AskLucid];
-        if !tabs.iter().any(|t| open(self.doc_at(*t))) {
+        if !tabs.iter().any(|t| self.doc_at(*t).runs_local()) {
             self.lock = LockWatch::default();
             return;
         }
@@ -684,9 +704,9 @@ impl PreviewArea {
             return;
         }
         for tab in tabs {
-            if open(self.doc_at(tab)) {
+            if self.doc_at(tab).runs_local() {
                 self.frames.forget(tab);
-                self.doc_of(tab).shown = Shown::Waiting(None);
+                self.doc_of(tab).close_local();
             }
         }
         ui.ctx().request_repaint();
@@ -1501,9 +1521,14 @@ impl Area for PreviewArea {
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
-        // What the user let the agent open counts for one conversation.
-        if matches!(event, ShellEvent::SessionOpened { .. }) {
+        // What the user let the agent open counts for one conversation. Another folder starts a new one.
+        if matches!(
+            event,
+            ShellEvent::SessionOpened { .. } | ShellEvent::WorkspaceOpened(_)
+        ) || event.get::<MainMoved>().is_some()
+        {
             self.allowed.clear();
+            self.hold_back();
         }
         if matches!(event, ShellEvent::SessionReset) {
             self.drop_agent();

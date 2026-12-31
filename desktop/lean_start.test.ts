@@ -104,7 +104,7 @@ const asleep = (starts: number): Promise<void> => until(() => count("start") ===
 beforeEach(() => { rmSync(LOG, { force: true }); rmSync(join(DATA, "omp-catalog.json"), { force: true }); guest = null; notes = []; });
 afterEach(async () => {
   for (const backend of made.splice(0)) backend.restart();
-  for (const name of ["FAKE_START_MS", "FAKE_RESUME", "FAKE_FORGETS", "FAKE_CONFIG_MS", "FAKE_NEW_MS", "FAKE_SILENT"]) delete process.env[name];
+  for (const name of ["FAKE_START_MS", "FAKE_RESUME", "FAKE_FORGETS", "FAKE_CONFIG_MS", "FAKE_NEW_MS", "FAKE_SILENT", "FAKE_REFUSES"]) delete process.env[name];
   for (const e of events()) if (e.child && alive(e.child)) process.kill(e.child);
   await until(() => running().length === 0);
 });
@@ -547,6 +547,79 @@ describe.if(ALONE)("omp", () => {
     expect(backend.currentSessionId()).toBe(id);
     expect(count("session/resume")).toBe(1);
     expect(notes.filter((n) => n.includes("does not know"))).toEqual([]);
+  }, 30_000);
+
+  test("two restarts for another account, one after the other or during the wake, keep mode, model and thinking", async () => {
+    process.env.FAKE_FORGETS = "1"; // omp's own file does not help
+    const backend = engine(5_000);
+    expect(await ask(backend, "one")).toContain("1 prompts");
+    await backend.setUiMode("plan");
+    await backend.setConfig("model", "fake/two");
+    await backend.setConfig("thinking", "high");
+    backend.restartKeepingSession();
+    expect(backend.uiMode()).toBe("plan");
+    backend.restartKeepingSession();
+    expect(backend.uiMode()).toBe("plan");
+    expect(await ask(backend, "two")).toBe("fake/two high plan: 2 prompts");
+    expect(backend.uiMode()).toBe("plan");
+    // The third comes while the second's process already sets the model again.
+    process.env.FAKE_CONFIG_MS = "300";
+    backend.restartKeepingSession();
+    const sets = count("session/set_config_option");
+    const early = backend.needed().catch(() => {});
+    await until(() => count("session/set_config_option") > sets);
+    backend.restartKeepingSession();
+    expect(await ask(backend, "three")).toBe("fake/two high plan: 3 prompts");
+    await early;
+    expect(running()).toHaveLength(1);
+  }, 30_000);
+
+  test("a session opened between two restarts keeps its own mode and model, not those of the one before", async () => {
+    process.env.FAKE_FORGETS = "1";
+    const backend = engine(5_000);
+    await ask(backend, "a");
+    const a = backend.currentSessionId()!;
+    await backend.newSession();
+    await ask(backend, "b");
+    await backend.setUiMode("plan");
+    await backend.setConfig("model", "fake/two");
+    backend.restartKeepingSession();
+    await backend.loadSession(a);
+    expect(backend.uiMode()).toBe("agent");
+    expect(backend.activeModelName()).toBe("fake/one");
+    backend.restartKeepingSession();
+    expect(await ask(backend, "c")).toBe("fake/one low default: 2 prompts");
+  }, 30_000);
+
+  test("a model the new process does not take is told once, with the one the chat goes on with", async () => {
+    process.env.FAKE_FORGETS = "1";
+    const backend = engine(5_000);
+    await ask(backend, "one");
+    await backend.setConfig("model", "fake/two");
+    process.env.FAKE_REFUSES = "fake/two";
+    backend.restartKeepingSession();
+    expect(await ask(backend, "two")).toBe("fake/one low default: 2 prompts");
+    const said = () => notes.filter((n) => n.includes("could not be set again"));
+    expect(said()).toEqual(["The model fake/two could not be set again. This chat goes on with fake/one."]);
+    expect(await ask(backend, "three")).toContain("3 prompts");
+    expect(said()).toHaveLength(1);
+  }, 30_000);
+
+  test("the note about the model stays with its session, and goes when the user picks a model", async () => {
+    process.env.FAKE_FORGETS = "1";
+    const backend = engine(5_000);
+    for (const next of [() => backend.newSession(), () => backend.setConfig("model", "fake/one")]) {
+      delete process.env.FAKE_REFUSES;
+      await backend.newSession();
+      await ask(backend, "one");
+      await backend.setConfig("model", "fake/two");
+      process.env.FAKE_REFUSES = "fake/two";
+      backend.restartKeepingSession();
+      await backend.needed();
+      await next();
+      await ask(backend, "two");
+    }
+    expect(notes.filter((n) => n.includes("could not be set again"))).toEqual([]);
   }, 30_000);
 
   test("opening another session does not open the one that is left first", async () => {

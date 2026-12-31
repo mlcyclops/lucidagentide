@@ -261,6 +261,13 @@ impl Window {
         }
     }
 
+    /// The address of the page that is there. During a load the view already has the next one's.
+    pub(super) fn address(&self) -> Option<String> {
+        // SAFETY: a plain question, on the main thread, where the view lives.
+        let loading = unsafe { self.input.view.isLoading() };
+        (!loading).then(|| self.web.url().ok()).flatten()
+    }
+
     pub(super) fn size(&self) -> (f64, f64) {
         let size = self.input.view.bounds().size;
         (size.width, size.height)

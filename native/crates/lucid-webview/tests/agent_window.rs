@@ -247,6 +247,10 @@ Promise.race([worker, none]).then((v) => document.body.dataset.worker = v);
                 "<title>Quiet</title><body><script>document.addEventListener('keydown', (e) => document.body.dataset.keys = (document.body.dataset.keys ?? '') + e.key + ';')</script>",
             ),
             "/next" => html("<title>Next</title>next"),
+            "/app" => html("<title>App</title><body>app"),
+            "/closes" => html(
+                "<title>Closes</title><button style='position:absolute;left:100px;top:50px;width:200px;height:40px' onclick='setTimeout(() => window.close(), 300)'>close</button>",
+            ),
             "/hop" => to("/next".to_owned()),
             "/js-hop" => html("<title>Hop</title><script>location.href = '/next'</script>"),
             "/far-hop" => to(format!("http://127.0.0.1:{elsewhere}/taken")),
@@ -556,6 +560,13 @@ Promise.race([worker, none]).then((v) => document.body.dataset.worker = v);
             ));
             rig.wait("the end", |r| r.closed);
         });
+        drop(rig);
+        let mut rig = Rig::open(engine.port, &store);
+        rig.step("a page closes its window", |rig| {
+            rig.load(&at("/closes")).expect("loads");
+            rig.click(200.0, 70.0);
+            rig.wait("the end", |r| r.closed);
+        });
         unreached();
         drop(rig);
         let _ = std::fs::remove_dir_all(store);
@@ -737,6 +748,24 @@ Promise.race([worker, none]).then((v) => document.body.dataset.worker = v);
                 );
                 assert_eq!(rig.page.url, at("/#place"));
             }
+        });
+        // As an app of one page does it: no load, and another address.
+        rig.step("a place on a page that moved on by itself", |rig| {
+            rig.load(&at("/app#/inbox")).expect("loads");
+            rig.js("void history.pushState(null, '', '#/sent')");
+            rig.idle(Duration::from_millis(200));
+            let asked = Instant::now();
+            rig.load(&at("/app#/inbox")).expect("back to the place");
+            let took = asked.elapsed();
+            assert!(took < Duration::from_secs(2), "{took:?}");
+            assert_eq!(rig.js("location.hash"), json!("#/inbox"));
+            rig.js("void history.pushState(null, '', '/elsewhere')");
+            rig.wait("its new address", |r| r.page.url == at("/elsewhere"));
+            // The same page as before by its address, but another one now: it is loaded.
+            rig.js("void (document.body.dataset.old = 'yes')");
+            rig.load(&at("/app#/inbox")).expect("loads");
+            assert_eq!(rig.page.url, at("/app#/inbox"));
+            assert_eq!(rig.js("document.body.dataset.old ?? ''"), json!(""));
         });
         rig.step("a redirect to the engine is stopped", |rig| {
             let far = rig.load(&at("/far-hop")).expect_err("the engine");

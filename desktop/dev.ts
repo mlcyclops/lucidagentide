@@ -169,7 +169,7 @@ import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesOpenSessions, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, rekeySessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
-import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
+import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, signedInToOmp, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
@@ -8472,10 +8472,11 @@ return Bun.serve({
         if (!target) return json({ ok: false, error: "target required" });
         return json({ ok: true, data: await checkouts.peers(target, cwd) });
       }
-      if (p === "/api/checkout/gate" && req.method === "GET") {
+      // POST { command }. GET with &command= is what a held lane started before that sends.
+      if (p === "/api/checkout/gate" && (req.method === "POST" || req.method === "GET")) {
         const target = String(url.searchParams.get("target") ?? "").trim();
         const cwd = String(url.searchParams.get("cwd") ?? "").trim() || currentWorkspace();
-        const command = String(url.searchParams.get("command") ?? "");
+        const command = String((req.method === "POST" ? (await readBody<{ command?: unknown }>(req)).command : url.searchParams.get("command")) ?? "");
         if (!target) return json({ ok: false, error: "target required" });
         const d = await checkouts.gate(target, cwd, command);
         if (d.block) emitSecurityEvent({ category: "exec", type: "checkout_gate", decision: "block", severity: "low", tool: "git", reason: (d.reason ?? "").slice(0, 200) });
@@ -8543,7 +8544,7 @@ return Bun.serve({
           const error = files.error;
           return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: error }); emit({ type: "done" }); }, req.signal);
         }
-        const noAccount = noAccountInUse(backend.activeModelName(), [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env);
+        const noAccount = await noAccountInUse(backend.activeModelName(), [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env, signedInToOmp);
         if (noAccount) return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: noAccount }); emit({ type: "done" }); }, req.signal);
         // P-VISION.1 (ADR-0136): pasted-image content blocks ride alongside the text (defensively filtered).
         const imgs = Array.isArray(images)
