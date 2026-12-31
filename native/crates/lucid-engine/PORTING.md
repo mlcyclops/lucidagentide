@@ -478,6 +478,7 @@ On purpose different:
 - A policy that permits no known model refuses the start. TypeScript starts omp and refuses the turn.
 - A message that a running turn does not take (too long, or too many wait) is said to the person with the reason.
   TypeScript drops it without a word.
-- What came since the last write goes to the window in one piece. TypeScript writes one for each event.
+- What came in the 4 ms after a write goes to the window in one piece. TypeScript writes one for each event. An answer
+  of 100,000 pieces: some 240 reads for the window, and 12,000 with TypeScript.
 - A window that is 4,096 events behind is let go and attaches again. TypeScript keeps everything in memory.
 - On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet.

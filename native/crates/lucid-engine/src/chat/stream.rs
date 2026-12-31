@@ -23,6 +23,8 @@ use tokio::sync::mpsc;
 const IDLE: Duration = Duration::from_secs(15);
 /// How often a quiet turn looks whether the window is still there.
 const CHECK: Duration = Duration::from_secs(1);
+/// The rest after a piece, in which the next one gathers. Without it a fast answer wakes everybody for each word.
+const GATHER: Duration = Duration::from_millis(4);
 /// From this size on a piece goes out while more events wait.
 const PIECE: usize = 64 * 1024;
 /// Pieces a slow window may be behind before its events wait in its mailbox.
@@ -100,6 +102,7 @@ fn carry(window: &Window, to: &mpsc::Sender<Bytes>, mut out: Vec<u8>) {
             return;
         }
         sent = Instant::now();
+        thread::sleep(GATHER);
     }
 }
 
