@@ -15,7 +15,7 @@ use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::type_scale::TITLE;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button};
-use lucid_webview::policy::MEDIA_PAGE;
+use lucid_webview::policy::{MEDIA_PAGE, MEDIA_SCRIPT};
 use lucid_webview::views::{Event, Layout as PageLayout, Source, View};
 
 use crate::areas::AreaCtx;
@@ -143,8 +143,8 @@ impl Player {
                 match event {
                     Event::Closed => open = false,
                     Event::Failed(_) => failed = true,
-                    // Escape pressed in the page around the media, which has the keyboard then.
-                    Event::Message(m) if m.kind == "host-escape" => {
+                    // Escape pressed in the media or in the page around it, which has the keyboard then.
+                    Event::Message(m) if m.kind == "host-escape" || m.kind == "media-escape" => {
                         view.blur();
                         open = false;
                     }
@@ -266,7 +266,8 @@ fn element(kind: Kind, url: &str) -> Source {
          <meta http-equiv=\"Content-Security-Policy\" content=\"media-src {origin}\">\
          <style>html,body{{margin:0;height:100%}}\
          video,audio{{display:block;width:100%}}video{{height:100%}}</style>\
-         <{tag} controls autoplay playsinline controlslist=\"nodownload noremoteplayback\" src=\"{src}\"></{tag}>"
+         <{tag} controls autoplay playsinline controlslist=\"nodownload noremoteplayback\" src=\"{src}\"></{tag}>\
+         <script>{MEDIA_SCRIPT}</script>"
     );
     Source::Document {
         mime: MEDIA_PAGE,

@@ -39,7 +39,7 @@ use lucid_ui_kit::parts;
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
 use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone, raise_panel};
 
-use self::frame::ZOOM_STEP;
+use self::frame::{FOLD_BELOW, ZOOM_STEP};
 use self::paint::color;
 use self::places::{Form, form};
 use self::saved_theme::{SavedTheme, THEME_KEY};
@@ -163,16 +163,6 @@ fn surface(kind: &'static str, title: &'static str, rect: Rect) -> Surface {
 /// Under this window width, Ask Lucid docked right and the sessions panel leave the chat no room.
 const NARROW_WITH_ASK: f32 = 1100.0;
 
-/// Where Ask Lucid's room at the right stands.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum AskSide {
-    #[default]
-    Away,
-    Docked,
-    /// Docked, and he closed the sessions panel to leave the chat room: it comes back when he leaves.
-    TookSidebar,
-}
-
 /// The whole window: navigation, the areas, the theme and the toasts.
 #[derive(Debug)]
 pub struct Shell {
@@ -195,8 +185,8 @@ pub struct Shell {
     /// Navigation of the last frame, to see which surface opened.
     last_nav: Nav,
     /// What had the focus when the overlay opened; it gets it back.
-    /// Whether Ask Lucid was docked at the right in the last frame.
-    ask_side: AskSide,
+    /// Whether Ask Lucid is docked at the right in this frame.
+    ask_right: bool,
     opener: Option<Id>,
     /// Typed before the message box could take it, oldest first.
     ahead: Vec<egui::Event>,
@@ -307,7 +297,7 @@ impl Shell {
             prompt: None,
             last_nav: Nav::default(),
             opener: None,
-            ask_side: AskSide::Away,
+            ask_right: false,
             ahead: Vec::new(),
             typed_at: None,
             in_field: false,
@@ -965,6 +955,10 @@ impl Shell {
             .response
             .rect;
         avoid.push(rail);
+        // In a narrow window the chat also gets the sessions' room while Ask Lucid is at the right.
+        let width = ui.ctx().content_rect().width();
+        let beside_ask = self.ask_right && width < NARROW_WITH_ASK;
+        self.frame.fit(width < FOLD_BELOW || beside_ask);
         let sidebar = self.sidebar(ui, palette);
         let main = self.nav.main();
         let (side, inspector) = if form(main) == Form::Side {
@@ -1248,23 +1242,7 @@ impl Shell {
     /// Ask Lucid docked at the right or the bottom takes its room from the window, so nothing lies
     /// under him (`--ask-r`, `--ask-b`). Cuts it off `ui` and `window`.
     fn reserve_ask_lucid(&mut self, ui: &mut Ui, palette: &'static Palette, window: &mut Rect) {
-        let narrow = window.width() < NARROW_WITH_ASK;
-        let docked = self.ask_lucid_room(ui, palette, window);
-        self.ask_side = match (docked, self.ask_side) {
-            (false, AskSide::TookSidebar) => {
-                self.frame.sidebar.open = true;
-                AskSide::Away
-            }
-            (false, _) => AskSide::Away,
-            // Once, when he docks there: the panel can be opened again. Not stored: it stays the
-            // user's choice.
-            (true, AskSide::Away) if narrow && self.frame.sidebar.open => {
-                self.frame.sidebar.open = false;
-                AskSide::TookSidebar
-            }
-            (true, AskSide::Away) => AskSide::Docked,
-            (true, side) => side,
-        };
+        self.ask_right = self.ask_lucid_room(ui, palette, window);
     }
 
     /// Cuts his room off; true when it is at the right.

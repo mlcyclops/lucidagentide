@@ -598,7 +598,7 @@ fn settled_turn_views() {
     );
 
     // Tool image: Download saves into the Downloads folder and names the path.
-    assert!(h.query_by_label("Generated image").is_some());
+    assert!(h.query_by_label("Image from a tool").is_some());
     h.get_by_label("Download").click();
     h.run();
     let toasts = h.state().requests.take_toasts();
@@ -780,7 +780,7 @@ fn turn_evidence(theme: &str, size: Vec2, tag: &str) {
     h.run();
     // The tool's picture is decoded on another thread; the still is taken once it is drawn.
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while h.query_by_label("generated image").is_none() {
+    while h.query_by_label("image from a tool").is_none() {
         assert!(
             std::time::Instant::now() < end,
             "{tag}: the picture never came"

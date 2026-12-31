@@ -625,8 +625,8 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, item: &Item, now: f64) -> egui::Response 
         egui::pos2(rect.left() + 30.0, rect.top()),
         egui::pos2(rect.right() - 8.0, rect.bottom()),
     );
-    // `.id{max-width:48%}`: the meta keeps its natural width up to half the row, the name takes the rest.
-    let meta_g = one_line(ui, &meta, inner.width() * 0.48, &font, v.weak_text_color());
+    // Why and when are read whole; the name takes the rest, and the tooltip holds it in full.
+    let meta_g = one_line(ui, &meta, inner.width(), &font, v.weak_text_color());
     let name_w = (inner.width() - meta_g.size().x - 10.0).max(0.0);
     let name_g = one_line(ui, &item.lane_name, name_w, &font, v.text_color());
     let p = ui.painter();

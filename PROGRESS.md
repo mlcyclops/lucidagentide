@@ -7323,3 +7323,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** Menus open over Ask Lucid and the docks; toasts stay below header rows and wait while the welcome is up; Settings and Session Share give focus back; text fields have a right-click menu; docked Ask Lucid leaves the chat usable at 940x600.
 - **stubbed:** the read-only "whole request" field of an approval has no right-click menu.
 - **next:** a real-desktop check with a window manager.
+- shipped (fix/ux-web): Preview stays painted after being hidden and lays out a page loaded after it was closed, Escape in the video player, zoom in the "..." menu when narrow, a note for a link beside the page, no white slab around a picture, staged Fleet prompt named at close, notification row, side columns fold at large text zoom, code buttons and headings uncovered.
+- stubbed: nothing. Escape does not close Preview, as in the old window (which closes it only over Visualize, not ported).
+- next: owner review of fix/ux-web on a real desktop.

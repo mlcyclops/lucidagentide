@@ -5,7 +5,7 @@
 //! reaches the window as `close_requested`: the title bar's button, Alt+F4, the window manager and
 //! Cmd+Q (the app turns it into a close). The answer needs no engine, so a hung one holds nothing.
 
-use egui::{Context, Id, Key, LayerId, Modifiers, Order, Ui, ViewportCommand};
+use egui::{Context, Id, Key, LayerId, Modifiers, Order, TextEdit, Ui, ViewportCommand};
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, dialog_header};
 
 /// Work that closing the window would lose.
@@ -85,6 +85,13 @@ fn words(risks: &[AtRisk]) -> String {
 
 const TITLE: &str = "Close LUCID?";
 
+/// How many passes after "Stay" ask for the keyboard again.
+const GIVE_BACK_PASSES: u8 = 3;
+
+fn give_back_id() -> Id {
+    Id::unique("lucid-close-give-back")
+}
+
 /// The question while it is up.
 #[derive(Clone, Debug)]
 pub(super) struct Question {
@@ -122,11 +129,35 @@ impl CloseGuard {
         *self = Self::Allowed;
     }
 
+    /// Gives the keyboard back after "Stay". For a pass or two the question's modal layer still
+    /// counts, and egui takes focus from whatever lies under it, so asking once is not enough.
+    fn give_back(&self, ctx: &Context) {
+        let key = give_back_id();
+        let Some((id, tries)) = ctx.data(|d| d.get_temp::<(Id, u8)>(key)) else {
+            return;
+        };
+        if tries == 0 || self.is_asking() {
+            ctx.data_mut(|d| d.remove::<(Id, u8)>(key));
+            return;
+        }
+        ctx.memory_mut(|m| m.request_focus(id));
+        ctx.data_mut(|d| d.insert_temp(key, (id, tries - 1)));
+        ctx.request_repaint();
+    }
+
     /// Holds back a close asked for in this pass while `risks` names something it would lose.
     /// Asked again while the question is up, the window stays and no second question opens. It
     /// needs no drawing, so it works for a window that is minimized or covered, which is then
     /// brought up.
     pub(super) fn hold(&mut self, ctx: &Context, risks: impl FnOnce() -> Vec<AtRisk>) {
+        // The press on the window's X takes the focus from a text box before the close is asked
+        // for, so the last box typed in is noted while it has it.
+        self.give_back(ctx);
+        let last = Id::unique("lucid-close-last-box");
+        let focused = ctx.memory(egui::Memory::focused);
+        if let Some(id) = focused.filter(|id| TextEdit::load_state(ctx, *id).is_some()) {
+            ctx.data_mut(|d| d.insert_temp(last, id));
+        }
         if matches!(self, Self::Allowed) || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
@@ -135,7 +166,7 @@ impl CloseGuard {
             if risks.is_empty() {
                 return;
             }
-            let opener = ctx.memory(egui::Memory::focused);
+            let opener = focused.or_else(|| ctx.data(|d| d.get_temp(last)));
             // Nothing typed now may reach the message box behind the question.
             if let Some(id) = opener {
                 ctx.memory_mut(|m| m.surrender_focus(id));
@@ -167,7 +198,7 @@ impl CloseGuard {
     fn stay(&mut self, ui: &Ui, opener: Option<Id>) {
         *self = Self::Watching;
         if let Some(id) = opener {
-            ui.memory_mut(|m| m.request_focus(id));
+            ui.data_mut(|d| d.insert_temp(give_back_id(), (id, GIVE_BACK_PASSES)));
         }
         ui.ctx().request_repaint();
     }

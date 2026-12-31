@@ -306,6 +306,30 @@ mod native {
             }
         }
 
+        /// Shows the view at `want`, or hides it.
+        fn put(&mut self, want: Option<Bounds>) {
+            if self.bounds == want {
+                return;
+            }
+            if let Some(bounds) = want {
+                let _ = self.web.set_bounds(rect(bounds));
+            }
+            #[cfg(not(target_os = "linux"))]
+            if want.is_some() != self.bounds.is_some() {
+                let _ = self.web.set_visible(want.is_some());
+            }
+            // On Linux a view that was unmapped stays black when mapped again (WebKitGTK in another toolkit's
+            // window), so it stays mapped and goes outside the window, at its size.
+            #[cfg(target_os = "linux")]
+            if let (None, Some(was)) = (want, self.bounds) {
+                if let Some(keyboard) = &self.keyboard {
+                    keyboard.to_window();
+                }
+                let _ = self.web.set_bounds(rect(out_of_window(was)));
+            }
+            self.bounds = want;
+        }
+
         /// Gives the keyboard back, and the text the view copied when only this thread could hand it out.
         fn blur(&self) -> Option<String> {
             #[cfg(target_os = "linux")]
@@ -873,15 +897,7 @@ mod native {
                         let _ = open.web.zoom(zoom);
                     }
                 }
-                if let Some(bounds) = want
-                    && open.bounds != want
-                {
-                    let _ = open.web.set_bounds(rect(bounds));
-                }
-                if want.is_some() != open.bounds.is_some() {
-                    let _ = open.web.set_visible(want.is_some());
-                }
-                open.bounds = want;
+                open.put(want);
             }
         }
 
@@ -964,6 +980,15 @@ mod native {
         message::LucidMessage {
             kind: "host-too-large".to_owned(),
             fields: serde_json::Map::new(),
+        }
+    }
+
+    /// The same size, left of the window.
+    #[cfg(target_os = "linux")]
+    fn out_of_window(b: Bounds) -> Bounds {
+        Bounds {
+            x: i32::try_from(b.w).map_or(i32::MIN / 2, |w| -w - 1),
+            ..b
         }
     }
 

@@ -31,13 +31,14 @@ mod x11 {
     use std::time::{Duration, Instant};
 
     use gtk::prelude::*;
-    use lucid_webview::host::{self, Host};
+    use lucid_webview::geom::Bounds;
+    use lucid_webview::host::{self, Host, Scale};
     use lucid_webview::views::{Source, Views};
     use raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
     };
     use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, ImageFormat, WindowClass};
 
     /// The window the views are children of, as LUCID's own window is.
     struct Parent(std::ffi::c_ulong);
@@ -106,5 +107,61 @@ mod x11 {
             assert!(windows.is_empty(), "turn {turn}: a view left a GTK window");
         }
         println!("test page_views_close_cleanly ... ok");
+        drop(views);
+        a_view_shown_again_is_painted(&x, &parent);
+    }
+
+    /// Hides the view and shows it again 20 times, as a menu over it or the Agent tab does, and reads the screen.
+    fn a_view_shown_again_is_painted(x: &impl x11rb::connection::Connection, parent: &Parent) {
+        const PAGE: [u8; 3] = [42, 157, 143];
+        let views = Views::default();
+        let mut host = Host::new(views.clone(), Arc::new(|| {})).expect("a web view");
+        let _view = views.open(Source::Document {
+            mime: "text/html",
+            body: b"<!doctype html><body style='background:rgb(42,157,143)'>".to_vec(),
+            sandbox: Some(""),
+        });
+        let shown = Bounds {
+            x: 50,
+            y: 50,
+            w: 300,
+            h: 200,
+        };
+        let scale = Scale {
+            pixels_per_point: 1.0,
+            native_pixels_per_point: 1.0,
+        };
+        let window = u32::try_from(parent.0).expect("an X window");
+        // Until the pixel in the middle of the view is the page's, or the time is up.
+        let mut painted = |at: Option<Bounds>, time: Duration| {
+            let end = Instant::now() + time;
+            loop {
+                views.keep();
+                host.run(parent);
+                host.place(|_| at, scale);
+                std::thread::sleep(Duration::from_millis(10));
+                let pixel = x
+                    .get_image(ImageFormat::Z_PIXMAP, window, 200, 150, 1, 1, !0)
+                    .expect("asked")
+                    .reply()
+                    .expect("a pixel");
+                let is = at.is_some() && pixel.data[..3] == [PAGE[2], PAGE[1], PAGE[0]];
+                if is || Instant::now() > end {
+                    return is;
+                }
+            }
+        };
+        assert!(
+            painted(Some(shown), Duration::from_secs(10)),
+            "never painted"
+        );
+        for turn in 1..=20 {
+            painted(None, Duration::from_millis(100));
+            assert!(
+                painted(Some(shown), Duration::from_secs(3)),
+                "turn {turn}: not painted after being hidden"
+            );
+        }
+        println!("test a_view_shown_again_is_painted ... ok");
     }
 }

@@ -255,7 +255,7 @@ impl Shell {
         );
         // It steps back while the sessions are hidden, and comes forward under the pointer.
         let hovered = ui.rect_contains_pointer(rail);
-        if !self.frame.sidebar.open && !hovered {
+        if !self.frame.sidebar_shown() && !hovered {
             ui.multiply_opacity(0.55);
         }
         let mut pressed = None;

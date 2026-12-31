@@ -276,6 +276,41 @@ fn a_link_in_the_page_opens_only_after_the_user_agrees() {
 }
 
 #[test]
+fn a_link_to_a_file_beside_the_page_says_that_it_was_not_followed() {
+    let mut h = web();
+    let id = opened(&mut h, "/tmp/page.html");
+    says(
+        &mut h,
+        id,
+        &json!({"__lucid": "preview-local-link", "href": "two.html"}),
+    );
+    assert!(has(&h, "Preview didn't follow this link"));
+    assert!(has(&h, "two.html"));
+    assert_eq!(h.state().requests.take_external(), [""; 0]);
+}
+
+#[test]
+fn a_narrow_panel_has_the_zoom_steps_in_the_more_menu() {
+    let mut h = with_web("lucid-dark", preview_fake::NARROW);
+    opened(&mut h, "/tmp/page.html");
+    assert!(h.query_by_label("Zoom in").is_none());
+    click(&mut h, "More preview actions");
+    h.get_by_label("Zoom in 100%").click();
+    h.run_steps(3);
+    click(&mut h, "More preview actions");
+    assert!(h.query_by_label_contains("Zoom in 1").is_some());
+    assert!(
+        h.query_by_label_contains("Zoom in 100%").is_none(),
+        "zoomed"
+    );
+
+    let mut wide = web();
+    opened(&mut wide, "/tmp/page.html");
+    click(&mut wide, "More preview actions");
+    assert!(wide.query_by_label_contains("Zoom in 1").is_none());
+}
+
+#[test]
 fn a_page_that_dies_says_what_happened() {
     let mut h = web();
     let id = opened(&mut h, "/tmp/page.html");

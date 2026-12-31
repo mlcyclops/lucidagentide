@@ -9,6 +9,8 @@ use lucid_ui_kit::widgets::{Popover, tooltip};
 
 use super::markup::{Markup, Tool};
 use super::tool::{self, Glyph};
+use super::view::Zoom;
+use crate::preview_zoom::{PREVIEW_ZOOM_MAX, PREVIEW_ZOOM_MIN};
 
 /// Which popup is open; only one is at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,10 +39,13 @@ pub(super) enum MenuPress {
     WheelZoom,
     /// Step an animated scene through fixed times and judge the frames.
     Capture,
+    /// The zoom steps, where the panel is too narrow for their buttons.
+    Zoom(Zoom),
 }
 
 /// The button and, while one of them is the open popup, its menu or the markup tools. `wheel` is
-/// whether the plain wheel zooms the shown tab, `capturing` whether frames are being captured.
+/// whether the plain wheel zooms the shown tab, `capturing` whether frames are being captured, and
+/// `zoom` the shown zoom where the tab row has no room for "+" and "-".
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "a plain on/off that every caller has as a bool"
@@ -51,6 +56,7 @@ pub(super) fn show(
     markup: &mut Markup,
     wheel: bool,
     capturing: bool,
+    zoom: Option<f64>,
 ) -> Option<MenuPress> {
     let mut open = *menu == Some(Menu::More);
     let armed = markup.tool != Tool::Off;
@@ -97,6 +103,20 @@ pub(super) fn show(
         let state = if wheel { "on" } else { "off" };
         if tool::row(ui, icon("search"), "Wheel zoom", state, wheel).clicked() {
             press = Some(MenuPress::WheelZoom);
+        }
+        if let Some(zoom) = zoom {
+            let percent = format!("{:.0}%", zoom * 100.0);
+            for (label, state, step, room) in [
+                ("Zoom in", percent.as_str(), Zoom::In, zoom < PREVIEW_ZOOM_MAX),
+                ("Zoom out", "", Zoom::Out, zoom > PREVIEW_ZOOM_MIN),
+            ] {
+                let row = ui.add_enabled_ui(room, |ui| {
+                    tool::row(ui, icon("search"), label, state, false)
+                });
+                if row.inner.clicked() {
+                    press = Some(MenuPress::Zoom(step));
+                }
+            }
         }
     });
     open &= press.is_none() && !tools;

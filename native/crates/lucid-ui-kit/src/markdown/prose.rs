@@ -570,6 +570,7 @@ impl Flow<'_> {
     /// `pre`, with Copy and View in IDE while the pointer or the focus is in it.
     #[expect(
         clippy::many_single_char_names,
+        clippy::too_many_lines,
         reason = "one box drawn top to bottom; x, y, w, h and l are its own names"
     )]
     fn code(&mut self, ui: &mut Ui, lang: &str, text: &str, id: Id) {
@@ -580,7 +581,27 @@ impl Flow<'_> {
         let body = text.trim_end_matches('\n');
         let g = CODE.wrapped(ui.ctx(), body, l.txt_code, f32::INFINITY);
         let pad = vec2(16.0, 14.0);
-        let height = g.size().y + 2.0 * pad.y + 2.0;
+        let ide = &l.code_ide;
+        let label = ide
+            .text
+            .one_line(ui.ctx(), "View in IDE", l.txt_3, f32::INFINITY);
+        let m = ide.margin();
+        let size = vec2(
+            m.leftf() + 12.0 + ide.gap + label.size().x + m.rightf(),
+            ide.outer_height(label.size().y),
+        );
+        let mut height = g.size().y + 2.0 * pad.y + 2.0;
+        // A block of one or two lines has no room for both buttons at the right edge: they stand side
+        // by side, and code that would reach under them starts below.
+        let short = height - 9.0 - size.y < 9.0 + 26.0 + 4.0;
+        let buttons = 9.0 + 26.0 + 6.0 + size.x;
+        let under = short && EDGE + pad.x + g.size().x + buttons > ui.available_width();
+        let strip = if under {
+            9.0 + size.y.max(26.0) + 2.0 - pad.y
+        } else {
+            0.0
+        };
+        height += strip;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let hot = ui.rect_contains_pointer(rect);
         if hot {
@@ -597,10 +618,10 @@ impl Flow<'_> {
                 .id_salt(id)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let size = g.size() + 2.0 * pad;
+                    let size = g.size() + 2.0 * pad + vec2(0.0, strip);
                     let size = vec2(size.x.max(inside.width()), size.y);
                     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                    let at = Rect::from_min_size(r.min + pad, g.size());
+                    let at = Rect::from_min_size(r.min + pad + vec2(0.0, strip), g.size());
                     ui.put(at, egui::Label::new(Arc::clone(&g)).extend());
                 });
         });
@@ -611,18 +632,8 @@ impl Flow<'_> {
             pos2(rect.right() - 9.0 - 26.0, rect.top() + 9.0),
             Vec2::splat(26.0),
         );
-        let ide = &l.code_ide;
-        let label = ide
-            .text
-            .one_line(ui.ctx(), "View in IDE", l.txt_3, f32::INFINITY);
-        let m = ide.margin();
-        let size = vec2(
-            m.leftf() + 12.0 + ide.gap + label.size().x + m.rightf(),
-            ide.outer_height(label.size().y),
-        );
         let mut corner = rect.max - Vec2::splat(9.0);
-        if corner.y - size.y < copy.bottom() + 4.0 {
-            // A block of one or two lines has no room for both at the right edge.
+        if short {
             corner = pos2(copy.left() - 6.0, copy.center().y + size.y / 2.0);
         }
         let view = Rect::from_min_max(corner - size, corner);
@@ -1044,6 +1055,29 @@ mod tests {
         let cell = h.get_by_label("Session cookie rename").rect();
         assert!(cell.height() > 30.0, "wrapped");
         assert!(cell.width() > 45.0, "never narrower than a word");
+    }
+
+    #[test]
+    fn a_short_blocks_buttons_leave_its_code_readable() {
+        let h = drawn(
+            "```html\n<!doctype html><title>From a code block</title><h1>Hello</h1>\n```",
+            360.0,
+        );
+        let code = h
+            .output()
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text.starts_with("<!doctype") => {
+                    Some(Rect::from_min_size(t.pos, t.galley.size()).intersect(s.clip_rect))
+                }
+                _ => None,
+            })
+            .expect("the code is drawn");
+        for label in ["Copy code", "View in IDE"] {
+            let button = h.get_by_label(label).rect();
+            assert!(!button.intersects(code), "{label} {button:?} over {code:?}");
+        }
     }
 
     #[test]

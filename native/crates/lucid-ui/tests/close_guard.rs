@@ -290,7 +290,7 @@ fn unsent_text_in_a_fleet_agents_box_is_named() {
     assert!(close(&mut h));
     assert!(says(
         &h,
-        "You have unsent text in the box of agent \"api-server\"."
+        "You have unsent text in the box of agent \"api-server\" and a staged prompt."
     ));
 }
 
@@ -373,6 +373,76 @@ fn a_clicked_notification_opens_the_agent() {
                 .iter()
                 .any(|c| c.path == path && c.body.as_deref().is_some_and(|b| b.contains("lane-7"))),
             "{path}"
+        );
+    }
+}
+
+/// A prompt staged behind a working Fleet agent is in no box: closing loses it too.
+#[test]
+fn a_prompt_staged_on_a_fleet_agent_is_named() {
+    let engine = Hung {
+        fleet: true,
+        ..Hung::default()
+    };
+    let mut h = open(&engine, "lucid-dark", [1920.0, 1080.0]);
+    let nav = h.state().nav().open(AreaId::Fleet);
+    h.state_mut().set_nav(nav);
+    h.run_steps(4);
+    assert!(close(&mut h));
+    assert!(says(&h, "unsent text in a staged prompt"));
+}
+
+/// The title bar's X takes the focus before the question opens: "Stay" and Escape give it back
+/// to the box it was in.
+#[test]
+fn stay_gives_the_box_back_after_the_window_button() {
+    let engine = Hung {
+        fleet: true,
+        ..Hung::default()
+    };
+    for stay in ["click", "escape"] {
+        let mut h = open(&engine, "lucid-dark", [1920.0, 1080.0]);
+        let nav = h.state().nav().open(AreaId::Fleet);
+        h.state_mut().set_nav(nav);
+        h.run_steps(4);
+        let card = |h: &Harness<'static, Shell>| {
+            h.query_all_by_label("Prompt this agent")
+                .next()
+                .expect("a card")
+                .rect()
+                .center()
+        };
+        let press = |h: &mut Harness<'static, Shell>, at: egui::Pos2| {
+            h.event(egui::Event::PointerMoved(at));
+            h.step();
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+                h.step();
+            }
+            h.run_steps(2);
+        };
+        let at = card(&h);
+        press(&mut h, at);
+        type_prompt(&mut h, "fix");
+        let x = h.get_by_label("Close window").rect().center();
+        press(&mut h, x);
+        assert!(close(&mut h));
+        if stay == "click" {
+            let at = h.get_by_label("Stay").rect().center();
+            press(&mut h, at);
+        } else {
+            h.key_press(Key::Escape);
+        }
+        h.run_steps(3);
+        type_prompt(&mut h, " it");
+        assert!(
+            h.query_all_by_value("fix it").count() > 0,
+            "{stay}: typed on"
         );
     }
 }

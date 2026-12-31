@@ -391,6 +391,8 @@ pub struct PreviewArea {
     shoot_at: Option<f64>,
     /// The link a page asked to open.
     link: Option<(String, ToastAction)>,
+    /// The tab row had no room for "+" and "-".
+    tight: bool,
     pick: Pick,
     frames: FrameCapture,
     /// Pages play silently; read from the preferences when the panel first draws.
@@ -431,6 +433,7 @@ impl Default for PreviewArea {
             capture: Capture::default(),
             shoot_at: None,
             link: None,
+            tight: false,
             pick: Pick::default(),
             frames: FrameCapture::default(),
             muted: None,
@@ -952,6 +955,16 @@ impl PreviewArea {
                     _ => {}
                 }
             }
+            Signal::LocalLink(href) if shown => {
+                let what = format!(
+                    "\"{href}\" points beside this page. Preview shows one file: open that one by its path."
+                );
+                let toast = ToastOpts::new("Preview didn't follow this link", what);
+                ctx.dismiss_toast(LINK_TOAST);
+                ctx.toast(toast.key(LINK_TOAST).tone(ToastTone::Warn).timeout(6000.0));
+                // A question about another link went with it.
+                self.link = None;
+            }
             Signal::Link(message) if shown => {
                 if let Some(request) = link_request(&message) {
                     let open = ToastAction::new("Open in browser");
@@ -1064,6 +1077,27 @@ impl PreviewArea {
             .tone(ToastTone::Warn),
         };
         ctx.toast(toast.action(ok).timeout(2600.0));
+    }
+
+    /// What was picked in the "..." menu.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that the caller has as a bool"
+    )]
+    fn menu_press(&mut self, press: MenuPress, wheel: bool, zoom: f64, ui: &Ui, ctx: &AreaCtx<'_>) {
+        match press {
+            MenuPress::Browse => self.browse(ctx),
+            MenuPress::WheelZoom => self.wheel_mode(self.tab, !wheel),
+            MenuPress::Zoom(step) => self.press(step, zoom),
+            MenuPress::ToPhone => super::remote::phone::press(ui.ctx()),
+            MenuPress::Capture => {
+                let now = ui.input(|i| i.time);
+                let path = self.doc().path.clone();
+                let mut frames = std::mem::take(&mut self.frames);
+                frames.start(self.tab, &path, self.page_of(self.tab), now, ctx);
+                self.frames = frames;
+            }
+        }
     }
 
     fn press(&mut self, press: Zoom, shown: f64) {
@@ -1181,6 +1215,7 @@ impl PreviewArea {
     /// The tab row: tabs, path, zoom and Pan.
     fn row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let mut field = std::mem::take(&mut self.field);
+        self.tight = ui.available_width() <= view::TIGHT;
         let zoom = self.zoom();
         let doc = self.doc();
         let local = doc::classify(&doc.path) == Target::Local;
@@ -1494,9 +1529,11 @@ impl Area for PreviewArea {
         let armed = self.markup.tool;
         let mut picked = self.device;
         let wheel = self.doc().wheel_zoom;
+        let zoom = self.zoom();
+        let tight_zoom = self.tight.then_some(zoom);
         let (menu, markup) = (&mut self.menu, &mut self.markup);
         let capturing = self.frames.busy();
-        let more = menu::show(ui, menu, markup, wheel, capturing);
+        let more = menu::show(ui, menu, markup, wheel, capturing, tight_zoom);
         let icon = |name, label, tip| Button {
             bare,
             ..Button::new(Glyph::Icon(name), label, tip)
@@ -1550,18 +1587,8 @@ impl Area for PreviewArea {
         if self.markup.tool != armed && self.markup.tool != Tool::Off {
             self.pan = Pan::Off;
         }
-        match more {
-            Some(MenuPress::Browse) => self.browse(ctx),
-            Some(MenuPress::WheelZoom) => self.wheel_mode(self.tab, !wheel),
-            Some(MenuPress::ToPhone) => super::remote::phone::press(ui.ctx()),
-            Some(MenuPress::Capture) => {
-                let now = ui.input(|i| i.time);
-                let path = self.doc().path.clone();
-                let mut frames = std::mem::take(&mut self.frames);
-                frames.start(self.tab, &path, self.page_of(self.tab), now, ctx);
-                self.frames = frames;
-            }
-            None => {}
+        if let Some(press) = more {
+            self.menu_press(press, wheel, zoom, ui, ctx);
         }
         if shot {
             self.screenshot(ui, ctx);

@@ -60,10 +60,13 @@ export const PREVIEW_SHIM_JS = `(function(){
     e.preventDefault();
     e.stopImmediatePropagation();
     if (target && target!=='_self' && target!=='_blank') return;
+    // A file beside the page: the preview shows one file, so the host is told and says so.
+    if (url && raw && raw.charAt(0)!=='#' && url.protocol===window.location.protocol && url.host===window.location.host) {
+      try { window.parent.postMessage({__lucid:'preview-local-link',href:raw.slice(0,200)},'*'); } catch(_) {}
+      return;
+    }
     if (!url || !raw || /[\\u0000-\\u0020\\u007f\\\\]/.test(raw)
       || (url.protocol!=='http:' && url.protocol!=='https:') || !url.hostname || url.username || url.password) return;
-    // A relative local resource is not an external website. Do not open the host's API endpoints.
-    try { if (url.origin===new URL(window.location.href).origin) return; } catch(_) { return; }
     try { window.parent.postMessage({__lucid:'preview-external-link',url:url.href},'*'); } catch(_) {}
   }
   window.addEventListener('click',link,true);

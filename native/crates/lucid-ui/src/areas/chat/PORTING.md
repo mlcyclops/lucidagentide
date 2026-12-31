@@ -97,7 +97,7 @@ candidate: make it pub there and delete the copy.
 - A tool image is drawn at most 360 px on a side over its Download button (saved under the
   Downloads folder, never overwriting). It is decoded on a thread of its own, one at a time, into a
   texture of at most 720 px that is freed with the conversation. Broken data, a format other than
-  PNG, JPEG, GIF or WebP, or more than 48 million pixels reads "generated image (cannot be shown)".
+  PNG, JPEG, GIF or WebP, or more than 48 million pixels reads "image from a tool (cannot be shown)".
   A GIF shows its first frame only.
 - "Send to preview" under a picture, or a press on the picture, posts it to `POST /api/preview/image`
   (the engine writes the page) and hands the path to Preview's user tab (`parts/preview.rs`). The

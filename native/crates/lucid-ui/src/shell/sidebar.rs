@@ -43,16 +43,12 @@ pub(super) fn resizer(ui: &Ui, p: &Palette, edge: Rect, name: &str) -> Option<Dr
 impl Shell {
     /// `toggleSidebar()`.
     pub(super) fn toggle_sidebar(&mut self) {
-        let open = !self.frame.sidebar.open;
-        // His own press: the panel stays as he leaves it.
-        if self.ask_side == super::AskSide::TookSidebar {
-            self.ask_side = super::AskSide::Docked;
-        }
+        let open = !self.frame.sidebar_shown();
         self.frame.show_sidebar(open, self.prefs.as_ref());
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut Ui, p: &'static Palette) -> Option<Rect> {
-        if !self.frame.sidebar.open {
+        if !self.frame.sidebar_shown() {
             return None;
         }
         let bg = color(p, "bg-1");
