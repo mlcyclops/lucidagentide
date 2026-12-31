@@ -158,3 +158,44 @@ fn chat_document_confirmation_requires_a_real_regular_document() {
     }
     fs::remove_dir_all(root).expect("clean test directory");
 }
+
+/// Windows only: elsewhere the names above cover it.
+#[cfg(windows)]
+#[test]
+fn chat_document_on_a_mapped_drive_opens_and_one_behind_a_junction_does_not() {
+    let run = |program: &str, args: &[&str]| {
+        let done = std::process::Command::new(program).args(args).output();
+        assert!(
+            done.expect("it runs").status.success(),
+            "{program} {args:?}"
+        );
+    };
+    let temp = fs::canonicalize(std::env::temp_dir()).expect("temp directory");
+    let root = temp.join(format!("lucid-chat-map-{}", std::process::id()));
+    fs::create_dir_all(root.join("real")).expect("test directory");
+    fs::write(root.join("real").join("Report.pdf"), "x").expect("test file");
+    let plain = root.to_str().expect("text").replace(r"\\?\", "");
+    run(
+        "cmd.exe",
+        &[
+            "/c",
+            "mklink",
+            "/J",
+            &format!(r"{plain}\moved"),
+            &format!(r"{plain}\real"),
+        ],
+    );
+    let drive = ('Q'..='Z')
+        .map(|l| format!("{l}:"))
+        .find(|d| !Path::new(&format!(r"{d}\")).exists())
+        .expect("a free letter");
+    run("subst.exe", &[&drive, &plain]);
+    let opens = |name: &str| {
+        [&drive, &plain].map(|top| confirmed_file(Path::new(&format!(r"{top}\{name}"))))
+    };
+    let seen = [r"real\Report.pdf", r"real\report.PDF", r"moved\Report.pdf"].map(opens);
+    run("subst.exe", &[&drive, "/D"]);
+    fs::remove_dir(root.join("moved")).expect("the junction");
+    fs::remove_dir_all(&root).expect("clean test directory");
+    assert_eq!(seen, [[true, true], [true, true], [false, false]]);
+}

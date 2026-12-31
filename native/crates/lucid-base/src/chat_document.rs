@@ -200,14 +200,7 @@ pub fn confirmed_file(path: &Path) -> bool {
         let Ok(meta) = fs::symlink_metadata(&current) else {
             return false;
         };
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                return false;
-            }
-        }
+        // Neither is true of a link or a junction.
         let expected = if parts.peek().is_some() {
             meta.is_dir()
         } else {
@@ -217,5 +210,18 @@ pub fn confirmed_file(path: &Path) -> bool {
             return false;
         }
     }
-    fs::canonicalize(path).is_ok_and(|real| ordinary(&real).as_deref() == Some(path))
+    same_file(path).unwrap_or(false)
+}
+
+/// Whether the system finds `path` where it says. A mapped drive (`N:`) is no redirect: only the way from its root on
+/// counts. Nor is another case of the letters, which the same file answers to.
+fn same_file(path: &Path) -> Option<bool> {
+    let top: PathBuf = path
+        .components()
+        .take_while(|c| !matches!(c, Component::Normal(_)))
+        .collect();
+    let rest = path.strip_prefix(&top).ok()?;
+    let expected = fs::canonicalize(&top).ok()?.join(rest);
+    let real = fs::canonicalize(path).ok()?;
+    Some(real.to_str()?.to_lowercase() == expected.to_str()?.to_lowercase())
 }
