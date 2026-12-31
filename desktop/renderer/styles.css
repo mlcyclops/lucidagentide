@@ -5010,6 +5010,15 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .kg-unlock-hint.err{color:var(--red)}
 .kg-unlock-note{font-size:11px;color:var(--txt-4);max-width:320px;opacity:.85}
 
+/* The native dialog's top layer sits above floating panels without adding a z-index. */
+.modal.chat-document{margin:auto;width:min(520px,92vw);text-align:left;color:var(--txt)}
+.chat-document::backdrop{background:rgb(var(--scrim-rgb) / .7)}
+.chat-document .modal-desc{margin-inline:0;max-width:none}
+.chat-document code{display:block;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;max-height:35vh;overflow:auto;font:13px/1.5 var(--mono);background:var(--bg-2);border:1px solid var(--line);padding:12px;border-radius:8px}
+.chat-document .modal-actions{justify-content:flex-end;flex-wrap:wrap}
+.chat-document .btn-mini{white-space:nowrap;min-height:36px}
+.chat-document button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
 .modal.chat-media{margin:auto;width:min(960px,92vw);padding:16px}
 .chat-media::backdrop{background:rgb(var(--scrim-rgb) / .7)}
 .chat-media header{display:flex;align-items:center;gap:12px;margin-bottom:12px}

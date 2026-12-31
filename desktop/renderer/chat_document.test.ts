@@ -3,12 +3,11 @@
 
 import { expect, test } from "bun:test";
 import { bindTranscript, offerDocument, transcriptOwner } from "./chat_document.ts";
-import type { ToastOpts } from "./ui.ts";
 
 const file = { path: "/exports/report.pdf", document: true, outside: true, confirmed: false } as const;
 
 function press(switchLane = false, otherPath = false) {
-  let toast: ToastOpts | undefined;
+  let choice: Parameters<Parameters<typeof offerDocument>[1]>[0] | undefined;
   const checks: unknown[] = [], opened: string[] = [], errors: string[] = [];
   let current = true;
   offerDocument({
@@ -19,9 +18,10 @@ function press(switchLane = false, otherPath = false) {
       return { ...file, path: otherPath ? "/other.pdf" : file.path, confirmed: true };
     },
     revealPath: async path => { opened.push(path); return true; },
-  }, opts => { toast = opts; return () => {}; }, file, "file%3A///exports/report.pdf", "agent-id", () => current, msg => errors.push(msg));
-  expect(toast!.desc).toBe(file.path);
-  const action = (label: string) => toast!.actions!.find(a => a.label === label)!.run!();
+  }, opts => { choice = opts; return () => {}; }, file, "file%3A///exports/report.pdf", "agent-id", () => current, msg => errors.push(msg));
+  expect(choice!.path).toBe(file.path);
+  expect(choice!.action).toBe("Open once");
+  const action = (label: "Open once" | "Cancel") => label === "Cancel" ? choice!.cancel() : choice!.accept();
   return { checks, opened, errors, action };
 }
 

@@ -23,7 +23,7 @@ import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
 import { ROLE_META, USER_ROLE_LIST, coachCardPos, coachHtml, roleDefaultTab, stepsForRole, type TourStep } from "./tour.ts";
 import { externalHttpUrl } from "../navigation_policy.ts";
-import { offerDocument, transcriptOwner } from "./chat_document.ts";
+import { documentPrompt, offerDocument, transcriptOwner } from "./chat_document.ts";
 import type { MascotInputs } from "./mascot.ts"; // One session-reactive sprite: composer or Arcade.
 import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // P-MASCOT.2, P-MINI.3 (ADR-0596): the prompt-bar ninja in the bar's right corner
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
@@ -12373,15 +12373,25 @@ async function openChatFile(href: string, anchor: HTMLAnchorElement, owner: stri
   const request = ++chatLinkRequest;
   const target = state.composerTarget;
   const folder = pushSource().cwd;
-  const current = () => request === chatLinkRequest && sameTarget(target, state.composerTarget) && folder === pushSource().cwd &&
-    (owner === undefined || (anchor.isConnected && transcriptOwner(anchor) === owner));
+  // Finishing a streamed answer replaces its Markdown, including the focused link. Never
+  // look outside the original message for a replacement, even if another chat has the same URL.
+  const message = anchor.closest(".msg");
+  const destination = anchor.getAttribute("href");
+  const source = () => anchor.isConnected ? anchor : message?.isConnected
+    ? Array.from(message.querySelectorAll<HTMLAnchorElement>("a[href]")).find(a => a.getAttribute("href") === destination)
+    : undefined;
+  const current = () => {
+    const link = source();
+    return !!link && request === chatLinkRequest && sameTarget(target, state.composerTarget) && folder === pushSource().cwd &&
+      transcriptOwner(link) === owner;
+  };
   const warn = (desc?: string) => showToast({ tone: "warn", title: "Couldn't open the file", desc: desc || "The workspace is unavailable.", timeout: 4000 });
   const laneId = owner === undefined ? (isLaneTarget(target) ? target.laneId : undefined) : owner ?? undefined;
   const link = await bridge.chatFileLink(href, laneId).catch(() => null);
   if (!current()) return;
   if (!link || "error" in link) { warn(link?.error); return; }
   if ("document" in link) {
-    dismissChatPrompt = offerDocument(bridge, showToast, link, href, laneId, current, warn);
+    dismissChatPrompt = offerDocument(bridge, choice => documentPrompt(source, choice), link, href, laneId, current, warn);
     return;
   }
   if ("media" in link) {

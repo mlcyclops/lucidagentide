@@ -1397,6 +1397,13 @@ export function sessionMode(id: string): "cui" | "search" {
   const m = load().sessionModes?.[id];
   return m === "search" ? "search" : "cui";
 }
+/** ADR-0219's implicit CUI mode protects egress under lockdown. Standard chats have no
+ *  mode picker. Block local viewer handoff for lockdown, a CUI profile or a marked chat. */
+export function chatSessionBlocksDocuments(id: string): boolean {
+  const settings = load();
+  const mode = settings.sessionModes?.[id];
+  return !!settings.asksageOnly || !!settings.govconCui || (mode !== undefined && mode !== "search");
+}
 /** ADR-0219: persist a session's CUI/Search mode. Prunes to the most recent ~200 entries so the map can't
  *  grow unbounded across many sessions (order-preserving: newest write kept). */
 export function setSessionMode(id: string, mode: "cui" | "search"): GuiSettings {
