@@ -57,7 +57,7 @@ jobs:
           bun-version: ${{ env.BUN_PIN }}
       - name: WebKitGTK, ALSA headers, and a screen to start the app on (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy
       # Checks on the way that the package takes only the omp of the lock file that the gate probe has passed, that the
       # built app uses its own Bun, omp and Python, and that it refuses without one of them.
       - name: Build the package
@@ -70,6 +70,15 @@ jobs:
       - name: Start it, wait for its engine, and run its lucid
         shell: bash
         run: tools/package_start.sh native/target/package
+      # Only here: these two need WebKitGTK and a screen (native/crates/lucid-webview/PORTING.md, "The agent's browser").
+      - name: The agent's browser on real pages (Linux)
+        if: runner.os == 'Linux'
+        working-directory: native
+        env:
+          RUSTFLAGS: --cfg lucid_webkitgtk
+        run: |
+          xvfb-run -a cargo test --locked -p lucid-webview --test agent_window -- --ignored
+          xvfb-run -a cargo test --locked -p lucid-app --bin lucid-app a_goal_is_worked -- --ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lucid-agent-rust-${{ matrix.system }}
