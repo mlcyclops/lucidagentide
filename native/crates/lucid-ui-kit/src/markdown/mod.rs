@@ -16,6 +16,8 @@ pub mod table_fit;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
+
 use egui::{Align as EAlign, Id, Layout, RichText, Stroke, Ui};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -434,9 +436,14 @@ impl Builder<'_> {
             Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.strike += 1,
             Tag::Link { dest_url, .. } => {
-                let ok = link_href_allowed(&dest_url)
-                    && (!self.document || document_link_allowed(&dest_url));
-                self.links.push(ok.then(|| dest_url.into_string()));
+                let href = if self.document {
+                    Cow::Borrowed(&*dest_url)
+                } else {
+                    keep_file_href(&dest_url)
+                };
+                let ok =
+                    link_href_allowed(&href) && (!self.document || document_link_allowed(&href));
+                self.links.push(ok.then(|| href.into_owned()));
             }
             _ => {}
         }
@@ -528,6 +535,23 @@ impl Builder<'_> {
             }
             _ => {}
         }
+    }
+}
+
+/// markdown.ts's `uponSanitizeAttribute` hook: a drive path or a `file://` address in a reply stays a link, as
+/// `C%3A...` or `file%3A...`. It names no scheme then, so nothing opens it but the chat's question to the engine.
+fn keep_file_href(href: &str) -> Cow<'_, str> {
+    let Some((scheme, rest)) = href.split_once(':') else {
+        return Cow::Borrowed(href);
+    };
+    let file = scheme.eq_ignore_ascii_case("file") && rest.starts_with("//");
+    let drive = matches!(scheme.as_bytes(), [d] if d.is_ascii_alphabetic())
+        && (rest.starts_with(['\\', '/'])
+            || rest.get(..3).is_some_and(|r| r.eq_ignore_ascii_case("%5c")));
+    if file || drive {
+        Cow::Owned(format!("{scheme}%3A{rest}"))
+    } else {
+        Cow::Borrowed(href)
     }
 }
 

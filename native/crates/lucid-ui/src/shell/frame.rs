@@ -22,6 +22,7 @@ use crate::areas::settings::security::net_monitor::{Landed, NetMonitor, Probe, R
 use crate::areas::settings::security::net_status::OsNet;
 use crate::areas::settings::security::perf_tier::Visibility;
 use crate::areas::settings::security::sec_review::split_reviewed;
+use crate::areas::settings::security::usage_meter_seg::UsageMeter;
 use crate::areas::{AreaCtx, ShellEvent, UiPrefs};
 use crate::old_window::Returned;
 
@@ -30,6 +31,8 @@ const SIDEBAR_W_KEY: &str = "lucid.sidebar-w";
 const INSPECTOR_W_KEY: &str = "lucid.inspector-w";
 const ZOOM_KEY: &str = "lucid.zoom";
 
+/// Below this window width in points the side columns fold. The smallest window at 100% is 870.
+pub(super) const FOLD_BELOW: f32 = 760.0;
 /// Default widths and drag ranges (`--sidebar-w`, `--inspector-w`, `initResize`).
 pub(super) const SIDEBAR_W: (f32, f32, f32) = (236.0, 180.0, 520.0);
 pub(super) const INSPECTOR_W: (f32, f32, f32) = (440.0, 300.0, 720.0);
@@ -77,6 +80,9 @@ pub(super) struct Frame {
     /// Read from the preferences on the first frame.
     loaded: bool,
     pub(super) sidebar: Pane,
+    /// `Some` while the window has no room for the side columns (a small window, text zoom, Ask
+    /// Lucid at the right of a narrow one); the value says whether the sessions were opened by hand meanwhile.
+    folded: Option<bool>,
     pub(super) inspector: Inspector,
     pub(super) inspector_w: f32,
     zoom: f32,
@@ -95,6 +101,7 @@ pub(super) struct Frame {
     chip: (String, String),
     pub(super) awaiting: Awaiting,
     net: NetMonitor,
+    usage: UsageMeter,
     /// When the dashboards were last read; `None` reads them now.
     last_poll: Option<f64>,
     /// Reads that are due: each goes out once none of its kind is under way, so that one asked for
@@ -127,6 +134,7 @@ impl Default for Frame {
                 open: true,
                 width: SIDEBAR_W.0,
             },
+            folded: None,
             inspector: Inspector::Rail(Tab::Memory),
             inspector_w: INSPECTOR_W.0,
             zoom: 1.0,
@@ -140,6 +148,7 @@ impl Default for Frame {
             chip: (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned()),
             awaiting: Awaiting::Nothing,
             net: NetMonitor::new(0.0),
+            usage: UsageMeter::default(),
             last_poll: None,
             owed: Owed::default(),
             model_poll: None,
@@ -200,9 +209,39 @@ impl Frame {
         reason = "a plain on/off that every caller has as a bool"
     )]
     pub(super) fn show_sidebar(&mut self, open: bool, prefs: &dyn UiPrefs) {
-        if self.sidebar.open != open {
+        // A folded window keeps the user's choice for when it is wide again.
+        if let Some(peek) = &mut self.folded {
+            *peek = open;
+        } else if self.sidebar.open != open {
             self.sidebar.open = open;
             let _ = prefs.set(SIDEBAR_KEY, if open { "0" } else { "1" });
+        }
+    }
+
+    /// Whether the window is too narrow for the side columns.
+    pub(super) fn folded(&self) -> bool {
+        self.folded.is_some()
+    }
+
+    /// Whether the sessions sidebar is drawn.
+    pub(super) fn sidebar_shown(&self) -> bool {
+        self.folded.unwrap_or(self.sidebar.open)
+    }
+
+    /// Folds or unfolds the side columns: `narrow` while the window has no room for them. On the
+    /// way in the sessions hide and an open inspector goes back to its rail; both may be opened
+    /// again, and the stored choice is left alone.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    pub(super) fn fit(&mut self, narrow: bool) {
+        if narrow == self.folded.is_some() {
+            return;
+        }
+        self.folded = narrow.then_some(false);
+        if narrow {
+            self.inspector = Inspector::Rail(self.inspector.tab());
         }
     }
 
@@ -307,8 +346,22 @@ impl Frame {
         };
         self.net
             .poll(ctx, &self.chip.0, now * 1000.0, vis, OsNet::Online, probe);
+        ctx.set_net(self.net.view(), self.net.readiness(OsNet::Online));
         ui.ctx()
             .request_repaint_after(self.net.next_in(now * 1000.0));
+        // `document.hidden`: a window that is only behind another still shows its bar.
+        let vis = if seen == Seen::Hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        self.usage.poll(ctx, now * 1000.0, vis);
+        ui.ctx()
+            .request_repaint_after(self.usage.next_in(now * 1000.0));
+    }
+
+    pub(super) fn usage(&mut self) -> &mut UsageMeter {
+        &mut self.usage
     }
 
     /// Settings answered: the network segment waits for them (`setNetReady("settings")`).

@@ -13,13 +13,14 @@ use egui::Vec2;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::providers::picker::{
-    ADD_PROVIDERS, CurateOpts, FABLE_PICKED_WARN, LOGIN_MENU, ModelConfig, POLICY_FAILED,
-    PickerScreen, RESTART_HINT, clean_model_name, curated_models, fallback_models,
+    ADD_PROVIDERS, CurateOpts, FABLE_PICKED_WARN, FAVS_KEY, LOGIN_MENU, LoginPress, ModelConfig,
+    POLICY_FAILED, PickerScreen, RESTART_HINT, clean_model_name, curated_models, fallback_models,
 };
 use lucid_ui::areas::providers::picker_families as f;
 use lucid_ui::areas::providers::picker_families::{LocalProviderRef, ModelOption};
 use lucid_ui::areas::{
-    AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, NoEngine, Requests,
+    AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, NoEngine,
+    Requests, UiPrefs,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme;
@@ -495,10 +496,31 @@ struct Rig {
     theme: &'static str,
     /// An overlay (Settings) is drawn on top of the picker.
     covered: bool,
+    /// The preferences store; none keeps nothing.
+    prefs: Option<std::rc::Rc<MemPrefs>>,
 }
 
 fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harness<'static, Rig> {
+    built(theme_id, size, engine, None)
+}
+
+fn harness_with(
+    theme_id: &'static str,
+    size: Vec2,
+    engine: Box<dyn Engine>,
+    prefs: std::rc::Rc<MemPrefs>,
+) -> Harness<'static, Rig> {
+    built(theme_id, size, engine, Some(prefs))
+}
+
+fn built(
+    theme_id: &'static str,
+    size: Vec2,
+    engine: Box<dyn Engine>,
+    prefs: Option<std::rc::Rc<MemPrefs>>,
+) -> Harness<'static, Rig> {
     let rig = Rig {
+        prefs,
         screen: PickerScreen::new(),
         engine,
         requests: Requests::default(),
@@ -510,7 +532,10 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
             let palette = theme::palette(rig.theme).expect("palette");
             theme::apply(ui.ctx(), palette);
             egui::CentralPanel::default().show(ui, |ui| {
-                let ctx = AreaCtx::new(palette, &rig.requests, rig.engine.as_ref());
+                let mut ctx = AreaCtx::new(palette, &rig.requests, rig.engine.as_ref());
+                if let Some(prefs) = &rig.prefs {
+                    ctx = ctx.with_prefs(prefs.as_ref());
+                }
                 rig.screen.ui(ui, &ctx);
             });
             if rig.covered {
@@ -691,7 +716,7 @@ fn providers_picker_footer_opens_hub_and_pending_is_honest() {
 }
 
 #[test]
-fn providers_picker_login_opens_oauth_page() {
+fn providers_picker_login_asks_the_area_once_and_starts_nothing_itself() {
     let eng = FakeEngine::new(Mode::Ok);
     let mut h = harness("lucid-dark", WIDE, Box::new(eng.clone()));
     if h.query_all_by_label("Login").next().is_none() {
@@ -704,11 +729,68 @@ fn providers_picker_login_opens_oauth_page() {
         .click();
     h.run();
     h.run();
-    assert_eq!(eng.posts("/api/auth/oauth").len(), 1);
+    assert!(matches!(
+        h.state_mut().screen.take_login(),
+        Some(LoginPress::Direct(_))
+    ));
+    assert!(eng.posts("/api/auth/oauth").is_empty(), "the area posts it");
+}
+
+#[test]
+fn providers_picker_stars_survive_a_new_picker_and_a_damaged_store() {
+    let prefs = std::rc::Rc::new(MemPrefs::default());
+    let star = |prefs: std::rc::Rc<MemPrefs>| {
+        let eng = FakeEngine::new(Mode::Ok);
+        let mut h = harness_with("lucid-dark", WIDE, Box::new(eng), prefs);
+        h.run();
+        h
+    };
+    let mut h = star(std::rc::Rc::clone(&prefs));
+    h.query_all_by_label("Star").next().expect("a star").click();
+    h.run();
+    h.run();
+    let kept = h.state().screen.favorites().to_vec();
+    assert_eq!(kept.len(), 1);
     assert_eq!(
-        h.state().requests.take_external(),
-        ["https://accounts.example.com/oauth"]
+        prefs.get(FAVS_KEY),
+        Some(serde_json::to_string(&kept).expect("json"))
     );
+    let h = star(std::rc::Rc::clone(&prefs));
+    assert_eq!(h.state().screen.favorites(), kept);
+    assert!(h.query_by_label_contains("Favorites").is_some());
+
+    prefs.set(FAVS_KEY, "{not json").expect("memory");
+    let mut h = star(std::rc::Rc::clone(&prefs));
+    assert!(h.state().screen.favorites().is_empty(), "damaged");
+    h.query_all_by_label("Star").next().expect("a star").click();
+    h.run();
+    h.run();
+    assert_eq!(h.state().screen.favorites().len(), 1);
+    h.query_all_by_label("Unstar")
+        .next()
+        .expect("unstar")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(prefs.get(FAVS_KEY).as_deref(), Some("[]"));
+}
+
+#[test]
+fn providers_picker_keeps_a_star_the_store_could_not_write() {
+    // A context with no store: every write fails.
+    let eng = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(eng));
+    h.query_all_by_label("Star").next().expect("a star").click();
+    h.run();
+    h.run();
+    // Covered and back: the screen reads everything again.
+    h.state_mut().covered = true;
+    h.run();
+    h.state_mut().covered = false;
+    h.run();
+    h.run();
+    assert_eq!(h.state().screen.favorites().len(), 1);
+    assert!(h.query_by_label_contains("Favorites").is_some());
 }
 
 #[test]
@@ -983,10 +1065,12 @@ fn providers_picker_copilot_login_opens_its_hub_card() {
     h.run();
     h.run();
     assert!(eng.posts("/api/auth/oauth").is_empty(), "no bare post");
-    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
     assert_eq!(
-        h.state_mut().screen.take_focus().as_deref(),
-        Some("github-copilot")
+        h.state_mut().screen.take_login(),
+        Some(LoginPress::Card {
+            oauth_id: "github-copilot".to_owned(),
+            provider: "github-copilot".to_owned()
+        })
     );
 }
 

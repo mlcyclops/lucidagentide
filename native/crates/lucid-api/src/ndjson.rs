@@ -19,6 +19,9 @@ use crate::{ApiError, ChatEvent, Client, ConnectionState};
 
 /// Attempts at re-attaching before the reader gives up. Bounds reconnects, never tool runtime.
 const MAX_REATTACH: u32 = 60;
+/// An `error` ends the turn, and most refusals send a `done` right behind it. How long that `done` is waited for when
+/// the socket stays open; a stream that closes ends at once.
+const DONE_AFTER_ERROR: Duration = Duration::from_secs(1);
 const REATTACH_NOTICE: &str =
     "[connection to the engine dropped - re-attaching to the running turn\u{2026}]";
 const UNREACHABLE: &str = "[backend unreachable - is the GUI server running?]";
@@ -297,15 +300,29 @@ impl Client {
         deadline = touch();
         let mut buf: Vec<u8> = Vec::new();
         let mut terminal = false;
-        // One wire line: emits it and says whether it ended the turn.
-        let line = |raw: &[u8], deadline: &mut Option<Instant>, sink: &mut Sink<'_, F>| -> bool {
+        let mut failed = false;
+        // One wire line: emits it and says whether it ended the read.
+        let line = |raw: &[u8],
+                    deadline: &mut Option<Instant>,
+                    failed: &mut bool,
+                    sink: &mut Sink<'_, F>|
+         -> bool {
             let Some(v) = envelope(raw) else { return false };
-            *deadline = touch();
+            if !*failed {
+                *deadline = touch();
+            }
             let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
             if kind == "ping" {
                 return false;
             }
-            let end = is_terminal(kind);
+            if *failed && kind != "done" {
+                return true;
+            }
+            if kind == "error" && !opts.tail {
+                *failed = true;
+                *deadline = Some(Instant::now() + DONE_AFTER_ERROR);
+            }
+            let end = is_terminal(kind) && (kind == "done" || !*failed);
             sink.emit(ChatEvent::from_value(v));
             end
         };
@@ -322,7 +339,7 @@ impl Client {
                     buf.extend_from_slice(&bytes);
                     while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
                         let rest = buf.split_off(nl + 1);
-                        terminal |= line(&buf[..nl], &mut deadline, sink);
+                        terminal |= line(&buf[..nl], &mut deadline, &mut failed, sink);
                         buf = rest;
                         if terminal {
                             break;
@@ -330,7 +347,7 @@ impl Client {
                     }
                 }
                 Ok(None) => {
-                    terminal |= line(&buf, &mut deadline, sink);
+                    terminal |= line(&buf, &mut deadline, &mut failed, sink);
                     break;
                 }
                 // A broken socket: classified below.
@@ -343,7 +360,7 @@ impl Client {
         if stop.is_cancelled() {
             return Ok(ReadEnd::Aborted);
         }
-        Ok(if terminal || opts.tail {
+        Ok(if terminal || failed || opts.tail {
             ReadEnd::Complete
         } else {
             ReadEnd::Dropped

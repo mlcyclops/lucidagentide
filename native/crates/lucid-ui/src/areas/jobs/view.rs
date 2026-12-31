@@ -87,6 +87,21 @@ pub struct JobRun {
     pub outcome: String,
     /// Optional note.
     pub note: Option<String>,
+    /// The run's HTML report on disk.
+    pub report: Option<String>,
+}
+
+impl JobRun {
+    /// Reads one history entry.
+    pub fn from_json(r: &Json) -> Self {
+        Self {
+            started_at: n(r, "startedAt").unwrap_or(0),
+            ended_at: n(r, "endedAt"),
+            outcome: s(r, "outcome"),
+            note: opt_s(r, "note").filter(|x| !x.is_empty()),
+            report: opt_s(r, "report").filter(|x| !x.is_empty()),
+        }
+    }
 }
 
 /// The agent a job wakes (`JobView.target`).
@@ -177,6 +192,10 @@ pub struct Job {
     pub history: Vec<JobRun>,
     /// The agent.
     pub target: Target,
+    /// The job's own model, "" for the agent's.
+    pub model: String,
+    /// Each run writes an HTML report.
+    pub report: bool,
     /// The OS task, from engines with P-WAKE.1.
     pub os_task: Option<OsTask>,
 }
@@ -196,13 +215,10 @@ impl Job {
             last_outcome: opt_s(j, "lastOutcome"),
             suspended: opt_s(j, "suspended").filter(|x| !x.is_empty()),
             next_fire_at: n(j, "nextFireAt"),
-            history: list(j, "history", |r| JobRun {
-                started_at: n(r, "startedAt").unwrap_or(0),
-                ended_at: n(r, "endedAt"),
-                outcome: s(r, "outcome"),
-                note: opt_s(r, "note"),
-            }),
+            history: list(j, "history", JobRun::from_json),
             target: j.get("target").map(Target::from_json).unwrap_or_default(),
+            model: s(j, "model"),
+            report: b(j, "report"),
             os_task: j
                 .get("osTask")
                 .filter(|o| o.is_object())
@@ -804,43 +820,6 @@ pub fn outcome_pill(j: &Job, running: Running) -> Pill {
     Pill { text, class }
 }
 
-/// `M/D/YYYY, h:mm:ss AM`, `toLocaleString` in en-US.
-fn locale_string(ms: i64, tz: i32) -> String {
-    let w = wall(ms, tz);
-    let h12 = if w.hour.is_multiple_of(12) {
-        12
-    } else {
-        w.hour % 12
-    };
-    let ampm = if w.hour < 12 { "AM" } else { "PM" };
-    format!(
-        "{}/{}/{}, {h12}:{:02}:{:02} {ampm}",
-        w.month, w.day, w.year, w.minute, w.second
-    )
-}
-
-/// One history line (`runLine`).
-pub fn run_line(r: &JobRun, tz: i32) -> String {
-    let dur = match r.ended_at {
-        Some(e) if e != 0 && e > r.started_at => {
-            format!(
-                " ({} min)",
-                ((e - r.started_at + 30_000).div_euclid(60_000)).max(1)
-            )
-        }
-        _ => String::new(),
-    };
-    let note = match r.note.as_deref() {
-        Some(n) if !n.is_empty() => format!(" - {n}"),
-        _ => String::new(),
-    };
-    format!(
-        "{}: {}{dur}{note}",
-        locale_string(r.started_at, tz),
-        r.outcome
-    )
-}
-
 /// The OS task line of an armed job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OsLine {
@@ -892,8 +871,6 @@ pub struct JobRow {
     pub disarm: bool,
     /// Run now is off (already running).
     pub run_disabled: bool,
-    /// The last five runs, or "No runs yet.".
-    pub history: Vec<String>,
 }
 
 /// One row of the sheet (`jobRowHtml`).
@@ -905,9 +882,15 @@ pub fn job_row(j: &Job, now: i64, running: Running, tz: i32) -> JobRow {
     };
     let t = &j.target;
     let mut target = format!("{} · {}", t.name, repo_label(t.repo.as_deref(), &t.cwd));
-    if let Some(m) = t.model.as_deref().filter(|m| !m.is_empty()) {
+    let model = Some(j.model.as_str())
+        .filter(|m| !m.is_empty())
+        .or(t.model.as_deref());
+    if let Some(m) = model.filter(|m| !m.is_empty()) {
         target.push_str(" · ");
         target.push_str(m);
+    }
+    if j.report {
+        target.push_str(" · HTML report");
     }
     target.push_str(if j.auto_approve {
         " · auto-mode"
@@ -925,10 +908,6 @@ pub fn job_row(j: &Job, now: i64, running: Running, tz: i32) -> JobRow {
     } else {
         j.prompt.clone()
     };
-    let mut history: Vec<String> = j.history.iter().take(5).map(|r| run_line(r, tz)).collect();
-    if history.is_empty() {
-        history.push("No runs yet.".into());
-    }
     JobRow {
         pill: outcome_pill(j, running),
         meta: format!("{} · {next}", describe_cron(&j.cron)),
@@ -937,7 +916,6 @@ pub fn job_row(j: &Job, now: i64, running: Running, tz: i32) -> JobRow {
         prompt,
         disarm: j.live(),
         run_disabled: running == Running::Yes,
-        history,
     }
 }
 
@@ -1020,6 +998,10 @@ pub struct JobFormValues {
     pub max_minutes: i64,
     /// If missed.
     pub missed: Missed,
+    /// The job's model, "" for the agent's own.
+    pub model: String,
+    /// Write an HTML report of each run.
+    pub report: bool,
 }
 
 impl Default for JobFormValues {
@@ -1037,6 +1019,8 @@ impl Default for JobFormValues {
             armed: false,
             max_minutes: 60,
             missed: Missed::RunOnce,
+            model: String::new(),
+            report: false,
         }
     }
 }
@@ -1112,6 +1096,8 @@ pub fn job_form_values(j: &Job) -> JobFormValues {
         armed: j.armed,
         max_minutes: j.max_minutes,
         missed: j.missed,
+        model: j.model.clone(),
+        report: j.report,
     }
 }
 
@@ -1139,6 +1125,8 @@ pub fn job_form_read(fd: &[(&str, &str)]) -> JobFormValues {
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(60),
         missed: Missed::parse(&st("missed", "run-once")),
+        model: st("model", ""),
+        report: get("report") == Some("on"),
     }
 }
 
@@ -1161,6 +1149,10 @@ pub struct JobSpec {
     pub max_minutes: i64,
     /// If missed.
     pub missed: Missed,
+    /// The model, "" for the agent's own.
+    pub model: String,
+    /// Write an HTML report of each run.
+    pub report: bool,
 }
 
 impl JobSpec {
@@ -1176,6 +1168,8 @@ impl JobSpec {
             "armed": self.armed,
             "maxMinutes": self.max_minutes,
             "missed": self.missed.as_str(),
+            "model": self.model,
+            "report": self.report,
         })
     }
 }
@@ -1219,6 +1213,8 @@ pub fn job_spec_from(
         armed: v.armed,
         max_minutes: v.max_minutes,
         missed: v.missed,
+        model: v.model.clone(),
+        report: v.report,
     })
 }
 
@@ -1234,6 +1230,8 @@ pub fn job_patch(j: &Job, spec: &JobSpec) -> Json {
         armed: j.armed,
         max_minutes: j.max_minutes,
         missed: j.missed,
+        model: j.model.clone(),
+        report: j.report,
     };
     let (Json::Object(after), Json::Object(was)) = (spec.to_json(), before.to_json()) else {
         return Json::Object(Map::new());

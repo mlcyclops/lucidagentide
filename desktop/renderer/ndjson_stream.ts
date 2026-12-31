@@ -42,6 +42,10 @@ export interface StreamNdjsonOpts {
  *  done (unreachable / 404 / non-OK), so the caller must NOT stack more events on top. */
 type ReadEnd = "aborted" | "complete" | "dropped" | "settled";
 
+/** An `error` ends the turn, and most refusals send a `done` right behind it, which the window settles on. This is how
+ *  long that `done` is waited for when the socket stays open; a stream that closes ends at once. */
+const DONE_AFTER_ERROR_MS = 1000;
+
 /** Generic NDJSON event stream (used by /api/chat, /api/goal, fleet lanes). `signal` lets Stop abort
  *  the CLIENT read so the turn settles even if the server/omp never closes the stream (a wedged turn). */
 export async function streamNdjson(path: string, body: unknown, onEvent: (e: ChatEvent) => void, signal?: AbortSignal, opts?: StreamNdjsonOpts): Promise<void> {
@@ -100,7 +104,7 @@ export async function streamNdjson(path: string, body: unknown, onEvent: (e: Cha
       touch();
       const dec = new TextDecoder();
       let buf = "";
-      let terminalDone = false;
+      let terminalDone = false, failed = false;
       const flush = (line: string) => {
         const s = line.trim();
         if (!s) return;
@@ -108,9 +112,18 @@ export async function streamNdjson(path: string, body: unknown, onEvent: (e: Cha
         try { parsed = JSON.parse(s); }
         catch { return; } // A torn line is not a valid heartbeat or event.
         if (!parsed || typeof parsed !== "object" || !("type" in parsed) || typeof parsed.type !== "string") return;
-        touch();
+        if (!failed) touch();
         if (parsed.type === "ping") return;
-        if (TERMINAL_EVENT_TYPES[parsed.type] === true) terminalDone = true;
+        if (failed) {
+          terminalDone = true;
+          if (parsed.type === "done") emit(parsed as ChatEvent);
+          return;
+        }
+        if (parsed.type === "error" && !opts?.tail) {
+          failed = true;
+          clearTimeout(deadline);
+          deadline = setTimeout(abort, DONE_AFTER_ERROR_MS);
+        } else if (TERMINAL_EVENT_TYPES[parsed.type] === true) terminalDone = true;
         // The engine owns payload fields; object + string type is the NDJSON envelope boundary.
         emit(parsed as ChatEvent);
       };
@@ -128,7 +141,7 @@ export async function streamNdjson(path: string, body: unknown, onEvent: (e: Cha
         }
       } catch { /* Stop, an idle deadline, or a broken socket: classified below. */ }
       if (signal?.aborted) return "aborted";
-      if (terminalDone || opts?.tail) return "complete";
+      if (terminalDone || failed || opts?.tail) return "complete";
       return "dropped";
     } finally {
       clearTimeout(deadline);

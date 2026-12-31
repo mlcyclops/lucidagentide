@@ -17,6 +17,7 @@ use super::{Button, IconButton, surface};
 use crate::look::{Look, Part, look};
 use crate::paint::{Fill, fill_rect, paint_icon};
 use crate::type_scale::{NOTE, PANEL_TITLE, TITLE};
+use crate::widgets::keep_clear;
 
 /// The dimmed layer behind something modal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,21 @@ impl Scrim {
     }
 }
 
+const QUESTION: &str = "lucid-dialog-up";
+
+/// Says that a question that must be answered is up: call each frame it is drawn. A [`Dialog`] that
+/// [settles](Dialog::settling) or is [over everything](Dialog::over_everything) says it by itself.
+pub fn ask_question(ctx: &Context) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::unique(QUESTION), frame));
+}
+
+/// Whether such a question was up in this frame or the one before. The window opens no panel over it.
+pub fn question_up(ctx: &Context) -> bool {
+    let at = ctx.data(|d| d.get_temp::<u64>(Id::unique(QUESTION)));
+    at.is_some_and(|at| at + 1 >= ctx.cumulative_frame_nr())
+}
+
 /// `.modal`: a dialog in the middle of the window over a [`Scrim::Dialog`]. Escape or a press on the scrim asks
 /// it to close.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +80,7 @@ pub struct Dialog<'a> {
     name: &'a str,
     width: f32,
     settling: Option<Settling>,
+    order: Order,
 }
 
 impl<'a> Dialog<'a> {
@@ -74,6 +91,7 @@ impl<'a> Dialog<'a> {
             name,
             width: 440.0,
             settling: None,
+            order: Order::Foreground,
         }
     }
 
@@ -81,6 +99,13 @@ impl<'a> Dialog<'a> {
     /// it to close. After its content moved it takes no press.
     pub fn settling(mut self, rule: Settling) -> Self {
         self.settling = Some(rule);
+        self
+    }
+
+    /// Draws it above every other layer, tooltips and toasts included: a question the window
+    /// cannot go on without.
+    pub fn over_everything(mut self) -> Self {
+        self.order = Order::Debug;
         self
     }
 
@@ -100,6 +125,9 @@ impl<'a> Dialog<'a> {
         if !*open {
             return None;
         }
+        if self.settling.is_some() || self.order == Order::Debug {
+            ask_question(ctx);
+        }
         let l = look(ctx);
         let part = &l.dialog;
         let held = self.settling.is_some_and(Settling::held);
@@ -113,6 +141,7 @@ impl<'a> Dialog<'a> {
         let window = ctx.content_rect();
         let width = self.width.min(window.width() * 0.9);
         let area = Modal::default_area(self.id)
+            .order(self.order)
             .role(egui::accesskit::Role::Dialog)
             .accessible_name(self.name);
         let out = Modal::new(self.id)
@@ -146,6 +175,28 @@ impl<'a> Dialog<'a> {
     }
 }
 
+/// Scrolls a control that just got the keyboard out from behind the pinned row's `band`. Once per control, so the
+/// user's own scrolling is left alone.
+fn uncover_focus(ui: &Ui, row: Id, band: egui::Rect) {
+    let focused = ui.memory(egui::Memory::focused);
+    let seen_id = row.with("uncovered");
+    if ui.data(|d| d.get_temp::<Option<Id>>(seen_id)).flatten() == focused {
+        return;
+    }
+    let control = focused.and_then(|id| ui.ctx().read_response(id));
+    // A control of this layer that the band covers. The row's own buttons come after the band and are not moved.
+    if let Some(control) = control
+        && control.layer_id == ui.layer_id()
+        && control.sense != Sense::hover()
+        && control.rect.intersects(band)
+        && control.rect.top() < band.top() + band.height() / 2.0
+    {
+        ui.scroll_to_rect(control.rect.expand2(vec2(0.0, band.height() + 8.0)), None);
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|d| d.insert_temp(seen_id, focused));
+}
+
 /// `.modal-icon`, `.modal-title` and `.modal-desc`: the centered top of a dialog.
 pub fn dialog_header(ui: &mut Ui, icon: &str, title: &str, desc: &str) {
     let l = look(ui.ctx());
@@ -163,6 +214,7 @@ pub fn dialog_header(ui: &mut Ui, icon: &str, title: &str, desc: &str) {
     let title_y = mark.size.y + 12.0;
     let desc_y = title_y + title_g.size().y + 7.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, desc_y + desc_h), Sense::hover());
+    keep_clear(ui.ctx(), rect.intersect(ui.clip_rect()));
     resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{title}. {desc}")));
     let mid = rect.center().x;
     let at = Rect::from_min_size(pos2(mid - mark.size.x / 2.0, rect.top()), mark.size);
@@ -188,6 +240,7 @@ pub fn panel_header(ui: &mut Ui, icon: &str, title: &str) -> bool {
     let part = &l.panel_head;
     let size = vec2(ui.available_width(), part.outer_height(l.icon_ghost.size.y));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    keep_clear(ui.ctx(), rect.intersect(ui.clip_rect()));
     let inner = rect - part.margin();
     let at = Rect::from_min_size(
         pos2(inner.left(), inner.center().y - 8.0),
@@ -408,6 +461,7 @@ fn dock_header(ui: &mut Ui, icon: &str, title: &str, open: &mut bool) -> egui::R
     let button = 26.0;
     let size = vec2(ui.available_width(), part.outer_height(button) + 1.0);
     let (rect, drag) = ui.allocate_exact_size(size, Sense::drag());
+    keep_clear(ui.ctx(), rect);
     drag.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, format!("Move {title}")));
     let top = egui::CornerRadius {
         nw: 11,
@@ -445,15 +499,34 @@ fn dock_header(ui: &mut Ui, icon: &str, title: &str, open: &mut bool) -> egui::R
     drag.on_hover_cursor(egui::CursorIcon::Grab)
 }
 
-/// `.modal-actions`: a centered row of dialog buttons. Returns the index of the one pressed.
+/// `.modal-actions`: a centered row of dialog buttons. Returns the index of the one pressed. In a body
+/// taller than its scroll area the row stays at the bottom edge of the view.
 pub fn dialog_actions(
     ui: &mut Ui,
     buttons: impl IntoIterator<Item = Button<'static>>,
 ) -> Option<usize> {
-    let width_id = ui.unique_id().with("lucid-dialog-actions");
-    let used: f32 = ui.data(|d| d.get_temp(width_id)).unwrap_or(0.0);
+    let size_id = ui.unique_id().with("lucid-dialog-actions");
+    let (used, height): (f32, f32) = ui.data(|d| d.get_temp(size_id)).unwrap_or_default();
     ui.add_space(14.0);
-    let row = ui.horizontal(|ui| {
+    let natural = ui.cursor().min;
+    let floor = ui.clip_rect().bottom();
+    let pinned = height > 0.0 && natural.y + height > floor;
+    let top = if pinned { floor - height } else { natural.y };
+    let rect = egui::Rect::from_min_size(
+        pos2(natural.x, top),
+        vec2(ui.available_width(), height.max(1.0)),
+    );
+    if pinned {
+        // An opaque band over the text that scrolls under the row, in the color of the dialog's lower edge. It
+        // takes the presses beside the buttons, which would else reach what it covers.
+        let band = rect.with_min_y(rect.top() - 8.0);
+        ui.painter().rect_filled(band, 0.0, look(ui.ctx()).bg_1);
+        ui.interact(band, size_id.with("band"), Sense::CLICK);
+        uncover_focus(ui, size_id, band);
+    }
+    // One child in both places, so that a button keeps its id and its focus while the body scrolls.
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(size_id).max_rect(rect));
+    let row = child.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 9.0;
         let pad = ((ui.available_width() - used) / 2.0).max(0.0);
         let start = ui.cursor().left() + pad;
@@ -470,9 +543,11 @@ pub fn dialog_actions(
         (pressed, end - start)
     });
     let (pressed, now) = row.inner;
-    if (now - used).abs() > 0.5 {
-        ui.data_mut(|d| d.insert_temp(width_id, now));
-        ui.ctx().request_discard("dialog actions width");
+    let tall = row.response.rect.height();
+    ui.allocate_space(vec2(rect.width(), tall));
+    if (now - used).abs() > 0.5 || (tall - height).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(size_id, (now, tall)));
+        ui.ctx().request_discard("dialog actions size");
     }
     pressed
 }

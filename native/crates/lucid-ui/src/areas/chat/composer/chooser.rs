@@ -80,7 +80,7 @@ impl ChatArea {
             );
             return;
         }
-        if self.composer.tray_mut().pending() > 0 {
+        if self.composer.is_staging() {
             warn(
                 ctx,
                 "Files are still being scanned",

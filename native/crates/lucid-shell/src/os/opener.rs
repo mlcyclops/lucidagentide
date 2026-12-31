@@ -51,7 +51,7 @@ pub fn show_in_folder(path: &str, opener: &dyn Opener) -> bool {
 }
 
 /// [`Opener`] with the platform's own tools: `xdg-open` and the `FileManager1` D-Bus interface on Linux, `open` on
-/// macOS, `explorer` and `url.dll` on Windows.
+/// macOS; `ShellExecuteW`, `explorer` and `url.dll` on Windows.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemOpener;
 
@@ -112,13 +112,62 @@ impl Opener for SystemOpener {
         run(Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]))
     }
     fn open_path(&self, path: &Path) -> io::Result<()> {
-        // explorer exits 1 even on success.
-        Command::new("explorer").arg(path).status().map(|_| ())
+        shell_execute(path)
     }
     fn show_item_in_folder(&self, path: &Path) -> io::Result<()> {
         let mut arg = std::ffi::OsString::from("/select,");
         arg.push(path);
         Command::new("explorer").arg(arg).status().map(|_| ())
+    }
+}
+
+/// Electron's `shell.openPath`: the file's default verb, as a double click has it. The path goes to Windows as
+/// one value, so no character of a file name is read as anything but the name.
+#[cfg(windows)]
+fn shell_execute(path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::ptr;
+
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    // A full path: a bare name would be searched for.
+    let mut file: Vec<u16> = std::path::absolute(path)?
+        .as_os_str()
+        .encode_wide()
+        .collect();
+    if file.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    file.push(0);
+    // Some handlers of a file type are COM objects, and the calling thread may not have set COM up.
+    let flags = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
+    // SAFETY: the reserved pointer is null, as the call requires.
+    let com = unsafe { CoInitializeEx(ptr::null(), flags.cast_unsigned()) };
+    // SAFETY: `file` is a NUL-terminated UTF-16 string that outlives the call; every other pointer may be null.
+    let done = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            ptr::null(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Success, also "already set up", is balanced; a failure set nothing up.
+    if com >= 0 {
+        // SAFETY: balances the successful call above on this thread.
+        unsafe { CoUninitialize() };
+    }
+    // Above 32 is success.
+    if done.addr() > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 

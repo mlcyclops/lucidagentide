@@ -60,6 +60,14 @@ pub fn parse(body: &str) -> Result<LucidMessage, ParseError> {
     Ok(LucidMessage { kind, fields })
 }
 
+/// [`parse`] for a message of the frame around a page: `None` unless it carries `ticket`. The page
+/// inside can reach the same channel without our frame, and does not know it.
+pub fn ticketed(body: &str, ticket: &str) -> Option<LucidMessage> {
+    let mut message = parse(body).ok()?;
+    let carried = message.fields.remove("lucidTicket")?;
+    (!ticket.is_empty() && carried.as_str() == Some(ticket)).then_some(message)
+}
+
 /// Script that delivers `{__lucid: kind, ...fields}` to the page as a `message` event.
 pub fn to_page_script(kind: &str, mut fields: Map<String, Value>) -> String {
     fields.insert("__lucid".into(), Value::String(kind.into()));
@@ -82,6 +90,20 @@ mod tests {
         assert_eq!(parse(r#"{"__lucid":1}"#), Err(ParseError::MissingKind));
         assert_eq!(parse(r#"["__lucid"]"#), Err(ParseError::NotObject));
         assert_eq!(parse("nope"), Err(ParseError::NotJson));
+    }
+
+    #[test]
+    fn a_message_without_the_ticket_is_dropped() {
+        let m = ticketed(r#"{"__lucid":"host-pick","lucidTicket":"K1"}"#, "K1").expect("ours");
+        assert!(m.kind == "host-pick" && m.fields.is_empty());
+        for forged in [
+            r#"{"__lucid":"host-pick"}"#,
+            r#"{"__lucid":"host-pick","lucidTicket":"K2"}"#,
+            r#"{"__lucid":"host-pick","lucidTicket":["K1"]}"#,
+        ] {
+            assert_eq!(ticketed(forged, "K1"), None, "{forged}");
+        }
+        assert_eq!(ticketed(r#"{"__lucid":"k","lucidTicket":""}"#, ""), None);
     }
 
     #[test]

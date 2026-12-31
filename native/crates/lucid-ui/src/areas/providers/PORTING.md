@@ -71,25 +71,25 @@ commit in the last column, the one that brought the port in.
 | SETTINGS-023 | done | providers_card_badges_and_extra_fields_post_and_clear, providers_fields_evidence |
 | SETTINGS-027 | done | providers_ack_gate_reveals_only_on_exact_word |
 | SETTINGS-037 | done | providers_card_badges_and_extra_fields_post_and_clear; status_badges unit test (snapshot_reads_and_words_match_app_ts) |
-| SETTINGS-053 | left | Login from the titlebar notice or picker opening the hub at one card (focusId) is a shell/picker entry point |
+| SETTINGS-053 | done | providers_picker_copilot_login_opens_its_hub_card (picker and notice share `ProvidersArea::log_in`) |
 | SETTINGS-055 | done | providers_sign_in_poll_toasts_connected_then_failure (persistent toast, no OK button) |
 | SETTINGS-060 | done | engine-side activation; the hub takes the snapshot on landing (same poll test) |
-| SETTINGS-061 | done | providers_sign_in_poll_toasts_connected_then_failure (window-visible re-check not ported) |
+| SETTINGS-061 | done | providers_sign_in_poll_toasts_connected_then_failure, providers_relogin_sign_in_gives_up_after_150_checks (window focus checks at once; no toast on giving up, the finish toast goes, as app.ts) |
 | SETTINGS-063 | done | providers_sign_out_all_confirms_then_posts |
 | SETTINGS-064 | done | providers_sign_out_all_confirms_then_posts, providers_sign_out_all_evidence |
 | SETTINGS-066 | done | providers_accounts_block_switch_add_rename_remove, providers_accounts_evidence |
 | SETTINGS-067 | logic | account_pill unit test; the pill is drawn on the Settings Providers accordion (Settings area) |
 | SETTINGS-080 | done | engine-side memory; the hub reads `relogin` (providers_golden_relogin) |
 | SETTINGS-081 | done | engine-side detection; providers_golden_relogin |
-| SETTINGS-082 | logic | relogin_copy golden (providers_golden_relogin); the callout is drawn by the shell |
-| SETTINGS-083 | logic | relogin_copy golden; the callout is drawn by the shell |
-| SETTINGS-084 | left | callout buttons, Esc and focus return belong to the shell titlebar |
-| SETTINGS-085 | left | model pill dot belongs to the shell titlebar |
+| SETTINGS-082 | done | providers_relogin_notice_shows_and_not_now_hides_it_while_the_dot_stays |
+| SETTINGS-083 | done | relogin_copy golden; providers_relogin_notice_shows_and_not_now_hides_it_while_the_dot_stays |
+| SETTINGS-084 | partial | providers_relogin_notice_shows_and_not_now_hides_it_while_the_dot_stays, providers_relogin_notice_takes_escape_only_with_the_keyboard_in_it, providers_relogin_log_in_posts_once_on_a_double_click; focus does not return to the model pill (no seam) |
+| SETTINGS-085 | done | providers_relogin_notice_shows_and_not_now_hides_it_while_the_dot_stays (amber pixels in the chip) |
 | SETTINGS-087 | logic | login_choices golden; the picker Login row is PR2 |
-| SETTINGS-088 | left | Login tooltip lives in the picker (PR2) |
+| SETTINGS-088 | done | picker (PR2) and notice buttons carry LOGIN_TIP |
 | SETTINGS-089 | done | providers_golden_relogin (provider_short_name) |
 | SETTINGS-090 | done | providers_golden_relogin (human_model_id) |
-| SETTINGS-091 | left | putting the displaced model back needs chosen-model routes and toast actions; not ported in the poll |
+| SETTINGS-091 | done | providers_relogin_landed_sign_in_rereads_the_models_and_puts_the_model_back, providers_relogin_keeps_the_outage_pick_when_the_model_is_not_offered, providers_relogin_leaves_the_model_alone_for_the_lucid_agent_role |
 | SETTINGS-092 | done | engine-side forgetting; the hub posts logout, logout-all and account remove (tests above) |
 | SETTINGS-096 | done | providers_asksage_note_and_usage |
 | SETTINGS-097 | done | providers_asksage_note_and_usage, providers_asksage_evidence |
@@ -124,11 +124,23 @@ commit in the last column, the one that brought the port in.
 - Rename is an inline Name field, not the promptText dialog.
 - "Guided setup: choose a provider" opens AreaId::Onboarding, not the openGuide preview.
 - The AskSage note and usage bar show in the hub AskSage card; in Electron they sit on the Settings gateway card.
-- The poll judges against the hub's last snapshot instead of a fresh baseline fetch (ponytail shortcut; upgrade path: fetch /api/auth and /api/accounts before posting /api/auth/oauth). No window-visible re-check, no config refresh, no displaced-model restore.
+- A card's poll judges against the hub's last snapshot instead of a fresh baseline fetch (ponytail shortcut; upgrade
+  path: `HubUi::sign_in`, which the notice and the picker use, fetches /api/auth and /api/accounts first).
 - Esc closes, in order: an open rename or remove question, an open sign-in box, the sign-out confirm, then the tile.
 - Rename and Remove are labelled text buttons (the kit has no pen or trash glyph); accessible names match app.ts.
 - Card status badges are plain uppercase text, no check icon (the font has no U+2714).
 - Extra fields are named by their env var for screen readers (app.ts: a `<label for>` with the human label plus an env tooltip); the visible label is the human one.
+
+### Re-login notice, sign-in poll and restore (`relogin_notice.rs`, `restore.rs`): deliberate differences
+
+- The notice reads `/api/auth` again after a key or sign-in change regardless of the 15 s throttle (app.ts takes the
+  poll's own snapshot). "Config change" is `ModelsRefreshed`. A failed first read is tried again every 15 s.
+- The first restart for a first sign-in waits for a running turn and happens after it, as the Rust picker already
+  did; app.ts skips it then.
+- The "Finish signing in" toast has no "Open sign-in page" or "Copy URL" buttons (unchanged hub toast).
+- The "Connected" and "Account added" toasts have no OK button; "Back on <model>" has "OK" and "Keep <model>".
+- A second sign-in of the same provider replaces the first poll; app.ts runs both.
+- Stars are read from the preferences once per screen, so a store that cannot write keeps them until quit.
 
 ## PR2 Model picker: row status
 
@@ -149,7 +161,7 @@ commit in the last column, the one that brought the port in.
 | SETTINGS-523 | done | providers_picker_footer_opens_hub_and_pending_is_honest (pending rows read "<id> loads after a restart. Restart LUCID to load it."; Restart now relaunch left: the Rust app has no relaunch route) |
 | SETTINGS-524 | done | providers_picker_star_pins_and_never_selects |
 | SETTINGS-525 | done | providers_picker_star_pins_and_never_selects |
-| SETTINGS-526 | done | providers_picker_golden_favorites (cap and parse ported; persistence left: no store, favorites live in screen state) |
+| SETTINGS-526 | done | providers_picker_golden_favorites, providers_picker_stars_survive_a_new_picker_and_a_damaged_store, providers_picker_keeps_a_star_the_store_could_not_write |
 | SETTINGS-527 | done | providers_picker_golden_favorites (pure offered_models; Session Share caller not here) |
 | SETTINGS-528 | done | providers_picker_golden_per_id, providers_picker_curation_hides_and_keeps_current |
 | SETTINGS-529 | done | providers_picker_golden_per_id, providers_picker_curation_hides_and_keeps_current |
@@ -178,6 +190,7 @@ commit in the last column, the one that brought the port in.
 ### Model picker: deviations
 
 - localeCompare approximated by ASCII collation (punct < digits < letters, lowercase first); matches golden sorts.
+- A press on Login leaves the picker on screen (app.ts closes its popover); a double click still starts one sign-in.
 - Context-window and IQ columns not drawn. Colliding-name provider tag ported (providers_picker_colliding_names_get_a_provider_tag).
 - Star painted (no star glyph in bundled fonts).
 - Pending-row "Restart now" relaunch not ported (no relaunch route); copy says to restart LUCID instead.
@@ -341,3 +354,28 @@ commit in the last column, the one that brought the port in.
 - CSS ease-in-out approximated with smoothstep.
 - Reduced motion: rain stays at 0.8 opacity.
 - TS fallback to Developer for unknown role: unrepresentable in the Rust enum.
+
+## Sign-in results: deliberate differences from app.ts
+
+- "Back on" is said, and the engine told to forget the displaced model, only once the agent runs it; app.ts takes an accepted call for a switch.
+- A sign-in does not start when the first read of accounts fails; app.ts counts the failed read as "not signed in before".
+
+## Full auto (P-AUTO.FULL2, ADR-0865)
+
+`mode.rs` and `full_auto.rs`. The engine decides; the window shows its answer, and no answer, an unreadable
+one or an engine that is down reads as off. Read again on engine start or replacement, session open or new,
+folder change, turn end and picker open; a failed read is retried 3 times.
+
+Differences from the Electron app:
+
+- Agent opens its two kinds on click and keyboard, not on hover.
+- Share shows the guest switch before a share only with "Let a guest drive this session" ticked, above Start.
+  Such a share starts only once the engine has said how the switch stands and its warning shows. A read or a
+  change without an answer in 10 s says that the setting could not be read, with "Retry". A view-only share
+  does not wait. The Electron app draws the box from what it last knew and starts at once.
+- "Off, each risky step in this chat waits for you": the Electron app leaves out "in this chat", but an edit
+  link steers Fleet's cards too, and those follow Fleet's own setting.
+
+While a goal loop or schedule drives the chat (`switchBlocker`), a mode answer counts only if it equals
+the last confirmed one; else the badge, picker and goal form say it could not be read until the run ends.
+"Run loop" reads the mode again first. The Electron app does neither.

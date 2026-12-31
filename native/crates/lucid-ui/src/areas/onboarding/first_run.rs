@@ -15,7 +15,7 @@ use lucid_ui_kit::parts::{
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::{NOTE, TypeStyle};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
+use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone, hold_toasts, tooltip};
 use serde_json::{Value, json};
 
 use super::{ANSWER_WITHIN, Inbox, Repeat, keep_all, place, send, take, wake_at};
@@ -30,6 +30,7 @@ use crate::areas::settings::security::gov_onboarding::{
     CIV_ASKSAGE_BASE, GovAnswer, GovOnboardingInput, GovOnboardingStep, GovSetupDialog,
     GovSetupOutcome, GovSetupPlan, decide_gov_onboarding, gov_setup_toast, plan_gov_setup,
 };
+use crate::areas::settings::{POLICY_DAMAGED, POLICY_IGNORED};
 use crate::areas::{AreaCtx, AreaId, EngineCall, ShellEvent};
 
 /// Where "I'll do it later" is remembered (`first_run.ts` `PROV_LATER_KEY`).
@@ -202,12 +203,16 @@ pub(super) struct FirstRun {
     facts: Facts,
     step: Step,
     attribution: Attribution,
+    /// "Open Settings" on the policy toasts, once they were said.
+    policy_settings: Option<ToastAction>,
     saves: u64,
     /// The number of the save in flight, and the egui time it gives up at.
     waiting: Option<(u64, f64)>,
     /// The rule of the open dialog: just come up, it takes no input yet.
     settling: Settling,
     lockdown_on: bool,
+    /// The role was asked here: this is a first run.
+    welcomed: bool,
 }
 
 /// Cuts the auth reply to the number of configured providers: no account detail is kept.
@@ -224,6 +229,32 @@ fn keep_count(v: Value) -> Value {
 
 fn keep_nothing(_: Value) -> Value {
     Value::Null
+}
+
+/// `announcePolicy`: said once at start; Settings keeps showing it. Returns the toasts' "Open
+/// Settings", when there was something to say.
+fn announce_policy(ctx: &AreaCtx<'_>, managed: &Value) -> Option<ToastAction> {
+    let text = |key: &str| managed[key].as_str().filter(|v| !v.is_empty());
+    let (damaged, ignored) = (text("damaged"), text("ignoredVariablePath"));
+    if damaged.is_none() && ignored.is_none() {
+        return None;
+    }
+    let open = ToastAction::new("Open Settings");
+    let toast = |title, desc: String| {
+        ToastOpts::new(title, desc)
+            .action(open.clone())
+            .action(ToastAction::new("Close"))
+    };
+    if let Some(path) = ignored {
+        let desc = format!("{path} {POLICY_IGNORED}");
+        ctx.toast(toast("A policy file is not used", desc).timeout(12_000.0));
+    }
+    if let Some(path) = damaged {
+        let why = text("reason").unwrap_or_default();
+        let desc = format!("{path} ({why}). {POLICY_DAMAGED}");
+        ctx.toast(toast("The company policy cannot be read", desc).tone(ToastTone::Danger));
+    }
+    Some(open)
 }
 
 impl FirstRun {
@@ -282,7 +313,7 @@ impl FirstRun {
         else {
             return;
         };
-        let (Ok(settings), Ok(_), Ok(_)) = (settings, managed, asksage) else {
+        let (Ok(settings), Ok(managed), Ok(_)) = (settings, managed, asksage) else {
             self.boot.failed(egui.input(|i| i.time));
             self.facts = Facts::default();
             return;
@@ -295,6 +326,7 @@ impl FirstRun {
             },
             Attribution::from_json,
         );
+        self.policy_settings = announce_policy(ctx, managed);
         if settings.get("role").is_some_and(Value::is_null) {
             self.step = Step::Role;
         } else {
@@ -302,8 +334,13 @@ impl FirstRun {
         }
     }
 
+    fn policy_damaged(&self) -> bool {
+        matches!(&self.facts.managed, Some(Ok(m)) if m["damaged"].as_str().is_some_and(|d| !d.is_empty()))
+    }
+
     fn ask_email(&mut self, ctx: &AreaCtx<'_>) {
-        if self.attribution.decided {
+        // While the policy is damaged the engine accepts no work email, so asking would trap.
+        if self.attribution.decided || self.policy_damaged() {
             self.ask_gov(ctx);
         } else {
             self.step = Step::Email {
@@ -364,6 +401,14 @@ impl FirstRun {
     )]
     pub(super) fn show(&mut self, egui: &Context, ctx: &AreaCtx<'_>, under: bool) {
         let now = egui.input(|i| i.time);
+        if self
+            .policy_settings
+            .as_ref()
+            .is_some_and(ToastAction::take_press)
+        {
+            ctx.raise(ShellEvent::SettingsTarget("profile"));
+            ctx.open(AreaId::Settings);
+        }
         if self.boot.latest == 0 || self.boot.due(now) {
             self.boot(ctx, now);
         }
@@ -392,6 +437,12 @@ impl FirstRun {
         } else {
             settling(egui, place(), step)
         };
+        // A first run is read first: what was to be said is said after it. Someone set up long
+        // ago is asked a single step, and hears at once what is wrong.
+        self.welcomed |= matches!(self.step, Step::Role);
+        if self.welcomed {
+            hold_toasts(egui);
+        }
         match self.step {
             Step::Loading | Step::Done => {}
             Step::Role => self.role_dialog(egui, ctx),

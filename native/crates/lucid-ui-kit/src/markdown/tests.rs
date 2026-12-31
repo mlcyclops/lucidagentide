@@ -294,6 +294,37 @@ fn markdown_parse_links_are_sanitized() {
     );
 }
 
+/// markdown.ts keeps drive paths and `file://` addresses as links that name no scheme; every other scheme it
+/// refuses stays plain text, and a previewed file gets no such link.
+#[test]
+fn markdown_parse_keeps_file_links_inert() {
+    let link = |doc: &Doc| {
+        let Some(Block::Paragraph(p)) = doc.blocks.first() else {
+            panic!("a paragraph")
+        };
+        p.iter().find_map(|s| s.link.clone())
+    };
+    for (source, want) in [
+        (
+            "[a](file:///tmp/a%20b.mp4)",
+            Some("file%3A///tmp/a%20b.mp4"),
+        ),
+        ("[a](FILE://host/x)", Some("FILE%3A//host/x")),
+        (r"[a](C:\clips\a.mp4)", Some(r"C%3A\clips\a.mp4")),
+        ("[a](c:%5Cclips)", Some("c%3A%5Cclips")),
+        ("[a](<C:/my clips/a.mp4>)", Some("C%3A/my clips/a.mp4")),
+        ("<file:///tmp/a.md>", Some("file%3A///tmp/a.md")),
+        ("[a](docs/a.md)", Some("docs/a.md")),
+        ("[a](file:a.md)", None),
+        ("[a](C:a.md)", None),
+        ("[a](cc:/x)", None),
+        ("[a](data:text/html,x)", None),
+    ] {
+        assert_eq!(link(&parse(source)).as_deref(), want, "{source}");
+    }
+    assert_eq!(link(&parse_document("[a](file:///tmp/a.md)")), None);
+}
+
 #[test]
 fn markdown_parse_math_and_quirks() {
     let doc = parse("$$\\int_0^1 x\\,dx$$\n\ncost $5 and $10 :rocket:\n\n`$y$`\n\n<b>raw</b>");

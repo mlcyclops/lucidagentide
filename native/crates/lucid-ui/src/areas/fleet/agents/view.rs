@@ -19,7 +19,7 @@ use lucid_ui_kit::paint::{
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
-use lucid_ui_kit::widgets::{field_id, tooltip};
+use lucid_ui_kit::widgets::{clipboard_menu, field_id, tooltip};
 
 use super::super::super::AreaCtx;
 use super::super::activate::folder::FolderOutcome;
@@ -910,12 +910,13 @@ fn module_head(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &mut
             ui.spacing_mut().item_spacing.y = 2.0;
             if let Some(text) = &mut md.rename {
                 let id = Id::unique("agents-rename");
-                let resp = ui.add(
+                let mut resp = ui.add(
                     TextEdit::singleline(text)
                         .id(id)
                         .char_limit(store::NAME_MAX)
                         .desired_width(f32::INFINITY),
                 );
+                clipboard_menu(&mut resp, text);
                 ui.ctx()
                     .accesskit_node_builder(resp.id, |n| n.set_label("Agent name"));
                 if !resp.has_focus() && !resp.lost_focus() && ui.memory(|m| m.focused().is_none()) {
@@ -1164,12 +1165,13 @@ fn add_intro(ui: &mut Ui, p: &Palette, recents: &[(String, String)], add: &mut A
         }
     }
     ui.label(small("Or type a folder path", c(p, "txt-3")));
-    let resp = ui.add(
+    let mut resp = ui.add(
         TextEdit::singleline(&mut add.typed)
             .id(field_id(ui, "Folder path"))
             .hint_text("/path/to/folder")
             .desired_width(f32::INFINITY),
     );
+    clipboard_menu(&mut resp, &mut add.typed);
     ui.ctx()
         .accesskit_node_builder(resp.id, |n| n.set_label("Folder path"));
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -1231,12 +1233,13 @@ fn add_head(ui: &mut Ui, p: &Palette, add: &mut AddFlow) -> bool {
                 return;
             };
             let id = Id::unique("agents-add-name");
-            let resp = ui.add(
+            let mut resp = ui.add(
                 TextEdit::singleline(&mut add.name)
                     .id(id)
                     .char_limit(store::NAME_MAX)
                     .desired_width(f32::INFINITY),
             );
+            clipboard_menu(&mut resp, &mut add.name);
             ui.ctx()
                 .accesskit_node_builder(resp.id, |n| n.set_label("Agent name"));
             if add.select_name {

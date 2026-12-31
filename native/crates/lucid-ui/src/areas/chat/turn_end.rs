@@ -30,6 +30,8 @@ pub const MAY_STILL_RUN: &str =
 /// The answer text of a send the engine refused because a turn was running.
 pub const NOT_SENT_BUSY: &str =
     "Not sent: the engine reported that another turn was still running. Checking the engine.";
+/// The engine's refusal of a send while a turn runs (`TURN_ALREADY_RUNNING` in `acp_backend.ts`).
+pub const SEND_REFUSED_BUSY: &str = "A chat turn is already running";
 /// The card's title when the session did not start.
 pub const DID_NOT_START: &str = "The agent did not start";
 /// Whether a stream's error is a session that did not start (`harness/omp/protection_refusal.ts`).
@@ -189,27 +191,6 @@ pub fn provider_label(model: &str) -> &'static str {
 /// The head of the card for an agent process that never came up (`renderStartupFailed`).
 pub const STARTUP_HEAD: &str = "The agent engine did not start";
 
-/// app.ts `STARTUP_TIMEOUT`: omp's startup handshake ran out of time.
-fn startup_timeout(reason: &str) -> bool {
-    let r = reason.to_ascii_lowercase();
-    let Some(step) = r.strip_prefix("acp: ") else {
-        return false;
-    };
-    [
-        "initialize",
-        "session/new",
-        "session/load",
-        "session/resume",
-        "session/set_config_option",
-        "session/set_mode",
-    ]
-    .iter()
-    .any(|s| {
-        step.strip_prefix(s)
-            .is_some_and(|t| t.starts_with(" timed out"))
-    })
-}
-
 /// The two calls the user makes on a turn whose agent is in trouble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Remedy {
@@ -319,33 +300,71 @@ impl Remedies {
     }
 }
 
-/// The no-response card: head and body (renderNoResponseNotice, its model-switch buttons not
-/// ported). Quirk kept: the body ends in the colon that introduced those buttons.
+/// The head and body of the card for an agent process that never came up (`renderStartupFailed`).
+#[must_use]
+pub fn startup_failed(reason: Option<&str>) -> (&'static str, String) {
+    let reason = reason.unwrap_or_default();
+    let body = if reason.to_ascii_lowercase().contains("appcontainer") {
+        "LUCID started its agent process inside the Windows sandbox, and it did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below. If it keeps happening, the Security panel shows the sandbox state, and the engine log records each attempt."
+    } else {
+        "LUCID's agent process did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below; the engine log records each attempt."
+    };
+    let body = if reason.is_empty() {
+        body.to_owned()
+    } else {
+        format!("{body}\n\n{reason}")
+    };
+    (STARTUP_HEAD, body)
+}
+
+/// The head and body of the "No response" card; `name` is the model's name in the picker.
 #[must_use]
 pub fn no_response(
     model: &str,
+    name: &str,
     stop_reason: Option<&str>,
     reason: Option<&str>,
 ) -> (String, String) {
-    if let Some(r) = reason.filter(|r| startup_timeout(r)) {
-        let body = if r.to_ascii_lowercase().contains("appcontainer") {
-            "LUCID started its agent process inside the Windows sandbox, and it did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below. If it keeps happening, the Security panel shows the sandbox state, and the engine log records each attempt."
-        } else {
-            "LUCID's agent process did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below; the engine log records each attempt."
-        };
-        return (STARTUP_HEAD.to_owned(), format!("{body}\n\n{r}"));
-    }
     let head = format!("No response from {}", provider_label(model));
     let body = match reason {
         Some(r) => format!(
-            "{model} didn't respond ({r}). The provider may be overloaded, or this model may be unavailable right now. Switch to another model and try again:"
+            "{name} didn't respond ({r}). The provider may be overloaded, or this model may be unavailable right now. Switch to another model and try again:"
         ),
         None => format!(
-            "{model} returned nothing. The provider may be overloaded or oversubscribed right now{}. Switch to another model and try again:",
+            "{name} returned nothing. The provider may be overloaded or oversubscribed right now{}. Switch to another model and try again:",
             stop_reason.map(|s| format!(" ({s})")).unwrap_or_default()
         ),
     };
     (head, body)
+}
+
+/// The head and body of the card under a reply the provider refused with `status`.
+#[must_use]
+pub fn refusal(model: &str, account: Option<&str>, status: u16) -> (String, String) {
+    let head = match status {
+        429 => "Usage limit reached",
+        401 | 403 => "The provider refused the key or sign-in",
+        _ => "The provider returned an error",
+    };
+    let whose = account.map_or_else(
+        || "The reply above is its error.".to_owned(),
+        |a| format!("The account in use is \"{a}\"."),
+    );
+    let next = match status {
+        429 => "Wait for the limit to reset, or switch to another account or model in Providers.",
+        401 | 403 => "Check the key or sign in again in Providers, or switch to another account.",
+        _ => "Try again, or pick another model in Providers.",
+    };
+    (
+        head.to_owned(),
+        format!(
+            "{} answered {status}. {whose} {next}",
+            match provider_label(model) {
+                "the provider" => "The provider",
+                named => named,
+            }
+        ),
+    )
 }
 
 /// app.ts `noteHealth`: the note text of a `health` event, only when the run did not continue
@@ -372,7 +391,7 @@ pub fn health_note(e: &ChatEvent) -> Option<String> {
     })
 }
 
-/// Draws the no-response card (`.noresp-card`); true when the startup card's Restart agent was
+/// Draws a plain failure card (`.noresp-card`); true when the startup card's Restart agent was
 /// pressed.
 #[expect(
     clippy::fn_params_excessive_bools,
@@ -420,7 +439,7 @@ mod tests {
         assert_eq!(provider_label("openai/o3-mini"), "OpenAI");
         assert_eq!(provider_label("zoo3"), "the provider");
         assert_eq!(
-            no_response("gpt-5", Some("end_turn"), None).0,
+            no_response("gpt-5", "GPT 5", Some("end_turn"), None).0,
             "No response from OpenAI"
         );
         let h = |action: &str, reason: &str, needs_user: bool| {

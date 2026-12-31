@@ -578,7 +578,8 @@ fn a_lock_older_than_five_seconds_or_dated_ahead_is_taken_over() {
 fn a_held_lock_is_waited_for_a_short_time_and_then_the_change_is_not_made() {
     let t = Tmp::new("held");
     let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
-    hold(&netwl, ms_from_now(0));
+    // Dated ahead within the five seconds: a busy machine then has nine before the lock counts as left behind.
+    hold(&netwl, ms_from_now(4000));
     let start = Instant::now();
     assert!(edit_whitelist(&netwl, |s| s).is_err());
     // No upper limit: a loaded machine takes longer, and a wait of five seconds would have taken the lock over.
@@ -587,7 +588,7 @@ fn a_held_lock_is_waited_for_a_short_time_and_then_the_change_is_not_made() {
     // A choice is saved whole or not at all: the egress file is not written either.
     let url = "https://example.com/";
     let kind = Some(RememberKind::Local);
-    hold(&netwl, ms_from_now(0));
+    hold(&netwl, ms_from_now(4000));
     assert!(record_egress_at(&egress, &netwl, url, EgressChoice::AllowSite, kind).is_err());
     assert!(!egress.exists() && !netwl.exists());
 }

@@ -62,7 +62,7 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
 
 - JSON is `serde_json::Value` (its 128-level recursion limit makes deep nesting an error, not a
   crash). `transcript::prose` turns the link the kit's `markdown::show_links` returns into an egui
-  `OpenUrl`, and `ChatArea::ui` routes each through `AreaCtx::open_external` (refused: toast "Link not opened").
+  `OpenUrl`, and `ChatArea::ui` hands each to `links.rs` (see "Links and the media player").
 - `events.rs` turns a `lucid_api::ChatEvent`, or one NDJSON line, into the `ChatEvent` union
   (`chat_events.ts`) the area draws; an unknown `type` is `ChatEvent::Unknown`, never a panic.
 - `transcript.rs` appends tokens to the live turn's `String`; settled turns keep their parsed
@@ -72,7 +72,7 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
   `text`, `set_text`. Enter sends, Shift+Enter is a newline, the field grows to 3 rows then scrolls.
 - A turn goes out with `Engine::stream` (`StreamCall::Send`) and the area polls the `EngineStream`
   each frame, so tokens and approval asks show while the turn runs. `lucid_api` reads the NDJSON
-  (`stream_ndjson`): it stops at the first terminal event, re-attaches after a drop and says so with
+  (`stream_ndjson`): it stops at the first terminal event (behind an `error` it still takes a `done`), re-attaches after a drop and says so with
   `connection` events.
 
 
@@ -92,23 +92,35 @@ candidate: make it pub there and delete the copy.
   context menu and Steer (`POST /api/interject`). Stop holds the stack; the first held item sends
   when a turn ends on its own. The Stop guard reads press times on the egui clock.
 - Settled turns draw sections and chips, the step window and fold, the failed-tool badge, the
-  judgment window, tool images with Download (saved under the Downloads folder, never
-  overwriting) and the delegation card, which polls `GET /api/subagents` every 2.5 s until its runs
-  settle.
+  judgment window, tool images and the delegation card, which polls `GET /api/subagents` every
+  2.5 s until its runs settle.
+- A tool image is drawn at most 360 px on a side over its Download button (saved under the
+  Downloads folder, never overwriting). It is decoded on a thread of its own, one at a time, into a
+  texture of at most 720 px that is freed with the conversation. Broken data, a format other than
+  PNG, JPEG, GIF or WebP, or more than 48 million pixels reads "image from a tool (cannot be shown)".
+  A GIF shows its first frame only.
+- "Send to preview" under a picture, or a press on the picture, posts it to `POST /api/preview/image`
+  (the engine writes the page) and hands the path to Preview's user tab (`parts/preview.rs`). The
+  picture itself takes no keyboard focus, as the old app's `<img>`. A build without web views shows
+  Preview's "needs the web view" line for that page.
 
 ## PR 7: attachments
 
 - The `+` menu, file tray, image strip, path field, drag and drop and Ctrl+U live in
   `composer/`; `Composer::ui_with` draws them for a bar built `ComposerOpts::with_attachments`.
+- Add files, Add folder and Ctrl+U open the system dialog (`AreaCtx::file_dialog`). Add files
+  takes several (`FileDialog::PickFiles`), as the old picker did. Where no dialog can open, a path
+  field under the bar takes one typed path.
 - The bar asks `GET /api/attachments/policy` once, and again on focus after a failed ask; with no
   policy the `+` is hidden and dropped files are refused.
 - Files go out as `attachments` ids on `POST /api/chat` and settle from its reply: kept as sent,
   or back in the tray, ready, when the send fails.
 
-File reading and base64 encoding happen synchronously on the UI thread when a file starts staging
-(TS reads with the async `FileReader`). Each read stops one byte past the policy limit, so a frame
-holds at most one file of that size. Upgrade path: read and encode on a worker thread and post the
-result to the tray inbox, as the engine replies already are.
+Image files, folder walks and files over 1 MiB are read on threads of their own (TS reads with the
+async `FileReader`); a send waits for them (the "Files are still being scanned" toast), and a folder
+being read shows a line with Cancel. Each read stops one byte past the limit. Files of 1 MiB or less
+and pasted images are still encoded on the UI thread; upgrade path: the same `off_thread` helper
+(`composer/tray.rs`). Ask Lucid reads every dropped or picked file off the UI thread.
 
 ## PR 8: timeline
 
@@ -127,7 +139,8 @@ Day labels need the local UTC offset now: `timeline.rs` reads it from the system
 - `approvals.rs`: answers go to `POST /api/chat/permission {id, optionId}`, fire and forget. Asks
   still open when a turn ends are denied with a null option. Website, local-file and command asks
   dock above the composer.
-- `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
+- `turn_end.rs`: reasoning block, the wording of the failure cards, health note chip, reconnect banner text.
+- `cards.rs`: the cards of a failed or held turn (no response, usage-limit offer, network stand-by, offline hold).
 - Re-attach after a drop is the stream's own work: `POST /api/chat/attach`, one try a second, 60 at
   most (`ndjson_stream.ts`). While the engine is marked down it sends nothing;
   it goes on once the new engine passed the nonce check. Only when the stream gave up does the banner show;
@@ -261,9 +274,9 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 - CHAT-035: done, tests/chat_attach.rs::images_go_to_the_strip
 - CHAT-036: done, tests/chat_attach.rs::images_go_to_the_strip
 - CHAT-037: done, tests/chat_attach.rs::ask_lucid_menu_is_reduced, tests/chat_attach.rs::images_go_to_the_strip
-- CHAT-038: done, tests/chat_views.rs::settled_turn_views, chat/images.rs::extract_caps_count
-- CHAT-039: done, tests/chat_views.rs::settled_turn_views
-- CHAT-040: left, page builder done (chat/images.rs::preview_embeds_validated_image); nothing opens it in the Preview area yet
+- CHAT-038: done, tests/chat_tool_images.rs::a_picture_is_drawn_bounded_and_downloads_by_pointer_and_keys, chat/images.rs::extract_caps_count, chat/images/pictures.rs::a_picture_that_claims_too_many_pixels_is_not_decoded
+- CHAT-039: done, tests/chat_tool_images.rs::a_picture_is_drawn_bounded_and_downloads_by_pointer_and_keys, tests/chat_views.rs::settled_turn_views
+- CHAT-040: done, tests/chat_tool_images.rs::send_to_preview_and_a_press_on_the_picture_open_it_in_preview, tests/chat_tool_images.rs::a_picture_the_engine_does_not_take_says_so_and_opens_nothing (the engine builds the page)
 - CHAT-179: done, tests/chat_views.rs::settled_turn_views
 - CHAT-180: done, tests/chat_views.rs::settled_turn_views
 - CHAT-181: done, tests/chat_views.rs::settled_turn_views
@@ -282,13 +295,13 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 
 - CHAT-001: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-002: done, tests/chat_attach.rs::pick_stage_send_and_settle, tests/chat_attach.rs::policy_unreachable_reads_off_then_asks_again_on_focus
-- CHAT-003: done, tests/chat_attach.rs::plus_menu_rows_and_toggle, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x
-- CHAT-004: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-003: done, tests/chat_attach.rs::several_picked_files_stage_and_a_bad_one_is_blocked, tests/chat_attach.rs::picked_files_over_the_limit_say_so, tests/chat_attach.rs::plus_menu_rows_and_toggle, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
+- CHAT-004: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
 - CHAT-005: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-006: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-007: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-008: done, tests/chat_attach.rs::plus_menu_keyboard
-- CHAT-009: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-009: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
 - CHAT-010: left, egui hands the app no clipboard files, so there is no file paste (the "Pasted file" name is in `tray.rs`, untested)
 - CHAT-011: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
 - CHAT-012: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
@@ -364,14 +377,14 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - APPA-265: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
 - APPA-266: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
 - APPA-289: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back
-- APPA-296: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-297: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-298: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-299: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
-- APPA-300: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
-- APPA-301: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
-- APPA-302: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
-- APPA-303: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
+- APPA-296: done, tests/chat_cards.rs::a_usage_limit_after_output_adds_its_own_card
+- APPA-297: done, tests/chat_cards.rs::a_usage_limit_offers_the_other_account_and_sends_the_prompt_exactly_once
+- APPA-298: done, tests/chat_cards.rs::an_account_is_not_switched_under_a_running_turn
+- APPA-299: done, tests/chat_cards.rs::a_failed_account_switch_sends_nothing_and_can_be_pressed_again
+- APPA-300: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
+- APPA-301: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
+- APPA-302: done, tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model
+- APPA-303: done, tests/chat_cards.rs::an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back
 - APPA-304: left, no restart-agent or stop-command call on `Engine` yet
 - APPA-305: left, no restart-agent or stop-command call on `Engine` yet
 - APPA-306: left, no restart-agent or stop-command call on `Engine` yet
@@ -447,6 +460,10 @@ Stricter than `app.ts`, or different from it:
 - While a loop's stream is read without its turn in the thread, nothing staged or typed is sent and Stop
   stays.
 
+The dial stands at `goal_dial.ts`'s defaults and says allowed or blocked for every row but Shell; in full
+auto every row is at T4 and locked. A schedule has its own full auto (a box on save, a button on each saved
+goal), behind the same risk note.
+
 ## The look of the conversation (port/visual-chat)
 
 Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
@@ -471,3 +488,80 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 - `ShellEvent::FirstRoleChosen` turns the right column to the Agents once, for a profile that never chose a side.
   The first run step that raises it is not ported yet.
 - When the run line has no room for its phase, its buttons take a second line. The old app cuts them off.
+
+## Failure cards: deliberate differences from app.ts
+
+- A retry never overwrites or sends along a draft in the composer; "<model> & retry" sends only once the engine confirmed the switch, and only when no other turn ran meanwhile. app.ts sends even after a refused switch.
+- Each switch button works once per card; a double click sends one switch and one prompt.
+- A held prompt stands after the thread with its card, not inside it, and leaves when it is sent. Its pictures and files leave the message box with it, show under its words and go out with it only. "Stop waiting" leaves plain words in the thread; a prompt with pictures or files returns whole to the message box, or to the staged prompts behind a newer draft, where only Send now runs it.
+- A new or other session gives a held prompt back to the composer; app.ts drops it. A prompt the engine did not take also returns with its pictures and files, behind a newer draft too.
+- When a share ends, no guest's prompt goes out by itself any more: a wait for the link ends, a pressed model or account switch still happens but sends nothing after it, and a guest's staged prompt waits for Send now. While the share is being stopped they rest. The user can still send one by a press.
+- The computer's own online/offline report is not read (egui has none); the engine's probe decides.
+- A prompt sent again keeps who wrote it. app.ts keeps `guestPrompts` for the same, and here a guest's text also never expands "/" commands.
+- A turn that carried pictures or files is not sent again without them: the prompt returns to the composer with a note. app.ts resends the text alone.
+- A waiting stand-by card stops when its prompt goes out another way. app.ts can send it twice.
+- "Refresh providers" on a card waits for a running turn (the restart would end it) and says when it failed. app.ts does neither.
+
+## The pill of the agent's browser (`agent_browser.rs`)
+
+`ensureBrowserPill` and `browserPillTick` of `app.ts`, `.browser-pill` of `styles.css`.
+
+- It has a row of its own at the top of the conversation (ADR-R016). The old one floats there and covers the first message's
+  buttons in a small window.
+- No poll of `/api/browser/status`: the app knows its own window and says what the pill shows (`set_agent_browser`).
+- It names what the page wanted to open and did not. A failed "Close tab" says so; the old app is silent.
+- Both buttons also tell the app itself (`ask_to_close`), which closes the window whatever the engine is busy with.
+- It breathes while a turn runs and is still otherwise. The row comes and goes without moving what the reader looks at.
+- Sending the pictures on to the guests of a shared session (`browserAutoSendShot`) is not ported.
+
+## Links and the media player (P-CHATLINK.1, ADR-0869)
+
+`links.rs` is `openAppLink` and `openChatFile`: a link with no scheme goes to `POST /api/chat/file-link`
+and only the engine's answer opens something (Preview's user tab, the Editor, the player, or
+"Couldn't open the file" with the engine's reason). A link to the engine's own origin does nothing, as in
+the old app; every other link with a scheme goes to `open_external`.
+`media_player.rs` is `playChatMedia`. Tests: `tests/chat_links.rs`.
+
+Differences from the old app:
+
+- The player is a page of the app's own in the system web view, with a `<video>` or `<audio>` on the
+  engine's `/api/chat/media` (token as `?t=`), the old element's attributes included. The page may load
+  media from this machine and nothing else. A frame on the address alone never played in WebKit. Played in
+  the built app on Linux (`--cfg lucid_webkitgtk`, WebKitGTK 2.54); not yet on Windows or macOS.
+- Known fault of the `lucid_webkitgtk` build on X11: after a few opens of the player the app can exit with
+  `BadWindow` while the web view is taken down. That build is not the default one, and CI has no WebKitGTK.
+- The old `<video>` reports `error`; a page without scripts reports nothing. A file the web view cannot
+  decode, or one the engine refuses, shows as the web view draws it, with "Open in system player" under
+  it. A file outside the workspace that is not on disk closes the dialog with "Couldn't play the file".
+- "Open in system player" stands under the page, and alone in a window without web views (a Linux build
+  without WebKitGTK, or a view that did not start). Before it opens, the path must still be exactly the
+  file the engine named, the rule `/api/chat/media` applies to files outside the workspace. The check and
+  the system's opener run on a thread of their own. On Windows the opener is `ShellExecuteW` (not run on
+  Windows yet).
+- Esc closes the dialog, from the window or from the page around the media. After a press inside the
+  media itself the keyboard is in the media's frame, which says nothing to the app: Esc does not close
+  then, Close does.
+- The web view shows no right-press menu of its own, in this and every other view.
+- Main only: no `laneId`, since lane turns are not in this area.
+- A new session or workspace drops a pending link, question (its toast too) and player (app.ts drops them
+  on a change of folder or prompt target).
+- No "Save or discard your editor changes first.": the Editor asks before it replaces unsaved text and
+  Preview does not discard it.
+- A refused `mailto:` or other non-http link says "Link not opened"; the old app says nothing.
+
+## Right-click menus (P-SECACK.1, P-COPY.1, `ctxmenu.ts`)
+
+The message box and the Timeline filter take the kit's field menu (`clipboard_menu`): Cut, Copy, Paste,
+Select all. The thread has the Copy menu (`copy_menu.rs`): Copy, Copy code block, Copy answer. Tests:
+`tests/chat_ctxmenu.rs`.
+
+Differences from the old app:
+
+- "Copy answer" is on the chat's finished answers. The old app has it on Ask Lucid answers only.
+- egui drops a selection on any press: while text is selected, a right press on the thread is kept from egui,
+  so a right click anywhere on the thread keeps the selection (Chromium may drop it outside the selection).
+  A pick or Esc then drops the highlight.
+- Code in tool views has no "Copy code block".
+- No "Clipboard blocked" toast: egui reports no refused clipboard.
+- The goal form's and the Ask Lucid input's fields have no menu yet.
+

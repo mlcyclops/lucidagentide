@@ -27,6 +27,7 @@ use super::parts::ChatPart;
 use super::parts::guest::GuestStop;
 use super::transcript::prose;
 use super::{ChatArea, snapshot_fields, tell_quarantined};
+use crate::areas::providers::ChatMode;
 use crate::areas::reports::{Piece, chart};
 use crate::areas::{
     AreaCtx, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall, StreamItem,
@@ -92,6 +93,10 @@ const LOST_TOAST: &str = "goal-lost";
 #[derive(Debug, Default)]
 pub(super) struct Part {
     form: Option<Box<form::Form>>,
+    /// The goal typed into a form that closed without using it.
+    draft: String,
+    /// Whether the chat's last confirmed mode was full auto ([`ChatMode`]).
+    confirmed: Option<bool>,
     live: Option<Live>,
     /// Why a Stop was not confirmed.
     stop_refused: Arc<Mutex<Option<String>>>,
@@ -101,18 +106,21 @@ impl Part {
     fn open(&mut self, composer: &Composer, ctx: &AreaCtx<'_>) {
         if self.form.is_none() {
             let (skill, chip) = (composer.active_skill(), composer.skill_chip());
-            self.form = Some(Box::new(form::Form::open(skill, chip, ctx)));
+            let mut form = form::Form::open(skill, chip, ctx);
+            form.goal.clone_from(&self.draft);
+            self.form = Some(Box::new(form));
         }
     }
 
-    fn start(&mut self, chat: &mut ChatArea, launch: &Launch, ctx: &AreaCtx<'_>) {
+    /// Whether the loop started.
+    fn start(&mut self, chat: &mut ChatArea, launch: &Launch, ctx: &AreaCtx<'_>) -> bool {
         if chat.busy() {
             warn(
                 ctx,
                 "A turn is running",
                 "Wait for it to finish before starting a loop.",
             );
-            return;
+            return false;
         }
         if chat.composer.is_paused() {
             warn(
@@ -120,7 +128,7 @@ impl Part {
                 "Loop not started",
                 "Sending is paused until session status is confirmed.",
             );
-            return;
+            return false;
         }
         // As for a sent prompt: the thread is in use, no earlier read may end this turn, and
         // Approve & retry sends this goal (app.ts `runGoalLoop`).
@@ -130,6 +138,8 @@ impl Part {
         chat.turn_done = false;
         chat.seq += 1;
         chat.last_prompt.clone_from(&launch.goal);
+        chat.last_files = super::cards::Files::None;
+        chat.last_author = super::cards::Author::User;
         ctx.raise(ShellEvent::of(LoopStarted));
         let entry = chat.transcript.push_goal(launch.line.clone());
         let stream = ctx.engine().stream(StreamCall::Lines {
@@ -143,6 +153,7 @@ impl Part {
             stopped: Arc::default(),
             told: false,
         });
+        true
     }
 
     /// Asks the engine to end the loop whose stream is still read, on screen or not: it halts its
@@ -280,6 +291,9 @@ impl ChatPart for Part {
     }
 
     fn on_shell_event(&mut self, chat: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if let Some(&ChatMode(full)) = event.get() {
+            self.confirmed = full;
+        }
         if event.get::<OpenGoal>().is_some() {
             self.open(&chat.composer, ctx);
         } else if event.get::<GuestStop>().is_some() && self.cancel(ctx).is_some() {
@@ -297,12 +311,21 @@ impl ChatPart for Part {
 
     fn thread_ui(&mut self, chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let Some(form) = &mut self.form else { return };
+        form.confirmed = self.confirmed;
         match form.show(ui, ctx) {
             form::Outcome::Open => {}
-            form::Outcome::Closed => self.form = None,
-            form::Outcome::Run(launch) => {
+            form::Outcome::Closed => {
+                self.draft = form.draft();
                 self.form = None;
-                self.start(chat, &launch, ctx);
+            }
+            form::Outcome::Run(launch) => {
+                // Resume and Run now start another goal: the typed one stays.
+                let mut draft = form.draft();
+                self.form = None;
+                if self.start(chat, &launch, ctx) && launch.goal == draft.trim() {
+                    draft.clear();
+                }
+                self.draft = draft;
                 ui.ctx().request_repaint();
             }
         }
@@ -357,6 +380,7 @@ mod tests {
                     text: None,
                     model: None,
                     usage_limit: None,
+                    provider_status: None,
                 });
                 sink.finish(Ok(()));
             }

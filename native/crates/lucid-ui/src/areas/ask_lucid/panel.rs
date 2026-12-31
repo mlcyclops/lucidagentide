@@ -15,9 +15,9 @@ use egui::{
 };
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::tip_text::tip_value;
-use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{button, clipboard_menu, keep_clear, one_line_label, tooltip};
 
-use super::attach::{self, Attach, Sent};
+use super::attach::{self, Attach, Picker, Sent};
 use super::cards::{self, Cards};
 use super::recs::{Asked, Picked, Recs, WelcomeItem, welcome_items};
 use super::screen::Captured;
@@ -26,6 +26,7 @@ use super::wire::{
     bare_model, parse_answer, phase_line, request_body, seen_line, wait_clock,
 };
 use crate::areas::{Area, AreaCtx, AreaId, EngineStream, StreamCall, StreamItem};
+use crate::shell::AtRisk;
 
 /// The header's status line when nothing is happening (`stateLine("idle")`).
 // Screen context is not sent yet, so "your screen" is left out until it is (review #965).
@@ -191,7 +192,7 @@ impl AskLucid {
     /// `by` says whether a suggestion asked it (the TS `fromRec`).
     fn send(&mut self, raw: &str, ask: Ask, by: Asked, ctx: &AreaCtx<'_>, now: f64) {
         // Images or files alone are a question too.
-        let text = attach::question_text(raw, self.attach.images().len(), self.attach.file_count());
+        let text = attach::question_text(raw, self.attach.image_count(), self.attach.file_count());
         if text.is_empty() || self.pending.is_some() {
             return;
         }
@@ -420,13 +421,16 @@ impl AskLucid {
         let had_focus = ui.data(|d| d.get_temp::<bool>(had_focus_id).unwrap_or_default());
         if had_focus
             && !self.attach.menu_open()
+            && !self.attach.path_focused()
+            // His right-click menu takes it first.
+            && !egui::Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.close();
             self.close_requested = true;
         }
 
-        Panel::top("ask-lucid-head")
+        let head = Panel::top("ask-lucid-head")
             .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
             .show(ui, |ui| {
                 let line = self.status_line(now).to_owned();
@@ -436,10 +440,13 @@ impl AskLucid {
                     Status::Idle | Status::Working => 0.0,
                 };
                 super::window::head(self, ui, now, (figure, share), |ui| {
-                    ui.label(RichText::new("Ask Lucid").strong().size(16.0));
-                    one_line_label(ui, &line);
+                    ui.add(
+                        egui::Label::new(RichText::new("Ask Lucid").strong().size(16.0)).extend(),
+                    );
+                    ui.add(egui::Label::new(&line).wrap());
                 });
             });
+        keep_clear(ui.ctx(), head.response.rect);
 
         // (question, kind, asked by a suggestion)
         let red = color("red-txt", ui.visuals().error_fg_color);
@@ -509,12 +516,19 @@ impl AskLucid {
                     }
                 });
                 self.attach.tray_ui(ui, ctx);
+                // Back to the input after a pick, as the old app does.
+                if self.attach.picker_ui(ui, ctx) == Picker::Added {
+                    self.window.focus_pending = true;
+                }
                 // The input, then "Ask" at its right.
                 ui.horizontal(|ui| {
                     // Enter sends, Shift+Enter is a newline (IME composition never sends Key
                     // events). The key is taken before the input sees it (no newline), and the
                     // text is read after the input applied this frame's typing.
                     let focused = ui.memory(|m| m.has_focus(input_id));
+                    if focused {
+                        self.attach.shortcut(ui, ctx);
+                    }
                     self.attach.plus_ui(ui, ctx);
                     let enter = focused
                         && ui.input_mut(|i| {
@@ -527,7 +541,7 @@ impl AskLucid {
                         .id_salt("ask-lucid-input-scroll")
                         .max_height(160.0)
                         .show(ui, |ui| {
-                            let resp = ui.add(
+                            let mut resp = ui.add(
                                 TextEdit::multiline(&mut self.input)
                                     .id(input_id)
                                     .hint_text("Ask Lucid anything")
@@ -535,6 +549,7 @@ impl AskLucid {
                                     .desired_width(w)
                                     .min_size(vec2(w, 38.0)),
                             );
+                            clipboard_menu(&mut resp, &mut self.input);
                             ui.ctx()
                                 .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
                             // The policy is asked again whenever the input takes focus.
@@ -542,7 +557,11 @@ impl AskLucid {
                                 self.attach.ask_policy(ctx);
                             }
                             // Electron focuses the field each time the panel is shown.
-                            if std::mem::take(&mut self.window.focus_pending) {
+                            // Not in the unseen first pass of a new window: nothing keeps the
+                            // focus there.
+                            if !ui.is_sizing_pass()
+                                && std::mem::take(&mut self.window.focus_pending)
+                            {
                                 resp.request_focus();
                             }
                         });
@@ -694,6 +713,10 @@ impl AskLucid {
                 next = Some(next.map_or(left, |n| n.min(left)));
             }
         };
+        // Files are read on threads of their own: keep drawing until they land.
+        if self.attach.is_reading() {
+            wake(0.05);
+        }
         if let Status::Done(t) | Status::Error(t) = self.status {
             wake(t + FLASH_S - now);
         }
@@ -715,6 +738,11 @@ impl AskLucid {
 impl Area for AskLucid {
     fn id(&self) -> AreaId {
         AreaId::AskLucid
+    }
+
+    fn at_risk(&self) -> Vec<AtRisk> {
+        let unsent = !self.input.trim().is_empty() || self.attach.unsent();
+        unsent.then_some(AtRisk::AskLucid).into_iter().collect()
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
