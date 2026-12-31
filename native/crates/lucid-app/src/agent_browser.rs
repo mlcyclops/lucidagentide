@@ -16,10 +16,10 @@ use lucid_features::browser_snapshot::{
     target_js,
 };
 use lucid_relay_client::browser_keys::{KeyModifier, parse_key_combo};
-use lucid_ui::areas::chat::agent_browser::{AgentBrowser, StoppedAt, set_agent_browser};
+use lucid_ui::areas::chat::agent_browser::{AgentBrowser, set_agent_browser, take_close_asked};
 use lucid_ui::areas::{Engine as _, EngineCall};
 use lucid_ui::engine::ApiEngine;
-use lucid_webview::agent::{AgentWindow, Do, FLASH, Modifier, Mouse, Page, Said, Shot, Stopped};
+use lucid_webview::agent::{AgentWindow, Do, FLASH, Modifier, Mouse, Page, Said, Shot};
 use lucid_webview::views::{Event, Source, View, Views};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
@@ -39,10 +39,19 @@ const STEPS: u32 = 10;
 const HOLD: (u32, Duration) = (3, Duration::from_millis(50));
 /// The user closed the window: the words of the old app and of the engine.
 const CLOSED: &str = "browser closed by user";
-/// How long the engine waits for an answer (`waitBrowserResult` in `desktop/dev.ts`). Nobody hears a later one, and the
-/// commands behind it would wait.
-const OPEN_LIMIT: Duration = Duration::from_secs(20);
-const LIMIT: Duration = Duration::from_secs(10);
+/// It was closed from the chat or by the agent: the engine's words.
+const ENDED: &str = "browser window closed";
+/// How long a command may take: a second less than the engine waits for its answer (`waitBrowserResult` in
+/// `desktop/dev.ts`), because the command was on its way here. Nobody hears a later answer, the agent has been told that
+/// it failed, and the commands behind it would wait.
+fn limit(op: &str) -> Duration {
+    Duration::from_secs(match op {
+        "open" => 19,
+        "type" | "drag" | "act" => 14,
+        _ => 9,
+    })
+}
+
 /// How long one look at the page may take.
 const LOOK_LIMIT: Duration = Duration::from_millis(800);
 const NO_ANSWER: &str = "the browser window did not answer in time";
@@ -103,10 +112,15 @@ fn stale(why: &str) -> Failed {
     }
 }
 
-/// `could not do x: why`, but an end by the user is told as it is.
+/// Whether the window is gone, which is told as it is.
+fn is_end(why: &str) -> bool {
+    why == CLOSED || why == ENDED
+}
+
+/// `x failed: why`, but an end of the window is told as it is.
 fn named(what: &str) -> impl Fn(String) -> String + '_ {
     move |why| {
-        if why == CLOSED {
+        if is_end(&why) {
             why
         } else {
             format!("{what} failed: {why}")
@@ -119,11 +133,22 @@ struct Hands<'a, W> {
     window: &'a mut W,
     /// The width of the newest picture the agent has. It aims in that picture's pixels.
     shot_width: &'a mut Option<u32>,
+    /// The end of the command's time, whatever it still has to do.
+    until: Instant,
 }
 
 impl<W: Window> Hands<'_, W> {
     fn ask(&mut self, what: Do) -> Result<Value, String> {
-        self.window.ask(what, LIMIT)
+        self.ask_for(what, Duration::MAX)
+    }
+
+    /// Asks and waits at most `limit`, and never past the end of the command.
+    fn ask_for(&mut self, what: Do, limit: Duration) -> Result<Value, String> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(NO_ANSWER.to_owned());
+        }
+        self.window.ask(what, limit.min(left))
     }
 
     /// Gives input and waits until the page has it: as many of `event` as `give` says.
@@ -133,14 +158,11 @@ impl<W: Window> Hands<'_, W> {
         give: impl FnOnce(&mut Self) -> Result<u64, String>,
     ) -> Result<(), String> {
         // A page that is on its way elsewhere answers neither; the input itself still counts.
-        let _ = self.window.ask(Do::Script(arm(event)), SEEN);
+        let _ = self.ask_for(Do::Script(arm(event)), SEEN);
         let times = give(self)?;
         let limit = (SEEN + SEEN_KEY * u32::try_from(times).unwrap_or(0)).min(SEEN_MOST);
-        match self
-            .window
-            .ask(Do::Script(seen(times, limit)), limit + SEEN)
-        {
-            Err(why) if why == CLOSED => Err(why),
+        match self.ask_for(Do::Script(seen(times, limit)), limit + SEEN) {
+            Err(why) if is_end(&why) => Err(why),
             // None at all is a field in a frame of another site, or a page that went on: nobody can tell.
             Ok(n) if n.as_u64().is_some_and(|n| n > 0 && n < times) => {
                 Err(format!("the page took only {n} of {times} keys in time"))
@@ -191,7 +213,7 @@ impl<W: Window> Hands<'_, W> {
     fn drag(&mut self, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
         let (x, y) = self.point(from.0, from.1)?;
         let (to_x, to_y) = self.point(to.0, to.1)?;
-        self.input("mouseup", |hands| {
+        let done = self.input("mouseup", |hands| {
             hands.ask(Do::Mouse(Mouse::Move, x, y))?;
             hands.ask(Do::Mouse(Mouse::LeftDown, x, y))?;
             for i in 1..=STEPS {
@@ -206,12 +228,25 @@ impl<W: Window> Hands<'_, W> {
                 hands.window.sleep(HOLD.1);
             }
             hands.ask(Do::Mouse(Mouse::LeftUp, to_x, to_y)).map(|_| 1)
-        })
+        });
+        if done.is_err() {
+            // Cut short: the button does not stay down.
+            let up = Do::Mouse(Mouse::LeftUp, to_x, to_y);
+            let _ = self.window.ask(up, Duration::ZERO);
+        }
+        done
     }
 
     /// `agentBrowserKeys`. The combo is read here again: what reaches the page is decided at the window.
     fn keys(&mut self, keys: &str) -> Result<(), String> {
-        let combo = parse_key_combo(keys)?;
+        let mut combo = parse_key_combo(keys)?;
+        // `Control+A` is the key A with Control. A capital would be typed with Shift.
+        if !combo.modifiers.is_empty() && !combo.modifiers.contains(&KeyModifier::Shift) {
+            combo.key_code = match combo.key_code.as_bytes() {
+                [letter] => char::from(letter.to_ascii_lowercase()).to_string(),
+                _ => combo.key_code,
+            };
+        }
         let held = combo.modifiers.iter().map(|m| match m {
             KeyModifier::Control => Modifier::Control,
             KeyModifier::Alt => Modifier::Alt,
@@ -244,23 +279,21 @@ impl<W: Window> Hands<'_, W> {
 
     /// `agentBrowserSnapshot`: what the page shows, with a fingerprint that every decision on it carries.
     fn snapshot(&mut self) -> Result<Extra, String> {
-        let mut page = Value::Null;
+        let (mut page, mut last) = (Value::Null, None);
         for _ in 0..10 {
-            // A page that is on its way elsewhere answers null or not at all; the next one does.
-            page = match self
-                .window
-                .ask(Do::Script(SNAPSHOT_JS.to_owned()), LOOK_LIMIT)
-            {
-                Err(why) if why == NO_ANSWER => Value::Null,
-                other => other?,
-            };
+            // A page that is on its way elsewhere answers null, an error or not at all; the next one does.
+            match self.ask_for(Do::Script(SNAPSHOT_JS.to_owned()), LOOK_LIMIT) {
+                Ok(seen) => (page, last) = (seen, None),
+                Err(why) if is_end(&why) => return Err(why),
+                Err(why) => last = Some(why).filter(|why| why != NO_ANSWER),
+            }
             if !page.is_null() {
                 break;
             }
             self.window.sleep(Duration::from_millis(20));
         }
         if !is_browser_page_shape(&page) {
-            return Err("the page is still loading".to_owned());
+            return Err(last.unwrap_or_else(|| "the page is still loading".to_owned()));
         }
         let print = json!({
             "url": page["url"], "text": page["text"], "actions": page["actions"], "scroll": page["scroll"],
@@ -306,8 +339,8 @@ impl<W: Window> Hands<'_, W> {
             }
         }
         // The step is done. It may have taken the page elsewhere, which then has nothing to settle.
-        match self.window.ask(Do::Script(settle_js(action)), SEEN) {
-            Err(why) if why == CLOSED => Err(why.into()),
+        match self.ask_for(Do::Script(settle_js(action)), SEEN) {
+            Err(why) if is_end(&why) => Err(why.into()),
             _ => Ok(()),
         }
     }
@@ -383,18 +416,11 @@ enum Button {
 fn result_body(id: &str, done: Result<Extra, Failed>, page: Page) -> Value {
     match done {
         Ok(mut extra) => {
-            // The agent is told in the one text it reads of the page; without it a stopped click looks like a dead one.
+            // The title is the one text of the page that the agent reads; without this a link that was not followed looks
+            // like a dead one.
             let title = match page.stopped {
-                Some(Stopped { at, may_open }) if extra.contains_key("png") => {
-                    let open = if may_open {
-                        "; call browser_open for it if you need it"
-                    } else {
-                        ""
-                    };
-                    format!(
-                        "{} (LUCID stopped the page from going to {at}{open})",
-                        page.title
-                    )
+                Some(at) if extra.contains_key("png") => {
+                    format!("{} (LUCID did not open {at})", page.title)
                 }
                 _ => page.title,
             };
@@ -478,6 +504,9 @@ impl Window for Live {
             if let Some(answer) = self.hear(n) {
                 return answer;
             }
+            if self.over.is_none() && take_close_asked(&self.wake) {
+                self.over = Some(ENDED.to_owned());
+            }
             if let Some(why) = &self.over {
                 return Err(why.clone());
             }
@@ -497,9 +526,42 @@ impl Window for Live {
     }
 }
 
+/// The engine, as far as the browser needs it.
+trait Mailbox {
+    /// Whether it is ours and answers.
+    fn is_up(&self) -> bool;
+    /// The body of its answer.
+    fn ask(&self, call: EngineCall) -> Option<String>;
+}
+
+impl Mailbox for ApiEngine {
+    fn is_up(&self) -> bool {
+        self.is_running()
+    }
+
+    fn ask(&self, call: EngineCall) -> Option<String> {
+        self.ask(call).ok()
+    }
+}
+
+/// Switches the browser on where it has not been tried by hand yet: set to `1`.
+const TRY_IT: &str = "LUCID_AGENT_BROWSER";
+
+/// Why the browser does not open on this system yet, when nobody has gone through its list there (`PORTING.md` of
+/// `lucid-webview`).
+fn not_yet(os: &str, try_it: Option<&str>) -> Option<&'static str> {
+    match os {
+        _ if try_it == Some("1") => None,
+        "windows" => Some("the agent's browser is not available on Windows yet"),
+        "macos" => Some("the agent's browser is not available on macOS yet"),
+        _ => None,
+    }
+}
+
 /// The loop's side of the window.
-struct Browser {
-    engine: ApiEngine,
+struct Browser<E> {
+    engine: E,
+    not_yet: Option<&'static str>,
     ctx: egui::Context,
     /// None: this build or this computer has no web view.
     views: Option<Views>,
@@ -513,7 +575,7 @@ struct Browser {
     told: Page,
 }
 
-impl Browser {
+impl<E: Mailbox> Browser<E> {
     /// Posts, and lets a failure be: the engine may be on its way back.
     fn post(&self, path: &str, body: &Value) {
         let _ = self.engine.ask(EngineCall::post(path, body.to_string()));
@@ -523,6 +585,9 @@ impl Browser {
     fn look(&mut self) {
         let Some(live) = &mut self.live else { return };
         live.hear(0);
+        if live.over.is_none() && take_close_asked(&self.ctx) {
+            live.over = Some(ENDED.to_owned());
+        }
         if live.over.is_some() {
             let by_user = live.by_user;
             self.end();
@@ -547,10 +612,7 @@ impl Browser {
             title: live.page.title.clone(),
             url: live.page.url.clone(),
             shots: self.shots,
-            stopped: live.page.stopped.as_ref().map(|s| StoppedAt {
-                host: s.at.clone(),
-                may_open: s.may_open,
-            }),
+            stopped: live.page.stopped.clone(),
         });
         set_agent_browser(&self.ctx, now);
     }
@@ -568,6 +630,9 @@ impl Browser {
     }
 
     fn open(&mut self, url: &str) -> Result<Extra, Failed> {
+        if let Some(why) = self.not_yet {
+            return Err(why.to_owned().into());
+        }
         let web = url.get(..8).is_some_and(|s| {
             let s = s.to_ascii_lowercase();
             s.starts_with("http://") || s == "https://"
@@ -576,7 +641,7 @@ impl Browser {
             return Err("only http(s) URLs can be opened".to_owned().into());
         }
         let fails = |why: String| {
-            if why == CLOSED {
+            if is_end(&why) {
                 why
             } else {
                 format!("could not load {url}: {why}")
@@ -589,7 +654,7 @@ impl Browser {
         let live = self
             .live
             .get_or_insert_with(|| Live::open(views, &self.ctx, &self.window));
-        let done = live.ask(Do::Load(url.to_owned()), OPEN_LIMIT);
+        let done = live.ask(Do::Load(url.to_owned()), limit("open"));
         // Its coordinates were of the page before.
         self.shot_width = None;
         self.opened |= done.is_ok();
@@ -614,6 +679,7 @@ impl Browser {
                 Some(window) => Hands {
                     window,
                     shot_width: &mut self.shot_width,
+                    until: Instant::now() + limit(command["op"].as_str().unwrap_or_default()),
                 }
                 .run(command),
                 None => Err(CLOSED.to_owned().into()),
@@ -634,24 +700,42 @@ impl Browser {
 
     fn tick(&mut self) {
         // The port may be another program's until the engine is known, and the agent of an engine that ended is gone.
-        if !self.engine.is_running() {
+        if !self.engine.is_up() {
             if self.live.is_some() {
                 self.end();
             }
             return;
         }
         self.look();
-        let Ok(body) = self.engine.ask(EngineCall::get("/api/browser/commands")) else {
-            return;
-        };
-        let Ok(mut body) = lucid_base::json::parse(&body) else {
-            return;
-        };
-        let Value::Array(commands) = body["data"]["commands"].take() else {
-            return;
-        };
+        let commands = self.commands();
+        if commands.is_empty() {
+            self.compare();
+        }
         for command in commands {
             self.run(&command);
+        }
+    }
+
+    /// The commands that wait at the engine, which has them no more then.
+    fn commands(&self) -> Vec<Value> {
+        let body = self.engine.ask(EngineCall::get("/api/browser/commands"));
+        let body = body.and_then(|body| lucid_base::json::parse(&body).ok());
+        match body.map(|mut body| body["data"]["commands"].take()) {
+            Some(Value::Array(commands)) => commands,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Closes a window the engine counts as closed. It says so when it could not wait longer for a page, for a close or
+    /// for this program, and then it queues nothing more for the window, not even a close.
+    fn compare(&mut self) {
+        if !self.opened {
+            return;
+        }
+        let body = self.engine.ask(EngineCall::get("/api/browser/status"));
+        let body = body.and_then(|body| lucid_base::json::parse(&body).ok());
+        if body.is_some_and(|body| body["data"]["active"] == false) {
+            self.end();
         }
     }
 }
@@ -673,8 +757,10 @@ pub(crate) fn serve(engine: ApiEngine, seat: &Seat, window: AgentWindow, ending:
             break seat.clone();
         }
     };
+    let try_it = std::env::var(TRY_IT).ok();
     let mut browser = Browser {
         engine,
+        not_yet: not_yet(std::env::consts::OS, try_it.as_deref()),
         ctx,
         views,
         window,
@@ -737,6 +823,7 @@ mod tests {
         let done = Hands {
             window: page,
             shot_width: &mut shot,
+            until: Instant::now() + limit("act"),
         }
         .run(command);
         (done, shot)
@@ -837,6 +924,51 @@ mod tests {
         let unknown = why(run(&mut page, None, &json!({ "op": "keys", "keys": "pgdown" })).0);
         assert!(unknown.starts_with("unknown key"), "{unknown}");
         assert_eq!(page.asked.len(), 4, "an unknown key presses nothing");
+    }
+
+    #[test]
+    fn a_capital_in_a_shortcut_is_the_key_and_not_shift() {
+        let press = |keys: &str| {
+            let mut page = Fake::default();
+            run(&mut page, None, &json!({ "op": "keys", "keys": keys }))
+                .0
+                .expect("pressed");
+            page.asked.remove(0)
+        };
+        let key = |key: &str, held: &[Modifier]| Do::Key(key.into(), held.to_vec());
+        assert_eq!(press("Control+A"), key("a", &[Modifier::Control]));
+        assert_eq!(press("Meta+C"), key("c", &[Modifier::Meta]));
+        assert_eq!(
+            press("Control+Shift+T"),
+            key("T", &[Modifier::Control, Modifier::Shift])
+        );
+        assert_eq!(press("A"), key("A", &[]), "typed as it is");
+        assert_eq!(press("Alt+F4"), key("F4", &[Modifier::Alt]));
+    }
+
+    #[test]
+    fn a_command_whose_time_is_over_does_nothing_more() {
+        let mut page = Fake::default();
+        let mut shot = None;
+        let done = Hands {
+            window: &mut page,
+            shot_width: &mut shot,
+            until: Instant::now(),
+        }
+        .run(&json!({ "op": "drag", "x": 1, "y": 1, "toX": 9, "toY": 9 }));
+        assert_eq!(why(done), format!("drag failed: {NO_ANSWER}"));
+        assert_eq!(page.asked, [], "the page is not touched");
+        // Each limit ends before the engine's (`desktop/dev.ts`).
+        for (op, engine) in [
+            ("open", 20),
+            ("type", 15),
+            ("drag", 15),
+            ("act", 15),
+            ("click", 10),
+            ("capture", 10),
+        ] {
+            assert!(limit(op) < Duration::from_secs(engine), "{op}");
+        }
     }
 
     #[test]
@@ -982,16 +1114,336 @@ mod tests {
             json!({ "id": "b3", "ok": false, "error": "e" })
         );
         // Only a picture's text reaches the agent, so that is where a stopped navigation is told.
-        shown.stopped = Some(Stopped {
-            at: "localhost:3000".into(),
-            may_open: true,
-        });
+        shown.stopped = Some("localhost:3000".into());
         let png = Map::from_iter([("png".to_owned(), "data:".into())]);
         let told = result_body("b4", Ok(png), shown);
-        let title = told["title"].as_str().expect("text");
+        assert_eq!(told["title"], "T (LUCID did not open localhost:3000)");
+    }
+}
+
+/// The loop between a scripted engine and a scripted window.
+#[cfg(test)]
+mod between {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::thread::JoinHandle;
+
+    use lucid_ui::areas::Method;
+    use lucid_ui::areas::chat::agent_browser::ask_to_close;
+    use lucid_webview::agent::Done;
+    use lucid_webview::views::Command;
+
+    use super::*;
+
+    /// The engine's mailbox as `desktop/browser_control.ts` and its routes have it.
+    #[derive(Default)]
+    struct Post {
+        down: bool,
+        queue: Vec<Value>,
+        active: bool,
+        posts: Vec<(String, Value)>,
+        calls: usize,
+    }
+
+    #[derive(Clone, Default)]
+    struct Engine(Arc<Mutex<Post>>);
+
+    impl Engine {
+        fn with<R>(&self, f: impl FnOnce(&mut Post) -> R) -> R {
+            f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        }
+
+        /// The one result of command `id`.
+        fn result(&self, id: &str) -> Value {
+            self.with(|b| {
+                let mut found = b
+                    .posts
+                    .iter()
+                    .filter(|(p, v)| p.ends_with("/result") && v["id"] == id);
+                let one = found
+                    .next()
+                    .unwrap_or_else(|| panic!("no result for {id}"))
+                    .1
+                    .clone();
+                assert!(found.next().is_none(), "{id} answered twice");
+                one
+            })
+        }
+
+        fn ends(&self) -> Vec<Value> {
+            self.with(|b| {
+                let ends = b
+                    .posts
+                    .iter()
+                    .filter(|(p, v)| p.ends_with("/status") && v["active"] == false);
+                ends.map(|(_, v)| v["closedByUser"].clone()).collect()
+            })
+        }
+    }
+
+    impl Mailbox for Engine {
+        fn is_up(&self) -> bool {
+            !self.with(|b| b.down)
+        }
+
+        fn ask(&self, call: EngineCall) -> Option<String> {
+            self.with(|b| {
+                b.calls += 1;
+                if call.method == Method::Get {
+                    return Some(if call.path.ends_with("/commands") {
+                        let commands = std::mem::take(&mut b.queue);
+                        json!({ "ok": true, "data": { "commands": commands } }).to_string()
+                    } else {
+                        json!({ "ok": true, "data": { "active": b.active } }).to_string()
+                    });
+                }
+                let body: Value = serde_json::from_str(&call.body?).ok()?;
+                if body["active"] == false {
+                    b.active = false;
+                }
+                b.posts.push((call.path, body));
+                Some("{}".to_owned())
+            })
+        }
+    }
+
+    /// The window thread: it answers each load by the address, and everything else at once.
+    struct Screen {
+        closed: Arc<Mutex<u32>>,
+        ending: Arc<AtomicBool>,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl Screen {
+        fn on(views: Views) -> Self {
+            let (closed, ending) = (Arc::new(Mutex::new(0)), Arc::new(AtomicBool::new(false)));
+            let (count, end) = (Arc::clone(&closed), Arc::clone(&ending));
+            let thread = std::thread::spawn(move || {
+                while !end.load(Ordering::SeqCst) {
+                    for command in views.take_commands() {
+                        match command {
+                            Command::Close(_) => *count.lock().expect("count") += 1,
+                            Command::Ask(id, n, what) => {
+                                let mut page = Page::default();
+                                let result = match what {
+                                    Do::Load(url) if url.contains("never") => continue,
+                                    Do::Load(url) if url.contains("x-pressed") => {
+                                        views.push(id, Event::Closed);
+                                        continue;
+                                    }
+                                    Do::Load(url) if url.contains("gone") => {
+                                        Err("no such host".to_owned())
+                                    }
+                                    Do::Load(url) => {
+                                        page.url = url;
+                                        Ok(Value::Null)
+                                    }
+                                    _ => Ok(Value::Null),
+                                };
+                                let said = Said::Done(Done { n, result, page });
+                                views.push(id, Event::Message(said.into_message()));
+                            }
+                            _ => {}
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            Self {
+                closed,
+                ending,
+                thread: Some(thread),
+            }
+        }
+
+        fn closed(&self) -> u32 {
+            // The window thread takes it a moment later.
+            std::thread::sleep(Duration::from_millis(30));
+            *self.closed.lock().expect("count")
+        }
+    }
+
+    impl Drop for Screen {
+        fn drop(&mut self) {
+            self.ending.store(true, Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn start() -> (Browser<Engine>, Engine, Screen) {
+        let (engine, views) = (Engine::default(), Views::default());
+        let browser = Browser {
+            engine: engine.clone(),
+            not_yet: None,
+            ctx: egui::Context::default(),
+            views: Some(views.clone()),
+            window: AgentWindow {
+                engine_port: 1,
+                store: "/nowhere".into(),
+            },
+            live: None,
+            shot_width: None,
+            shots: 0,
+            opened: false,
+            told: Page::default(),
+        };
+        (browser, engine, Screen::on(views))
+    }
+
+    fn open(id: &str, url: &str) -> Value {
+        json!({ "id": id, "op": "open", "url": url })
+    }
+
+    /// With a page open, as the engine has it too.
+    fn with_a_page() -> (Browser<Engine>, Engine, Screen) {
+        let (mut browser, engine, screen) = start();
+        engine.with(|b| b.queue.push(open("first", "https://example.com/")));
+        browser.tick();
+        assert_eq!(engine.result("first")["ok"], true);
+        engine.with(|b| b.active = true);
+        (browser, engine, screen)
+    }
+
+    #[test]
+    fn a_press_in_the_chat_closes_the_window_while_a_page_loads() {
+        let (mut browser, engine, screen) = with_a_page();
+        engine.with(|b| b.queue.push(open("slow", "https://never.example/")));
+        let ctx = browser.ctx.clone();
+        let press = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            ask_to_close(&ctx);
+        });
+        let began = Instant::now();
+        browser.tick();
+        press.join().expect("pressed");
         assert!(
-            title.contains("localhost:3000") && title.contains("browser_open"),
-            "{title}"
+            began.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(engine.result("slow")["error"], ENDED);
+        assert_eq!(engine.ends(), [json!(false)], "not the user's X");
+        assert_eq!(screen.closed(), 1);
+        // The press was for that window and not for the next.
+        engine.with(|b| b.queue.push(open("next", "https://example.com/")));
+        browser.tick();
+        browser.look();
+        assert!(browser.live.is_some());
+    }
+
+    #[test]
+    fn a_window_the_engine_counts_as_closed_goes() {
+        let (mut browser, engine, screen) = with_a_page();
+        browser.tick();
+        assert_eq!(screen.closed(), 0, "both say open");
+        // It waited too long for a close, dropped it, and will never send another.
+        engine.with(|b| b.active = false);
+        browser.tick();
+        assert_eq!(screen.closed(), 1);
+        assert!(browser.live.is_none());
+    }
+
+    #[test]
+    fn the_users_x_ends_the_waiting_call_and_is_told_as_such() {
+        let (mut browser, engine, _screen) = with_a_page();
+        engine.with(|b| {
+            b.queue.push(open("load", "https://x-pressed.example/"));
+            b.queue
+                .push(json!({ "id": "click", "op": "click", "x": 1, "y": 1 }));
+        });
+        browser.tick();
+        assert_eq!(engine.result("load")["error"], CLOSED);
+        assert_eq!(engine.result("click")["error"], CLOSED);
+        assert_eq!(engine.ends(), [json!(true)]);
+    }
+
+    #[test]
+    fn a_first_page_that_does_not_open_leaves_no_window() {
+        let (mut browser, engine, screen) = start();
+        engine.with(|b| b.queue.push(open("a", "https://gone.example/")));
+        browser.tick();
+        let error = engine.result("a")["error"].clone();
+        assert_eq!(error, "could not load https://gone.example/: no such host");
+        assert_eq!(screen.closed(), 1);
+        // One that fails later leaves the page that is there.
+        let (mut browser, engine, screen) = with_a_page();
+        engine.with(|b| b.queue.push(open("b", "https://gone.example/")));
+        browser.tick();
+        assert_eq!(
+            (engine.result("b")["ok"].clone(), screen.closed()),
+            (json!(false), 0)
+        );
+    }
+
+    #[test]
+    fn an_engine_that_is_gone_takes_the_window_along_and_hears_nothing() {
+        let (mut browser, engine, screen) = with_a_page();
+        let calls = engine.with(|b| {
+            b.down = true;
+            b.calls
+        });
+        browser.tick();
+        browser.tick();
+        assert_eq!(screen.closed(), 1);
+        assert_eq!(
+            engine.with(|b| b.calls),
+            calls,
+            "its port may be another program's"
+        );
+    }
+
+    #[test]
+    fn commands_run_in_their_order_and_a_close_is_no_kill_switch() {
+        let (mut browser, engine, screen) = with_a_page();
+        engine.with(|b| {
+            b.queue = vec![
+                json!({ "id": "1", "op": "scroll" }),
+                json!({ "id": "2", "op": "close" }),
+                json!({ "id": "3", "op": "capture" }),
+                open("4", "file:///etc/passwd"),
+                json!({ "op": "capture" }),
+            ];
+        });
+        browser.tick();
+        let answered: Vec<Value> = engine.with(|b| {
+            let results = b.posts.iter().filter(|(p, _)| p.ends_with("/result"));
+            results.map(|(_, v)| v["id"].clone()).collect()
+        });
+        assert_eq!(answered, ["first", "1", "2", "3", "4"]);
+        assert_eq!(engine.result("2")["ok"], true);
+        assert_eq!(engine.ends(), [json!(false)]);
+        assert_eq!(
+            engine.result("4")["error"],
+            "only http(s) URLs can be opened"
+        );
+        assert_eq!(screen.closed(), 1);
+    }
+
+    #[test]
+    fn a_system_nobody_tried_refuses_until_a_tester_switches_it_on() {
+        assert_eq!(not_yet("linux", None), None);
+        for os in ["windows", "macos"] {
+            assert!(
+                not_yet(os, None).is_some_and(|why| why.contains("not available")),
+                "{os}"
+            );
+            assert!(not_yet(os, Some("0")).is_some(), "{os}");
+            assert_eq!(not_yet(os, Some("1")), None, "{os}");
+        }
+        let (mut browser, engine, screen) = start();
+        browser.not_yet = not_yet("windows", None);
+        engine.with(|b| b.queue.push(open("a", "https://example.com/")));
+        browser.tick();
+        assert_eq!(
+            engine.result("a")["error"],
+            "the agent's browser is not available on Windows yet"
+        );
+        assert_eq!(
+            (browser.live.is_none(), screen.closed()),
+            (true, 0),
+            "no window was made"
         );
     }
 }
@@ -1061,13 +1513,14 @@ mod real {
             store: store.clone(),
         };
         let mut live = Live::open(views, &egui::Context::default(), &window);
-        live.ask(Do::Load(url.to_owned()), OPEN_LIMIT)
+        live.ask(Do::Load(url.to_owned()), limit("open"))
             .expect("loads");
         let mut shot = None;
         let mut step = |live: &mut Live, command: &Value| {
             Hands {
                 window: live,
                 shot_width: &mut shot,
+                until: Instant::now() + limit("act"),
             }
             .run(command)
         };
@@ -1127,7 +1580,7 @@ mod real {
         // Something lies over the button: it is not pressed.
         let page = look(&mut step, &mut live);
         let cover = "void (document.getElementById('lid').style.display = 'block')";
-        live.ask(Do::Script(cover.to_owned()), LIMIT)
+        live.ask(Do::Script(cover.to_owned()), limit("act"))
             .expect("covered");
         let covered = step(&mut live, &act(&page, &gone));
         assert_eq!(covered, Err(stale("target changed or is covered")));

@@ -452,14 +452,30 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
 }
 
 /// Looks after the engine and wakes the window when there is something to see, so that a window at
-/// rest is not drawn for it.
+/// rest is not drawn for it. It also marks an engine that is gone and one the front door brought back: a
+/// hidden window draws no frame that would do it.
 fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
+    let mut marked = false;
     while !ending.load(Ordering::SeqCst) {
         std::thread::sleep(LIVENESS_EVERY);
         let news = run.try_lock().is_ok_and(|mut r| {
-            let up = engine.is_running();
+            let (up, down) = (engine.is_running(), r.is_down());
+            // What a restart from the window marks stays its own.
+            let turn = if up && down {
+                engine.mark_down();
+                marked = true;
+                true
+            } else if marked && !down {
+                marked = false;
+                if !up {
+                    engine.mark_up();
+                }
+                !up
+            } else {
+                down == up
+            };
             // Only the running shell takes what there is to tell: any other screen stays at rest.
-            r.is_down() == up || up && r.has_news()
+            turn || up && r.has_news()
         });
         if news {
             engine.wake();

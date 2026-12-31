@@ -64,6 +64,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
   "std",
   "block2",
   "objc2-core-foundation",
+  "NSArray",
   "NSData",
   "NSDictionary",
   "NSError",
@@ -88,6 +89,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
   "WKFrameInfo",
   "WKPreferences",
   "WKSnapshotConfiguration",
+  "WKUIDelegate",
   "WKUserContentController",
   "WKWebView",
   "WKWebViewConfiguration",
@@ -96,6 +98,32 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 # Loads the web view library of a package with the first page (src/library.rs).
 [target.'cfg(all(target_os = "linux", not(lucid_webkitgtk)))'.dependencies]
 libloading = "0.8"
+
+# The window test's own message loop and second window on macOS.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSControl",
+  "NSRunningApplication",
+  "NSTextField",
+  "NSView",
+  "NSWindow",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSDate",
+  "NSObjCRuntime",
+  "NSRunLoop",
+  "NSString",
+] }
+
+# A program of its own: AppKit needs the main thread.
+[[test]]
+name = "agent_window"
+path = "tests/agent_window.rs"
+harness = false
 
 [lints]
 workspace = true

@@ -22,7 +22,9 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use lucid_ui::areas::ask_lucid::dock::STORAGE_KEY;
 use lucid_ui::areas::chat::ChatArea;
-use lucid_ui::areas::chat::agent_browser::{AgentBrowser, StoppedAt, set_agent_browser};
+use lucid_ui::areas::chat::agent_browser::{
+    AgentBrowser, ask_to_close, set_agent_browser, take_close_asked,
+};
 use lucid_ui::areas::{
     Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, MemPrefs,
     Method, Requests, StreamCall, UiPrefs as _,
@@ -319,8 +321,8 @@ fn findings<S>(h: &Harness<'static, S>) -> Vec<String> {
     report.violations.into_iter().map(|v| v.message).collect()
 }
 
-/// At 420x340 with both panels open the chat column is about 40px: the shell's own audit fails
-/// there, and the pill must add nothing to it.
+/// At 420x340 with both panels open the chat column is about 40px. The shell alone has audit
+/// findings there, and the pill adds none.
 #[test]
 fn in_the_small_window_both_buttons_stay_whole_and_on_top() {
     for theme in THEMES {
@@ -512,7 +514,7 @@ fn stop_agent_holds_the_staged_prompts() {
     );
 }
 
-/// The press that did not reach the button while the pill lay over the thread.
+/// A real press on the first Save of the thread, with the pill up.
 #[test]
 fn save_as_md_is_pressed_with_the_pill_up() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pill-save");
@@ -576,11 +578,20 @@ fn a_thread_at_its_end_stays_there_when_the_row_comes_and_goes() {
             (line_top(&h, "line 079") - end).abs() <= 1.0,
             "{size:?} without it"
         );
+        // It still follows the end: a lower window takes the last line up with it.
+        show(&mut h, Some(page("Example docs", 0)));
+        h.set_size(size - vec2(0.0, 40.0));
+        h.run_steps(3);
+        assert!(
+            (line_top(&h, "line 079") - (end - 40.0)).abs() <= 1.5,
+            "{size:?} lower: {}",
+            line_top(&h, "line 079")
+        );
     }
 }
 
 #[test]
-fn a_thread_scrolled_up_keeps_its_line_within_the_rows_height() {
+fn a_thread_scrolled_up_keeps_its_line_where_it_is() {
     for size in [SIZES[0], SIZES[1]] {
         let engine = FakeEngine::streaming(long_reply(80));
         let mut h = shell(&engine, "lucid-dark", size);
@@ -617,11 +628,11 @@ fn a_thread_scrolled_up_keeps_its_line_within_the_rows_height() {
         show(&mut h, Some(page("Example docs", 0)));
         h.run_steps(3);
         let moved = line_top(&h, &label) - top;
-        assert!(moved.abs() <= 56.5, "{size:?}: {label} moved {moved}");
+        assert!(moved.abs() <= 1.5, "{size:?}: {label} moved {moved}");
         show(&mut h, None);
         h.run_steps(3);
         let moved = line_top(&h, &label) - top;
-        assert!(moved.abs() <= 1.0, "{size:?}: {label} moved {moved}");
+        assert!(moved.abs() <= 1.5, "{size:?}: {label} moved {moved}");
     }
 }
 
@@ -688,37 +699,45 @@ fn long_page_text_stays_on_one_line_inside_the_pill() {
 }
 
 #[test]
-fn a_stopped_host_is_named_with_what_to_do() {
+fn what_was_not_opened_is_named_in_the_label_and_the_tooltip() {
     let engine = FakeEngine::default();
     let mut h = shell(&engine, "lucid-dark", SIZES[1]);
-    for (host, may_open, tip) in [
-        (
-            "nas:8080",
-            true,
-            "LUCID did not open nas:8080: the agent has to ask for it with browser_open.",
-        ),
-        // `browser_open` would not help, so the words do not send anyone there.
-        (
-            "LUCID itself",
-            false,
-            "The page wanted to open LUCID itself. LUCID never opens that in this window.",
-        ),
-    ] {
-        let stopped = AgentBrowser {
-            stopped: Some(StoppedAt {
-                host: host.to_owned(),
-                may_open,
-            }),
+    for stopped in ["nas:8080", "LUCID itself"] {
+        h.hover_at(egui::pos2(1.0, 1.0));
+        let browser = AgentBrowser {
+            stopped: Some(stopped.to_owned()),
             ..page("Example docs", 0)
         };
-        h.hover_at(egui::pos2(1.0, 1.0));
-        show(&mut h, Some(stopped));
+        show(&mut h, Some(browser));
         let (text, label) = pill_label(&h);
-        assert_eq!(text, format!("Agent browser - did not open {host}"));
+        assert_eq!(text, format!("Agent browser - did not open {stopped}"));
         h.hover_at(label.center());
         h.run_steps(90);
-        assert!(h.query_by_label_contains(tip).is_some(), "{host}");
+        let tip =
+            format!("The page wanted to open {stopped}. LUCID did not open it in this window.");
+        assert!(h.query_by_label_contains(&tip).is_some(), "{stopped}");
     }
+}
+
+#[test]
+fn a_press_is_told_to_the_app_once() {
+    let engine = FakeEngine::default();
+    let mut h = shell(&engine, "lucid-dark", SIZES[1]);
+    show(&mut h, Some(page("Example docs", 0)));
+    assert!(!take_close_asked(&h.ctx), "nothing pressed yet");
+    for button in ["Close tab", "Stop agent"] {
+        click(&mut h, button);
+        assert!(take_close_asked(&h.ctx), "{button}");
+        assert!(!take_close_asked(&h.ctx), "{button}: once");
+    }
+    // The app's own tests ask without a press.
+    ask_to_close(&h.ctx);
+    assert!(take_close_asked(&h.ctx));
+    assert!(!take_close_asked(&h.ctx));
+    // A press nobody took is forgotten with the window.
+    click(&mut h, "Close tab");
+    show(&mut h, None);
+    assert!(!take_close_asked(&h.ctx));
 }
 
 #[test]
@@ -833,32 +852,26 @@ fn delay(h: &Harness<'static, Direct>) -> Duration {
 }
 
 #[test]
-fn it_breathes_slowly_rings_on_a_new_shot_and_holds_still_with_reduced_motion() {
+fn with_no_turn_it_asks_for_no_frame_but_the_ring_of_a_new_shot() {
     let mut h = direct(ChatArea::default(), FakeEngine::default(), SIZES[0]);
-    // 50 ms less the frame it was asked in.
-    let slow = Duration::from_millis(30);
     // kittest runs with reduced motion unless told otherwise.
     h.ctx.all_styles_mut(|s| s.animation_time = 0.1);
     h.run();
     // First sight, with shots already taken: no ring.
     show(&mut h, Some(page("Example docs", 3)));
     h.run_steps(3);
-    assert!(
-        delay(&h) >= slow && delay(&h) <= Duration::from_millis(50),
-        "{:?}",
-        delay(&h)
-    );
+    assert_eq!(delay(&h), Duration::MAX, "still while no turn runs");
 
     set_agent_browser(&h.ctx, Some(page("Example docs", 4)));
     h.run_steps(5);
     assert_eq!(delay(&h), Duration::ZERO, "the ring runs at full rate");
     h.run_steps(40);
-    assert!(delay(&h) >= slow, "and ends after 0.6 s: {:?}", delay(&h));
+    assert_eq!(delay(&h), Duration::MAX, "and ends after 0.6 s");
 
     h.ctx.all_styles_mut(|s| s.animation_time = 0.0);
     set_agent_browser(&h.ctx, Some(page("Example docs", 5)));
     h.run_steps(5);
-    assert!(delay(&h) > Duration::from_secs(1), "{:?}", delay(&h));
+    assert_eq!(delay(&h), Duration::MAX, "no ring with reduced motion");
 }
 
 #[test]
@@ -1009,10 +1022,10 @@ fn with_other_surfaces_open_a_press_goes_to_what_lies_on_top() {
     }
 }
 
-/// Ask Lucid docked at the right takes its own room, so nothing should lie over the pill. Its
-/// layer still spans the window, and the press never arrives, nor does one on the message box.
+/// Ask Lucid docked at the right takes its own room, so nothing lies over the pill and both
+/// buttons take their press.
 #[test]
-#[ignore = "shell defect: the lucid-float layer of a right-docked Ask Lucid spans the window"]
+#[ignore = "switched on once the Ask Lucid layer keeps to its panel (feat/gap-accounts)"]
 fn docked_right_ask_lucid_leaves_both_buttons_pressable() {
     for size in [SIZES[0], SIZES[1]] {
         for button in ["Close tab", "Stop agent"] {

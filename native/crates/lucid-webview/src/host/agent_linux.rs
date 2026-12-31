@@ -12,8 +12,10 @@ use gtk::{gdk, gio, glib};
 use javascriptcore::ValueExt as _;
 use serde_json::{Value, json};
 use webkit2gtk::{
+    CookieManagerExt as _, CookiePersistentStorage, DownloadExt as _, FileChooserRequestExt as _,
     SettingsExt as _, UserContentInjectedFrames, UserContentManagerExt as _, UserScript,
-    UserScriptInjectionTime, WebViewExt as _, ffi,
+    UserScriptInjectionTime, WebContext, WebContextExt as _, WebViewExt as _, WebsiteDataManager,
+    WebsiteDataManagerExt as _, ffi,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix as _, WebViewExtUnix as _};
 
@@ -45,18 +47,26 @@ impl Drop for Window {
 
 impl Window {
     pub(super) fn open(
-        _: &AgentWindow,
+        a: &AgentWindow,
         rules: WebViewBuilder<'_>,
         told: &Rc<Told>,
     ) -> Result<Self, String> {
+        let context = context(&a.store)?;
+        // wry has no call for a context of ours, but takes a view to stand beside: it then uses that one's.
+        let beside = webkit2gtk::WebView::builder().web_context(&context).build();
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_title(WINDOW_TITLE);
         window.set_icon_name(Some("web-browser"));
         window.set_default_size(WINDOW_SIZE.0, WINDOW_SIZE.1);
         let web = rules
+            .with_incognito(true)
+            .with_related_view(beside)
             .build_gtk(&window)
             .map_err(|e| format!("the system web view could not start: {e}"))?;
         let view = web.webview();
+        if view.context().as_ref() != Some(&context) {
+            return Err("the web view did not take its sandbox".to_owned());
+        }
         // `WebKit` forgets a named script world with the last thing that is in it, and our scripts keep what they know of
         // the page there between two calls. An empty script stays in it as long as the view.
         if let Some(manager) = view.user_content_manager() {
@@ -84,6 +94,30 @@ impl Window {
         view.connect_close(move |_| closing.closed());
         // The system's own menu, which no picture shows. The page's own still opens.
         view.connect_context_menu(|_, _, _, _| true);
+        // The system's own dialogs are outside the page: no picture shows them, and keys meant for the page would go
+        // there.
+        let chooses = Rc::clone(told);
+        view.connect_run_file_chooser(move |_, request| {
+            request.cancel();
+            chooses.not_opened("a file chooser".to_owned());
+            true
+        });
+        let prints = Rc::clone(told);
+        view.connect_print(move |_, _| {
+            prints.not_opened("the print dialog".to_owned());
+            true
+        });
+        view.connect_authenticate(|_, request| {
+            // On without a name and password: the server's own page for that comes. `cancel` would end the load.
+            // SAFETY: the request is alive for the call, and null is no credential.
+            unsafe {
+                ffi::webkit_authentication_request_authenticate(
+                    request.to_glib_none().0,
+                    std::ptr::null_mut(),
+                );
+            }
+            true
+        });
         let sent_on = Rc::clone(told);
         view.connect_load_changed(move |_, event| {
             if event == webkit2gtk::LoadEvent::Redirected {
@@ -160,7 +194,11 @@ impl Window {
         )
     }
 
-    pub(super) fn mouse(&self, mouse: Mouse, x: f64, y: f64) -> Result<(), String> {
+    pub(super) fn mouse(&self, mouse: Mouse, x: f64, y: f64, done: Answer) {
+        done(self.point(mouse, x, y).map(Value::from));
+    }
+
+    fn point(&self, mouse: Mouse, x: f64, y: f64) -> Result<(), String> {
         let view = self.web.webview();
         let Some(at) = view.window() else {
             return Err("the window is not shown".to_owned());
@@ -200,9 +238,9 @@ impl Window {
         Ok(())
     }
 
-    pub(super) fn key(&self, key: &str, held: &[Modifier]) -> Result<(), String> {
-        let value = key_value(key).ok_or_else(|| format!("no key {key}"))?;
-        self.press(value, held)
+    pub(super) fn key(&self, key: &str, held: &[Modifier], done: Answer) {
+        let value = key_value(key).ok_or_else(|| format!("no key {key}"));
+        done(value.and_then(|v| self.press(v, held)).map(Value::from));
     }
 
     fn press(&self, value: u32, held: &[Modifier]) -> Result<(), String> {
@@ -343,6 +381,55 @@ fn shrink(surface: gtk::cairo::Surface, widest: u32) -> Result<(gtk::cairo::Surf
     };
     draw().map_err(|e| e.to_string())?;
     Ok((small.as_ref().clone(), widest))
+}
+
+/// Whether bubblewrap starts here with what `WebKit` asks of it. Asked first, because `WebKit` ends the whole app when it
+/// does not.
+fn sandbox_starts() -> bool {
+    let system = ["block", "bus", "class", "dev", "devices"].map(|d| format!("/sys/{d}"));
+    let mut bwrap = std::process::Command::new("/usr/bin/bwrap");
+    bwrap.args([
+        "--unshare-pid",
+        "--unshare-uts",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+    ]);
+    bwrap.args(["--proc", "/proc", "--dev", "/dev"]);
+    for lib in ["/lib", "/lib64"] {
+        bwrap.args(["--ro-bind-try", lib, lib]);
+    }
+    for folder in &system {
+        bwrap.args(["--ro-bind", folder, folder]);
+    }
+    let started = bwrap
+        .arg("/usr/bin/true")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    started.is_ok_and(|s| s.success()) && std::path::Path::new("/usr/bin/xdg-dbus-proxy").exists()
+}
+
+/// The storage of the window, and `WebKit`'s sandbox around its page processes, which is off unless asked for before the
+/// first of them. No page loads without it.
+fn context(store: &std::path::Path) -> Result<WebContext, String> {
+    if !sandbox_starts() {
+        return Err("the page's sandbox does not start on this computer. It needs bubblewrap and xdg-dbus-proxy, and user namespaces that bubblewrap may make".to_owned());
+    }
+    let folder = store.to_string_lossy();
+    let data = WebsiteDataManager::builder()
+        .base_cache_directory(&*folder)
+        .base_data_directory(&*folder)
+        .build();
+    if let Some(cookies) = data.cookie_manager() {
+        let file = store.join("cookies");
+        cookies.set_persistent_storage(&file.to_string_lossy(), CookiePersistentStorage::Text);
+    }
+    let context = WebContext::builder().website_data_manager(&data).build();
+    context.set_sandbox_enabled(true);
+    context.connect_download_started(|_, download| download.cancel());
+    Ok(context)
 }
 
 /// Ends [`Window::keep_from`].

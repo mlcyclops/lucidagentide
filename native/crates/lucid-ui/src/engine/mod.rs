@@ -18,6 +18,9 @@ use crate::areas::{
     Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall, StreamSink,
 };
 
+/// How long [`ApiEngine::ask`] waits. The routes it is for answer at once.
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Wakes the UI thread (egui's `Context::request_repaint`).
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
 
@@ -106,7 +109,12 @@ impl ApiEngine {
         if !self.is_running() {
             return Err(down());
         }
-        self.rt.block_on(Self::send(&self.client, call))
+        let sent = Self::send(&self.client, call);
+        self.rt.block_on(async {
+            tokio::time::timeout(ASK_LIMIT, sent)
+                .await
+                .unwrap_or_else(|_| Err(EngineError::Failed("the engine did not answer".into())))
+        })
     }
 
     /// Asks for a frame: something changed that the window reads itself.

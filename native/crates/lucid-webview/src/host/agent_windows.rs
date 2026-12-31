@@ -4,7 +4,7 @@
 //! The agent's window on Windows: a window of our own with a `WebView2` in it, driven by the `DevTools` protocol.
 //! Not run yet: it was written from Microsoft's and the protocol's documents, and only compiled.
 //!
-//! The engine is kept out of the pages' reach by a host rule of the browser itself, `MAP *:port ~NOTFOUND`, which
+//! The engine is kept out of the pages' reach by a host rule of the browser itself, `MAP *:port ^NOTFOUND`, which
 //! holds for every request of the network stack: frames of other sites, workers and `WebSockets` too.
 //! `Network.setBlockedURLs` alone holds only for the page's own target.
 
@@ -34,13 +34,14 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, ICoreWebView2,
-    ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
+    ICoreWebView2_10, ICoreWebView2NavigationCompletedEventArgs,
+    ICoreWebView2NavigationCompletedEventArgs2,
 };
 use webview2_com::{
-    CallDevToolsProtocolMethodCompletedHandler, ContentLoadingEventHandler,
-    DevToolsProtocolEventReceivedEventHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, ProcessFailedEventHandler, WindowCloseRequestedEventHandler,
-    take_pwstr,
+    BasicAuthenticationRequestedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    ContentLoadingEventHandler, DevToolsProtocolEventReceivedEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
+    WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, GetSysColorBrush};
@@ -132,7 +133,7 @@ impl Window {
         // draws, for the photograph.
         let arguments = format!(
             "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion \
-             --host-resolver-rules=\"MAP *:{} ~NOTFOUND\"",
+             --host-resolver-rules=\"MAP *:{} ^NOTFOUND\"",
             a.engine_port
         );
         let (loads, saves) = (Rc::clone(told), Rc::clone(told));
@@ -140,6 +141,8 @@ impl Window {
             .with_additional_browser_args(arguments)
             .with_default_context_menus(false)
             .with_browser_accelerator_keys(false)
+            // The print preview holds the page's scripts until someone closes it, and no picture shows it.
+            .with_initialization_script_for_main_only("window.print = () => {}", false)
             // In place of `agent::rules`'s: wry says "finished" for a page that failed too, see `ended`.
             .with_on_page_load_handler(move |event, url| {
                 if let PageLoadEvent::Started = event {
@@ -173,6 +176,12 @@ impl Window {
             &json!({ "enabled": true }),
         );
         window.send("Input.setInterceptDrags", &json!({ "enabled": true }));
+        // A file field opens no dialog: the browser tells of it instead, and it gets no file.
+        window.send("Page.enable", &json!({}));
+        window.send(
+            "Page.setInterceptFileChooserDialog",
+            &json!({ "enabled": true, "cancel": true }),
+        );
         // SAFETY: the window is ours.
         let _ = unsafe { ShowWindow(window.frame.0, SW_SHOWNORMAL) };
         // SAFETY: as above.
@@ -244,25 +253,48 @@ impl Window {
         // SAFETY: as above.
         unsafe { self.core.add_WindowCloseRequested(&closes, &raw mut token) }?;
 
+        // No dialog asks for a sign-in: "cancel" here goes on without a credential, and the server's 401 page loads.
+        let signs_in = BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| {
+            // SAFETY: `args` is alive for the call.
+            args.map_or(Ok(()), |args| unsafe { args.SetCancel(true) })
+        }));
+        let core = self.core.cast::<ICoreWebView2_10>()?;
+        // SAFETY: as above.
+        unsafe { core.add_BasicAuthenticationRequested(&signs_in, &raw mut token) }?;
+
+        let told = Rc::clone(&self.told);
+        self.hear("Page.fileChooserOpened", move |_| {
+            told.not_opened("a file chooser".to_owned());
+        })?;
         let drag = Rc::clone(&self.drag);
-        let dragged =
+        self.hear("Input.dragIntercepted", move |mut event| {
+            drag.replace(Drag::Begun(event["data"].take()));
+        })
+    }
+
+    /// Hears one event of the protocol.
+    fn hear(
+        &self,
+        event: &str,
+        mut then: impl FnMut(Value) + 'static,
+    ) -> windows::core::Result<()> {
+        let mut token = 0;
+        let handler =
             DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut text = PWSTR::null();
                 // SAFETY: `args` is alive for the call, and `text` is a place for one string.
                 unsafe { args.ParameterObjectAsJson(&raw mut text) }?;
-                if let Ok(mut event) = lucid_base::json::parse(&take_pwstr(text)) {
-                    drag.replace(Drag::Begun(event["data"].take()));
+                if let Ok(event) = lucid_base::json::parse(&take_pwstr(text)) {
+                    then(event);
                 }
                 Ok(())
             }));
+        let event = HSTRING::from(event);
+        // SAFETY: called on the thread that made the view; the string lives during the call.
+        let receiver = unsafe { self.core.GetDevToolsProtocolEventReceiver(&event) }?;
         // SAFETY: as above.
-        let receiver = unsafe {
-            self.core
-                .GetDevToolsProtocolEventReceiver(w!("Input.dragIntercepted"))
-        }?;
-        // SAFETY: as above.
-        unsafe { receiver.add_DevToolsProtocolEventReceived(&dragged, &raw mut token) }
+        unsafe { receiver.add_DevToolsProtocolEventReceived(&handler, &raw mut token) }
     }
 
     /// Keeps every request of the pages from the engine's port. The host rule of `open` does it; here it is proved,
@@ -311,7 +343,16 @@ impl Window {
         })
     }
 
-    pub(super) fn mouse(&self, mouse: Mouse, x: f64, y: f64) -> Result<(), String> {
+    pub(super) fn mouse(&self, mouse: Mouse, x: f64, y: f64, done: Answer) {
+        done(self.pointer(mouse, x, y).map(|()| Value::Null));
+    }
+
+    pub(super) fn key(&self, key: &str, held: &[Modifier], done: Answer) {
+        done(self.stroke(key, held).map(|()| Value::Null));
+    }
+
+    /// Gives the page one mouse event.
+    fn pointer(&self, mouse: Mouse, x: f64, y: f64) -> Result<(), String> {
         self.shown()?;
         let (kind, button, buttons, clicks) = match mouse {
             Mouse::Move => ("mouseMoved", "none", 0, 0),
@@ -352,7 +393,7 @@ impl Window {
         Ok(())
     }
 
-    pub(super) fn key(&self, key: &str, held: &[Modifier]) -> Result<(), String> {
+    fn stroke(&self, key: &str, held: &[Modifier]) -> Result<(), String> {
         let stroke = Stroke::named(key).ok_or_else(|| format!("no key {key}"))?;
         self.shown()?;
         self.press(&stroke, held);
@@ -434,6 +475,8 @@ impl Window {
             let _ = unsafe { ShowWindow(self.frame.0, SW_SHOWNOACTIVATE) };
         }
         let scale = self.frame.scale();
+        // The whole view, its scroll bars included: a point of the picture is aimed at with the view's size.
+        let (width, height) = self.size();
         let core = self.core.clone();
         call(
             &self.core,
@@ -446,14 +489,9 @@ impl Window {
                             .as_f64()
                             .ok_or_else(|| format!("the page has no {name}"))
                     };
-                    Ok((
-                        of("pageX")?,
-                        of("pageY")?,
-                        of("clientWidth")?,
-                        of("clientHeight")?,
-                    ))
+                    Ok((of("pageX")?, of("pageY")?))
                 });
-                let (x, y, width, height) = match view {
+                let (x, y) = match view {
                     Ok(view) => view,
                     Err(e) => return done(Err(e)),
                 };
@@ -675,7 +713,10 @@ fn ended(
         // SAFETY: as above.
         unsafe { args.HttpStatusCode(&raw mut code) }?;
     }
-    if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+    if code >= 400 {
+        // The server's own error page is a page, also one whose sign-in was cancelled.
+        told.loaded();
+    } else if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
         || status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
     {
         // We stopped it, it turned into a download, or the page went on and its next navigation has not started
@@ -688,9 +729,6 @@ fn ended(
         if unsafe { SetTimer(Some(window), STALLED, STALL_MS, None) } == 0 {
             told.failed(STOPPED);
         }
-    } else if code >= 400 {
-        // The server's own error page is a page.
-        told.loaded();
     } else {
         told.failed(words(status));
     }

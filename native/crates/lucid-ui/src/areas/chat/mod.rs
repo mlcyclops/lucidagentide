@@ -1356,6 +1356,7 @@ impl Area for ChatArea {
                     });
                 }
                 Slot::Tail => {
+                    agent_browser::keep_place(ui);
                     if let Some(msg) = banner {
                         ui.add_space(THREAD_GAP);
                         reconnect = tail_note(ui, msg);

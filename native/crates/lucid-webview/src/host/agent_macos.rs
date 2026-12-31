@@ -3,27 +3,41 @@
 
 //! The agent's window on macOS: an `NSWindow` with a `WKWebView` in it. Input is given to the view as `AppKit` events.
 //! Not run yet: it was written from Apple's and `WebKit`'s documents and sources, and only compiled.
+//!
+//! `WebKit` gives a key the page does not take to `[NSApp sendEvent:]` again (`WebViewImpl::doneWithKeyEvent`): which
+//! window `AppKit` then sends it to, the key window or the one whose `windowNumber` the event carries,
+//! `tests/agent_window.rs` checks on a Mac.
+//!
+//! `AppKit` shows the menu of a `select` and drags what is draggable outside the page: no picture shows the menu, and the
+//! drag follows the user's own mouse. So the page is asked before a press or a key that would start one of them, and
+//! neither is done.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-use block2::RcBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{AllocAnyThread as _, MainThreadMarker, MainThreadOnly as _, msg_send, sel};
+use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
+use objc2::{
+    AllocAnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class,
+    msg_send, sel,
+};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep,
     NSDeviceRGBColorSpace, NSEvent, NSEventModifierFlags, NSEventType, NSGraphicsContext, NSImage,
     NSView, NSWindow, NSWindowStyleMask, NSWindowWillCloseNotification,
 };
 use objc2_foundation::{
-    NSDataBase64EncodingOptions, NSDictionary, NSError, NSNotFound, NSNotification,
-    NSNotificationCenter, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange, NSRect,
-    NSSize, NSString, NSTimer, NSURL, ns_string,
+    NSArray, NSDataBase64EncodingOptions, NSDictionary, NSError, NSNotFound, NSNotification,
+    NSNotificationCenter, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange,
+    NSRect, NSSize, NSString, NSTimer, NSURL, ns_string,
 };
-use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKWebView};
+use objc2_web_kit::{
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKUIDelegate, WKWebView,
+};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
@@ -40,6 +54,19 @@ use crate::agent::{AgentWindow, Modifier, Mouse, WINDOW_SIZE, WINDOW_TITLE, port
 const NO_MENU: &str = r#"addEventListener("contextmenu", (e) => e.preventDefault(), true)"#;
 /// How often a load is looked at, in seconds.
 const LOOK: f64 = 0.25;
+const NO_SELECT: &str = "this is a drop-down list, which macOS opens as a menu no picture shows; choose its option with browser_run";
+const NO_FILES: &str = "LUCID's agent browser uploads no files";
+const NO_DRAG: &str = "drag and drop is not done on macOS, and this would be dragged";
+/// Whether what has the focus is a `select`.
+const ON_SELECT: &str = r#"(() => {
+  let e = document.activeElement;
+  for (;;) {
+    let inner = e?.shadowRoot?.activeElement;
+    try { inner ??= e?.contentDocument?.activeElement; } catch {}
+    if (!inner) return e?.localName === "select";
+    e = inner;
+  }
+})()"#;
 
 /// The load that is under way, watched because wry tells of no load that failed.
 #[derive(Default)]
@@ -49,21 +76,39 @@ struct Load {
     idle: Cell<u8>,
 }
 
-pub(super) struct Window {
-    web: WebView,
+/// The input that waits while the page is asked about the one before it.
+#[derive(Default)]
+struct Queue {
+    asking: Cell<bool>,
+    waiting: RefCell<VecDeque<Box<dyn FnOnce()>>>,
+}
+
+/// Where input goes. A copy of it is kept by what waits for the page's answer.
+#[derive(Clone)]
+struct Input {
     view: Retained<WKWebView>,
     native: Retained<NSWindow>,
     mtm: MainThreadMarker,
     /// Held as long as the window: `WebKit` forgets a named script world with its last holder, and our scripts keep what
     /// they know of the page there between two calls.
     world: Retained<WKContentWorld>,
+    queue: Rc<Queue>,
+    /// The number of the last mouse event.
+    events: Rc<Cell<isize>>,
+    /// The left button went down on something the system would drag.
+    draggable: Rc<Cell<bool>>,
+}
+
+pub(super) struct Window {
+    web: WebView,
+    input: Input,
     told: Rc<Told>,
     load: Rc<Load>,
     watch: Retained<NSTimer>,
     closing: Retained<ProtocolObject<dyn NSObjectProtocol>>,
     title: RefCell<String>,
-    /// The number of the last mouse event.
-    events: Cell<isize>,
+    /// The view holds its delegate weakly.
+    _dialogs: Retained<Dialogs>,
 }
 
 impl Drop for Window {
@@ -72,7 +117,7 @@ impl Drop for Window {
         // First, so that closing the window here tells nobody.
         // SAFETY: the object `addObserverForName` gave.
         unsafe { NSNotificationCenter::defaultCenter().removeObserver((*self.closing).as_ref()) };
-        self.native.close();
+        self.input.native.close();
     }
 }
 
@@ -129,23 +174,30 @@ impl Window {
         let view: Retained<WKWebView> = web.webview().into_super();
         fill_parent(&view);
         no_full_screen(&view);
+        let dialogs = Dialogs::before(&view, told, mtm)?;
         let closing = on_close(&native, told);
         let watch = watch(&view, &load, told);
         native.makeKeyAndOrderFront(None);
         native.makeFirstResponder(Some(&view));
-        Ok(Self {
-            web,
+        let input = Input {
             view,
             native,
             mtm,
             // SAFETY: on the main thread.
             world: unsafe { WKContentWorld::worldWithName(ns_string!("lucid-agent"), mtm) },
+            queue: Rc::default(),
+            events: Rc::default(),
+            draggable: Rc::default(),
+        };
+        Ok(Self {
+            web,
+            input,
             told: Rc::clone(told),
             load,
             watch,
             closing,
             title: RefCell::new(WINDOW_TITLE.to_owned()),
-            events: Cell::default(),
+            _dialogs: dialogs,
         })
     }
 
@@ -157,12 +209,12 @@ impl Window {
         }
         let folder = NSURL::fileURLWithPath(&NSString::from_str(&folder.to_string_lossy()));
         // SAFETY: on the main thread, with a file URL.
-        let store = unsafe { WKContentRuleListStore::storeWithURL(Some(&folder), self.mtm) };
+        let store = unsafe { WKContentRuleListStore::storeWithURL(Some(&folder), self.input.mtm) };
         let Some(store) = store else {
             return done(Err("the view has no content rules".to_owned()));
         };
         // SAFETY: a getter, on the main thread.
-        let configuration = unsafe { self.view.configuration() };
+        let configuration = unsafe { self.input.view.configuration() };
         // SAFETY: as above. The controller is the view's own, not a copy.
         let controller = unsafe { configuration.userContentController() };
         let rule = NSString::from_str(&port_rule(a.engine_port));
@@ -193,7 +245,7 @@ impl Window {
 
     pub(super) fn set_title(&self, title: &str) {
         if *self.title.borrow() != title {
-            self.native.setTitle(&NSString::from_str(title));
+            self.input.native.setTitle(&NSString::from_str(title));
             title.clone_into(&mut self.title.borrow_mut());
         }
     }
@@ -208,11 +260,224 @@ impl Window {
     }
 
     pub(super) fn size(&self) -> (f64, f64) {
-        let size = self.view.bounds().size;
+        let size = self.input.view.bounds().size;
         (size.width, size.height)
     }
 
-    pub(super) fn mouse(&self, mouse: Mouse, x: f64, y: f64) -> Result<(), String> {
+    pub(super) fn mouse(&self, mouse: Mouse, x: f64, y: f64, done: Answer) {
+        let input = self.input.clone();
+        self.input.in_turn(move || input.mouse(mouse, x, y, done));
+    }
+
+    pub(super) fn key(&self, key: &str, held: &[Modifier], done: Answer) {
+        let (input, key, held) = (self.input.clone(), key.to_owned(), held.to_vec());
+        self.input.in_turn(move || input.key(&key, held, done));
+    }
+
+    pub(super) fn text(&self, text: &str, done: Answer) {
+        let (input, text) = (self.input.clone(), text.to_owned());
+        self.input.in_turn(move || input.text(text, done));
+    }
+
+    pub(super) fn fill(&self, text: &str, done: Answer) {
+        let (input, text) = (self.input.clone(), text.to_owned());
+        self.input.in_turn(move || input.fill(&text, done));
+    }
+
+    pub(super) fn script(&self, js: &str, done: Answer) {
+        self.input.script(js, done);
+    }
+
+    pub(super) fn shot(&self, widest: u32, done: Answer) {
+        let points = self.input.view.bounds().size;
+        let scale = self.input.native.backingScaleFactor();
+        let pixels = NSSize::new(points.width * scale, points.height * scale);
+        let done = Cell::new(Some(done));
+        let taken = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            let Some(done) = done.take() else { return };
+            // SAFETY: WebKit gives a live picture or null.
+            done(match unsafe { image.as_ref() } {
+                Some(image) => picture(image, pixels, widest),
+                None => Err(said(error)),
+            });
+        });
+        // SAFETY: the default configuration is what is shown; WebKit copies the block.
+        unsafe {
+            self.input
+                .view
+                .takeSnapshotWithConfiguration_completionHandler(None, &taken);
+        }
+    }
+}
+
+impl Input {
+    /// Does `job` after all input before it.
+    fn in_turn(&self, job: impl FnOnce() + 'static) {
+        if self.queue.asking.get() {
+            self.queue.waiting.borrow_mut().push_back(Box::new(job));
+        } else {
+            job();
+        }
+    }
+
+    /// Asks the page before going on; what is asked for meanwhile waits.
+    fn ask(&self, js: &str, then: impl FnOnce(&Self, Result<Value, String>) + 'static) {
+        self.queue.asking.set(true);
+        let input = self.clone();
+        self.script(
+            js,
+            Box::new(move |found| {
+                then(&input, found);
+                input.queue.asking.set(false);
+                while !input.queue.asking.get() {
+                    // Not borrowed while the job runs: it may add to the queue.
+                    let job = input.queue.waiting.borrow_mut().pop_front();
+                    let Some(job) = job else { break };
+                    job();
+                }
+            }),
+        );
+    }
+
+    /// Runs an expression in our own world and waits for its promise.
+    fn script(&self, js: &str, done: Answer) {
+        let body = NSString::from_str(&format!("return JSON.stringify(await (\n{js}\n)) ?? null;"));
+        let done = Cell::new(Some(done));
+        let ran = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            let Some(done) = done.take() else { return };
+            // SAFETY: WebKit gives a live error or null.
+            if let Some(error) = unsafe { error.as_ref() } {
+                return done(Err(thrown(error)));
+            }
+            // SAFETY: a live value or null.
+            let value = unsafe { value.as_ref() };
+            done(match value.and_then(|v| v.downcast_ref::<NSString>()) {
+                Some(text) => lucid_base::json::parse(&text.to_string()).map_err(|e| e.to_string()),
+                None => Ok(Value::Null),
+            });
+        });
+        // SAFETY: no arguments, the main frame, and WebKit copies the block.
+        unsafe {
+            self.view
+                .callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                    &body,
+                    None,
+                    None,
+                    &self.world,
+                    Some(&ran),
+                );
+        }
+    }
+
+    /// A press is first asked about: see the module's words on menus and drags. A frame of another site cannot be asked.
+    fn mouse(&self, mouse: Mouse, x: f64, y: f64, done: Answer) {
+        match mouse {
+            Mouse::LeftDown => self.ask(&under(x, y), move |input, found| {
+                done(found.and_then(|found| {
+                    match found.as_str() {
+                        Some("select") => return Err(NO_SELECT.to_owned()),
+                        Some("file") => return Err(NO_FILES.to_owned()),
+                        found => input.draggable.set(found == Some("drag")),
+                    }
+                    input.pointer(mouse, x, y).map(|()| Value::Null)
+                }));
+            }),
+            Mouse::Drag if self.draggable.get() => done(Err(NO_DRAG.to_owned())),
+            _ => {
+                if mouse == Mouse::LeftUp {
+                    self.draggable.set(false);
+                }
+                done(self.pointer(mouse, x, y).map(|()| Value::Null));
+            }
+        }
+    }
+
+    fn key(&self, key: &str, held: Vec<Modifier>, done: Answer) {
+        let Some(stroke) = Stroke::named(key) else {
+            return done(Err(format!("no key {key}")));
+        };
+        // A key the page does not take goes on to the app's menu, and these there quit or hide LUCID itself.
+        if held.contains(&Modifier::Meta)
+            && matches!(stroke.typed.to_ascii_lowercase(), 'q' | 'h' | 'm' | 'w')
+        {
+            return done(Err(
+                "macOS keeps this shortcut for the app itself".to_owned()
+            ));
+        }
+        // Space and the arrows open the menu of a `select` (`popsMenuByArrowKeys`).
+        if matches!(stroke.typed, ' ' | '\u{f700}'..='\u{f703}') {
+            self.ask(ON_SELECT, move |input, on| {
+                done(on.and_then(|on| {
+                    if on == true {
+                        return Err(NO_SELECT.to_owned());
+                    }
+                    input.press(&stroke, &held).map(|()| Value::Null)
+                }));
+            });
+        } else {
+            done(self.press(&stroke, &held).map(|()| Value::Null));
+        }
+    }
+
+    /// The value is how many keys that took.
+    fn text(&self, text: String, done: Answer) {
+        if text.contains(' ') {
+            self.ask(ON_SELECT, move |input, on| {
+                done(on.and_then(|on| {
+                    if on == true {
+                        return Err(NO_SELECT.to_owned());
+                    }
+                    input.type_keys(&text)
+                }));
+            });
+        } else {
+            done(self.type_keys(&text));
+        }
+    }
+
+    fn type_keys(&self, text: &str) -> Result<Value, String> {
+        text.chars().try_for_each(|c| {
+            let stroke = match c {
+                '\n' | '\r' => Stroke::RETURN,
+                '\t' => Stroke::TAB,
+                c => Stroke::on_keyboard(c),
+            };
+            self.press(&stroke, &[])
+        })?;
+        Ok(text.chars().count().into())
+    }
+
+    fn fill(&self, text: &str, done: Answer) {
+        if let Err(e) = self.shown() {
+            return done(Err(e));
+        }
+        self.select_all();
+        if text.is_empty() {
+            return done(self.press(&Stroke::BACKSPACE, &[]).map(|()| Value::Null));
+        }
+        let text = NSString::from_str(text);
+        // No marked text and no range of our own: what is selected is replaced.
+        let range = NSRange::new(NSNotFound.cast_unsigned(), 0);
+        // SAFETY: `WKWebView` is an `NSTextInputClient`, whose method takes a string and a range.
+        let () = unsafe { msg_send![&*self.view, insertText: &*text, replacementRange: range] };
+        done(Ok(Value::Null));
+    }
+
+    fn select_all(&self) {
+        // SAFETY: `WKWebView` implements this editing command; the sender may be nil.
+        let () = unsafe { msg_send![&*self.view, selectAll: None::<&AnyObject>] };
+    }
+
+    fn shown(&self) -> Result<(), String> {
+        if self.native.isVisible() || self.native.isMiniaturized() {
+            Ok(())
+        } else {
+            Err("the window is not shown".to_owned())
+        }
+    }
+
+    /// Gives the view one mouse event.
+    fn pointer(&self, mouse: Mouse, x: f64, y: f64) -> Result<(), String> {
         self.shown()?;
         let (kind, clicks, pressure) = match mouse {
             Mouse::Move => (NSEventType::MouseMoved, 0, 0.0),
@@ -253,108 +518,9 @@ impl Window {
         Ok(())
     }
 
-    pub(super) fn key(&self, key: &str, held: &[Modifier]) -> Result<(), String> {
-        let stroke = Stroke::named(key).ok_or_else(|| format!("no key {key}"))?;
-        // A key the page does not take goes on to the app's menu, and these there quit or hide LUCID itself.
-        if held.contains(&Modifier::Meta)
-            && matches!(stroke.typed.to_ascii_lowercase(), 'q' | 'h' | 'm' | 'w')
-        {
-            return Err("macOS keeps this shortcut for the app itself".to_owned());
-        }
-        self.shown()?;
-        self.press(&stroke, held)
-    }
-
-    pub(super) fn text(&self, text: &str, done: Answer) {
-        let typed = self.shown().and_then(|()| {
-            text.chars().try_for_each(|c| {
-                let stroke = match c {
-                    '\n' | '\r' => Stroke::RETURN,
-                    '\t' => Stroke::TAB,
-                    c => Stroke::on_keyboard(c),
-                };
-                self.press(&stroke, &[])
-            })
-        });
-        done(typed.map(|()| text.chars().count().into()));
-    }
-
-    pub(super) fn fill(&self, text: &str, done: Answer) {
-        if let Err(e) = self.shown() {
-            return done(Err(e));
-        }
-        // SAFETY: `WKWebView` implements this editing command; the sender may be nil.
-        let () = unsafe { msg_send![&*self.view, selectAll: None::<&AnyObject>] };
-        if text.is_empty() {
-            return done(self.press(&Stroke::BACKSPACE, &[]).map(|()| Value::Null));
-        }
-        let text = NSString::from_str(text);
-        // No marked text and no range of our own: what is selected is replaced.
-        let range = NSRange::new(NSNotFound.cast_unsigned(), 0);
-        // SAFETY: `WKWebView` is an `NSTextInputClient`, whose method takes a string and a range.
-        let () = unsafe { msg_send![&*self.view, insertText: &*text, replacementRange: range] };
-        done(Ok(Value::Null));
-    }
-
-    pub(super) fn script(&self, js: &str, done: Answer) {
-        let body = NSString::from_str(&format!("return JSON.stringify(await (\n{js}\n)) ?? null;"));
-        let done = Cell::new(Some(done));
-        let ran = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
-            let Some(done) = done.take() else { return };
-            // SAFETY: WebKit gives a live error or null.
-            if let Some(error) = unsafe { error.as_ref() } {
-                return done(Err(thrown(error)));
-            }
-            // SAFETY: a live value or null.
-            let value = unsafe { value.as_ref() };
-            done(match value.and_then(|v| v.downcast_ref::<NSString>()) {
-                Some(text) => lucid_base::json::parse(&text.to_string()).map_err(|e| e.to_string()),
-                None => Ok(Value::Null),
-            });
-        });
-        // SAFETY: no arguments, the main frame, and WebKit copies the block.
-        unsafe {
-            self.view
-                .callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-                    &body,
-                    None,
-                    None,
-                    &self.world,
-                    Some(&ran),
-                );
-        }
-    }
-
-    pub(super) fn shot(&self, widest: u32, done: Answer) {
-        let points = self.view.bounds().size;
-        let scale = self.native.backingScaleFactor();
-        let pixels = NSSize::new(points.width * scale, points.height * scale);
-        let done = Cell::new(Some(done));
-        let taken = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
-            let Some(done) = done.take() else { return };
-            // SAFETY: WebKit gives a live picture or null.
-            done(match unsafe { image.as_ref() } {
-                Some(image) => picture(image, pixels, widest),
-                None => Err(said(error)),
-            });
-        });
-        // SAFETY: the default configuration is what is shown; WebKit copies the block.
-        unsafe {
-            self.view
-                .takeSnapshotWithConfiguration_completionHandler(None, &taken);
-        }
-    }
-
-    fn shown(&self) -> Result<(), String> {
-        if self.native.isVisible() || self.native.isMiniaturized() {
-            Ok(())
-        } else {
-            Err("the window is not shown".to_owned())
-        }
-    }
-
     /// Presses and releases a key.
     fn press(&self, stroke: &Stroke, held: &[Modifier]) -> Result<(), String> {
+        self.shown()?;
         let flags = held.iter().fold(stroke.flags, |all, m| {
             all | match m {
                 Modifier::Control => NSEventModifierFlags::Control,
@@ -390,11 +556,126 @@ impl Window {
             .ok_or("the event could not be made")?;
             if kind == NSEventType::KeyDown {
                 self.view.keyDown(&event);
+                // With no Edit menu nothing else selects all for Cmd+A.
+                if flags == NSEventModifierFlags::Command && stroke.typed == 'a' {
+                    self.select_all();
+                }
             } else {
                 self.view.keyUp(&event);
             }
         }
         Ok(())
+    }
+}
+
+/// Asks what is at a point of the page: a `select`, a file field, something that is dragged, or none of them.
+fn under(x: f64, y: f64) -> String {
+    format!(
+        r#"(() => {{
+  let root = document, x = {x}, y = {y}, e;
+  for (;;) {{
+    e = root.elementFromPoint(x, y);
+    if (!e) return null;
+    if (e.shadowRoot && e.shadowRoot !== root) {{ root = e.shadowRoot; continue; }}
+    let inner = null;
+    try {{ inner = e.contentDocument; }} catch {{}}
+    if (!inner) break;
+    const box = e.getBoundingClientRect();
+    x -= box.left + e.clientLeft;
+    y -= box.top + e.clientTop;
+    root = inner;
+  }}
+  const up = (n) => n.assignedSlot ?? n.parentElement ?? n.getRootNode().host;
+  for (let n = e; n; n = up(n)) {{
+    const field = n.localName === "label" ? n.control : n;
+    if (field?.localName === "select") return "select";
+    if (field?.localName === "input" && field.type === "file") return "file";
+  }}
+  for (let n = e; n; n = up(n)) {{
+    if (n.draggable || n.ownerDocument.defaultView.getComputedStyle(n).webkitUserDrag === "element") return "drag";
+  }}
+  if ((e.selectionStart ?? 0) !== (e.selectionEnd ?? 0)) return "drag";
+  const chosen = e.ownerDocument.getSelection();
+  for (const r of chosen.rangeCount ? chosen.getRangeAt(0).getClientRects() : []) {{
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return "drag";
+  }}
+  return null;
+}})()"#
+    )
+}
+
+struct DialogsIvars {
+    /// wry's delegate, which answers all this one does not.
+    wry: Retained<ProtocolObject<dyn WKUIDelegate>>,
+    told: Rc<Told>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` asks nothing of a subclass, and this one has no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = DialogsIvars]
+    /// The view's UI delegate, before wry's: a file field opens no panel, and `window.close()` closes the window.
+    struct Dialogs;
+
+    impl Dialogs {
+        #[unsafe(method(respondsToSelector:))]
+        fn answers(&self, what: Sel) -> Bool {
+            // SAFETY: `NSObject`'s own method.
+            let own: Bool = unsafe { msg_send![super(self), respondsToSelector: what] };
+            Bool::new(own.as_bool() || self.ivars().wry.respondsToSelector(what))
+        }
+
+        #[unsafe(method(forwardingTargetForSelector:))]
+        fn forward(&self, _: Sel) -> *const AnyObject {
+            let wry: &AnyObject = (*self.ivars().wry).as_ref();
+            std::ptr::from_ref(wry)
+        }
+    }
+
+    // SAFETY: the protocol asks nothing of `NSObject`.
+    unsafe impl NSObjectProtocol for Dialogs {}
+
+    // SAFETY: the signatures are those of the protocol, whose methods are all optional.
+    unsafe impl WKUIDelegate for Dialogs {
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(
+            &self,
+            _: &WKWebView,
+            _: &AnyObject,
+            _: &AnyObject,
+            chosen: &DynBlock<dyn Fn(*const NSArray<NSURL>)>,
+        ) {
+            // No files.
+            chosen.call((std::ptr::null(),));
+            self.ivars().told.not_opened("a file chooser".to_owned());
+        }
+
+        #[unsafe(method(webViewDidClose:))]
+        fn closed_by_page(&self, _: &WKWebView) {
+            self.ivars().told.closed();
+        }
+    }
+);
+
+impl Dialogs {
+    fn before(
+        view: &WKWebView,
+        told: &Rc<Told>,
+        mtm: MainThreadMarker,
+    ) -> Result<Retained<Self>, String> {
+        // SAFETY: a getter, on the main thread.
+        let wry = unsafe { view.UIDelegate() }.ok_or("the web view has no delegate")?;
+        let ivars = DialogsIvars {
+            wry,
+            told: Rc::clone(told),
+        };
+        let this = Self::alloc(mtm).set_ivars(ivars);
+        // SAFETY: `NSObject`'s initializer.
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        // SAFETY: on the main thread. The view holds it weakly, and the window keeps it.
+        unsafe { view.setUIDelegate(Some(ProtocolObject::from_ref(&*this))) };
+        Ok(this)
     }
 }
 

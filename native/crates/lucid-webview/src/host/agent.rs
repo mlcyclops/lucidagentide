@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 use url::Url;
-use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebContext, WebViewBuilder};
+use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebViewBuilder};
 
 use super::native::Say;
 use super::system::Window;
@@ -76,10 +76,15 @@ impl Told {
         match self.gate.navigate(to) {
             Ok(()) => true,
             Err(why) => {
-                self.change(|p| p.stopped = Some(why.stopped(to)));
+                self.not_opened(why.words(to));
                 false
             }
         }
+    }
+
+    /// The page wanted something that does not open in this window.
+    pub(super) fn not_opened(&self, what: String) {
+        self.change(|p| p.stopped = Some(what));
     }
 
     pub(super) fn moved(&self, url: String) {
@@ -97,8 +102,8 @@ impl Told {
         });
     }
 
-    /// Whether `url`, which the window was just given, is a place on the page it has: `WebKit` goes there without a load
-    /// and tells of no end. `WebView2` does tell.
+    /// Whether `url`, which the window was just given, is a place on the page it has: no system loads anything then, and
+    /// none tells of an end.
     fn within_page(&self, url: String) {
         let page_of = |url: &str| {
             let mut url = Url::parse(url).ok()?;
@@ -108,7 +113,7 @@ impl Told {
         };
         let now = page_of(&self.page.borrow().url);
         let here = matches!((now, page_of(&url)), (Some((now, _)), Some((to, true))) if now == to);
-        if cfg!(windows) || !here {
+        if !here {
             return;
         }
         self.awaited.replace(None);
@@ -155,7 +160,7 @@ impl Told {
                 n,
                 Err(stopped.map_or_else(
                     || why.to_owned(),
-                    |to| format!("LUCID stopped a redirect to {}", to.at),
+                    |to| format!("LUCID stopped a redirect to {to}"),
                 )),
             );
         }
@@ -203,11 +208,24 @@ impl Agent {
             left: Cell::default(),
             closed: Cell::default(),
         });
+        // Such an address leaves its port out, so no rule could name it.
+        if matches!(a.engine_port, 80 | 443) {
+            return Err(format!(
+                "LUCID's engine is on port {}, which web pages use",
+                a.engine_port
+            ));
+        }
         make_store(&a.store)?;
         #[cfg(target_os = "linux")]
         gtk::init().map_err(|e| format!("GTK could not start: {e}"))?;
-        let mut store = WebContext::new(Some(a.store.clone()));
-        let window = Window::open(a, rules(&mut store, &told), &told)?;
+        // On Linux the window makes its context itself: wry's has no sandbox.
+        #[cfg(target_os = "linux")]
+        let builder = WebViewBuilder::new();
+        #[cfg(not(target_os = "linux"))]
+        let mut store = wry::WebContext::new(Some(a.store.clone()));
+        #[cfg(not(target_os = "linux"))]
+        let builder = WebViewBuilder::new_with_web_context(&mut store);
+        let window = Window::open(a, rules(builder, &told), &told)?;
         let guarded = Rc::new(Cell::new(None));
         let (tell, wake) = (Rc::clone(&guarded), Rc::clone(&told));
         window.keep_from(
@@ -280,8 +298,8 @@ impl Agent {
                 }
                 Err(why) => answer(Err(why.to_string())),
             },
-            Do::Mouse(mouse, x, y) => answer(self.window.mouse(mouse, x, y).map(Value::from)),
-            Do::Key(key, held) => answer(self.window.key(&key, &held).map(Value::from)),
+            Do::Mouse(mouse, x, y) => self.window.mouse(mouse, x, y, answer),
+            Do::Key(key, held) => self.window.key(&key, &held, answer),
             Do::Text(text) => self.window.text(&text, answer),
             Do::Fill(text) => self.window.fill(&text, answer),
             Do::Script(js) => self.window.script(&js, answer),
@@ -303,7 +321,14 @@ fn make_store(folder: &std::path::Path) -> Result<(), String> {
         use std::os::unix::fs::DirBuilderExt as _;
         builder.mode(0o700);
     }
-    builder.create(folder).map_err(|e| {
+    let made = builder.create(folder);
+    // One that was there already may be open to others.
+    #[cfg(unix)]
+    let made = made.and_then(|()| {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+    });
+    made.map_err(|e| {
         format!(
             "the browser's folder {} cannot be made: {e}",
             folder.display()
@@ -312,17 +337,21 @@ fn make_store(folder: &std::path::Path) -> Result<(), String> {
 }
 
 /// What the page may do, the same on every system. No script bridge, no download, no permission, no second window.
-fn rules<'a>(store: &'a mut WebContext, told: &Rc<Told>) -> WebViewBuilder<'a> {
+fn rules<'a>(builder: WebViewBuilder<'a>, told: &Rc<Told>) -> WebViewBuilder<'a> {
     let [goes, opens, titled, loads] = std::array::from_fn(|_| Rc::clone(told));
-    WebViewBuilder::new_with_web_context(store)
+    builder
         .with_devtools(false)
         .with_focused(true)
         .with_hotkeys_zoom(false)
         .with_back_forward_navigation_gestures(false)
         .with_navigation_handler(move |to| goes.may_go(&to))
         .with_new_window_req_handler(move |url, _| {
-            opens.next.borrow_mut().push(url);
-            opens.say.wake();
+            // As `setWindowOpenHandler` in `desktop/main.ts`: an empty window or a document of the page's own does not
+            // take the place of the page.
+            if url.starts_with("http://") || url.starts_with("https://") {
+                opens.next.borrow_mut().push(url);
+                opens.say.wake();
+            }
             NewWindowResponse::Deny
         })
         .with_download_started_handler(|_, _| false)

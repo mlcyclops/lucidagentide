@@ -18,11 +18,15 @@ commit in the last column, the one that brought the port in.
 
 Different on purpose:
 
-- A command is given up when the engine no longer waits for it (20 s to open, 10 s else). A page that never finishes
-  held up every later command.
+- A command as a whole has a second less than the engine waits for it (`limit`). After that it does nothing more to the
+  page, and the commands behind it run.
+- "Close tab" and "Stop agent" close the window directly, besides the engine's route, and a window the engine counts as
+  closed is closed at the next look. The engine can drop a close it has waited for too long.
 - Input is waited for until the page has it, at most half a second and a tenth of a second a key. A step after it
   then finds it done, and a text of which the page took only a part is reported as failed.
 - A drag rests on its target for 150 ms before the button comes up: the X11 drag and drop needs the target's answer.
-- A page that was not let go somewhere is named in the title of the next picture, the one text the agent reads of it.
+- What a page wanted to open and did not is named in the title of the next picture, the one text the agent reads of it.
+- `Control+A` is the key A with Control; Shift is held only when it is named.
+- `browser_open` refuses on Windows and macOS until a test by hand (ADR-R016).
 - When the engine goes down the window closes: the agent that drove it is gone.
 - Scroll runs in our own script world, where a page cannot have replaced `scrollBy`.

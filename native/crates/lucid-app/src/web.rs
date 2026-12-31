@@ -117,9 +117,10 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
 }
 
 impl<F: FnMut(&mut egui::Ui)> eframe::App for Window<F> {
-    /// Also while LUCID's own window is hidden: the agent's is another one, and goes on.
-    fn logic(&mut self, _: &egui::Context, frame: &mut eframe::Frame) {
-        if let Some(host) = &mut self.host {
+    /// While LUCID's own window is hidden no `ui` runs, and the agent's window goes on.
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let hidden = ctx.input(|i| i.viewport().visible() == Some(false));
+        if let Some(host) = self.host.as_mut().filter(|_| hidden) {
             host.run(frame);
         }
     }

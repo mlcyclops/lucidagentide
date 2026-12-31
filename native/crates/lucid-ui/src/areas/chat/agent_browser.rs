@@ -4,16 +4,18 @@
 //! The pill at the top of the chat while the agent drives its browser window (app.ts
 //! "agent-browser pill", `.browser-pill`). The app says what it shows with [`set_agent_browser`].
 //! Unlike the renderer there is no poll of `/api/browser/status`: the app knows its own window.
-//! And the pill does not float over the thread: it has a row of its own, so it covers nothing.
+//! And the pill does not float over the thread: it has a row of its own, so it covers nothing,
+//! and the thread's scroll offset follows the row, so a reader keeps their place.
 //!
-//! Not a `ChatPart`: a part's hook cannot reach the other parts' Stop, so the area draws the pill
-//! itself.
+//! Not a `ChatPart`: its Stop asks every part, so the area draws the pill itself, outside the
+//! parts' hooks.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
 use std::time::Duration;
 
 use egui::emath::Numeric as _;
+use egui::style::ScrollAnimation;
 use egui::{
     Align, Context, Id, Label, Layout, Painter, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder,
     Vec2, pos2, vec2,
@@ -27,6 +29,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 
 use super::ChatArea;
 use crate::areas::{AreaCtx, EngineCall};
+use crate::shell::signals;
 
 /// `max-width: min(560px, 86%)`.
 const WIDEST: f32 = 560.0;
@@ -50,9 +53,9 @@ const TEXT_MAX: usize = 200;
 const ADDRESS_MAX: usize = 1_000;
 /// The ring of a new screenshot (`bpSnap`), in seconds.
 const PULSE: f64 = 0.6;
-/// One breath of the idle border (`bpBreathe`), in seconds.
+/// One breath of the border while a turn runs (`bpBreathe`), in seconds.
 const BREATH: f64 = 3.6;
-/// The idle breathing needs no more frames than this.
+/// The breathing needs no more frames than this.
 const BREATH_FRAME: Duration = Duration::from_millis(50);
 
 /// The agent's browser window, as the pill shows it. Title and address come from the page:
@@ -65,17 +68,9 @@ pub struct AgentBrowser {
     pub url: String,
     /// Screenshots taken so far.
     pub shots: u32,
-    /// Where LUCID did not let the page go, until the next page.
-    pub stopped: Option<StoppedAt>,
-}
-
-/// An address the page wanted to go to and LUCID did not open.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoppedAt {
-    /// Its host, or a few words for it.
-    pub host: String,
-    /// The agent may ask for it with `browser_open`; else it is never opened there.
-    pub may_open: bool,
+    /// What the page wanted to open and LUCID did not (a host, or a few words for it), until the
+    /// next page.
+    pub stopped: Option<String>,
 }
 
 /// What was set, and the words made from it.
@@ -88,14 +83,12 @@ struct View {
 
 impl View {
     fn new(raw: AgentBrowser) -> Self {
-        let (label, tip) = if let Some(at) = &raw.stopped {
-            let host = clean(&at.host, TEXT_MAX);
-            let tip = if at.may_open {
-                format!("LUCID did not open {host}: the agent has to ask for it with browser_open.")
-            } else {
-                format!("The page wanted to open {host}. LUCID never opens that in this window.")
-            };
-            (format!("Agent browser - did not open {host}"), tip)
+        let (label, tip) = if let Some(stopped) = &raw.stopped {
+            let stopped = clean(stopped, TEXT_MAX);
+            (
+                format!("Agent browser - did not open {stopped}"),
+                format!("The page wanted to open {stopped}. LUCID did not open it in this window."),
+            )
         } else {
             let title = clean(&raw.title, TEXT_MAX);
             let address = clean(&raw.url, ADDRESS_MAX);
@@ -166,8 +159,12 @@ struct State {
     stopping: bool,
     /// A close call failed and nobody was told yet.
     failed: bool,
-    /// What the row took when the pill was last drawn.
+    /// What the row takes when the pill is drawn.
     row: f32,
+    /// What it took off the thread the last time the conversation was drawn.
+    taken: f32,
+    /// What it took or gave back since, for the thread's scroll offset.
+    shift: f32,
 }
 
 /// Which button made the close call.
@@ -190,9 +187,32 @@ fn edit<R>(ctx: &Context, f: impl FnOnce(&mut State) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default(Id::unique("lucid-agent-browser"))))
 }
 
+/// There while a close that was asked for still waits for [`take_close_asked`].
+fn close_asked() -> Id {
+    Id::unique("lucid-agent-browser-close-asked")
+}
+
+/// Asks the app to close the agent's window, as a press on "Close tab" or "Stop agent" does, and
+/// asks for a repaint. Any thread may call it.
+pub fn ask_to_close(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(close_asked(), ()));
+    ctx.request_repaint();
+}
+
+/// Whether a close was asked for since the last call ([`ask_to_close`]): true once per press, so
+/// that the app closes its window itself, whatever the engine is busy with. Any thread may call
+/// it. Hiding the pill forgets the press.
+pub fn take_close_asked(ctx: &Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<()>(close_asked()))
+        .is_some()
+}
+
 /// Says what the pill shows; `None` hides it. Any thread may call it; it asks for a repaint only
 /// when something changed.
 pub fn set_agent_browser(ctx: &Context, now: Option<AgentBrowser>) {
+    if now.is_none() {
+        take_close_asked(ctx);
+    }
     let changed = edit(ctx, |s| {
         if s.view.as_ref().map(|v| &v.raw) == now.as_ref() {
             return false;
@@ -215,9 +235,11 @@ pub(super) fn row_height(ctx: &Context) -> f32 {
     edit(ctx, |s| s.view.as_ref().map_or(0.0, |_| s.row.max(ROW)))
 }
 
-/// `POST /api/browser/close`; a failure is told on the next frame that draws the conversation.
+/// Tells the app ([`ask_to_close`]) and asks the engine with `POST /api/browser/close`; a
+/// failure is told on the next frame that draws the conversation.
 fn close_window(egui: &Context, ctx: &AreaCtx<'_>, press: Press) {
     edit(egui, |s| *s.under_way(press) = true);
+    ask_to_close(egui);
     let egui = egui.clone();
     ctx.engine().call(
         EngineCall::post("/api/browser/close", "{}"),
@@ -231,16 +253,20 @@ fn close_window(egui: &Context, ctx: &AreaCtx<'_>, press: Press) {
     );
 }
 
-/// The pill's body: a slowly breathing border, or the ring of the screenshot that landed at
-/// `ring`. Neither moves with reduced motion.
+/// The pill's body: a border that breathes slowly while a turn runs in the conversation and is
+/// still otherwise, and the ring of the screenshot that landed at `ring`. Neither moves with
+/// reduced motion.
 fn paint_body(painter: &Painter, rect: Rect, ring: Ring, now: f64) {
     let egui = painter.ctx();
     let l = look(egui);
     let radius = HEIGHT / 2.0;
     let mut breath = 0.45;
     if !reduced_motion(egui) {
-        let phase = f32::from_f64((now / BREATH).fract() * TAU);
-        breath = 0.45 - 0.25 * phase.cos();
+        let turn = signals::turn_runs(egui) == Some(true);
+        if turn {
+            let phase = f32::from_f64((now / BREATH).fract() * TAU);
+            breath = 0.45 - 0.25 * phase.cos();
+        }
         if let Ring::Since(at) = ring {
             // `ease-out`: the ring grows to 18px and fades.
             let left = 1.0 - f32::from_f64((now - at) / PULSE).clamp(0.0, 1.0);
@@ -248,7 +274,7 @@ fn paint_body(painter: &Painter, rect: Rect, ring: Ring, now: f64) {
             let ring = Stroke::new(18.0 * grown, alpha(l.accent, 0.75 * (1.0 - grown)));
             painter.rect_stroke(rect, radius, ring, StrokeKind::Outside);
             egui.request_repaint();
-        } else {
+        } else if turn {
             egui.request_repaint_after(BREATH_FRAME);
         }
     }
@@ -335,8 +361,32 @@ fn pill(ui: &mut Ui, column: Rect, view: &View, state: &State, now: f64) -> (f32
 }
 
 /// Draws the pill in its row at the top of the conversation column and takes that row from `ui`:
-/// what is laid out next starts under it.
+/// what is laid out next starts under it. [`keep_place`] then moves the thread along.
 pub(super) fn ui(chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    let egui = ui.ctx().clone();
+    let taken = row(chat, ui, ctx);
+    edit(&egui, |s| {
+        s.shift = taken - s.taken;
+        s.taken = taken;
+    });
+}
+
+/// Moves the thread's scroll offset by what the row took or gave back this frame, so what the
+/// reader looks at stays where it is. Call inside the thread's `ScrollArea`, after its content.
+pub(super) fn keep_place(ui: &Ui) {
+    let shift = edit(ui.ctx(), |s| std::mem::take(&mut s.shift));
+    if shift == 0.0 {
+        return;
+    }
+    // The tenth of a point over lands a thread at its end exactly on the end, so that it goes on
+    // following new text. A positive scroll delta moves the content down, against the offset.
+    ui.scroll_with_delta_animation(vec2(0.0, -(shift + 0.1)), ScrollAnimation::none());
+    // Lay the thread out again at the new offset before this frame shows.
+    ui.ctx().request_discard("agent browser row");
+}
+
+/// Draws the row, if the pill shows. Returns the height it took from `ui`.
+fn row(chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) -> f32 {
     let egui = ui.ctx().clone();
     let now = ui.input(|i| i.time);
     let still = reduced_motion(&egui);
@@ -359,7 +409,9 @@ pub(super) fn ui(chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
             .tone(ToastTone::Danger),
         );
     }
-    let Some(view) = &state.view else { return };
+    let Some(view) = &state.view else {
+        return 0.0;
+    };
 
     // The column reaches past the 26 by 8 the shell keeps free around an area.
     let column = ui
@@ -375,7 +427,9 @@ pub(super) fn ui(chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     }
     let row = TOP + height + TOP;
     edit(&egui, |s| s.row = row);
-    ui.add_space(ui.available_height().clamp(0.0, row));
+    let taken = ui.available_height().clamp(0.0, row);
+    ui.add_space(taken);
+    taken
 }
 
 #[cfg(test)]
@@ -400,6 +454,30 @@ mod tests {
         assert!(asks(Some(one.clone())));
         assert!(!asks(Some(one)));
         assert!(asks(None));
+    }
+
+    #[test]
+    fn the_border_breathes_only_while_a_turn_runs() {
+        let ctx = Context::default();
+        let delay = |runs: Option<bool>| {
+            if let Some(runs) = runs {
+                signals::set_turn(&ctx, runs);
+            }
+            let mut last = Duration::ZERO;
+            // A few frames take what was asked before.
+            for _ in 0..5 {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, HEIGHT));
+                    paint_body(ui.painter(), rect, Ring::None, 1.0);
+                });
+                last = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                out.textures_delta.clear();
+            }
+            last
+        };
+        assert_eq!(delay(None), Duration::MAX, "before the conversation said");
+        assert!(delay(Some(true)) <= BREATH_FRAME);
+        assert_eq!(delay(Some(false)), Duration::MAX);
     }
 
     #[test]

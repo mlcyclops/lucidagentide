@@ -24,9 +24,8 @@ open points in `docs/parity/evidence/OLD-WINDOW.md`.
 
 ## The agent's browser
 
-A top-level window beside LUCID's (`views::Source::Agent`), not a child view of it. ADR-R002 item 1 speaks of views placed
-in a panel; this window is placed by the desktop, so its reason (z-order, no position on Wayland) does not apply. The
-panel queue `Views` carries it, so the Linux library needed no new function.
+A top-level window beside LUCID's (`views::Source::Agent`), not a child view of it (ADR-R016). The panel queue `Views`
+carries it, so the Linux library needed no new function.
 
 | | Linux, `WebKitGTK` 2.40 | Windows, `WebView2` | macOS 11, `WKWebView` |
 | --- | --- | --- | --- |
@@ -34,14 +33,24 @@ panel queue `Views` carries it, so the Linux library needed no new function.
 | Script world of our own | `call_async_javascript_function` | `Page.createIsolatedWorld` | `callAsyncJavaScript` in a `WKContentWorld` |
 | Picture | `snapshot` | `Page.captureScreenshot` | `takeSnapshot` |
 | No request reaches the engine's port | content filter | host rule of the browser, proved before the first page | content rule list |
-| Storage of its own | folder | folder | data store by name, from macOS 14; in memory before |
+| Storage of its own | folder, for the user alone | folder | WebKit's own store under a name, from macOS 14; in memory before |
+| Page processes in a sandbox | bubblewrap, asked for by us | the browser's own | the system's |
 | Run | yes | **not run**, compiled only | **not run**, compiled only |
 
 - The gate (`agent::Gate`) decides every navigation, frames and redirects included: http(s) only, no password in the
   address, never the engine's port. This computer, its network, cloud metadata addresses and hosts the organization's
-  lists stop need a `browser_open` that names them, so the user is asked.
+  lists stop need a `browser_open` that names them; whether the user is asked then is the engine's rule. The gate goes by
+  the address as written, and what a page fetches inside itself is not its matter, apart from the engine's port.
+- A page that wanted something this window does not open is told in the next picture's title and in the pill, without
+  advice: the words of a page must not lead the agent anywhere.
 - The title names the site and is set by us, because a page chooses its own title.
-- Downloads, permissions, full screen and second windows are refused; the address of a second window loads in this one.
+- Downloads, permissions, full screen and second windows are refused; the address of a second window loads in this one
+  when it is http(s). An empty window or a document of the page's own does not replace the page.
+- Linux: file chooser, print and sign-in dialogs are canceled, since they are outside the page. This window uploads no
+  files. Script dialogs (`alert`) are shown in the page and wait for the user.
+- Linux: `WebKit` starts page processes in bubblewrap only when asked before the first one, and ends the whole app when
+  that fails. So it is tried first, and without it the browser does not open and says why. wry has no call for a context
+  of ours; it takes one through `with_related_view`.
 - `WebKit` forgets a named script world with its last holder. The window holds it, or nothing in `globalThis` lasts from
   one script to the next.
 - `WebKit` tells no end for a load to a `#place` on the same page, and does not say which page an end is of. `Told` in
@@ -50,11 +59,50 @@ panel queue `Views` carries it, so the Linux library needed no new function.
 - `WebKitGTK` takes a key only after the page has answered the last one. A text of more than 32 characters (200 with line
   breaks in it) goes in as one; the line breaks at its end stay the Enter key.
 - An event of a page wakes the app in the library too: `lucid_web_wait` ends and says so.
-- macOS: wry names no reason for a failed load, a page's own `window.close()` does nothing, Cmd+Q, H, M and W are refused.
+- macOS: wry names no reason for a failed load; Cmd+Q, H, M and W are refused. A press on a `select` or a file field is
+  answered with why, as are Space and the arrows on a focused `select`; `browser_run` chooses options. Drag and drop is not
+  done, sliders and canvases are dragged. The page is asked first, and a frame of another site cannot be.
+- macOS: a picture is `takeSnapshot`'s, which leaves out WebGL and video. Typed keys go through the user's input source,
+  which may compose them; `Do::Fill` does not. Storage is in WebKit's own store under a name made from the folder.
+- Windows: a file chooser is taken over by `Page.setInterceptFileChooserDialog`, `window.print()` does nothing. wry waits
+  without a time limit for WebView2 to start, on the app's window thread, as for the panels' pages.
+- A page that asks for a sign-in shows the server's own 401 page; no dialog asks for a name and password.
 
-With a real web view, by hand, in an environment that has `WebKitGTK` and a screen:
-`RUSTFLAGS="--cfg lucid_webkitgtk" xvfb-run cargo test -p lucid-webview --test agent_window -- --ignored` and
-`... cargo test -p lucid-app a_goal_is_worked -- --ignored`.
+### Switched off on Windows and macOS until this list has passed (ADR-R016)
+
+`browser_open` refuses there. `LUCID_AGENT_BROWSER=1` in LUCID's environment switches it on for a tester. Use the packaged
+app. When all points hold on a system, take it out of `not_yet` (`lucid-app/src/agent_browser.rs`) and note who, when and
+which version here.
+
+1. The window test passes: `tests/agent_window.rs`, commands below.
+2. An https page and an `http://` page open.
+3. macOS: the cursor in LUCID's message box, then the agent presses Enter and letters on a page without a field. Nothing
+   reaches LUCID. Again with an approval card open.
+4. A picture of a long page, then a click on a small target at its far right and at its bottom. Again at 150 % (Windows)
+   and on Retina.
+5. `aB7/ ü€😀`, `Control+A`, a field filled. macOS: again with an input source that is not US.
+6. The X during a load and at rest, `window.close()` of a page, open again, quit LUCID with the window open.
+7. `page#place` twice, a host that is not there, a bad certificate, a download, a link to a local address.
+8. A `<select>`, a file field, `alert()` and a sign-in dialog: LUCID stays usable.
+9. A slider, then a draggable element, with the real mouse over another program.
+10. LUCID minimized, the agent's window covered: clicks and pictures. Also a page with WebGL.
+11. Camera, location, clipboard and screen sharing asked for by a page.
+12. Signed in, closed, opened again: kept on Windows and from macOS 14.
+
+### The window tests
+
+`tests/agent_window.rs` goes through one window on a real web view: loading, aiming, typing, drag and drop, redirects, the
+engine's port, dialogs, permissions, the X. It names each step, and a step a system cannot do is skipped by name. It does
+nothing without `--ignored`. From `native/`:
+
+| System | Command | Needs |
+| --- | --- | --- |
+| Linux | `RUSTFLAGS="--cfg lucid_webkitgtk" xvfb-run -a cargo test --locked -p lucid-webview --test agent_window -- --ignored` | WebKitGTK 4.1, bubblewrap, xdg-dbus-proxy, a screen |
+| Windows | `cargo test --locked -p lucid-webview --test agent_window -- --ignored` | WebView2 runtime, a user logged in at the desktop (no service session) |
+| macOS | the same as Windows | a user logged in at the desktop; nobody at the keyboard, one step needs the front window |
+
+`cargo test --locked -p lucid-app --bin lucid-app a_goal_is_worked -- --ignored` works a goal on a real page through the
+app's own steps, on Linux with the same flags. The Linux job of `package-rust.yml` runs both.
 
 ## TypeScript copied
 
