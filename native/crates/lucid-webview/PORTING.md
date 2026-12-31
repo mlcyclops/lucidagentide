@@ -42,7 +42,7 @@ carries it, so the Linux library needed no new function.
 | No request reaches the engine's port | content filter | host rule of the browser, proved before the first page | content rule list |
 | Storage of its own | folder, for the user alone | folder | WebKit's own store under a name, from macOS 14; in memory before |
 | Page processes in a sandbox | bubblewrap, asked for by us | the browser's own | the system's |
-| Run | yes | **not run**, compiled only | **not run**, compiled only |
+| Run | yes | by the window test; the list below **not tried** | **not run**, compiled only |
 
 - The gate (`agent::Gate`) decides every navigation, frames and redirects included: http(s) only, no password in the
   address, never the engine's port. This computer, its network, cloud metadata addresses and hosts the organization's

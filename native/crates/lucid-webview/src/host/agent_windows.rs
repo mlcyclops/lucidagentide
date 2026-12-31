@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The agent's window on Windows: a window of our own with a `WebView2` in it, driven by the `DevTools` protocol.
-//! Not run yet: it was written from Microsoft's and the protocol's documents, and only compiled.
+//! Run by `tests/agent_window.rs` on a Windows machine; the list to try by hand is in `PORTING.md`.
 //!
 //! The engine is kept out of the pages' reach by a host rule of the browser itself, `MAP *:port ^NOTFOUND`, which
 //! holds for every request of the network stack: frames of other sites, workers and `WebSockets` too.
