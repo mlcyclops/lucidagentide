@@ -425,7 +425,7 @@
     {
       "name": "code-graph",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/codegraph"
       ],
