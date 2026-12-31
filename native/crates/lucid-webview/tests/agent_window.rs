@@ -101,7 +101,6 @@ fn page(path: &str, elsewhere: u16) -> (String, String) {
             </script>"
                 .to_owned(),
         ),
-        "/close" => html("<title>Close</title><script>window.close()</script>".to_owned()),
         _ => html("other".to_owned()),
     }
 }
@@ -267,6 +266,33 @@ impl Rig {
     }
 }
 
+/// Asks the window of this name to close, as its X does.
+fn press_x(name: &str) {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask};
+    let (x, screen) = x11rb::connect(None).expect("the screen");
+    let atom = |name: &[u8]| {
+        let asked = x.intern_atom(false, name).expect("asked");
+        asked.reply().expect("an atom").atom
+    };
+    let (protocols, delete) = (atom(b"WM_PROTOCOLS"), atom(b"WM_DELETE_WINDOW"));
+    let mut windows = vec![x.setup().roots[screen].root];
+    while let Some(window) = windows.pop() {
+        let title = x.get_property(false, window, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 1000);
+        let title = title.expect("asked").reply().map(|r| r.value);
+        if title.is_ok_and(|t| t == name.as_bytes()) {
+            let event = ClientMessageEvent::new(32, window, protocols, [delete, 0, 0, 0, 0]);
+            x.send_event(false, window, EventMask::NO_EVENT, event)
+                .expect("sent");
+            x.flush().expect("sent");
+            return;
+        }
+        let inside = x.query_tree(window).expect("asked").reply();
+        windows.extend(inside.map(|r| r.children).unwrap_or_default());
+    }
+    panic!("no window named {name}");
+}
+
 /// GTK lives on one thread, so all of it is one test.
 #[test]
 #[ignore = "needs WebKitGTK and a screen"]
@@ -348,6 +374,7 @@ fn the_agents_window() {
     rig.drag((650.0, 130.0), (900.0, 160.0));
     std::thread::sleep(Duration::from_millis(300));
     let dropped = rig.js("document.body.dataset.drop");
+
     // The window still answers to the mouse after it.
     rig.js("void (document.body.dataset.clicks = '')");
     std::thread::sleep(Duration::from_millis(600));
@@ -399,8 +426,11 @@ fn the_agents_window() {
     assert!(!gone.is_empty(), "a reason");
     rig.load(&at("/next")).expect("and the window still works");
 
-    // The page closes itself: the same end as the user's X.
-    rig.view.ask(9_000, Do::Load(at("/close")));
+    // The user's X. The window says whose page it shows.
+    press_x(&format!(
+        "LUCID agent browser: http://127.0.0.1:{}",
+        web.port
+    ));
     rig.wait("the end", |r| r.closed);
     drop(rig);
     let _ = std::fs::remove_dir_all(store);

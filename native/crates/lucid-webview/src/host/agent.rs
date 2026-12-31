@@ -86,7 +86,8 @@ impl Told {
         self.change(|p| p.title = title);
     }
 
-    fn loaded(&self) {
+    /// The page has loaded.
+    pub(super) fn loaded(&self) {
         if self.left.take() {
             return;
         }
@@ -112,10 +113,6 @@ impl Told {
     }
 
     /// The page went to another address before it had loaded. Its own redirect goes on; a stopped one is a failure.
-    #[cfg_attr(
-        windows,
-        expect(dead_code, reason = "WebView2 reports one end per page")
-    )]
     pub(super) fn went_on(&self) {
         if self.page.borrow().stopped.is_some() {
             self.failed("the page was left");

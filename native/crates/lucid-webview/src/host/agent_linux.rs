@@ -357,7 +357,8 @@ fn send(view: &webkit2gtk::WebView, mut event: gdk::Event, whose: Seat) {
         Seat::Keyboard => s.keyboard(),
     });
     event.set_device(device.as_ref());
-    gtk::main_do_event(&mut event);
+    // Not `gtk::main_do_event`: a running drag is GDK's, which takes its events from the queue.
+    event.put();
 }
 
 /// The X11 key of an Electron key name or a character.
