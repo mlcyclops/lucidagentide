@@ -455,8 +455,9 @@ What differs from the engine:
   helper is installed.
 
 Limits, the same as in the engine: a variable of the shell that is not LUCID's or omp's, an API key among them, does not
-reach the session, and a `SCANNER_PYTHON` outside the folders above is not readable there. `git` in a session goes
-through the engine's broker; a session without an engine has none, and `git` says so.
+reach a session in an MXC container (one in an AppContainer has them all), and a `SCANNER_PYTHON` outside the folders
+above is not readable in either. `git` in a session goes through the engine's broker; a session without an engine has
+none, and `git` says so.
 
 `differential_windows.rs` compares with the `windows` part of `sandbox.json`: requests, arguments, folders, variables,
 choice and sentences. `native/fixtures/lucid-cli/windows_sandbox_proof.ts` tries on a real Windows machine what a session

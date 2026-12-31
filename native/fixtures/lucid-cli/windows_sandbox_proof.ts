@@ -4,8 +4,10 @@
 // Proves on a real Windows machine that `lucid` contains its agent. This file is both the test and, with LUCID_PROOF set,
 // the agent that `lucid` starts and that tries what a session must not be able to do.
 //
-//   bun native/fixtures/lucid-cli/windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none>
+//   bun native/fixtures/lucid-cli/windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none> [<omp's script>]
 //
+// A package starts its own omp only. For the lucid.exe of an unpacked copy of one, the third word is that omp's script
+// (dist/cli.js): the real omp is asked for its first answer, and then its script is overwritten with this file.
 // The second word is the container that has to be used; `none` when this machine is not set up for one. The container's
 // loopback exemption (`lucid-appcontainer.exe --register-loopback`) has to be registered before, and SCANNER_PYTHON set.
 // Works in a home folder of its own; exits 1 when a check fails.
@@ -61,8 +63,8 @@ async function agent(ask: Ask) {
 }
 
 async function prove() {
-  const [lucid, kind] = process.argv.slice(2);
-  if (!lucid || !kind) throw new Error("usage: windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none>");
+  const [lucid, kind, script] = process.argv.slice(2);
+  if (!lucid || !kind) throw new Error("usage: windows_sandbox_proof.ts <lucid.exe> <helper|mxc|none> [<omp's script>]");
   const root = join(realpathSync.native(tmpdir()), `lucid-proof-${process.pid}`), home = join(root, "home");
   const failed: string[] = [];
   const check = (what: string, ok: boolean, saw: unknown = "") => {
@@ -72,7 +74,7 @@ async function prove() {
   mkdirSync(join(home, ".omp"), { recursive: true });
   mkdirSync(join(home, "AppData", "Local"), { recursive: true });
   mkdirSync(join(root, "beside"));
-  writeFileSync(join(home, ".omp", "lucid-egress.json"), JSON.stringify({ allowHosts: ["example.com"] }));
+  writeFileSync(join(home, ".omp", "lucid-egress.json"), JSON.stringify({ allowHosts: ["example.com"], alwaysAskHosts: ["example.org"] }));
 
   // omp as Bun installs it on Windows: an .exe that is not started itself, and beside it the name of the script.
   const modules = join(root, "omp", "node_modules"), omp = join(modules, ".bin", "omp.exe");
@@ -81,7 +83,8 @@ async function prove() {
   writeFileSync(omp, "");
   writeFileSync(join(modules, ".bin", "omp.bunx"), Buffer.from("proof\\cli.js\"\0bun \0", "utf16le"));
   writeFileSync(join(modules, "proof", "package.json"), JSON.stringify({ type: "module" }));
-  writeFileSync(join(modules, "proof", "cli.js"), new Bun.Transpiler({ loader: "ts", target: "bun" }).transformSync(readFileSync(import.meta.path, "utf8")));
+  const agentScript = new Bun.Transpiler({ loader: "ts", target: "bun" }).transformSync(readFileSync(import.meta.path, "utf8"));
+  writeFileSync(join(modules, "proof", "cli.js"), agentScript);
   const policy = join(root, "policy.json");
   writeFileSync(policy, JSON.stringify({ security: { exec: { requireIsolation: true } } }));
 
@@ -111,6 +114,23 @@ async function prove() {
   };
 
   const run = (s: ReturnType<typeof scenario>) => spawnSync(lucid, ["acp"], { env: s.env, cwd: root, input: "from-stdin", encoding: "utf8", timeout: 240_000 });
+  if (script) {
+    const s = scenario("omp", "wait");
+    // The answer ends the wait: with its input closed at once, omp may end before it answers.
+    const p = spawn(lucid, ["acp"], { env: s.env, cwd: root, stdio: ["pipe", "pipe", "pipe"] });
+    let out = "", err = "";
+    p.stdout.on("data", (d) => { out += d; });
+    p.stderr.on("data", (d) => { err += d; });
+    p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}\n');
+    for (let i = 0; i < 600 && !out.includes('"id":1') && p.exitCode === null; i++) await Bun.sleep(200);
+    check("the real omp answers from inside", out.includes('"result"') && err.includes("not isolated") === (kind === "none"), `${out.slice(0, 200)} ${err.slice(-1500)}`);
+    p.stdin.end();
+    for (let i = 0; i < 50 && p.exitCode === null; i++) await Bun.sleep(200);
+    p.kill("SIGKILL");
+    const left = await gone(s.ws, []);
+    check("nothing is left of it", left.length === 0, left);
+    writeFileSync(script, agentScript);
+  }
   {
     const s = scenario("normal", "exit");
     const r = run(s);
@@ -132,8 +152,9 @@ async function prove() {
         check("no direct connection to an address", seen.direct !== "connected", seen.direct);
         check("no direct connection to a name", seen.named !== "connected", seen.named);
         check("an allowed site is reached through the proxy", seen.allowed === "200", seen.allowed);
-        check("a site nobody allowed is refused by the proxy", seen.refused !== "200", seen.refused);
-        check("a variable of the shell stays outside", seen.secret === "", seen.secret);
+        check("a site to ask about is refused by the proxy", seen.refused !== "200", seen.refused);
+        // The helper hands on its own variables, as the launcher does on every system; the executor makes new ones.
+        if (kind === "mxc") check("a variable of the shell stays outside", seen.secret === "", seen.secret);
       }
       const left = await gone(s.ws, seen.pids);
       if (contained) check("nothing is left after a normal end", left.length === 0, left);
@@ -145,22 +166,26 @@ async function prove() {
     const ran = existsSync(join(s.ws, "seen.json"));
     check("required isolation: contained, or nothing starts", kind === "none" ? r.status === 1 && !ran : ran, r.stderr.split("\n").filter((l) => l.includes("CLOSED")).join(" "));
   }
-  if (kind !== "none") {
+  // Without a container lucid.exe has no container program below it. These two are the comparison then.
+  const least = kind === "none" ? 2 : 3;
+  {
     const s = scenario("kill", "wait");
     const p = spawn(lucid, ["acp"], { env: s.env, cwd: root, stdio: ["pipe", "ignore", "inherit"] });
     const runs = await until(join(s.ws, "seen.json"));
     check("the agent runs", runs);
     const pids = runs ? s.seen().pids : [];
     const before = processes(s.ws, pids);
-    check("the processes are seen while it runs", before.length >= 3, before);
+    check("the processes are seen while it runs", before.length >= least, before);
     p.kill("SIGKILL");
     const left = await gone(s.ws, pids);
     check("nothing is left after lucid was killed", left.length === 0, left);
   }
-  if (kind !== "none") {
+  {
     const s = scenario("interrupt", "interrupt");
-    // A console of its own, 97 by 33, with this one's environment.
-    const start = `$p = Start-Process cmd -PassThru -WindowStyle Hidden -WorkingDirectory '${root}' -ArgumentList '/c mode con cols=97 lines=33 & "${lucid}" acp'; $null = $p.Handle; Set-Content '${join(s.ws, "console")}' $p.Id; $p.WaitForExit(); Set-Content '${join(s.ws, "code")}' $p.ExitCode`;
+    // A console of its own, 97 by 33, with this one's environment. A CI runner starts its steps with Ctrl+C ignored,
+    // and every process inherits that; a terminal does not.
+    const start = `Add-Type -Namespace W -Name C -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool a);'
+$null = [W.C]::SetConsoleCtrlHandler([IntPtr]::Zero, $false); $p = Start-Process cmd -PassThru -WindowStyle Hidden -WorkingDirectory '${root}' -ArgumentList '/c mode con cols=97 lines=33 & "${lucid}" acp'; $null = $p.Handle; Set-Content '${join(s.ws, "console")}' $p.Id; $p.WaitForExit(); Set-Content '${join(s.ws, "code")}' $p.ExitCode`;
     spawn("powershell", ["-NoProfile", "-Command", start], { env: s.env, stdio: "ignore" });
     const runs = await until(join(s.ws, "seen.json"));
     check("the agent runs in a console", runs);
@@ -176,7 +201,7 @@ $null = [W.C]::FreeConsole(); $a = [W.C]::AttachConsole(${console_}); $null = [W
     check("Ctrl+C reaches the agent", pressed === 0 && (await until(join(s.ws, "interrupt-1"), 10_000)), pressed);
     await Bun.sleep(3000);
     const alive = processes(s.ws, seen.pids);
-    check("the session goes on after a Ctrl+C the agent handles", !existsSync(join(s.ws, "code")) && alive.length >= 3, alive);
+    check("the session goes on after a Ctrl+C the agent handles", !existsSync(join(s.ws, "code")) && alive.length >= least, alive);
     press();
     check("a second Ctrl+C, on which the agent ends, ends lucid", await until(join(s.ws, "code"), 20_000));
     const code = existsSync(join(s.ws, "code")) ? readFileSync(join(s.ws, "code"), "utf8").trim() : "";
