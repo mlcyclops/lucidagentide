@@ -85,6 +85,30 @@ fn text_field_context_menu_opens_on_secondary_click() {
     }
 }
 
+/// The press on a row takes the focus off the field, and an unfocused `TextEdit` drops its
+/// selection: Cut must still find it.
+#[test]
+fn text_field_menu_cuts_the_selection() {
+    let mut h = Harness::new_ui_state(
+        |ui, value: &mut String| {
+            text_field(ui, value, "Session name");
+        },
+        "hello".to_owned(),
+    );
+    h.run();
+    h.get_by_role(Role::TextInput).focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run();
+    h.get_by_role(Role::TextInput).click_secondary();
+    h.run();
+    h.get_by_label("Cut Ctrl+X").click();
+    h.step();
+    let cut = h.output().platform_output.commands.clone();
+    assert_eq!(cut, [egui::OutputCommand::CopyText("hello".to_owned())]);
+    assert_eq!(h.state(), "");
+}
+
 struct Act(&'static str, Option<&'static str>, Option<&'static str>);
 
 impl Rankable for Act {

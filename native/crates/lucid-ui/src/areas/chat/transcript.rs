@@ -23,6 +23,7 @@ use lucid_ui_kit::parts::thread::{Speaker, THREAD_GAP, THREAD_PAD, THREAD_WIDTH,
 use lucid_ui_kit::type_scale::CAPTION;
 use lucid_ui_kit::widgets::tooltip;
 
+use super::copy_menu;
 use super::cull::Cull;
 use super::events::ChatEvent;
 use super::images::ChatImage;
@@ -777,6 +778,9 @@ impl Transcript {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 lucid_ui_kit::clip::report_clip(ui);
+                let click = copy_menu::right_click(ui);
+                // The finished reply under the right click.
+                let mut answer = None;
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 // `.thread`: centered, `max-width: min(1320px, 96vw)`, 22px at its sides.
                 let all = ui.available_rect_before_wrap();
@@ -826,16 +830,28 @@ impl Transcript {
                         if i < last && self.cull.skip(ui, (i, at.id(i)), || words(e)) {
                             continue;
                         }
+                        let top = ui.cursor().top();
                         let drawn = self.cull.draw(ui, (i, at.id(i)), |ui| {
                             entry_ui(ui, at, e, after, now, hook)
                         });
                         if drawn.is_some() {
                             out = drawn;
                         }
+                        if let Entry::Assistant(t) = e
+                            && !t.live
+                            && click.is_some_and(|p| (top..ui.cursor().top()).contains(&p.y))
+                        {
+                            answer = Some(i);
+                        }
                     }
                     hook(ui, Slot::Tail);
                     ui.add_space(8.0);
                 });
+                let answer = answer.and_then(|i| match self.entries.get(i) {
+                    Some(Entry::Assistant(t)) => Some(t.text.trim()),
+                    _ => None,
+                });
+                copy_menu::show(ui, click, answer);
                 scroll_keys(ui);
             });
         out

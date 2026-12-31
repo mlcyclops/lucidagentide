@@ -29,6 +29,7 @@ pub use floating::{Dialog, Dock, Drawer, Scrim, dialog_actions, dialog_header, p
 pub use icon_button::{IconButton, IconButtonKind};
 pub(crate) use input::frame_field;
 pub use input::{SearchInput, TextInput};
+pub(crate) use menu::popup_menu;
 pub use menu::{context_menu, menu_item, menu_surface, tip};
 pub use row::{ListRow, RowKind};
 pub use segmented::{Tab, segmented, segmented_tips, tab_strip};

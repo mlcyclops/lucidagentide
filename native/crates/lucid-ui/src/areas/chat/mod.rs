@@ -6,6 +6,7 @@
 pub mod answer;
 pub mod approvals;
 pub mod composer;
+mod copy_menu;
 mod cull;
 pub mod events;
 pub(crate) mod goal;

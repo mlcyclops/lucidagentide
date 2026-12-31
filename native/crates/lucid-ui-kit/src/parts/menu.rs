@@ -85,7 +85,12 @@ pub fn menu_item(ui: &mut Ui, enabled: bool, label: &str, kbd: &str) -> Response
 /// The kit's context menu on a secondary click on `resp`; `add` draws its [`menu_item`]s and calls
 /// `ui.close()` when one was picked.
 pub fn context_menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
-    Popup::context_menu(resp)
+    popup_menu(Popup::context_menu(resp), add);
+}
+
+/// [`context_menu`] on a `popup` the caller anchored and opens itself.
+pub(crate) fn popup_menu(popup: Popup<'_>, add: impl FnOnce(&mut Ui)) {
+    popup
         .frame(Frame::NONE)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .info(egui::UiStackInfo::new(egui::UiKind::Menu).with_tag_value(

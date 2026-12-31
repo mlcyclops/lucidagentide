@@ -502,3 +502,19 @@ Differences from the old app:
   Preview does not discard it.
 - A refused `mailto:` or other non-http link says "Link not opened"; the old app says nothing.
 
+## Right-click menus (P-SECACK.1, P-COPY.1, `ctxmenu.ts`)
+
+The message box and the Timeline filter take the kit's field menu (`clipboard_menu`): Cut, Copy, Paste,
+Select all. The thread has the Copy menu (`copy_menu.rs`): Copy, Copy code block, Copy answer. Tests:
+`tests/chat_ctxmenu.rs`.
+
+Differences from the old app:
+
+- "Copy answer" is on the chat's finished answers. The old app has it on Ask Lucid answers only.
+- egui drops a selection on any press: while text is selected, a right press on the thread is kept from egui,
+  so a right click anywhere on the thread keeps the selection (Chromium may drop it outside the selection).
+  A pick or Esc then drops the highlight.
+- Code in tool views has no "Copy code block".
+- No "Clipboard blocked" toast: egui reports no refused clipboard.
+- The goal form's and the Ask Lucid input's fields have no menu yet.
+

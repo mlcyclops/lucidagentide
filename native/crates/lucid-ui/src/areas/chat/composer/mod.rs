@@ -22,7 +22,7 @@ use egui::{
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, clipboard_menu, one_line_label, tooltip};
 
 use self::attach_menu::{PlusEvent, PlusItemId, PlusMenu, PlusMenuConfig};
 use self::attachments::{
@@ -741,7 +741,7 @@ impl Composer {
                     .max_height(max)
                     .min_scrolled_height(max)
                     .show(ui, |ui| {
-                        ui.add(
+                        let field = ui.add(
                             TextEdit::multiline(&mut self.text)
                                 .id(id)
                                 .frame(Frame::NONE)
@@ -749,7 +749,8 @@ impl Composer {
                                 .desired_rows(1)
                                 .desired_width(f32::INFINITY)
                                 .layouter(&mut layouter),
-                        )
+                        );
+                        clipboard_menu(&field, &mut self.text);
                     })
                     .content_size
                     .y

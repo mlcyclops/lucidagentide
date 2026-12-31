@@ -1224,7 +1224,10 @@ impl Hud {
 
     /// `.checkin-card`.
     fn checkin_ui(&mut self, ui: &mut Ui, now: f64, staged: usize) -> Option<HudAction> {
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        // A menu over the card takes Esc first.
+        if !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.checkin_open = false;
             return None;
         }
