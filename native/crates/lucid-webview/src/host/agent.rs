@@ -111,9 +111,10 @@ impl Told {
             url.set_fragment(None);
             Some((url, place))
         };
-        let now = page_of(&self.page.borrow().url);
-        let here = matches!((now, page_of(&url)), (Some((now, _)), Some((to, true))) if now == to);
-        if !here {
+        let shown = self.page.borrow().url.clone();
+        let here = matches!((page_of(&shown), page_of(&url)), (Some((now, _)), Some((to, true))) if now == to);
+        // `WebKitGTK` loads the page again when it is given the very address it shows.
+        if !here || (cfg!(target_os = "linux") && shown == url) {
             return;
         }
         self.awaited.replace(None);
