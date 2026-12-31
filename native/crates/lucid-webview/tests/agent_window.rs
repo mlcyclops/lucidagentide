@@ -381,6 +381,10 @@ fn the_agents_window() {
         json!({"a": 1})
     );
     assert!(rig.ask(Do::Script("nothing.here".into())).is_err());
+    // What one of them keeps, the next one finds, and the page does not.
+    rig.js("void (globalThis.kept = {n: 7})");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.js("globalThis.kept?.n ?? 0"), json!(7));
 
     // Drag and drop between elements.
     rig.js("void window.scrollTo(0, 0)");

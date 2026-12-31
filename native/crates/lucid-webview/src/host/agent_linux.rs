@@ -11,7 +11,10 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use javascriptcore::ValueExt as _;
 use serde_json::{Value, json};
-use webkit2gtk::{SettingsExt as _, WebViewExt as _, ffi};
+use webkit2gtk::{
+    SettingsExt as _, UserContentInjectedFrames, UserContentManagerExt as _, UserScript,
+    UserScriptInjectionTime, WebViewExt as _, ffi,
+};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix as _, WebViewExtUnix as _};
 
 use super::agent::{Answer, Told};
@@ -51,6 +54,18 @@ impl Window {
             .build_gtk(&window)
             .map_err(|e| format!("the system web view could not start: {e}"))?;
         let view = web.webview();
+        // `WebKit` forgets a named script world with the last thing that is in it, and our scripts keep what they know of
+        // the page there between two calls. An empty script stays in it as long as the view.
+        if let Some(manager) = view.user_content_manager() {
+            manager.add_script(&UserScript::for_world(
+                "0",
+                UserContentInjectedFrames::TopFrame,
+                UserScriptInjectionTime::Start,
+                WORLD,
+                &[],
+                &[],
+            ));
+        }
         if let Some(settings) = webkit2gtk::WebViewExt::settings(&view) {
             // A page over the whole screen could look like anything.
             settings.set_enable_fullscreen(false);

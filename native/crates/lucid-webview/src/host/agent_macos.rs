@@ -54,6 +54,9 @@ pub(super) struct Window {
     view: Retained<WKWebView>,
     native: Retained<NSWindow>,
     mtm: MainThreadMarker,
+    /// Held as long as the window: `WebKit` forgets a named script world with its last holder, and our scripts keep what
+    /// they know of the page there between two calls.
+    world: Retained<WKContentWorld>,
     told: Rc<Told>,
     load: Rc<Load>,
     watch: Retained<NSTimer>,
@@ -135,6 +138,8 @@ impl Window {
             view,
             native,
             mtm,
+            // SAFETY: on the main thread.
+            world: unsafe { WKContentWorld::worldWithName(ns_string!("lucid-agent"), mtm) },
             told: Rc::clone(told),
             load,
             watch,
@@ -293,8 +298,6 @@ impl Window {
 
     pub(super) fn script(&self, js: &str, done: Answer) {
         let body = NSString::from_str(&format!("return JSON.stringify(await (\n{js}\n)) ?? null;"));
-        // SAFETY: on the main thread. One name gives one world.
-        let world = unsafe { WKContentWorld::worldWithName(ns_string!("lucid-agent"), self.mtm) };
         let done = Cell::new(Some(done));
         let ran = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
             let Some(done) = done.take() else { return };
@@ -316,7 +319,7 @@ impl Window {
                     &body,
                     None,
                     None,
-                    &world,
+                    &self.world,
                     Some(&ran),
                 );
         }

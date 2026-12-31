@@ -979,4 +979,136 @@ mod tests {
             "{title}"
         );
     }
+
+    /// The steps of `browser_run` on a real page in a real window. It needs a build with the web view and a screen:
+    /// `RUSTFLAGS="--cfg lucid_webkitgtk" xvfb-run cargo test -p lucid-app a_goal_is_worked -- --ignored`.
+    #[test]
+    #[ignore = "needs a web view and a screen"]
+    fn a_goal_is_worked_on_a_real_page() {
+        use std::io::{Read as _, Write as _};
+
+        const PAGE: &str = "<title>Trip</title><form><input id=from aria-label=From>\
+            <select id=class aria-label=Class><option value=a>First</option><option value=b>Second</option></select>\
+            <button id=go type=button onclick=\"this.textContent='Gone'\">Go</button></form>\
+            <div id=lid style='display:none;position:fixed;inset:0;background:#fff'></div>\
+            <p style='margin-top:3000px'>End</p>";
+        let site = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!("http://{}/", site.local_addr().expect("address"));
+        std::thread::spawn(move || {
+            for mut stream in site.incoming().flatten() {
+                let _ = stream.read(&mut [0; 4096]);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
+                let _ = write!(
+                    stream,
+                    "{head}\r\nContent-Length: {}\r\n\r\n{PAGE}",
+                    PAGE.len()
+                );
+            }
+        });
+
+        let views = Views::default();
+        let mut host = lucid_webview::host::Host::new(views.clone(), std::sync::Arc::new(|| ()))
+            .expect("a build with the web view");
+        let worker = std::thread::spawn(move || goal(&views, &url));
+        /// The agent's window asks nothing of LUCID's.
+        struct NoWindow;
+        impl winit::raw_window_handle::HasWindowHandle for NoWindow {
+            fn window_handle(
+                &self,
+            ) -> Result<
+                winit::raw_window_handle::WindowHandle<'_>,
+                winit::raw_window_handle::HandleError,
+            > {
+                Err(winit::raw_window_handle::HandleError::Unavailable)
+            }
+        }
+        while !worker.is_finished() {
+            host.run(&NoWindow);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if let Err(why) = worker.join() {
+            std::panic::resume_unwind(why);
+        }
+    }
+
+    /// The other side of [`a_goal_is_worked_on_a_real_page`].
+    fn goal(views: &Views, url: &str) {
+        let store = std::env::temp_dir().join(format!("lucid-agent-goal-{}", std::process::id()));
+        let window = AgentWindow {
+            engine_port: 9,
+            store: store.clone(),
+        };
+        let mut live = Live::open(views, &egui::Context::default(), &window);
+        live.ask(Do::Load(url.to_owned()), OPEN_LIMIT)
+            .expect("loads");
+        let mut shot = None;
+        let mut step = |live: &mut Live, command: &Value| {
+            Hands {
+                window: live,
+                shot_width: &mut shot,
+            }
+            .run(command)
+        };
+        let look = |step: &mut dyn FnMut(&mut Live, &Value) -> Result<Extra, Failed>,
+                    live: &mut Live| {
+            step(live, &json!({ "op": "snapshot" })).expect("a snapshot")["page"].clone()
+        };
+        let find = |page: &Value, kind: &str, label: &str| {
+            let all = page["actions"].as_array().expect("actions");
+            let one = all
+                .iter()
+                .find(|a| a["kind"] == kind && a["label"] == label);
+            one.unwrap_or_else(|| panic!("no {kind} {label} in {all:?}"))
+                .clone()
+        };
+        // As `freshnessOf` in the tool.
+        let act = |page: &Value, action: &Value| {
+            let node = action["node"].to_string();
+            let fresh = if action["kind"] == "click" || action["kind"] == "select" {
+                json!({ "page_key": page["page_key"], "guard": page["guards"][&node] })
+            } else {
+                json!({ "marker": page["marker"] })
+            };
+            json!({ "op": "act", "action": action, "fresh": fresh, "text": "Z\u{fc}rich" })
+        };
+
+        let page = look(&mut step, &mut live);
+        assert_eq!(page["title"], "Trip");
+        step(&mut live, &act(&page, &find(&page, "fill", "From"))).expect("filled");
+        let old = page;
+        let page = look(&mut step, &mut live);
+        assert_eq!(find(&page, "fill", "From")["value"], "Z\u{fc}rich");
+        assert_ne!(page["fingerprint"], old["fingerprint"]);
+        // Decided on the page before: nothing is done.
+        let late = step(&mut live, &act(&old, &find(&old, "click", "Go")));
+        assert_eq!(late, Err(stale("page changed since this decision")));
+
+        step(
+            &mut live,
+            &act(&page, &find(&page, "select", "Class -> Second")),
+        )
+        .expect("chosen");
+        let page = look(&mut step, &mut live);
+        find(&page, "select", "Class -> First");
+        step(&mut live, &act(&page, &find(&page, "click", "Go"))).expect("clicked");
+        let page = look(&mut step, &mut live);
+        let gone = find(&page, "click", "Gone");
+        step(
+            &mut live,
+            &act(&page, &find(&page, "scroll", "Scroll down")),
+        )
+        .expect("scrolled");
+        let page = look(&mut step, &mut live);
+        assert_eq!(page["scroll"]["y"], 560);
+        step(&mut live, &act(&page, &find(&page, "scroll", "Scroll up"))).expect("scrolled");
+
+        // Something lies over the button: it is not pressed.
+        let page = look(&mut step, &mut live);
+        let cover = "void (document.getElementById('lid').style.display = 'block')";
+        live.ask(Do::Script(cover.to_owned()), LIMIT)
+            .expect("covered");
+        let covered = step(&mut live, &act(&page, &gone));
+        assert_eq!(covered, Err(stale("target changed or is covered")));
+        let _ = std::fs::remove_dir_all(store);
+    }
 }
