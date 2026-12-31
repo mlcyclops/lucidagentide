@@ -290,10 +290,6 @@
       "owner": "typescript",
       "routes": [
         "POST /api/explain",
-        "ANY /api/git-ai/**",
-        "ANY /api/git-ai/commit",
-        "ANY /api/git-ai/draft",
-        "ANY /api/git-ai/status",
         "POST /api/skill-studio/analyze",
         "POST /api/voice/digest"
       ],
@@ -455,6 +451,19 @@
         "ANY /api/market/receipts"
       ],
       "lent": ["POST /api/market/auth/renew"],
+      "files": []
+    },
+    {
+      "name": "git-ai",
+      "step": 2,
+      "owner": "typescript",
+      "routes": [
+        "ANY /api/git-ai/**",
+        "ANY /api/git-ai/commit",
+        "ANY /api/git-ai/draft",
+        "ANY /api/git-ai/status"
+      ],
+      "lent": ["POST /api/git-ai/draft"],
       "files": []
     },
     {
