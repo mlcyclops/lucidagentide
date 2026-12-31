@@ -6,7 +6,7 @@
 //! Pipeline, in the TS order: math extraction ([`math::extract_math`]) then [`math::emojify`] on the raw
 //! text, then `pulldown-cmark` (GFM tables, strikethrough, task lists; soft breaks are line breaks like
 //! marked's `breaks: true`) into a [`Doc`], then [`show`] draws it with egui. No HTML is ever rendered:
-//! raw HTML shows as its literal text, and a link whose href `DOMPurify` would drop renders as plain text.
+//! raw HTML shows as literal text. Only [`parse_chat`] also keeps local document targets for confirmation.
 
 pub mod math;
 pub mod prose;
@@ -134,7 +134,7 @@ pub struct Span {
     pub emphasis: bool,
     /// Inside `~~`.
     pub strike: bool,
-    /// Sanitized link target; `None` for plain text or a link `DOMPurify` would strip.
+    /// Link target for the caller's navigation policy; `None` for plain text or a dropped link.
     pub link: Option<String>,
 }
 
@@ -163,12 +163,29 @@ pub enum SpanKind {
 /// Parse a reply the way `renderMarkdown` does.
 #[must_use]
 pub fn parse(text: &str) -> Doc {
+    reply(text, Reply::General)
+}
+
+/// Parse a Main or Fleet chat turn for a caller that confirms local document clicks.
+#[must_use]
+pub fn parse_chat(text: &str) -> Doc {
+    reply(text, Reply::Chat)
+}
+
+#[derive(Clone, Copy)]
+enum Reply {
+    General,
+    Chat,
+}
+
+fn reply(text: &str, scope: Reply) -> Doc {
     let (marked, store) = math::extract_math(text);
     let src = math::emojify(&marked);
     build(
         &src,
         Builder {
             store: &store,
+            chat: matches!(scope, Reply::Chat),
             ..Builder::default()
         },
     )
@@ -245,6 +262,7 @@ struct Builder<'a> {
     store: &'a [MathSpan],
     /// A file rather than a reply ([`parse_document`]).
     document: bool,
+    chat: bool,
     frames: Vec<Frame>,
     inline: Option<(InlineKind, Vec<Span>)>,
     code: Option<(String, String)>,
@@ -434,8 +452,11 @@ impl Builder<'_> {
             Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.strike += 1,
             Tag::Link { dest_url, .. } => {
-                let ok = link_href_allowed(&dest_url)
-                    && (!self.document || document_link_allowed(&dest_url));
+                // Preserve the original href, never a decoded path. Relative links already pass
+                // the sanitizer; only the chat click handler knows their trusted root.
+                let ok = (link_href_allowed(&dest_url)
+                    && (!self.document || document_link_allowed(&dest_url)))
+                    || (self.chat && lucid_base::chat_document::document_link(&dest_url));
                 self.links.push(ok.then(|| dest_url.into_string()));
             }
             _ => {}

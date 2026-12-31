@@ -225,7 +225,7 @@ impl AssistantTurn {
     fn doc(&mut self) -> &Doc {
         if self.doc.as_ref().is_none_or(|(g, _)| *g != self.generation) {
             self.parses += 1;
-            self.doc = Some((self.generation, markdown::parse(&self.text)));
+            self.doc = Some((self.generation, markdown::parse_chat(&self.text)));
         }
         &self.doc.get_or_insert_with(|| (0, Doc::default())).1
     }
@@ -393,7 +393,7 @@ impl Transcript {
     pub fn push_user(&mut self, text: impl Into<String>) {
         self.settle();
         let text = text.into();
-        let doc = markdown::parse(&text);
+        let doc = markdown::parse_chat(&text);
         self.entries.push(Entry::User {
             text,
             doc,
@@ -450,7 +450,7 @@ impl Transcript {
         self.entries.push(if role == "user" {
             Entry::User {
                 text: text.to_owned(),
-                doc: markdown::parse(text),
+                doc: markdown::parse_chat(text),
                 images: Vec::new(),
             }
         } else {
@@ -861,16 +861,26 @@ fn is_coarse(name: &str) -> bool {
     COARSE_KINDS.iter().any(|k| name.eq_ignore_ascii_case(k))
 }
 
-/// Draws a parsed reply. A clicked link leaves as egui `OpenUrl`, which `ChatArea::ui` takes
-/// back and routes through `AreaCtx::open_external`.
+/// Goal reports keep their web-only route through the checked `OpenUrl` collector.
 pub(super) fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) {
-    let pressed = prose::prose(ui, doc, ends);
-    if let Some(url) = pressed.link {
+    if let Some(url) = draw_prose(ui, doc, ends) {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
+}
+
+/// Only clicks in a message can propose a document. A platform `OpenUrl` command cannot.
+pub(super) fn chat_prose(ui: &mut Ui, doc: &Doc, ends: Ends) {
+    if let Some(url) = draw_prose(ui, doc, ends) {
+        super::parts::document::clicked(ui.ctx(), url);
+    }
+}
+
+fn draw_prose(ui: &mut Ui, doc: &Doc, ends: Ends) -> Option<String> {
+    let pressed = prose::prose(ui, doc, ends);
     if let Some(code) = pressed.code {
         ui.ctx().data_mut(|d| d.insert_temp(view_code_id(), code));
     }
+    pressed.link
 }
 
 /// Where [`prose`] leaves a pressed "View in IDE"; `ChatArea::ui` takes it back and raises it.
@@ -948,7 +958,7 @@ fn entry_ui(
         Entry::User { text, doc, images } => {
             let row = ui.scope(|ui| {
                 message(ui, Speaker::User, at.asker, |ui| {
-                    prose(ui, doc, Ends::Trim);
+                    chat_prose(ui, doc, Ends::Trim);
                     sent_images_ui(ui, images);
                 });
             });
@@ -1009,7 +1019,7 @@ fn turn_ui(
     if let Some(parts) = &t.parts {
         parts_ui(ui, id.with("parts"), parts);
     } else if !t.text.is_empty() {
-        prose(ui, t.doc(), Ends::Trim);
+        chat_prose(ui, t.doc(), Ends::Trim);
     }
     if let Some(goal) = &mut t.goal {
         goal.ui(ui, id.with("goal"));

@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value as Json;
 
+use super::super::chat::parts::document::Links;
 use super::super::{AreaCtx, EngineCall};
 use super::model::dock::{
     FOLLOW_MAX, FollowCandidate, FollowState, lane_busy, pick_follows, should_follow,
@@ -146,8 +147,10 @@ pub(super) struct Lanes {
     wake: bool,
     /// The lanes that hold a watch.
     follows: Vec<String>,
-    /// Links clicked in a reply, opened through `AreaCtx::open_external` on the next frame.
-    links: Vec<String>,
+    /// A click in this draw, paired with the card that painted the link.
+    clicked: Option<(String, String)>,
+    /// A question belongs to one lane, working folder and incarnation.
+    links: Links<(String, String, u64)>,
     /// When the shown status landed (s), to age its progress sample.
     seen: Option<f64>,
     /// Controls pressed since the last frame, by lane id.
@@ -189,7 +192,7 @@ impl Lanes {
                     if t.role == super::model::dock::Role::Assistant && !c.docs.contains_key(&t.id)
                     {
                         c.docs
-                            .insert(t.id.clone(), lucid_ui_kit::markdown::parse(&t.text));
+                            .insert(t.id.clone(), lucid_ui_kit::markdown::parse_chat(&t.text));
                     }
                 }
             }
@@ -240,14 +243,46 @@ impl Lanes {
         }
     }
 
-    /// Opens clicked links, runs pressed controls, settles their replies, and asks the transcript reads due
-    /// this frame.
+    pub(super) fn cancel_link(&mut self) {
+        self.links.cancel();
+    }
+
+    /// Consume the click before the next status poll can replace the lane. Recheck its
+    /// identity every frame, including while the policy checks are in flight.
+    pub(super) fn links_ui(
+        &mut self,
+        ui: &egui::Ui,
+        ctx: &AreaCtx<'_>,
+        status: Option<&FleetStatus>,
+    ) {
+        if let Some((id, url)) = self.clicked.take() {
+            let Some(lane) = status.and_then(|s| s.lanes.iter().find(|l| l.id == id)) else {
+                self.links.cancel();
+                if ctx.open_external(&url).is_err() {
+                    ctx.toast(lucid_ui_kit::widgets::ToastOpts::new(
+                        "Link not opened",
+                        "The lane is unavailable.",
+                    ));
+                }
+                return;
+            };
+            let source = (id, lane.cwd.clone(), lane.respawns);
+            self.links
+                .click(ui.ctx(), ctx, url, source, Some(&lane.cwd));
+        }
+        self.links.show(ui.ctx(), ctx, |(id, cwd, respawns)| {
+            status.is_some_and(|s| {
+                !s.restoring
+                    && s.lanes
+                        .iter()
+                        .any(|l| &l.id == id && &l.cwd == cwd && l.respawns == *respawns)
+            })
+        });
+    }
+
+    /// Runs pressed controls, settles their replies, and asks the transcript reads due this frame.
     pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, status: &FleetStatus, now: f64) {
         let lanes = &status.lanes[..];
-        for url in std::mem::take(&mut self.links) {
-            // The area holds no link policy: open_external decides, and a refused link opens nothing.
-            let _ = ctx.open_external(&url);
-        }
         self.land();
         self.remove_after_copy(ctx);
         self.run_actions(ctx, lanes, now);

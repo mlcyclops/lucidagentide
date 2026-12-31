@@ -140,10 +140,13 @@ pub(in super::super) fn lane_pane(
         ui.ctx().copy_text(t);
         lanes.copy_written = true;
     }
-    let Lanes { cards, links, .. } = lanes;
-    let card = cards.entry(lane.id.clone()).or_default();
-    // A reply's links go through `AreaCtx::open_external` (next frame).
-    pane(ui, card, lane, fit, links)
+    let card = lanes.cards.entry(lane.id.clone()).or_default();
+    let mut link = None;
+    let height = pane(ui, card, lane, fit, &mut link);
+    if let Some(url) = link {
+        lanes.clicked = Some((lane.id.clone(), url));
+    }
+    height
 }
 
 /// The transcript pane. Turns outside the viewport are skipped by their measured height, and a control only
@@ -153,7 +156,7 @@ fn pane(
     card: &mut Card,
     lane: &Lane,
     fit: Option<f32>,
-    links: &mut Vec<String>,
+    link: &mut Option<String>,
 ) -> f32 {
     let now = ui.input(|x| x.time);
     let all = ui.available_rect_before_wrap();
@@ -180,7 +183,7 @@ fn pane(
                 ui.set_width(ui.available_width());
                 ui.set_min_height((least - OUT_PAD.sum().y - 1.0).max(0.0));
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                turns(ui, card, lane, vp, now, links);
+                turns(ui, card, lane, vp, now, link);
             });
         });
         if card.note.as_ref().is_some_and(|(_, at)| now - at >= NOTE_S) {
@@ -227,7 +230,7 @@ fn scrollbar(ui: &mut Ui) {
 }
 
 /// Everything in the pane: the turns, the working line, the note.
-fn turns(ui: &mut Ui, card: &mut Card, lane: &Lane, vp: Rect, now: f64, links: &mut Vec<String>) {
+fn turns(ui: &mut Ui, card: &mut Card, lane: &Lane, vp: Rect, now: f64, link: &mut Option<String>) {
     let l = look(ui.ctx());
     let mut safe = ui.clip_rect();
     if card.jump_shown {
@@ -259,7 +262,7 @@ fn turns(ui: &mut Ui, card: &mut Card, lane: &Lane, vp: Rect, now: f64, links: &
         }
         let h = ui
             .push_id(&t.id, |ui| {
-                turn(ui, card, i, t, safe, &mut toggle, &mut copy, links);
+                turn(ui, card, i, t, safe, &mut toggle, &mut copy, link);
             })
             .response
             .rect
@@ -450,7 +453,7 @@ fn turn(
     safe: Rect,
     toggle: &mut Option<String>,
     copy: &mut Option<usize>,
-    links: &mut Vec<String>,
+    link: &mut Option<String>,
 ) {
     let l = look(ui.ctx());
     let reply = t.role == TurnRole::Assistant;
@@ -482,9 +485,11 @@ fn turn(
             block(ui, &mut |ui| {
                 let out = match card.docs.get(&t.id) {
                     Some(doc) => prose::prose_lane(ui, doc),
-                    None => prose::prose_lane(ui, &markdown::parse(&t.text)),
+                    None => prose::prose_lane(ui, &markdown::parse_chat(&t.text)),
                 };
-                links.extend(out.link);
+                if out.link.is_some() {
+                    *link = out.link;
+                }
             });
         }
         if let Some(e) = &t.error {

@@ -35,7 +35,9 @@ const POLICY_ON: &str =
 #[derive(Default, Clone)]
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
-    body: Option<&'static str>,
+    body: Option<Arc<str>>,
+    /// Per-test replies for workspace and policy reads.
+    reads: std::collections::HashMap<&'static str, String>,
     held: Arc<Mutex<Vec<EngineReply>>>,
     needed: Arc<Mutex<usize>>,
 }
@@ -49,9 +51,9 @@ impl fmt::Debug for FakeEngine {
 }
 
 impl FakeEngine {
-    fn answering(body: &'static str) -> Self {
+    fn answering(body: &str) -> Self {
         Self {
-            body: Some(body),
+            body: Some(Arc::from(body)),
             ..Self::default()
         }
     }
@@ -64,6 +66,9 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = self.reads.get(call.path.as_str()) {
+            return reply(Ok(body.clone()));
+        }
         if let Some(body) = lockdown_off::answer(&call.path) {
             return reply(Ok(body.to_owned()));
         }
@@ -109,8 +114,8 @@ impl Engine for FakeEngine {
             return reply(Ok(r#"{"ok":true,"data":null}"#.to_owned()));
         }
         self.calls.lock().expect("calls lock").push(call);
-        match self.body {
-            Some(body) => reply(Ok(body.to_owned())),
+        match &self.body {
+            Some(body) => reply(Ok(body.to_string())),
             None => self.held.lock().expect("held lock").push(reply),
         }
     }
@@ -380,6 +385,171 @@ fn transcript_links_go_through_open_external() {
         h.state().requests.take_external().is_empty(),
         "javascript refused"
     );
+}
+
+#[derive(Clone, Copy)]
+enum Viewer {
+    Installed,
+    Missing,
+}
+
+fn document_chat(
+    size: Vec2,
+    href: &str,
+    viewer: Viewer,
+) -> (Harness<'static, Direct>, std::sync::mpsc::Receiver<String>) {
+    let reply = serde_json::json!({"type": "done", "text": format!("[Read report]({href})")});
+    let mut engine = FakeEngine::answering(&reply.to_string());
+    engine.reads.insert(
+        "/api/managed",
+        r#"{"ok":true,"data":{"chatDocumentsBlocked":false}}"#.to_owned(),
+    );
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine,
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut opener =
+        matches!(viewer, Viewer::Installed).then(|| lucid_ui::areas::preview::Desktop {
+            views: None,
+            show_in_folder: Arc::new(|_| panic!("a document is not a folder")),
+            open_file: Arc::new(move |path| tx.send(path.to_owned()).is_ok()),
+        });
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_step_dt(0.2)
+        .build_ui_state(
+            move |ui, s: &mut Direct| {
+                if let Some(desktop) = opener.take() {
+                    desktop.install(ui.ctx());
+                }
+                let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+                s.area.composer_ui(ui, &ctx);
+                s.area.ui(ui, &ctx);
+            },
+            state,
+        );
+    h.run();
+    send(&mut h, "links");
+    (h, rx)
+}
+
+fn press_document(h: &mut Harness<'_, Direct>, label: &str) {
+    h.get_by_label(label).click();
+    // Allow the dialog's first paint, movement and half-second input guard to settle.
+    h.run_steps(7);
+    assert!(
+        h.state().requests.take_external().is_empty(),
+        "document reached the URL opener"
+    );
+    assert!(
+        !h.output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))),
+        "document escaped to egui"
+    );
+}
+
+#[test]
+fn document_outside_workspace_needs_a_new_decision_each_time() {
+    let temp = std::env::temp_dir().canonicalize().expect("temp directory");
+    let temp = std::path::Path::new(
+        temp.to_str()
+            .expect("temp path")
+            .trim_start_matches(r"\\?\"),
+    );
+    for (i, size) in [WIDE, NARROW].into_iter().enumerate() {
+        let path = temp.join(format!("lucid report {}-{i}.txt", std::process::id()));
+        let href = url::Url::from_file_path(&path).expect("file URI");
+        let (mut h, opened) = document_chat(size, href.as_str(), Viewer::Installed);
+        press_document(&mut h, "Read report");
+        // The file is not there yet. The question shows the decoded path, not the label or URI.
+        h.get_by_label(path.to_str().expect("path"));
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{report:?}");
+        press_document(&mut h, "Cancel");
+        assert!(h.query_by_label("Open once").is_none());
+        assert_eq!(h.state().requests.take_toasts().len(), 0);
+        assert!(opened.try_recv().is_err());
+
+        press_document(&mut h, "Read report");
+        std::fs::File::create_new(&path).expect("create only after the question");
+        press_document(&mut h, "Open once");
+        let actual = opened.recv_timeout(std::time::Duration::from_secs(3));
+        std::fs::remove_file(&path).expect("remove report");
+        assert_eq!(
+            actual.expect("native handoff"),
+            path.to_str().expect("path")
+        );
+        h.run_steps(2);
+        press_document(&mut h, "Read report");
+        h.get_by_label("Open once");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert!(h.query_by_label("Open once").is_none());
+        assert!(opened.try_recv().is_err());
+    }
+}
+
+#[test]
+fn document_uses_the_current_workspace_and_drops_a_stale_question() {
+    let root = std::env::temp_dir();
+    let (mut h, opened) = document_chat(WIDE, "draft.md", Viewer::Installed);
+    h.state_mut().engine.reads.insert(
+        "/api/workspace",
+        serde_json::json!({"ok":true,"data":{"current":root}}).to_string(),
+    );
+    press_document(&mut h, "Read report");
+    h.get_by_label(root.join("draft.md").to_str().expect("path"));
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+    s.area
+        .on_event(&lucid_ui::areas::ShellEvent::SessionReset, &ctx);
+    h.run_steps(3);
+    assert!(h.query_by_label("Open once").is_none());
+    assert!(opened.try_recv().is_err());
+}
+
+#[test]
+fn document_refuses_missing_desktop_and_rechecks_policy_on_approval() {
+    let href = url::Url::from_file_path(std::env::temp_dir().join("notes.txt")).expect("file URI");
+    let (mut h, _) = document_chat(WIDE, href.as_str(), Viewer::Missing);
+    press_document(&mut h, "Read report");
+    assert!(
+        h.state()
+            .requests
+            .take_toasts()
+            .iter()
+            .any(|t| t.desc.contains("unavailable"))
+    );
+    assert!(h.query_by_label("Open once").is_none());
+
+    let (mut h, opened) = document_chat(WIDE, href.as_str(), Viewer::Installed);
+    for policy in [
+        r#"{"ok":true,"data":{"chatDocumentsBlocked":true}}"#,
+        r#"{"ok":true,"data":{"asksageOnly":false}}"#,
+        r#"{"ok":false,"data":{"chatDocumentsBlocked":false}}"#,
+        r#"{"ok":true,"data":{"chatDocumentsBlocked":"false"}}"#,
+    ] {
+        press_document(&mut h, "Read report");
+        h.state_mut()
+            .engine
+            .reads
+            .insert("/api/managed", policy.to_owned());
+        press_document(&mut h, "Open once");
+        assert!(
+            h.state()
+                .requests
+                .take_toasts()
+                .iter()
+                .any(|t| t.desc.contains("policy")),
+            "{policy}"
+        );
+        assert!(opened.try_recv().is_err());
+    }
 }
 
 #[test]

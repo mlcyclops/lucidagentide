@@ -49,6 +49,7 @@ use super::events::ChatEvent;
 use super::transcript::AssistantTurn;
 use crate::areas::{AreaCtx, ShellEvent};
 
+pub(in crate::areas) mod document;
 pub(crate) mod guest;
 mod old_window;
 mod open_in_editor;
@@ -62,6 +63,7 @@ mod view_code;
 /// A fresh instance of every part. Hooks run in this order.
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
+        Box::new(document::Part::default()),
         Box::new(super::goal::Part::default()),
         Box::new(guest::Part::default()),
         Box::new(old_window::Part),

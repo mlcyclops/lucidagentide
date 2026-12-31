@@ -42,7 +42,7 @@ impl Desktop {
         ctx.data_mut(|d| d.insert_temp(id(), self));
     }
 
-    pub(super) fn of(ctx: &Context) -> Option<Self> {
+    pub(in crate::areas) fn of(ctx: &Context) -> Option<Self> {
         ctx.data(|d| d.get_temp(id()))
     }
 }

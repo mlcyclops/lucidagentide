@@ -61,8 +61,11 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
 ## PR 1: transcript and composer
 
 - JSON is `serde_json::Value` (its 128-level recursion limit makes deep nesting an error, not a
-  crash). `transcript::prose` turns the link the kit's `markdown::show_links` returns into an egui
-  `OpenUrl`, and `ChatArea::ui` routes each through `AreaCtx::open_external` (refused: toast "Link not opened").
+  crash). Main and Fleet message links use the checked browser opener for HTTP(S). A supported
+  document, including one outside the workspace, shows its full path and asks for **Open once**
+  or **Cancel**. Relative paths use Main's workspace or the lane's own folder. Only an approved
+  file is checked and handed to the default app, without changing the agent's access. CUI lockdown,
+  managed restrictions or an unavailable policy block the handoff. Goal reports remain web-only.
 - `events.rs` turns a `lucid_api::ChatEvent`, or one NDJSON line, into the `ChatEvent` union
   (`chat_events.ts`) the area draws; an unknown `type` is `ChatEvent::Unknown`, never a panic.
 - `transcript.rs` appends tokens to the live turn's `String`; settled turns keep their parsed

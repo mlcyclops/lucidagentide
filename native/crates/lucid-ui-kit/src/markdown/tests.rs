@@ -295,6 +295,50 @@ fn markdown_parse_links_are_sanitized() {
 }
 
 #[test]
+fn markdown_chat_document_preserves_encoded_targets_only_for_chat() {
+    #[cfg(windows)]
+    let files = [
+        "file:///C:/Reports/next%20steps.docx",
+        "file://NAS/team/Reports/next%20steps.docx",
+        "C:/Reports/next%20steps.docx",
+        r"C:\Reports\next%20steps.docx",
+    ];
+    #[cfg(not(windows))]
+    let files = ["file:///Reports/next%20steps.docx"];
+    for href in files {
+        let src = format!("[report]({href})");
+        assert!(!link_href_allowed(href));
+        for (doc, expected) in [
+            (parse_chat(&src), Some(href)),
+            (parse(&src), None),
+            (parse_document(&src), None),
+        ] {
+            let Block::Paragraph(p) = &doc.blocks[0] else {
+                panic!()
+            };
+            assert_eq!(p[0].link.as_deref(), expected, "{href}");
+        }
+    }
+}
+
+#[test]
+fn markdown_chat_document_does_not_admit_other_handlers_or_unsafe_file_urls() {
+    let doc = parse_chat(
+        "[report](./docs/a.pdf) [web](https://example.com/a.pdf) [app](custom:a.pdf) \
+         [share](file://host/share/a.exe) [bad](file:///C:/a.exe) [bad](file:///a.exe)",
+    );
+    let Block::Paragraph(p) = &doc.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        p.iter()
+            .filter_map(|s| s.link.as_deref())
+            .collect::<Vec<_>>(),
+        ["./docs/a.pdf", "https://example.com/a.pdf"]
+    );
+}
+
+#[test]
 fn markdown_parse_math_and_quirks() {
     let doc = parse("$$\\int_0^1 x\\,dx$$\n\ncost $5 and $10 :rocket:\n\n`$y$`\n\n<b>raw</b>");
     assert!(

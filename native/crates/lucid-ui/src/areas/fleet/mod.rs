@@ -221,12 +221,14 @@ impl Area for FleetArea {
             event,
             ShellEvent::WorkspaceOpened(_) | ShellEvent::SessionOpened { .. }
         ) {
+            self.fleet.lanes.cancel_link();
             self.agents.main_moved();
         }
         if event.get::<ModelsRefreshed>().is_some() {
             self.fleet.card_models.reread();
         }
         if event.get::<Returned>().is_some() || event.get::<MainMoved>().is_some() {
+            self.fleet.lanes.cancel_link();
             self.agents.main_moved();
         }
         if event.get::<ShowDock>().is_some() {
@@ -317,6 +319,8 @@ impl Area for FleetArea {
         } else {
             view::draw(ui, ctx.palette(), &mut self.fleet);
         }
+        let status = self.fleet.last.as_ref().filter(|_| !self.fleet.offline);
+        self.fleet.lanes.links_ui(ui, ctx, status);
         dock::apply(&mut self.fleet, ctx, now);
         let mut acts = std::mem::take(&mut self.fleet.acts);
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);

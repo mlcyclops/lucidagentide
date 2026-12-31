@@ -7,6 +7,7 @@ pub mod addon_seam;
 pub mod atomic_file;
 pub mod build_capabilities;
 pub mod build_flavor;
+pub mod chat_document;
 pub mod child;
 pub mod common_lock;
 pub mod crash_dumps;

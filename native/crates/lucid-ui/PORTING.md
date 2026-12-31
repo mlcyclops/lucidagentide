@@ -39,7 +39,7 @@ commit in the last column, the one that brought the port in.
 | Theme switch | `AreaCtx::set_theme`, `Requests::take_theme`, applied by `Shell::set_theme` | title bar theme menu |
 | Saved theme | `shell/saved_theme.rs`: the `lucid.theme` preference paints the first frame and the splash, then `data.theme` of `GET /api/settings` wins | `bootTheme`, `pickTheme` and the `getSettings` reconcile in app.ts |
 | In-flight engine tests | `HeldEngine` holds calls until `release` | |
-| Markdown links | `lucid_ui_kit::markdown::show_links` returns the clicked URL; area passes it to `AreaCtx::open_external` | |
+| Markdown links | `AreaCtx::open_external` for HTTP(S); Main and Fleet messages also offer a one-time document confirmation (see `src/areas/chat/PORTING.md`) | |
 | Placeholder fields | `text_field_hint`, `secret_field_hint` | `placeholder` attribute |
 
 Notes:

@@ -6430,6 +6430,9 @@ return Bun.serve({
           locks: managedLocks(mc.config),
           mcpCatalog: managedMcpCatalog(mc.config), // P-SETUX.1 (ADR-0616): org-authorized Quick connect list
           mcpListed: managedMcpListed(mc.config),
+          // The Rust chat asks again on approval. No local path crosses the engine boundary.
+          chatDocumentsBlocked: mc.damaged || managedWorkspaceRoots(mc.config) !== null || asksageOnly() ||
+            managedAsksageOnly(mc.config) || sessionMode(backend.currentSessionId() ?? "") === "cui",
           damaged: mc.damaged, // P-POLICY.5 (ADR-0844)
           reason: mc.reason,
           ignoredVariablePath: mc.ignoredVariablePath,

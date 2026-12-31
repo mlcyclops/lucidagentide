@@ -1251,8 +1251,8 @@ impl Area for ChatArea {
         self.tick(ui, ctx, now);
         self.ask_name(ctx);
         self.composer.set_drop_zone(ui.max_rect());
-        // Areas never open links themselves. Take the `OpenUrl` commands the transcript emitted this
-        // draw and hand each to the shell's checked opener instead.
+        // Embedded reports still emit `OpenUrl`. Keep those web-only; message clicks go
+        // straight to the document part, never to a platform URL handler.
         self.poll_runs(ui, ctx);
         let before = ui.ctx().output(|o| o.commands.len());
         let mut picked = None;
