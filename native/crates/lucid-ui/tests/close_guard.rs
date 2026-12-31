@@ -240,11 +240,14 @@ fn unsent_text_in_ask_lucid_is_asked_about() {
 }
 
 fn asks_about_ask_lucid(h: &mut Harness<'static, Shell>, at: &str) {
-    assert!(close(h));
-    assert!(says(
-        h,
-        "You have unsent text in Ask Lucid. Closing now loses it."
-    ));
+    assert!(close(h), "{at}: held back");
+    assert!(
+        says(
+            h,
+            "You have unsent text in Ask Lucid. Closing now loses it."
+        ),
+        "{at}: names the place"
+    );
     let report = audit_harness(h);
     assert!(report.is_clean(), "{at}: {report:?}");
     let layer = |h: &Harness<'static, Shell>, button: &str| {
