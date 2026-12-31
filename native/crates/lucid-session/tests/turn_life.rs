@@ -86,7 +86,7 @@ impl App for Around {
         };
         start.contain(answer).map_err(|e| e.to_string())
     }
-    fn session_opened(&self, client: &AcpClient, _: &str, _: &Value) {
+    fn session_opened(&self, client: &AcpClient, _: &str, _: &Value, _: Opened) {
         self.clients.lock().expect("clients").push(client.clone());
     }
     fn folder(&self) -> PathBuf {

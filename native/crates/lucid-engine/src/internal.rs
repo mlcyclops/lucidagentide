@@ -598,6 +598,36 @@ impl InternalCalls {
         self.done("/internal/chat/ended", turn).await
     }
 
+    /// The model a new session starts on, of those in its `options` (omp's `configOptions`); "" leaves omp's.
+    /// `last`: the one the chat ran on last.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_start_model(
+        &self,
+        options: &serde_json::Value,
+        last: &str,
+    ) -> Result<String, CallError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Offered<'a> {
+            config_options: &'a serde_json::Value,
+            remembered: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Start {
+            model: String,
+        }
+        let offered = Offered {
+            config_options: options,
+            remembered: last,
+        };
+        let start: Option<Start> = self
+            .data("/internal/chat/startup-model", &offered, ANSWER_MAX)
+            .await?;
+        Ok(start.ok_or_else(no_data)?.model)
+    }
+
     /// Whether what a provider said means that the account's limit is used up, by omp's own list of texts.
     ///
     /// # Errors

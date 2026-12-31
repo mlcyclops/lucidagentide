@@ -87,6 +87,8 @@ async fn helper(
                 let text = &body["asked"]["text"];
                 json!({ "text": text, "shown": text, "note": text })
             }
+            // The model the settings of the test ask for last; without one omp's own stands.
+            "/internal/chat/startup-model" => json!({ "model": body["remembered"] }),
             "/internal/chat/usage-limit" => {
                 json!({ "limited": body["error"].as_str().expect("a text").contains("429") })
             }
@@ -359,6 +361,177 @@ fn post(addr: std::net::SocketAddr, path: &str, token: &str, body: &Value) -> St
     format!(
         "POST {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lucid-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {n}\r\n\r\n{body}"
     )
+}
+
+/// What a route of the chat answers to `body`, or to a GET without one.
+async fn ask(addr: std::net::SocketAddr, path: &str, body: Value) -> Value {
+    let mut client = Conn::open(addr).await;
+    let request = if body.is_null() {
+        format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lucid-Token: {TOKEN}\r\n\r\n")
+    } else {
+        post(addr, path, TOKEN, &body)
+    };
+    let (status, _, answer) = client.ask(request).await;
+    assert_eq!(status, 200, "{path}");
+    serde_json::from_slice(&answer).expect("JSON")
+}
+
+/// A message, and all its window gets of the turn.
+async fn tell(addr: std::net::SocketAddr, text: &str) -> String {
+    let mut window = Conn::open(addr).await;
+    let body = json!({ "text": text });
+    window.send(post(addr, "/api/chat", TOKEN, &body)).await;
+    let said = soon("the end of the turn", window.until(b"\"done\"")).await;
+    String::from_utf8(said.expect("a stream")).expect("UTF-8")
+}
+
+/// The JSON of a file, once `ready` says so of it.
+async fn file(path: PathBuf, ready: impl Fn(&Value) -> bool) -> Value {
+    soon("the file", async {
+        loop {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            if let Some(read) = serde_json::from_str(&text).ok().filter(|v| ready(v)) {
+                return read;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+}
+
+/// An omp with two models and a plan mode, that does not take what `refuse` names.
+fn with_modes(refuse: &Value) -> Value {
+    json!({
+        "models": { "offered": ["p/one", "p/two"], "refuse": refuse },
+        "modes": { "offered": ["default", "plan"], "refuse": refuse },
+        "commands": [{ "name": "init", "description": "d" }, { "name": "ask", "input": { "hint": "h" } }],
+        "prompts": { "hello": [{ "chunk": "good day" }], "die": [{ "exit": 3 }] },
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_starts_on_the_model_used_last_and_the_lists_are_kept_for_the_next_run() {
+    let settings = json!({ "lastModel": "p/two", "modelsSeen": ["p/one"] });
+    let mut bench = Bench::with(&settings, None, with_modes(&json!([])));
+    let addr = front(&mut bench).await;
+    let nothing = ask(addr, "/api/config", json!({})).await;
+    assert_eq!(nothing, json!({ "ok": true, "data": [], "asOf": 0 }));
+    assert!(bench.sent().is_empty(), "looking starts no omp");
+
+    let given = ask(addr, "/api/config?fresh=1", json!({})).await;
+    assert_eq!(given["data"][0]["currentValue"], "p/two", "the user's");
+    assert_eq!(given.get("asOf"), None, "omp's own");
+    assert!(tell(addr, "hello").await.contains("good day"));
+    let order: Vec<_> = bench.sent().into_iter().map(|(m, _)| m).collect();
+    let model = order.iter().position(|m| m == "session/set_config_option");
+    let prompt = order.iter().position(|m| m == "session/prompt");
+    assert!(model.is_some() && model < prompt, "{order:?}");
+
+    let root = bench.root();
+    let catalog = file(root.join("data/omp-catalog.json"), |c| {
+        c["commands"].as_array().is_some_and(|c| c.len() == 2)
+    });
+    let catalog = catalog.await;
+    assert_eq!(catalog["v"], 1, "{catalog}");
+    assert_eq!(catalog["configOptions"][0]["currentValue"], "p/two");
+    let kept = file(root.join("data/lucid-gui.json"), |s| {
+        s["modelsSeen"] == json!(["p/one", "p/two"])
+    });
+    assert_eq!(kept.await["lastModel"], "p/two");
+    let commands = ask(addr, "/api/commands", json!({})).await;
+    let shown = json!([{ "name": "init", "description": "d" }, { "name": "ask", "hint": "h" }]);
+    assert_eq!(commands["data"], shown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_omp_does_not_take_is_said_and_nothing_shows_it() {
+    let refuse = json!(["p/two", "plan"]);
+    let mut bench = Bench::with(&json!({}), None, with_modes(&refuse));
+    let addr = front(&mut bench).await;
+    let change = json!({ "configId": "model", "value": "p/two" });
+    let model = ask(addr, "/api/setConfig", change).await;
+    assert_eq!(model["ok"], false, "{model}");
+    let why = model["error"].as_str().expect("why");
+    assert!(why.contains("Unknown ACP model"), "{why}");
+    let shown = ask(addr, "/api/config", json!({})).await;
+    assert_eq!(shown["data"][0]["currentValue"], "p/one", "{shown}");
+
+    for (path, body) in [
+        ("/api/uimode", json!({ "uiMode": "plan" })),
+        ("/api/modes", json!({ "modeId": "plan" })),
+    ] {
+        let mode = ask(addr, path, body).await;
+        assert_eq!(mode["ok"], false, "{mode}");
+    }
+    let back = ask(addr, "/api/uimode", json!({ "uiMode": "agent" })).await;
+    assert_eq!(back["data"]["ui"], "agent", "{back}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_mode_and_the_model_hold_in_the_next_omp_or_no_message_goes_there() {
+    for lost in [false, true] {
+        let mut bench = Bench::with(&json!({}), None, with_modes(&json!([])));
+        let addr = front(&mut bench).await;
+        let change = json!({ "configId": "model", "value": "p/two" });
+        ask(addr, "/api/setConfig", change).await;
+        let plan = ask(addr, "/api/uimode", json!({ "uiMode": "plan" })).await;
+        assert_eq!(plan["data"]["ui"], "plan", "{plan}");
+        if lost {
+            let steps = bench.root().join("steps.json");
+            let mut script = with_modes(&json!(["plan"]));
+            script["chat"] = json!(true);
+            fs::write(steps, script.to_string()).expect("written");
+        }
+        let before = bench.sent().len();
+        ask(addr, "/api/config/refresh", json!({})).await;
+        let said = tell(addr, "hello").await;
+        let sent = bench.sent().split_off(before);
+        let has = |method: &str| sent.iter().any(|(m, _)| m == method);
+        assert!(has("session/load"), "the same conversation: {sent:?}");
+        if lost {
+            assert!(said.contains("did not go back to Plan mode"), "{said}");
+            assert!(!has("session/prompt"), "{sent:?}");
+        } else {
+            assert!(said.contains("good day"), "{said}");
+            let state = ask(addr, "/api/modes", Value::Null).await;
+            assert_eq!(state["data"]["ui"], "plan", "{state}");
+            let config = ask(addr, "/api/config", Value::Null).await;
+            assert_eq!(config["data"][0]["currentValue"], "p/two", "{config}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn full_auto_needs_the_risk_accepted_and_an_organization_that_allows_it() {
+    let mut bench = Bench::with(&json!({}), None, with_modes(&json!([])));
+    let addr = front(&mut bench).await;
+    let auto = json!({ "uiMode": "auto" });
+    let refused = ask(addr, "/api/uimode", auto.clone()).await;
+    let why = "full auto needs an explicit risk acceptance first";
+    assert_eq!(refused, json!({ "ok": false, "error": why }));
+    let yes = json!({ "uiMode": "auto", "acceptRisk": true });
+    let on = ask(addr, "/api/uimode", yes.clone()).await;
+    assert_eq!(on["data"]["ui"], "auto", "{on}");
+    let view = json!({ "allowed": true, "accepted": true, "guests": true });
+    assert_eq!(on["data"]["fullAuto"], view);
+    let kept = bench.root().join("data/lucid-gui.json");
+    assert_eq!(file(kept.clone(), |_| true).await["mainFullAuto"], true);
+    ask(addr, "/api/uimode", json!({ "uiMode": "ask" })).await;
+    assert_eq!(file(kept, |_| true).await["mainFullAuto"], false);
+    let again = ask(addr, "/api/uimode", auto).await;
+    assert_eq!(again["data"]["ui"], "auto", "accepted once: {again}");
+
+    let policy = json!({ "security": { "exec": { "disableDangerMode": true } } });
+    let stored = json!({ "mainFullAuto": true, "fleetAutoRiskAcceptedAt": 1 });
+    let mut bench = Bench::with(&stored, Some(&policy), with_modes(&json!([])));
+    let addr = front(&mut bench).await;
+    let refused = ask(addr, "/api/uimode", yes).await;
+    assert_eq!(refused["error"], "your organization turned full auto off");
+    let state = ask(addr, "/api/modes", Value::Null).await;
+    assert_eq!(state["data"]["ui"], "agent", "not as stored: {state}");
+    let mut bench = Bench::with(&stored, None, with_modes(&json!([])));
+    let state = ask(front(&mut bench).await, "/api/modes", Value::Null).await;
+    assert_eq!(state["data"]["ui"], "auto", "as stored: {state}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

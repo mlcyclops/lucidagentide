@@ -453,7 +453,7 @@ would end that.
 
 ## The chat
 
-Not switched over yet: the owner table gives the chat to the TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `22caf229af05eced4416ac1b3d46d4dac8daef6d`.
+Not switched over yet: the owner table gives the chat to the TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `dda5376c97f50a1c851c1f5890ccb5dd6063b450`.
 
 `src/chat/launch.rs` makes a start of the main agent: what `start()` and `ompConfigs()` do up to the process. The start
 itself is `lucid_models::omp_start`, the sandbox that of `lucid_cli::run`. Before each start the TypeScript engine
@@ -462,7 +462,13 @@ the extensions.
 
 `src/chat/host.rs` is what `prompt()` does around a turn: the rule for the model before every prompt, and three questions
 to the TypeScript engine (`/internal/chat/preamble`, `ended`, `usage-limit`), which still keeps the persona, the profile
-and the logs of turns. The first model of a new session (`applyStartupModel`) and Creator mode are not here yet.
+and the logs of turns.
+
+`src/chat/config.rs` keeps the models, modes and commands of omp and answers `/api/config`, `/api/config/refresh`,
+`/api/setConfig`, `/api/modes`, `/api/uimode` and `/api/commands`. It writes `omp-catalog.json` of
+`desktop/lean_start.ts` (blob `15221f0935bc4073c669c736baa454239096122f`), `lastModel`, `modelsSeen` and `mainFullAuto`.
+Which model a new session starts on depends on the connected accounts, so TypeScript is asked
+(`/internal/chat/startup-model`). omp is not stopped after an idle time yet.
 
 `src/chat/routes.rs` answers `/api/chat`, `attach`, `cancel`, `permission` and `status` when the table gives the group
 `chat` to this program, `src/chat/stream.rs` is `ndjsonStream` of `desktop/chat_stream.ts`. What a message is for the
@@ -478,6 +484,10 @@ On purpose different:
 - A policy that permits no known model refuses the start. TypeScript starts omp and refuses the turn.
 - A message that a running turn does not take (too long, or too many wait) is said to the person with the reason.
   TypeScript drops it without a word.
+- "Refresh models" starts a new omp and goes on with the same conversation, model, mode and thinking. TypeScript opens
+  a new session.
+- A mode or a model that omp refuses is an error to the window. TypeScript shows the mode as if it were set.
+- When a new omp does not go back to Plan mode, no message goes to it until the user chooses the mode again.
 - What came in the 4 ms after a write goes to the window in one piece. TypeScript writes one for each event. An answer
   of 100,000 pieces: some 240 reads for the window, and 12,000 with TypeScript.
 - A window that is 4,096 events behind is let go and attaches again. TypeScript keeps everything in memory.

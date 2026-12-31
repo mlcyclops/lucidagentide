@@ -24,6 +24,7 @@ export const SKILLS_DISCOVER = "/internal/skills/discover";
 export const AGENT_PREPARE = "/internal/agent/prepare";
 export const CHAT_PREAMBLE = "/internal/chat/preamble";
 export const CHAT_ASK = "/internal/chat/ask";
+export const CHAT_MODEL = "/internal/chat/startup-model";
 export const CHAT_ENDED = "/internal/chat/ended";
 export const CHAT_LIMIT = "/internal/chat/usage-limit";
 const BODY_MAX = 64 * 1024;
@@ -62,6 +63,8 @@ export interface InternalCalls {
   /** What stands before the text of the next turn in `session`. */
   chatPreamble(session: string, creator: boolean): Promise<string>;
   chatAsk(asked: Record<string, unknown>, model: string): Promise<ChatAsk>;
+  /** The model a fresh session opens on, of those in its `configOptions`; "" leaves omp's. */
+  chatStartupModel(configOptions: unknown[], remembered: string): string;
   chatEnded(turn: EndedTurn): void;
   /** Whether a provider's error says that the account's limit is used up. */
   isUsageLimit(error: string): boolean;
@@ -149,6 +152,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case AGENT_PREPARE: run = (body) => prepare(calls, body); break;
     case CHAT_PREAMBLE: run = (body) => preamble(calls, body); break;
     case CHAT_ASK: run = (body) => ask(calls, body); break;
+    case CHAT_MODEL: run = ({ configOptions, remembered }) => Array.isArray(configOptions) && typeof remembered === "string"
+      ? done({ model: calls.chatStartupModel(configOptions, remembered) }) : bad("no models"); break;
     case CHAT_ENDED: run = (body) => { const t = endedOf(body); if (!t) return bad("not a turn"); calls.chatEnded(t); return done(); }; break;
     case CHAT_LIMIT: run = ({ error }) => typeof error === "string" ? done({ limited: calls.isUsageLimit(error) }) : bad("no error"); break;
     default: return null;
@@ -158,7 +163,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === CHAT_ENDED || path === CHAT_ASK ? TURN_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

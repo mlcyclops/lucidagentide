@@ -2245,6 +2245,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         "/internal/chat/ask",
         "/internal/chat/ended",
         "/internal/chat/preamble",
+        "/internal/chat/startup-model",
         "/internal/chat/usage-limit",
         "/internal/credentials/reload",
         "/internal/security/block",

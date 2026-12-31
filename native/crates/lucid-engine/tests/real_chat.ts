@@ -22,7 +22,9 @@ const L = await lucid((root) => {
   const settled = { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: "alpha" } }] };
   writeFileSync(steps, JSON.stringify({
     chat: true,
-    models: { offered: ["p/one", "p/two"] },
+    models: { offered: ["p/one", "p/two"], refuse: ["p/gone"] },
+    modes: { offered: ["default", "plan"], refuse: ["nope"] },
+    commands: [{ name: "init", description: "Writes AGENTS.md" }, { name: "ask", input: { hint: "what" } }],
     prompts: {
       hello: [{ thought: "hm" }, { chunk: "good " }, { chunk: "day" }],
       "with a tool": [{ update: call }, { update: settled }, { chunk: "read it" }],
@@ -78,11 +80,39 @@ async function first(r: Response, type: string): Promise<void> {
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+/** The lists of omp and what the user chooses of them. Ends as it began, for the other owner. */
+async function choices(said: Record<string, unknown>): Promise<void> {
+  const get = (path: string): Promise<unknown> => answer(path, undefined, "GET");
+  const ui = (uiMode: unknown, more: object = {}): Promise<unknown> => answer("/api/uimode", { uiMode, ...more });
+  said["the list of omp"] = await get("/api/config?fresh=1");
+  said["the list again"] = await get("/api/config");
+  await until("the commands", async () => (await L.ask("GET", "/api/commands").then((r) => r.json())).data?.length === 2);
+  said.commands = await get("/api/commands");
+  said["the modes"] = await get("/api/modes");
+  said["to plan"] = await ui("plan");
+  said["to ask"] = await ui(" ASK ");
+  said["to creator"] = await ui("creator");
+  said["to full auto"] = await ui("auto", { acceptRisk: true });
+  said["the modes in full auto"] = await get("/api/modes");
+  said["to a number"] = await ui(5);
+  said["omp's own mode"] = await answer("/api/modes", { modeId: "plan" });
+  said["the modes in plan"] = await get("/api/modes");
+  said["no mode"] = await answer("/api/modes", {});
+  said["another model"] = await answer("/api/setConfig", { configId: "model", value: "p/two" });
+  said["the list with it"] = await get("/api/config");
+  await until("the model to be remembered", async () => (await L.ask("GET", "/api/model/last").then((r) => r.json())).data === "p/two");
+  said["the model back"] = await answer("/api/setConfig", { configId: "model", value: "p/one" });
+  await until("the model to be remembered", async () => (await L.ask("GET", "/api/model/last").then((r) => r.json())).data === "p/one");
+  // TypeScript opens another session here, and this program goes on with the same one (chat_launch.rs).
+  said["a new omp"] = await answer("/api/config/refresh", {});
+}
+
 async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; sent: unknown[] }> {
   writeFileSync(trace, "");
   const said: Record<string, unknown> = {};
   const say = (text: string, more: object = {}): Promise<unknown> => answer("/api/chat", { text, ...more });
   said["status before"] = await answer("/api/chat/status", undefined, "GET");
+  await choices(said);
   said.hello = await say("hello", { requestId: "r1", images: [PIXEL, { data: 1 }, null, { data: "", mimeType: "image/png" }] });
   said["status after"] = await answer("/api/chat/status", undefined, "GET");
   said["attach by request"] = await answer("/api/chat/attach", { requestId: "r1" });
@@ -124,6 +154,9 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
 
 await L.run(async () => {
   const door: Door = await L.start();
+  // The risk is accepted once for all runs.
+  await answer("/api/uimode", { uiMode: "auto", acceptRisk: true });
+  await answer("/api/uimode", { uiMode: "agent" });
   const kept: Partial<Record<Owner, { said: Record<string, unknown>; sent: unknown[] }>> = {};
   for (const owner of ["typescript", "rust"] satisfies Owner[]) {
     await L.give(door, { chat: owner });

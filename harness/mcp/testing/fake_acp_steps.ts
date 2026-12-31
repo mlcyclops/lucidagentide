@@ -42,6 +42,9 @@ export interface StepScript {
   agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "as_id" | "error"; refuse?: string[]; settle_model?: "hang" };
   /** The models the chat offers, the first one set. It does not switch to those in `refuse`. */
   models?: { offered: string[]; refuse?: string[] };
+  /** The modes and commands the chat has, as omp names them. It does not take the modes in `refuse`. */
+  modes?: { offered: string[]; refuse?: string[] };
+  commands?: Record<string, unknown>[];
   /** What session/load sends before its answer; "error" refuses it. Unset: it answers {}. */
   load?: Step[] | "error";
   /** Steps by the user's part of the prompt (what follows the first blank line). */
@@ -79,7 +82,10 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
   const said = new Set<string>();
   const running = new Map<string, { id: Message["id"]; canceled: boolean; deaf?: true }>();
   let model = side ? undefined : script.models?.offered[0];
+  let mode = "default";
   const config = (): object => (model === undefined ? {} : { configOptions: [{ id: "model", currentValue: model, options: script.models!.offered.map((value) => ({ value, name: value })) }] });
+  const modes = (): object => (side || !script.modes ? {} : { modes: { availableModes: script.modes.offered.map((id) => ({ id, name: id })), currentModeId: mode } });
+  const commands = (sessionId: string): void => { if (!side && script.commands) put(update(sessionId, { sessionUpdate: "available_commands_update", availableCommands: script.commands })); };
   let sessions = 0;
   let asks = 0;
   const next = (event: string): Promise<void> => { const { promise, resolve } = Promise.withResolvers<void>(); waiting.push({ event, go: resolve }); return promise; };
@@ -141,7 +147,14 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         if (agent.new === "no_id") { ok({}); return; }
         sessions++;
         reportStarted(`s${sessions}`);
-        ok({ [agent.new === "as_id" ? "id" : "sessionId"]: `s${sessions}`, ...config() });
+        mode = "default";
+        ok({ [agent.new === "as_id" ? "id" : "sessionId"]: `s${sessions}`, ...config(), ...modes() });
+        commands(`s${sessions}`);
+        return;
+      case "session/set_mode":
+        if (script.modes?.refuse?.includes(String(msg.params?.modeId))) { put(line({ id: msg.id, error: { code: -32603, message: "Unsupported ACP mode" } })); return; }
+        mode = String(msg.params?.modeId);
+        ok({});
         return;
       case "session/set_config_option":
         if (agent.settle_model === "hang") return;
@@ -152,7 +165,8 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
       case "session/load":
         if (script.load === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no such session" } })); return; }
         for (const s of script.load ?? []) await step(s, sid);
-        ok({});
+        ok(script.modes ? { ...config(), ...modes() } : {});
+        commands(sid);
         return;
       case "session/cancel": {
         const r = running.get(sid);

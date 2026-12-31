@@ -4,9 +4,11 @@
 //! The main chat, on its way from `desktop/acp_backend.ts` into this program. The owner table still gives it to the
 //! TypeScript engine, which then has the only agent of it.
 //!
-//! [`launch`] makes a start of the agent, [`host`] is what a turn needs of the app around it, [`routes`] and
-//! [`stream`] are the way to the window. The turn itself is `lucid_session::turn_life`.
+//! [`launch`] makes a start of the agent, [`host`] is what a turn needs of the app around it, `config` keeps what omp
+//! offers and what is chosen of it, [`routes`] and [`stream`] are the way to the window. The turn itself is
+//! `lucid_session::turn_life`.
 
+mod config;
 pub mod host;
 pub mod launch;
 pub mod routes;

@@ -13,6 +13,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::data_root::discovery_files;
 use lucid_cli::egress::AuditFile;
@@ -41,9 +42,12 @@ use lucid_models::result_window::{
 };
 use lucid_models::short_answers::{Lockdown, Managed, ManagedConfig, ModelFacts, ModelRule};
 use lucid_policy::egress_proxy::{Bind, audit_sink, ensure_egress_proxy};
+use lucid_policy::incident_store::engine_data_root;
 use lucid_policy::judgment_policy::write_judgment_overlay;
 use lucid_policy::lockdown_route::EnclaveProviderRef;
-use lucid_policy::managed_config::{PolicySources, load_policy};
+use lucid_policy::managed_config::{
+    DangerKind, PolicySources, danger_mode_allowed, load_policy, managed_asksage_only,
+};
 use lucid_settings::change::Object;
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::env_name_policy::may_hold_global_env;
@@ -395,6 +399,48 @@ impl Launcher {
         Ok(found.resolution.bin)
     }
 
+    /// The settings as they are now.
+    pub(super) fn values(&self) -> Result<Object, String> {
+        values(&self.settings)
+    }
+
+    /// Changes settings that nothing has to follow.
+    pub(super) fn change(&self, edit: impl FnOnce(&mut Object)) -> Result<(), String> {
+        self.settings.change(edit).map_err(|e| e.to_string())
+    }
+
+    /// Whether the user or the organization keeps the chat to the locked routes (`asksageLocked`).
+    pub(super) fn locked(&self, values: &Object) -> bool {
+        let loaded = load_policy(&self.config.policy);
+        is_on(values, "asksageOnly") || managed_asksage_only(loaded.policy.config())
+    }
+
+    /// Whether the organization leaves full auto to the user.
+    pub(super) fn full_auto_allowed(&self) -> bool {
+        let loaded = load_policy(&self.config.policy);
+        let config = loaded.policy.config();
+        [DangerKind::Exec, DangerKind::Egress]
+            .into_iter()
+            .all(|kind| danger_mode_allowed(kind, config))
+    }
+
+    /// Whether this is a Creator build.
+    pub(super) fn creator_build(&self) -> bool {
+        flavor_info(resolve_build_flavor(Some(&self.config.env), None)).creator_build
+    }
+
+    /// `omp-catalog.json`: what omp offered last. None without a data root of its own.
+    pub(super) fn catalog(&self) -> Option<PathBuf> {
+        let root = self.config.env.get("LUCID_DATA_ROOT").map(String::as_str);
+        let root = engine_data_root(root, self.config.home.to_str())?;
+        Some(root.join("omp-catalog.json"))
+    }
+
+    /// The folder that is chosen now.
+    pub(super) fn chosen_folder(&self) -> Option<PathBuf> {
+        self.config.workspace.current().ok()
+    }
+
     /// The rule for a turn on `current`, of the models omp offers.
     pub(super) fn turn_rule(&self, offered: &[String], current: &str) -> Result<ModelRule, String> {
         let values = values(&self.settings)?;
@@ -450,11 +496,9 @@ impl Launcher {
 
     /// The models omp offered when it ran last (`omp-catalog.json`), then those of the user's own model servers.
     // ponytail: with a managed list and before omp ran once, only the user's own servers are known. Ask omp for its
-    // list here when this program writes the catalog.
+    // list here if a managed install has to work at once.
     fn offered(&self, now: &Now) -> Vec<String> {
-        let root = self.config.env.get("LUCID_DATA_ROOT");
-        let file = root.map(|root| Path::new(root).join("omp-catalog.json"));
-        let read = file.and_then(|file| std::fs::read(file).ok());
+        let read = self.catalog().and_then(|file| std::fs::read(file).ok());
         let catalog: Value = read
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
@@ -684,12 +728,9 @@ fn isolates(resolution: &BackendResolution) -> bool {
 
 /// The settings with their secrets.
 fn values(settings: &SettingsGroup) -> Result<Object, String> {
-    let mut out = None;
-    // It writes nothing when nothing is changed.
     settings
-        .change(|values| out = Some(values.clone()))
-        .map_err(|e| format!("the settings cannot be read: {e}"))?;
-    out.ok_or_else(|| "the settings cannot be read".to_owned())
+        .stored()
+        .map_err(|e| format!("the settings cannot be read: {e}"))
 }
 
 fn local_providers(values: &Object) -> Vec<LocalProviderDef> {

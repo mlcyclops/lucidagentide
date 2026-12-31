@@ -874,7 +874,7 @@ impl FrontDoor {
     /// A request of the group `chat`, which this program answers. A stream holds no guard once it runs.
     fn start_chat(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
         let asked = asked(&request, path);
-        let plan = ChatGroup::plan(asked.method, asked.path);
+        let plan = ChatGroup::plan(asked.method, asked.path, asked.query);
         let (Some(chat), Some(plan)) = (self.chat.as_ref(), plan) else {
             return Err(Refusal::NotServed);
         };

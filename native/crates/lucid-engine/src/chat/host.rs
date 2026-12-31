@@ -9,27 +9,26 @@
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use lucid_models::acp::{AcpClient, RequestOpts};
+use lucid_models::acp::AcpClient;
 use lucid_models::omp_start::Ready;
-use lucid_session::turn_life::{App, Ask, Ended, Prepared};
-use serde_json::{Map, Value, json};
+use lucid_session::turn_life::{App, Ask, Ended, Opened, Prepared};
+use serde_json::{Map, Value};
 
-use super::launch::{Launcher, array, models_of};
+use super::config::{Chosen, Lists};
+use super::launch::{Launcher, models_of};
 use crate::internal::{CallError, ChatAsk, CreatorMode, EndedTurn, Ran};
 use crate::log::log;
-
-/// For omp to change its model.
-const SWITCH: Duration = Duration::from_secs(30);
 
 /// The app around the main chat. A clone is the same one.
 #[derive(Clone)]
 pub struct Host {
-    launcher: Arc<Launcher>,
-    /// `configOptions` of the open session, as omp said them last.
-    options: Arc<Mutex<Value>>,
+    pub(super) launcher: Arc<Launcher>,
+    pub(super) lists: Arc<Mutex<Lists>>,
+    /// Held while they are written down.
+    pub(super) keeping: Arc<Mutex<()>>,
 }
 
 impl fmt::Debug for Host {
@@ -45,54 +44,37 @@ impl Host {
     pub fn new(launcher: Launcher) -> Self {
         Self {
             launcher: Arc::new(launcher),
-            options: Arc::default(),
+            lists: Arc::default(),
+            keeping: Arc::default(),
         }
-    }
-
-    fn options(&self) -> MutexGuard<'_, Value> {
-        self.options.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The model of the open session, empty when omp named none.
-    fn model(&self) -> String {
-        let options = self.options();
-        let option = array(&options).find(|option| option["id"] == "model");
-        let set = option.and_then(|o| o["currentValue"].as_str().or(o["value"].as_str()));
-        set.unwrap_or_default().to_owned()
     }
 
     /// What the message in `body` is to the agent and to the window. Blocks.
     pub(super) fn ask(&self, body: &Map<String, Value>) -> Result<ChatAsk, CallError> {
-        let model = self.model();
+        let model = self.lists().model();
         let asked = self.launcher.calls().chat_ask(&model, body);
         self.launcher.runtime().block_on(asked)
     }
 
     /// The model for this turn (`enforceModelPolicy`). No prompt goes to a model that is not permitted.
     fn permitted_model(&self, client: &AcpClient, session: &str) -> Result<String, String> {
-        let now = self.model();
-        let offered = models_of(&self.options());
+        self.change_model(client, session);
+        let (now, offered) = {
+            let lists = self.lists();
+            if lists.next.is_some() {
+                return Err("The agent has not switched to your model yet, so your message was not sent. Send it again in a moment.".into());
+            }
+            (lists.model(), models_of(&lists.options))
+        };
         let rule = self.launcher.turn_rule(&offered, &now)?;
         let Some(wanted) = rule.for_turn()?.filter(|wanted| *wanted != now) else {
             return Ok(now);
         };
-        let params = json!({ "sessionId": session, "configId": "model", "value": wanted });
-        let limit = RequestOpts {
-            timeout: Some(SWITCH),
-            signal: None,
-        };
-        let switched = client
-            .request("session/set_config_option", Some(params), limit)
-            .wait();
-        match switched {
-            Ok(mut reply) if reply["configOptions"].is_array() => {
-                *self.options() = reply["configOptions"].take();
-            }
-            Ok(_) => {}
-            Err(e) => log(format_args!("chat: the model was not changed: {e}")),
+        if let Err(e) = self.set_option(client, session, "model", &wanted) {
+            log(format_args!("chat: the model was not changed: {e}"));
         }
         // What omp says it is on, not what it was asked for.
-        let now = self.model();
+        let now = self.lists().model();
         let rule = self.launcher.turn_rule(&offered, &now)?;
         if rule.for_turn()?.is_some_and(|wanted| wanted != now) {
             return Err(rule.not_switched().to_owned());
@@ -114,16 +96,29 @@ impl App for Host {
         self.launcher.last().1
     }
 
-    fn session_opened(&self, _: &AcpClient, _: &str, reply: &Value) {
-        // None: the model is not known, and then a rule for models stops the turn.
-        *self.options() = reply["configOptions"].clone();
+    fn session_opened(&self, client: &AcpClient, session: &str, reply: &Value, how: Opened) {
+        self.opened(client, session, reply, how);
+    }
+
+    fn session_update(&self, session: &str, update: &Value) {
+        self.updated(session, update);
     }
 
     fn prepare(&self, client: &AcpClient, session: &str, _: &Ask) -> Result<Prepared, String> {
+        let creator = {
+            let lists = self.lists();
+            if let Some(why) = lists.not_in_mode {
+                return Err(why.into());
+            }
+            if lists.chosen == Chosen::Creator {
+                CreatorMode::On
+            } else {
+                CreatorMode::Off
+            }
+        };
         let model = self.permitted_model(client, session)?;
-        // The modes are not here yet, so the window is never in Creator mode.
         let calls = self.launcher.calls();
-        let asked = calls.chat_preamble(session, CreatorMode::Off);
+        let asked = calls.chat_preamble(session, creator);
         let preamble = self.launcher.runtime().block_on(asked);
         Ok(Prepared {
             preamble: preamble.unwrap_or_else(|e| {

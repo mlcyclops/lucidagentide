@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The routes of the chat: send, attach, status, stop and the answer to a question (`desktop/dev.ts`, `/api/chat*`).
+//! The routes of the chat: send, attach, status, stop and the answer to a question (`desktop/dev.ts`, `/api/chat*`),
+//! and its models, modes and commands.
 
 use std::fmt;
 use std::sync::{Arc, LazyLock};
@@ -12,6 +13,7 @@ use lucid_session::agent_turn::Judge;
 use lucid_session::turn_life::{Ask, Chat, Clocks, Files, NoteRefused, Sent, Window};
 use serde_json::{Map, Value, json};
 
+use super::config::{Fresh, NotMade};
 use super::host::Host;
 use super::stream::Lines;
 use crate::internal::ChatAsk;
@@ -28,6 +30,13 @@ pub(crate) enum Plan {
     Stop,
     Answer,
     Status,
+    Config(Fresh),
+    Refresh,
+    SetConfig,
+    Modes,
+    SetMode,
+    SetUiMode,
+    Commands,
 }
 
 /// An answer, by how the TypeScript engine writes it.
@@ -53,6 +62,18 @@ impl Answer {
     /// What the engine says to a request its handler throws on.
     fn internal_error() -> Self {
         Self::json(&json!({ "ok": false, "error": "internal error" }))
+    }
+
+    /// `made` as `data`, or why there is none.
+    fn made(made: Result<Value, NotMade>) -> Self {
+        match made {
+            Ok(data) => Self::json(&json!({ "ok": true, "data": data })),
+            Err(NotMade::Refused(why)) => Self::json(&json!({ "ok": false, "error": why })),
+            Err(NotMade::Broken(why)) => {
+                log(format_args!("chat: {why}"));
+                Self::internal_error()
+            }
+        }
     }
 
     /// A turn that did not begin.
@@ -99,6 +120,7 @@ impl ChatGroup {
         Self {
             host,
             chat: LazyLock::new(Box::new(move || {
+                app.restore();
                 Chat::new(Box::new(app), judge, clocks, files)
             })),
             ui_token,
@@ -106,13 +128,28 @@ impl ChatGroup {
     }
 
     /// What a request of the group asks; `None` for one the group does not have.
-    pub(crate) fn plan(method: &str, path: &str) -> Option<Plan> {
+    pub(crate) fn plan(method: &str, path: &str, query: Option<&str>) -> Option<Plan> {
         Some(match (method, path) {
             ("POST", "/api/chat") => Plan::Send,
             ("POST", "/api/chat/attach") => Plan::Attach,
             ("POST", "/api/chat/cancel") => Plan::Stop,
             ("POST", "/api/chat/permission") => Plan::Answer,
             ("GET", "/api/chat/status") => Plan::Status,
+            (_, "/api/config") => {
+                let mut query = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
+                let fresh = query.find(|(name, _)| name == "fresh");
+                Plan::Config(if fresh.is_some_and(|(_, value)| value == "1") {
+                    Fresh::Yes
+                } else {
+                    Fresh::No
+                })
+            }
+            ("POST", "/api/config/refresh") => Plan::Refresh,
+            ("POST", "/api/setConfig") => Plan::SetConfig,
+            ("POST", "/api/modes") => Plan::SetMode,
+            (_, "/api/modes") => Plan::Modes,
+            ("POST", "/api/uimode") => Plan::SetUiMode,
+            (_, "/api/commands") => Plan::Commands,
             _ => return None,
         })
     }
@@ -133,11 +170,16 @@ impl ChatGroup {
 
     /// The answer to `plan`, with the request's `body`. Blocks, but not for a turn.
     pub(crate) fn answer(&self, plan: Plan, body: &[u8]) -> Answer {
-        if plan == Plan::Status {
-            return self.status();
-        }
-        if plan == Plan::Stop && body.is_empty() {
-            return self.stop(&Map::new());
+        // LazyLock first: it reads what was known and chosen before.
+        let chat = &*self.chat;
+        match plan {
+            Plan::Status => return self.status(),
+            Plan::Config(fresh) => return Answer::json(&self.host.config(chat, fresh)),
+            Plan::Refresh => return Answer::made(Ok(self.host.refresh(chat))),
+            Plan::Modes => return Answer::made(self.host.modes(chat)),
+            Plan::Commands => return Answer::made(self.host.commands(chat)),
+            Plan::Stop if body.is_empty() => return self.stop(&Map::new()),
+            _ => {}
         }
         // Another value than an object has no fields, null and what is not JSON throw.
         let body = match serde_json::from_slice(body) {
@@ -150,7 +192,28 @@ impl ChatGroup {
             Plan::Attach => self.attach(&body),
             Plan::Stop => self.stop(&body),
             Plan::Answer => self.permission(&body),
-            Plan::Status => self.status(),
+            Plan::SetMode => {
+                let mode = match body.get("modeId") {
+                    None | Some(Value::Null) => "default".to_owned(),
+                    Some(Value::String(mode)) => mode.clone(),
+                    Some(other) => other.to_string(),
+                };
+                Answer::made(self.host.omp_mode(chat, &mode))
+            }
+            Plan::SetUiMode => Answer::made(self.host.ui_mode(chat, &body)),
+            Plan::SetConfig => {
+                let field = |name: &str| body.get(name).and_then(Value::as_str);
+                Answer::made(match (field("configId"), field("value")) {
+                    (Some(id), Some(value)) => self.host.choose(chat, id, value),
+                    _ => Err(NotMade::Refused(
+                        "configId and value must be strings".into(),
+                    )),
+                })
+            }
+            // Answered above.
+            Plan::Status | Plan::Config(_) | Plan::Refresh | Plan::Modes | Plan::Commands => {
+                Answer::internal_error()
+            }
         }
     }
 

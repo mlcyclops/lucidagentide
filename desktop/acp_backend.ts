@@ -1970,8 +1970,13 @@ class Backend {
     return (r.ok && r.model) || "";
   }
 
-  private startupPick(remembered: string): StartupModelPick | null {
-    const current = this.activeModel();
+  /** The model a fresh chat of the Rust engine opens on ("": omp's own stands). `configOptions` is what its omp offers. */
+  startupModelFor(configOptions: unknown[], remembered: string): string {
+    return this.startupPick(remembered, configOptions)?.value ?? "";
+  }
+
+  private startupPick(remembered: string, configOptions: any[] = this.configOptions): StartupModelPick | null {
+    const current = this.activeModel(configOptions);
     const auth = providerAuth();
     // providerConfigured's exact test (renderer/provider_hub.ts), inlined: importing provider_hub would
     // pull the DOM-typed bridge.ts into the server program.
@@ -1984,7 +1989,7 @@ class Backend {
       isLocal: (value) => isLocalModel(value, localPx),
       lastUsed: remembered,
       current,
-      options: this.accessibleModels(),
+      options: this.accessibleModels(false, configOptions),
       // Gov-routed ids belong to the AskSage GATEWAY credential - providerForModel deliberately maps them
       // to the underlying family provider (right for the budget pill, wrong here). Unknown providers
       // (user-added local ones) count as configured: they are only listed because the user added them.
@@ -1997,8 +2002,8 @@ class Backend {
   }
 
   /** P-LOC.1: the omp-reported active model id (from the `model` config option), or "" if unknown. */
-  private activeModel(): string {
-    const opt = this.configOptions.find((c) => c?.id === "model");
+  private activeModel(configOptions: any[] = this.configOptions): string {
+    const opt = configOptions.find((c) => c?.id === "model");
     const v = opt?.currentValue ?? opt?.value;
     return typeof v === "string" ? v : "";
   }
@@ -3242,8 +3247,8 @@ class Backend {
 
   // P-GOAL.6 (ADR-0048): the user's accessible models, as the model config reports them (provider-
   // prefixed value + display name). Empty until omp has reported a config.
-  private accessibleModels(withSeen = false): ModelOption[] {
-    const opt = this.configOptions.find((c) => c?.id === "model");
+  private accessibleModels(withSeen = false, configOptions: any[] = this.configOptions): ModelOption[] {
+    const opt = configOptions.find((c) => c?.id === "model");
     const list = Array.isArray(opt?.options) ? opt!.options : [];
     let models = list.filter((o: any) => o?.value).map((o: any) => ({ value: String(o.value), name: o.name, description: o.description }));
     this.noteSeen(models.map((m: ModelOption) => m.value));

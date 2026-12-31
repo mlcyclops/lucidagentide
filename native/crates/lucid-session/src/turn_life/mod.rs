@@ -31,7 +31,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -97,8 +97,11 @@ pub trait App: Send + Sync {
         json!([])
     }
 
-    /// `session` was opened or loaded in `client`; `reply` has its models and modes.
-    fn session_opened(&self, _client: &AcpClient, _session: &str, _reply: &Value) {}
+    /// `session` is open in `client`; `reply` has its models and modes. Nothing else uses the session meanwhile.
+    fn session_opened(&self, _client: &AcpClient, _session: &str, _reply: &Value, _how: Opened) {}
+
+    /// What omp says of `session` at any time: its commands, options or mode. Called on the thread that reads omp.
+    fn session_update(&self, _session: &str, _update: &Value) {}
 
     /// The last word before a prompt: the model rule, and what goes before the text. Asked again
     /// before a turn goes on in a new omp; only the first prompt gets the preamble.
@@ -117,6 +120,16 @@ pub trait App: Send + Sync {
 
     /// omp was started again, or could not be.
     fn recovered(&self, _recovery: &Recovery) {}
+}
+
+/// How omp got the chat's session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "one or the other")]
+pub enum Opened {
+    /// It is new.
+    New,
+    /// It was read from disk.
+    Loaded,
 }
 
 /// What [`App::prepare`] adds to a prompt.
@@ -527,8 +540,16 @@ impl Inner {
 
     /// A message of omp number `number`, before the turn sees it.
     fn heard(&self, number: u64, method: &str, params: &Value) {
-        let mut pulse = locked(&self.pulse);
         let session = params["sessionId"].as_str().unwrap_or_default();
+        let update = &params["update"];
+        if method == "session/update"
+            && let Some(
+                "available_commands_update" | "config_option_update" | "current_mode_update",
+            ) = update["sessionUpdate"].as_str()
+        {
+            self.app.session_update(session, update);
+        }
+        let mut pulse = locked(&self.pulse);
         if !matches!(&pulse.of, Some((n, s)) if *n == number && s == session) {
             return;
         }
@@ -539,7 +560,6 @@ impl Inner {
             }
             return;
         }
-        let update = &params["update"];
         let id = update["toolCallId"].as_str().unwrap_or_default();
         match update["sessionUpdate"].as_str() {
             Some("tool_call") => {
@@ -712,11 +732,11 @@ impl Inner {
             .request("session/load", Some(params), within(LOAD))
             .wait()
             .map_err(|e| e.to_string())?;
-        self.opened(omp, session, &reply);
+        self.opened(omp, session, &reply, Opened::Loaded);
         Ok(())
     }
 
-    fn opened(&self, omp: &Live, session: &str, reply: &Value) {
+    fn opened(&self, omp: &Live, session: &str, reply: &Value, how: Opened) {
         locked(&self.state).session = Some(session.to_owned());
         write_last_session(
             &self.files.last_session,
@@ -726,7 +746,7 @@ impl Inner {
                 at: epoch_ms(),
             },
         );
-        self.app.session_opened(omp.client(), session, reply);
+        self.app.session_opened(omp.client(), session, reply, how);
     }
 
     /// The chat's session, or a new one. The caller holds `work`.
@@ -742,7 +762,7 @@ impl Inner {
             .map_err(|e| e.to_string())?;
         let id = reply["sessionId"].as_str().or(reply["id"].as_str());
         let id = id.ok_or("the agent opened no session")?;
-        self.opened(omp, id, &reply);
+        self.opened(omp, id, &reply, Opened::New);
         Ok(id.to_owned())
     }
 }
@@ -1034,6 +1054,25 @@ impl Chat {
             return Err("The previous chat session could not be loaded. A new session will start with your next message.".into());
         }
         Ok(())
+    }
+
+    /// Whether an omp or a session is being started or changed now.
+    pub fn opening(&self) -> bool {
+        matches!(self.inner.work.try_lock(), Err(TryLockError::WouldBlock))
+    }
+
+    /// Does `work` with omp and the chat's session, which are opened first when there are none. A turn that runs goes on.
+    ///
+    /// # Errors
+    /// Why there is no session.
+    pub fn in_session<T>(&self, work: impl FnOnce(&AcpClient, &str) -> T) -> Result<T, String> {
+        let (omp, session) = {
+            let _work = locked(&self.inner.work);
+            let omp = self.inner.omp()?;
+            let session = self.inner.session(&omp)?;
+            (omp, session)
+        };
+        Ok(work(omp.client(), &session))
     }
 
     /// Leave the session; the next prompt opens a new one. A running turn is stopped first.

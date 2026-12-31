@@ -572,6 +572,11 @@ impl SettingsGroup {
         Some(owner.ok()?.handle(request))
     }
 
+    /// All of the settings as they are now, with their secrets, for another group of this program. Blocks.
+    pub(crate) fn stored(&self) -> Result<Object, FileError> {
+        Ok(self.owner()?.load()?.values)
+    }
+
     /// A change that another group of this program makes, of settings that nothing has to follow. Blocks.
     pub(crate) fn change(&self, edit: impl FnOnce(&mut Object)) -> Result<(), SaveError> {
         self.owner()?.update(|settings| edit(&mut settings.values))
@@ -609,7 +614,7 @@ impl SettingsGroup {
 
     /// The settings with their secrets.
     fn values(&self) -> Result<Object, Stop> {
-        Ok(self.owner()?.load()?.values)
+        Ok(self.stored()?)
     }
 
     /// Makes `edit` on the settings as they are in the file and writes what it changed, all of it or nothing.
