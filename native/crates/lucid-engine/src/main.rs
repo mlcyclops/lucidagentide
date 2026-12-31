@@ -36,6 +36,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
@@ -51,13 +52,15 @@ use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::settings::{self, SettingsGroup};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
-use lucid_engine::workspace::settings_file;
+use lucid_engine::workspace::{Workspace, settings_file};
 use lucid_policy::managed_config::PolicySources;
+use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
 use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
@@ -251,6 +254,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut whisper = None;
+    let mut settings = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -272,7 +276,12 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 served.clone(),
                 switch.guards(),
             );
-            let link = settings_link(&group, &command.folder, &told, state.subscribe())?;
+            let internal = random_hex::<32>()?;
+            let calls = InternalCalls::new(state.subscribe(), port, &internal);
+            let own = settings_group(&group, &command.folder, &told, calls.clone())?;
+            settings = Some(Arc::clone(&own));
+            let link = settings_link(&group, &command.folder, &told, state.subscribe())?
+                .with_own(Arc::clone(&own), served.clone());
             let voice = voice_group(&group, &command.folder, &told.main_token, link.clone());
             whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
@@ -282,8 +291,6 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
-            let internal = random_hex::<32>()?;
-            let calls = InternalCalls::new(state.subscribe(), port, &internal);
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, link, &calls);
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
@@ -291,6 +298,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             _unsent = Some(ReportUnsent(calls.clone()));
             door = door
                 .with_internal(calls)
+                .with_settings(own)
                 .with_skills(skills)
                 .with_reports(reports);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
@@ -315,6 +323,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(StopWhisper(voice)) = &whisper {
                 old = old.with_voice(Arc::clone(voice));
             }
+            if let Some(settings) = &settings {
+                old = old.with_settings(Arc::clone(settings));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -337,6 +348,11 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(StopWhisper(voice)) = &whisper {
                 let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
             }
+            // Secrets that lie in plain text for a while do not outlast this program.
+            if let Some(settings) = settings {
+                let cleaned = tokio::task::spawn_blocking(move || settings.clean_up());
+                let _ = tokio::time::timeout(LAST_CLEANUP, cleaned).await;
+            }
             // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
             // end of the process, which is when the system lets go of them.
             std::mem::forget((old, switch));
@@ -349,6 +365,43 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// The group `settings`, for the engine installed in `folder` and told what `told` says.
+fn settings_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    calls: InternalCalls,
+) -> Result<Arc<SettingsGroup>, &'static str> {
+    // The add-on lies beside the engine's files, wherever this program is.
+    if let Some(folder) = folder.to_str() {
+        lucid_base::repo_root::look_first_in(folder);
+    }
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, folder, var);
+    let old = group.home.join(".omp").join("lucid-gui.json");
+    let named = var("LUCID_GUI_SETTINGS_FILE").is_some_and(|f| !f.is_empty());
+    let creator = flavor_info(resolve_build_flavor(Some(&group.env), None)).creator_build;
+    // Beside the file that is named, else where it always was: the key's record has its name from this folder.
+    let state = if named { &file } else { &old };
+    let vault = var(VAULT_DIR_ENV).filter(|dir| !dir.is_empty());
+    let vault = vault.map(|dir| folder.join(dir).into_os_string());
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = settings::Config {
+        home: group.home.clone(),
+        settings: file.clone(),
+        before: (!named && !creator && file != old).then(|| old.clone()),
+        vault: EngineVault::system(&engine_vault_dir(state, vault.as_deref())),
+        env,
+        workspace: Workspace::new(group.home.clone(), folder.to_owned(), file.clone()),
+        policy: PolicySources::from_process(),
+        ui_token: told.main_token.clone(),
+        settings_token: told.settings_token.clone().ok_or("no settings token")?,
+        vault_token: told.vault_token.clone().unwrap_or_default(),
+    };
+    Ok(Arc::new(SettingsGroup::new(config, calls)))
 }
 
 /// The one link to the owner of the settings, through which every group of this program changes them.
@@ -495,6 +548,9 @@ fn environment() -> HashMap<String, String> {
 
 /// How long the end of this program waits for the server and the downloads of the group `voice` to end.
 const LAST_VOICE: Duration = Duration::from_secs(5);
+
+/// How long the end of this program waits for its secrets to be taken out of the user's files.
+const LAST_CLEANUP: Duration = Duration::from_secs(5);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {

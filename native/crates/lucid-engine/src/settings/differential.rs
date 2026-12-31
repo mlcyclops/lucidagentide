@@ -200,6 +200,7 @@ impl Lucid {
         let config = Config {
             home: self.home(),
             settings: self.settings(),
+            before: None,
             vault: EngineVault::with_store(&vault, Arc::clone(FipsCrypto::system()), store),
             workspace: Workspace::new(self.home(), REPO.into(), self.settings()),
             policy: PolicySources {

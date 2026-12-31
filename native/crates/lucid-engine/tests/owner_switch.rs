@@ -157,7 +157,7 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 #[cfg(unix)]
@@ -300,7 +300,6 @@ async fn owners_that_cannot_be_used_stop_the_start() {
         (Some(r#"{ "games": "rust" }"#), "there is no group"),
         (Some(r#"{ "skills": "nobody" }"#), "unknown variant"),
         (Some(r#"{ "center": "rust" }"#), "cannot run without"),
-        (Some(r#"{ "settings": "rust" }"#), "cannot run without"),
     ] {
         if let Some(text) = text {
             std::fs::write(file, text).expect("written");
@@ -474,7 +473,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {

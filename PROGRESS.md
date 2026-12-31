@@ -7331,3 +7331,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** An account switched twice, or while the agent starts, keeps the chat's session, mode and model; a model that cannot be set again is named in the chat; Bedrock, Vertex and Azure sign-ins let a prompt out; a refused prompt shows its reason and comes back to the composer; a click on a page's own section never leaves the preview.
 - **stubbed:** a `.env` file in the workspace that only omp reads is not looked at for a sign-in.
 - **next:** the Rust chat shows the reason of a refused attachment, not the "still busy" text.
+
+## Rust engine: settings and the vault (P-RUST.SETTINGS, ADR-0872)
+- **shipped:** `lucid-engine-rs` answers and owns the group `settings` and the vault's routes; the TypeScript engine behind it sends its changes; a held file on Windows is tried again and a failed save keeps the old file.
+- **stubbed:** nine requests stay with TypeScript (Headroom, the AskSage lists and persona, the limits probe, the test of own model servers).
+- **next:** the chat's groups read settings and keys in Rust; Headroom and the AskSage lists move with them.

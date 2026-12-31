@@ -77,6 +77,7 @@ export const NOT_ASKING: Record<string, string> = {
   "desktop/creator_openfilm.ts": "writes through the object dev.ts gives it, and that asks",
   "desktop/eval_metrics_log.ts": "only POST /api/eval/report calls it, a route of the same group, which an engine without the group refuses",
   "desktop/settings_store.ts": "has parts of its own (docs/parity/settings-path.md); the engine refuses to start when they do not fit the table",
+  "desktop/vault_destinations.ts": "a private folder for each call; every engine pushes the secrets that it stored itself",
   "desktop/engine_vault.ts": "every engine writes it, under a lock of its own",
 };
 

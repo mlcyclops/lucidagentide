@@ -16,7 +16,12 @@ While the TypeScript engine and the Rust engine run side by side, one program wr
 
 **The token** comes in the engine's start line, as `settingsToken` ([engine-start-line.md](engine-start-line.md)). A Rust engine never takes it from the environment. A TypeScript engine with a start line does the same: it only reads the settings until it has the line, and then takes its part. One that is started without a line reads `LUCID_SETTINGS_TOKEN`.
 
-**Behind `lucid-engine-rs`** the TypeScript engine is the owner and `lucid-engine-rs` a sender. It takes the token from the app's line, so that a sender of the app is let in with it, or makes one for its run. A group of it changes a setting through `native/crates/lucid-engine/src/settings_link.rs`: the message goes over the engine's socket file, only to the engine that `lucid-engine-rs` started and that has proven itself, and the group goes on once the owner has confirmed. While no such engine is up nothing is sent. The port the app knows refuses `/internal/`, so no sender reaches this owner through it.
+**Behind `lucid-engine-rs`** the group `settings` of `engine-owners.json` says who is what. The token is the app's from its line, or one made for the run.
+
+- **Rust owns it** (the table as it is). `lucid-engine-rs` is the owner and starts the TypeScript engine as a sender, with its own public port as the address. It takes the file over before it starts that engine: it copies the one of an older LUCID when there is none yet, repairs it, moves plain keys into the vault. The public port answers `/internal/settings/change` then, with the token of the settings path; every other path under `/internal/` stays refused. `lucid-engine-rs` does not do the work of the tables below after a change from its sender: that is the engine whose own route made the change, and the route does it. A route of the group in Rust asks the engine for a restart or for the keys again ([internal-calls.md](internal-calls.md)).
+- **TypeScript owns it** (an owners file says so). `lucid-engine-rs` is a sender. The message goes over the engine's socket file, only to the engine that `lucid-engine-rs` started and that has proven itself. While no such engine is up nothing is sent, and the public port refuses the path.
+
+Either way another group of `lucid-engine-rs` changes a setting through `native/crates/lucid-engine/src/settings_link.rs` and goes on once the change is on disk. Both engines write the vault, under its locks. Each pushes the secrets it stored itself to the destinations with automatic backup, so the Settings view knows only of the pushes of the group's owner.
 
 **The start.** Whoever starts an engine sets its part each time. An unknown role, a missing token or an address that is not allowed stops the process with a message. An engine removes the role, the address and the host from its environment and leaves its children `LUCID_SETTINGS_OWNED`, an absolute path. A process is a reader when that path and its own settings file are the same file: compare them with links and relative parts resolved, and without letter case on Windows and macOS. A process with another settings file is not concerned. Electron's main process only reads settings, so it gets `LUCID_SETTINGS_OWNED`. The owner starts first.
 
@@ -231,6 +236,8 @@ An object may be older than the last change from outside. The owner therefore al
 
 ## Tests
 
-`native/crates/lucid-engine/tests/settings_link.rs` covers the owner behind `lucid-engine-rs` and its link; its ignored tests use the real engine and end it in the middle of a change, and `settings-path.yml` runs them on Linux.
+`native/crates/lucid-engine/src/settings/differential.rs` asks the Rust routes of the group and the TypeScript functions behind the same routes the same things, and compares the answers, the files and the vault.
+
+`native/crates/lucid-engine/tests/settings_link.rs` covers both ways behind `lucid-engine-rs` and the link; its ignored tests use the real engine, change one file from both sides, change the owner and end the engine in the middle of a change, and `settings-path.yml` runs them on Linux.
 
 `desktop/settings_path.test.ts` runs the examples, checks the two lists above against the code, and covers the sender, the secrets and the file. Two processes make 1,000 changes each and none is lost. The owner is killed again and again while 1,000 changes come in, and once for good. `desktop/settings_path_engine.test.ts` runs the real engine in both parts. CI: `.github/workflows/settings-path.yml`, on Linux and Windows.

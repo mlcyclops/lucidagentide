@@ -818,7 +818,7 @@ applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds,
   if (damaged) console.error(`[policy] the company policy at ${damaged} cannot be read (${reason}); the strictest settings apply until the administrator repairs it and LUCID is restarted`);
   if (ignoredVariablePath) console.error(`[policy] ${ignoredVariablePath} (LUCID_MANAGED_CONFIG) is not used: the machine policy file or Group Policy is the policy on this computer`);
 }
-if (owns("settings") && loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
+if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
 
 // P-COLLAB.3 (ADR-0192): the one live-share host for this backend. Real deps: a CollabSocket over the
 // authorized relay (self-hosted default; public opt-in), the current session's metadata for the welcome

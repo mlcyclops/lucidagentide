@@ -26,6 +26,7 @@ use hyper::{Method, Request, Response, StatusCode, Version, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lucid_base::origin_guard::{ReqShape, is_allowed_request};
 use lucid_base::port_guard::HealthVerdict;
+use lucid_settings::owner::{self, MAX_BODY, ROUTE, TOKEN_HEADER};
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot, watch};
@@ -478,7 +479,7 @@ impl FrontDoor {
         // Between the two engines only, however many slashes are in front.
         let first = path.trim_start_matches('/').split('/').next();
         if first == Some("internal") {
-            return Err(Refusal::Forbidden);
+            return self.start_change(request, &path);
         }
         let (owner, name, lent) = self.owner_now(request.method().as_str(), &path);
         // The TypeScript engine answers it for this program only.
@@ -494,7 +495,11 @@ impl FrontDoor {
             return self.start_skills(request, &path);
         }
         if owner == Some(Owner::Rust) && name == Some("settings") {
-            return self.start_settings(request, &path);
+            return if lent && self.internal.is_some() {
+                self.pass_on(request, &path, label, talk)
+            } else {
+                self.start_settings(request, &path)
+            };
         }
         if owner == Some(Owner::Rust) && name == Some("reports") {
             let Some(reports) = self.reports.as_ref() else {
@@ -932,6 +937,47 @@ impl FrontDoor {
             reports::Plan::Pass => return Err(Refusal::NotServed),
         };
         Ok(Started::Own(own))
+    }
+
+    /// Another program wants settings changed: the engine behind this door, which has the token for that. It can want
+    /// that while it starts or ends for a change of owners, so this waits for no guard: an engine that would own the
+    /// settings next starts only after it has ended. No other path under `/internal/` opens here.
+    fn start_change(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        if path != ROUTE || !self.owners.borrow().is_ours("settings") {
+            return Err(Refusal::Forbidden);
+        }
+        let settings = self.settings.as_ref().ok_or(Refusal::Forbidden)?;
+        let token = joined(request.headers(), TOKEN_HEADER);
+        if !settings.takes(token.as_deref()) {
+            return Err(Refusal::Forbidden);
+        }
+        let (settings, shape, port) = (Arc::clone(settings), shape(&request), self.public_port);
+        let body = request.into_body();
+        let upload = Upload {
+            sent: Arc::new(Sent::new(&body)),
+            body: Limited::new(body, MAX_BODY),
+            wait: self.limits.body_wait,
+            pause: None,
+        };
+        Ok(Started::Own(tokio::spawn(async move {
+            let limit = u64::try_from(MAX_BODY).unwrap_or(u64::MAX);
+            let body = upload.collect().await;
+            let body = body.map_err(|e| upload_refusal(&*e, limit))?.to_bytes();
+            let answer = tokio::task::spawn_blocking(move || {
+                settings.sent(&owner::Request {
+                    shape: &shape,
+                    port,
+                    token: token.as_deref(),
+                    body: &body,
+                })
+            });
+            let answer = answer.await.map_err(|e| Refusal::Broken(e.to_string()))?;
+            // Without one the sender tries again.
+            let answer = answer.ok_or(Refusal::Changing)?;
+            let status =
+                StatusCode::from_u16(answer.status).map_err(|e| Refusal::Broken(e.to_string()))?;
+            Ok(reply(status, "application/json", answer.body))
+        })))
     }
 
     fn start_settings(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {

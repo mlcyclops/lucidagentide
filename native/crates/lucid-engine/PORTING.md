@@ -207,7 +207,7 @@ TypeScript engine:
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
 | Whether a chat turn runs | `GET /api/chat/status` with the UI token; 503 `engine_down` without an answer, and an answer that says neither counts as a running turn |
 
-The TypeScript engine copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
+While the TypeScript engine owns the settings it copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
 has come up once in this run, a route that works on the current workspace answers as a request to an engine that is
 starting (503, `engine_down`).
 
@@ -425,3 +425,28 @@ the same owners.
 TypeScript replace the DuckDB module with an empty one. The ignored tests start the real engine and need the packages:
 `tests/voice_live.rs` runs a clip through it, `tests/skills_live.rs` compares the group `skills` with `desktop/dev.ts`;
 the head of each says how to run it.
+
+## The group `settings`
+
+`src/settings/` answers the routes of the group, and `src/settings/differential.rs` compares them with the TypeScript
+modules, bun beside Rust, on the same files. Who writes the file and what the engine behind this program does is in
+[settings-path.md](../../../docs/parity/settings-path.md). Headroom, the AskSage lists, the persona, the limits probe and the test and search
+of own model servers stay with TypeScript for now (`lent` in the owner table).
+
+What differs on purpose:
+
+- A save that fails says that nothing was saved, and why in the log; the TypeScript engine says `internal error`.
+- `/api/settings` writes all its changes at once.
+- An agents or chat background file that cannot be read is left as it is, and the change is refused. TypeScript takes a
+  damaged agents file for an empty one and replaces it.
+- A list of favorite voices that is no list is refused, and so is a vault name `key:` with a name that no environment
+  variable can have.
+- The files of the voice mailbox are read in the order of their names.
+- After an endpoint for the search is saved, the new key counts at once.
+- The view of the search endpoint writes no lockdown event. The engine still writes one when the endpoint is used.
+- A key store that does not answer within a second is asked on in the background, up to a minute, and the vault is
+  unreadable until then. TypeScript waits only at its start; both keep no key in plain text meanwhile.
+
+Several `lucid-engine-rs` on one folder each compare a change with the file and replace it whole. Two changes in the same
+few milliseconds can still lose the earlier one, as between two TypeScript engines. A lock for the write in the data folder
+would end that.

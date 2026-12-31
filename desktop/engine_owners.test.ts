@@ -393,7 +393,8 @@ describe("the real engine", () => {
     if (process.platform !== "win32" && !sttBusy) await until("whisper", () => started(own).some((f) => f.startsWith("started-whisper")));
     expect((await ui(all, "GET", "/api/skills")).status).toBe(200);
     expect(e.out()).not.toContain("[creator] mailbox");
-    expect(started(h)).toEqual([]);
+    // Headroom is not the work of a group: this engine answers its routes for the Rust one, too.
+    expect(started(h).filter((f) => !f.startsWith("started-headroom"))).toEqual([]);
   }, 240_000);
 
   test("answers a lent route of a group it gave up only to the Rust engine, checks the sender all the same and writes nothing of that group", async () => {

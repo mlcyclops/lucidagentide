@@ -302,7 +302,7 @@
     {
       "name": "settings",
       "step": 3,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/agents",
         "POST /api/agents/remove",
@@ -368,6 +368,17 @@
         "POST /api/voice/endpoints/activate",
         "POST /api/voice/endpoints/import",
         "POST /api/voice/endpoints/remove"
+      ],
+      "lent": [
+        "GET /api/asksage/datasets",
+        "POST /api/asksage/persona",
+        "GET /api/asksage/personas",
+        "GET /api/asksage/tokens",
+        "GET /api/headroom",
+        "POST /api/headroom",
+        "POST /api/local-providers/discover",
+        "POST /api/local-providers/test",
+        "GET /api/ratelimits"
       ],
       "files": [
         { "file": "settings:lucid-gui.json", "by": ["desktop/settings_store.ts"] },

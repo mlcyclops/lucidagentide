@@ -1,10 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! How a group of this program changes a setting. The TypeScript engine that this program started owns
-//! `lucid-gui.json` (`docs/parity/settings-path.md`): this program reads the file itself and sends the owner what it
-//! wants changed, over that engine's socket file and with the `settingsToken` of its start line
-//! ([`crate::start_line`]). No group changes a secret, so this program holds no vault.
+//! How a group of this program changes a setting. When this program owns the group `settings`, it writes
+//! `lucid-gui.json` itself. Else the TypeScript engine that it started owns the file (`docs/parity/settings-path.md`):
+//! this program then reads the file and sends the owner what it wants changed, over that engine's socket file and with
+//! the `settingsToken` of its start line ([`crate::start_line`]). No group changes a secret here, nor a setting that has
+//! work done after a change.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -32,6 +33,8 @@ use tokio::sync::{Mutex, watch};
 
 use crate::engine::{Engine, EngineState};
 use crate::log::log;
+use crate::owners::OwnerTable;
+use crate::settings::SettingsGroup;
 use crate::{health, link};
 
 /// The owner's answer is a result and, at most, a short reason.
@@ -62,6 +65,8 @@ pub struct SettingsLink {
     sender: Arc<Mutex<Option<Sender>>>,
     /// For a look that does not wait for a change under way. Opened at the first one.
     reader: Arc<std::sync::Mutex<Option<Reader>>>,
+    /// The group `settings`, and who owns it now.
+    own: Option<(Arc<SettingsGroup>, watch::Receiver<OwnerTable>)>,
 }
 
 /// Its token is never printed.
@@ -86,7 +91,19 @@ impl SettingsLink {
             },
             sender: Arc::default(),
             reader: Arc::default(),
+            own: None,
         }
+    }
+
+    /// Changes the settings through `settings` for as long as `served` gives that group to this program.
+    #[must_use]
+    pub fn with_own(
+        mut self,
+        settings: Arc<SettingsGroup>,
+        served: watch::Receiver<OwnerTable>,
+    ) -> Self {
+        self.own = Some((settings, served));
+        self
     }
 
     /// The settings as they are in the file, without their secrets. Blocks.
@@ -128,6 +145,24 @@ impl SettingsLink {
         unwanted: Arc<AtomicBool>,
         edit: impl FnOnce(&mut Object) + Send + 'static,
     ) -> Result<(), ChangeError> {
+        if let Some((own, _)) = self
+            .own
+            .as_ref()
+            .filter(|(_, served)| served.borrow().is_ours("settings"))
+        {
+            let own = Arc::clone(own);
+            let done = tokio::task::spawn_blocking(move || {
+                own.change(|values| {
+                    if !unwanted.load(Ordering::SeqCst) {
+                        edit(values);
+                    }
+                })
+            });
+            return done
+                .await
+                .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+                .map_err(ChangeError::NotSent);
+        }
         let mut sender = Arc::clone(&self.sender).lock_owned().await;
         // One change runs at a time, so what the transport sends now is this one.
         *self

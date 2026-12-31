@@ -28,16 +28,17 @@ mod voice_endpoint;
 use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::StatusCode;
+use lucid_base::atomic_file::write_atomic;
 use lucid_base::origin_guard::token_valid;
 use lucid_features::settings_vault::SettingsVault;
 use lucid_features::vault_destinations::{AddonConnector, Destinations};
 use lucid_features::vault_env::{EnvSettings, VaultEnv};
 use lucid_features::vault_env_import::{EnvFiles, MATERIALIZED_FILE};
-use lucid_features::vault_lifecycle::{CleanupReport, shutdown_cleanup};
+use lucid_features::vault_lifecycle::{CleanupReport, shutdown_cleanup, startup_cleanup};
 use lucid_policy::managed_config::{
     LoadedPolicy, PolicySources, load_policy, managed_asksage_only,
 };
@@ -45,7 +46,7 @@ use lucid_session::util::truthy;
 use lucid_settings::FileError;
 use lucid_settings::change::{Change, Object};
 use lucid_settings::clock::SystemClock;
-use lucid_settings::owner::{FollowUp, Owner};
+use lucid_settings::owner::{self, FollowUp, Owner};
 use lucid_settings::registry::Effect;
 use lucid_settings::settings::SaveError;
 use lucid_vault::engine_vault::EngineVault;
@@ -57,6 +58,7 @@ use lucid_vault::vault_store::VaultStore;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
+use crate::engine::TOKENS;
 use crate::internal::InternalCalls;
 use crate::log::log;
 use crate::usage::{git_exe, js};
@@ -72,6 +74,8 @@ pub struct Config {
     pub home: PathBuf,
     /// The settings file ([`crate::workspace::settings_file`]).
     pub settings: PathBuf,
+    /// The settings file of an older LUCID, to start from when there is none yet.
+    pub before: Option<PathBuf>,
     /// The engine's vault, which the TypeScript engine writes too.
     pub vault: EngineVault,
     /// The environment the TypeScript engine gets, with the credentials of its start line.
@@ -127,6 +131,7 @@ impl Agent for InternalCalls {
 pub struct SettingsGroup {
     home: PathBuf,
     file: PathBuf,
+    before: Option<PathBuf>,
     vault: Arc<VaultStore>,
     env: HashMap<String, String>,
     policy: PolicySources,
@@ -311,12 +316,13 @@ fn text<'a>(values: &'a Value, key: &str) -> Option<&'a str> {
     values.get(key).and_then(Value::as_str)
 }
 
-/// The work after a change that another program sent.
+/// The work after a change that another program sent. The one that sends is the TypeScript engine behind this program,
+/// whose routes do that work themselves.
 struct NoFollowUp;
 
 impl FollowUp for NoFollowUp {
     fn run(&self, _effect: Effect, _changes: &[Change]) -> Result<(), String> {
-        Err("this program does not take changes from others yet".to_owned())
+        Ok(())
     }
 }
 
@@ -342,6 +348,32 @@ fn env_settings(owner: &Owner) -> EnvSettings {
     out
 }
 
+/// `migrateLegacySettings()`: copies the settings file of an older LUCID and its `.bak` to `file` when nothing is there
+/// yet. The old ones stay.
+fn start_from(before: &Path, file: &Path) -> io::Result<()> {
+    if file.try_exists()? || !before.try_exists()? {
+        return Ok(());
+    }
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let copy = |from: &Path, to: &Path| write_atomic(to, &std::fs::read(from)?);
+    let bak = |file: &Path| {
+        let mut name = file.as_os_str().to_owned();
+        name.push(".bak");
+        PathBuf::from(name)
+    };
+    // Its loss costs no setting. Before the file itself, which says that all of this is done.
+    let _ = copy(&bak(before), &bak(file));
+    copy(before, file)?;
+    log(format_args!(
+        "settings: they now live in {}; {} is no longer read",
+        file.display(),
+        before.display()
+    ));
+    Ok(())
+}
+
 impl SettingsGroup {
     /// The group on the files that `config` names, with `calls` as the way to the TypeScript engine. Reads nothing yet.
     pub fn new(config: Config, calls: InternalCalls) -> Self {
@@ -352,17 +384,22 @@ impl SettingsGroup {
         let Config {
             home,
             settings,
+            before,
             vault,
-            env,
+            mut env,
             policy,
             workspace,
             ui_token,
             settings_token,
             vault_token,
         } = config;
+        for token in TOKENS {
+            env.retain(|name, _| !name.eq_ignore_ascii_case(token));
+        }
         Self {
             home,
             file: settings,
+            before,
             vault: Arc::new(VaultStore::new(vault)),
             env,
             policy,
@@ -462,6 +499,9 @@ impl SettingsGroup {
         if let Some(opened) = &*slot {
             return Ok(Arc::clone(opened));
         }
+        if let Some(before) = &self.before {
+            start_from(before, &self.file).map_err(FileError::Io)?;
+        }
         let owner = Arc::new(Owner::open(
             self.file.clone(),
             self.settings_token.clone(),
@@ -501,8 +541,40 @@ impl SettingsGroup {
             ),
             owner,
         });
+        // What this program or an engine before it left when it was killed.
+        let left = startup_cleanup(&opened.files, self.host());
+        if left != CleanupReport::default() {
+            log(format_args!(
+                "settings: cleaned up after an earlier run: {left:?}"
+            ));
+        }
         *slot = Some(Arc::clone(&opened));
         Ok(opened)
+    }
+
+    /// Takes the file over, so that it is in order for who reads it next.
+    pub(crate) fn open(&self) {
+        if let Err(e) = self.opened() {
+            log(format_args!("settings: {e}"));
+        }
+    }
+
+    /// Whether `token` is the one for changes from other programs.
+    pub(crate) fn takes(&self, token: Option<&str>) -> bool {
+        token_valid(token, &self.settings_token)
+    }
+
+    /// The answer to another program that wants settings changed. Blocks.
+    pub(crate) fn sent(&self, request: &owner::Request<'_>) -> Option<owner::Response> {
+        let owner = self
+            .owner()
+            .inspect_err(|e| log(format_args!("settings: {e}")));
+        Some(owner.ok()?.handle(request))
+    }
+
+    /// A change that another group of this program makes, of settings that nothing has to follow. Blocks.
+    pub(crate) fn change(&self, edit: impl FnOnce(&mut Object)) -> Result<(), SaveError> {
+        self.owner()?.update(|settings| edit(&mut settings.values))
     }
 
     fn owner(&self) -> Result<Arc<Owner>, FileError> {
