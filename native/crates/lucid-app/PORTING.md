@@ -24,7 +24,8 @@ Deliberate differences from `main.ts` and `confirmWindowClose` (`app.ts`):
 - macOS: winit's menu stays (Hide, Hide Others, Show All); its Quit item, which ends the app without asking, is
   pointed at a close instead (`mac_menu.rs`, type check only, not run). Cmd+M minimizes: that menu has no item for it.
   The Dock's Quit, a logout and a shutdown still end the app without a question; the run is ended and marked clean on
-  `NSApplicationWillTerminateNotification` (not run).
+  `NSApplicationWillTerminateNotification` (not run). An engine that would not stop then leaves the run unclean, so the next
+  start looks for it.
 - The end of a session closes without a question (`session_end.rs`). Unix: a signal; more of them within the quit
   budget change nothing. Windows: the window is subclassed for `WM_ENDSESSION` (not run).
 - A run that dies of a panic is not marked clean.
