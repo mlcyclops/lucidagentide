@@ -19,6 +19,8 @@ mod providers;
 mod servers;
 #[cfg(all(test, unix))]
 mod tests;
+mod vault;
+mod vault_files;
 mod voice;
 mod voice_endpoint;
 
@@ -31,6 +33,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
 use lucid_features::settings_vault::SettingsVault;
+use lucid_features::vault_destinations::{AddonConnector, Destinations};
+use lucid_features::vault_env::{EnvSettings, VaultEnv};
+use lucid_features::vault_env_import::{EnvFiles, MATERIALIZED_FILE};
+use lucid_features::vault_lifecycle::{CleanupReport, shutdown_cleanup};
 use lucid_policy::managed_config::{
     LoadedPolicy, PolicySources, load_policy, managed_asksage_only,
 };
@@ -42,13 +48,18 @@ use lucid_settings::owner::{FollowUp, Owner};
 use lucid_settings::registry::Effect;
 use lucid_settings::settings::SaveError;
 use lucid_vault::engine_vault::EngineVault;
+use lucid_vault::meetings_hub::{
+    HubRequest, HubResponse, HubTransport, HubTransportError, MeetingHub,
+};
+use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::vault_store::VaultStore;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::internal::InternalCalls;
 use crate::log::log;
-use crate::usage::js;
+use crate::usage::{git_exe, js};
+use crate::workspace::Workspace;
 
 /// What the group is given at the start.
 #[expect(
@@ -64,12 +75,16 @@ pub struct Config {
     pub vault: EngineVault,
     /// The environment the TypeScript engine gets, with the credentials of its start line.
     pub env: HashMap<String, String>,
+    /// The current workspace.
+    pub workspace: Workspace,
     /// Where the organization's policy may come from.
     pub policy: PolicySources,
     /// The UI token of this start.
     pub ui_token: String,
     /// The token for settings changes between programs.
     pub settings_token: String,
+    /// The key of what the program that started this one asks of the vault; empty for none.
+    pub vault_token: String,
 }
 
 /// Without the environment and the tokens, which are secrets.
@@ -116,10 +131,30 @@ pub struct SettingsGroup {
     policy: PolicySources,
     ui_token: String,
     settings_token: String,
-    agent: Box<dyn Agent>,
+    vault_token: String,
+    workspace: Workspace,
+    agent: Arc<dyn Agent>,
     /// Opened at the first request, which is when this program is the file's one writer: opening it repairs a damaged
     /// file.
-    owner: Mutex<Option<Arc<Owner>>>,
+    opened: Mutex<Option<Arc<Opened>>>,
+}
+
+/// What works on the open settings.
+struct Opened {
+    owner: Arc<Owner>,
+    /// The `.env` files that were filled for some minutes.
+    files: EnvFiles,
+    /// The organization's own stores, which get a copy of a new secret.
+    destinations: Destinations,
+}
+
+/// Nothing here talks to a Meeting Hub.
+struct NoHub;
+
+impl HubTransport for NoHub {
+    fn send(&self, _: &HubRequest) -> Result<HubResponse, HubTransportError> {
+        Err(HubTransportError)
+    }
 }
 
 impl fmt::Debug for SettingsGroup {
@@ -137,6 +172,8 @@ pub(crate) enum Answer {
     Json(Vec<u8>),
     /// `Response.json(..)` with another status.
     Status(StatusCode, String),
+    /// As `Json`, with any status and what proves who answers.
+    Vault(StatusCode, Vec<u8>, Option<String>),
 }
 
 /// Why a route has no answer of its own.
@@ -148,6 +185,14 @@ pub(crate) enum Stop {
     Settings(SaveError),
     /// As much for a file of its own.
     File(io::Error),
+    /// Another answer than the route's own.
+    Refused(Answer),
+}
+
+impl From<Answer> for Stop {
+    fn from(answer: Answer) -> Self {
+        Self::Refused(answer)
+    }
 }
 
 impl From<SaveError> for Stop {
@@ -166,7 +211,7 @@ impl Stop {
     /// What the user is told. The log has the rest.
     fn text(self) -> &'static str {
         match self {
-            Self::Unusable => "internal error",
+            Self::Unusable | Self::Refused(_) => "internal error",
             Self::Settings(SaveError::Vault(e)) => {
                 log(format_args!("settings: {e}"));
                 "Nothing was saved: the vault that keeps your keys cannot be used. The old value is still in place."
@@ -183,6 +228,9 @@ impl Stop {
     }
 
     fn answer(self) -> Answer {
+        if let Self::Refused(answer) = self {
+            return answer;
+        }
         refused(self.text())
     }
 }
@@ -193,12 +241,21 @@ pub(crate) type Routed = Result<Answer, Stop>;
 pub(crate) type Route = fn(&SettingsGroup, &Asked<'_>) -> Routed;
 
 /// What a route gets of the request.
+#[derive(Clone, Copy)]
 pub(crate) struct Asked<'a> {
-    post: bool,
-    body: &'a [u8],
+    pub(crate) method: &'a str,
+    pub(crate) path: &'a str,
+    /// `x-lucid-vault-nonce` and `x-lucid-vault-auth`.
+    pub(crate) vault_nonce: Option<&'a str>,
+    pub(crate) vault_auth: Option<&'a str>,
+    pub(crate) body: &'a [u8],
 }
 
 impl Asked<'_> {
+    fn post(&self) -> bool {
+        self.method == "POST"
+    }
+
     /// `await req.json()` of which a route then reads members: `null` and what is no JSON cannot be read, and any
     /// other value without members has none.
     fn members(&self) -> Result<Object, Stop> {
@@ -262,21 +319,45 @@ impl FollowUp for NoFollowUp {
     }
 }
 
+/// The entries that variables are made of. Not those of the local models: their file is the TypeScript engine's.
+fn env_settings(owner: &Owner) -> EnvSettings {
+    let mut out = EnvSettings::default();
+    let Ok(settings) = owner.load() else {
+        return out;
+    };
+    let values = settings.values;
+    if let Some(embeddings) = values.get("embeddings") {
+        out.embeddings_enabled = embeddings.get("enabled").is_some_and(truthy);
+        text(embeddings, "authKind")
+            .unwrap_or_default()
+            .clone_into(&mut out.embeddings_auth_kind);
+        out.embeddings_vault_ref = text(embeddings, "vaultRef").map(str::to_owned);
+    }
+    let made = ["creatorEndpoints", "creatorTargets"];
+    let made = made.iter().flat_map(|key| list(&values, key));
+    out.creator_vault_refs = made
+        .filter_map(|entry| text(entry, "vaultRef").map(str::to_owned))
+        .collect();
+    out
+}
+
 impl SettingsGroup {
     /// The group on the files that `config` names, with `calls` as the way to the TypeScript engine. Reads nothing yet.
     pub fn new(config: Config, calls: InternalCalls) -> Self {
-        Self::with_agent(config, Box::new(calls))
+        Self::with_agent(config, Arc::new(calls))
     }
 
-    pub(crate) fn with_agent(config: Config, agent: Box<dyn Agent>) -> Self {
+    pub(crate) fn with_agent(config: Config, agent: Arc<dyn Agent>) -> Self {
         let Config {
             home,
             settings,
             vault,
             env,
             policy,
+            workspace,
             ui_token,
             settings_token,
+            vault_token,
         } = config;
         Self {
             home,
@@ -286,8 +367,10 @@ impl SettingsGroup {
             policy,
             ui_token,
             settings_token,
+            vault_token,
+            workspace,
             agent,
-            owner: Mutex::default(),
+            opened: Mutex::default(),
         }
     }
 
@@ -321,6 +404,40 @@ impl SettingsGroup {
             (_, "/api/judgment") => judgment::judgment,
             ("POST", "/api/judgment/bans/reset") => judgment::reset_bans,
             (_, "/api/per-call-model") => judgment::per_call_model,
+            (_, "/api/vault/list") => vault::all,
+            (_, "/api/vault/put") => vault::put,
+            (_, "/api/vault/rotate") => vault::rotate,
+            (_, "/api/vault/delete") => vault::delete,
+            (_, "/api/vault/backup") => vault::backup,
+            (_, "/api/vault/restore") => vault::restore,
+            (
+                _,
+                "/api/vault/main/status"
+                | "/api/vault/main/list"
+                | "/api/vault/main/store"
+                | "/api/vault/main/rotate"
+                | "/api/vault/main/delete"
+                | "/api/vault/main/import"
+                | "/api/vault/main/shutdown",
+            ) => vault::main_only,
+            (
+                _,
+                "/api/vault/env/scan"
+                | "/api/vault/env/import"
+                | "/api/vault/env/materialize"
+                | "/api/vault/env/unmaterialize",
+            ) => vault_files::env,
+            (
+                _,
+                "/api/vault/destinations"
+                | "/api/vault/destinations/save"
+                | "/api/vault/destinations/remove"
+                | "/api/vault/destinations/auto-backup"
+                | "/api/vault/destinations/check"
+                | "/api/vault/destinations/list"
+                | "/api/vault/push"
+                | "/api/vault/pull",
+            ) => vault_files::destinations,
             _ => return None,
         })
     }
@@ -332,18 +449,14 @@ impl SettingsGroup {
 
     /// The answer of `route` to a request with this method and body. Blocks: call it on a thread of the runtime that
     /// may.
-    pub(crate) fn answer(&self, route: Route, method: &str, body: &[u8]) -> Answer {
-        let asked = Asked {
-            post: method == "POST",
-            body,
-        };
-        route(self, &asked).unwrap_or_else(Stop::answer)
+    pub(crate) fn answer(&self, route: Route, asked: &Asked<'_>) -> Answer {
+        route(self, asked).unwrap_or_else(Stop::answer)
     }
 
-    fn owner(&self) -> Result<Arc<Owner>, FileError> {
-        let mut slot = self.owner.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(owner) = &*slot {
-            return Ok(Arc::clone(owner));
+    fn opened(&self) -> Result<Arc<Opened>, FileError> {
+        let mut slot = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(opened) = &*slot {
+            return Ok(Arc::clone(opened));
         }
         let owner = Arc::new(Owner::open(
             self.file.clone(),
@@ -353,8 +466,69 @@ impl SettingsGroup {
             Box::new(NoFollowUp),
             Arc::new(|line: &str| log(format_args!("settings: {line}"))),
         )?);
-        *slot = Some(Arc::clone(&owner));
-        Ok(owner)
+        let host = self.host();
+        let data = self.env("LUCID_DATA_ROOT").map(PathBuf::from);
+        let data = data.unwrap_or_else(|| self.home.join(".omp"));
+        let settings = Arc::clone(&owner);
+        let env = Arc::new(VaultEnv::new(
+            Arc::clone(&self.vault),
+            Arc::new(MeetingHub::new(Arc::new(NoHub), host.clone(), "")),
+            host.clone(),
+            // Never written: that is the TypeScript engine's, which hears of every change.
+            PathBuf::new(),
+            move || env_settings(&settings),
+        ));
+        env.refresh();
+        let named = Arc::<Owner>::clone(&owner);
+        let opened = Arc::new(Opened {
+            files: EnvFiles::new(
+                Arc::clone(&self.vault),
+                Arc::clone(&env),
+                host.clone(),
+                git_exe::find(&self.env).map(PathBuf::from),
+                data.join(MATERIALIZED_FILE),
+            ),
+            destinations: Destinations::new(
+                Arc::clone(&self.vault),
+                env,
+                named,
+                Arc::new(AddonConnector),
+                host,
+            ),
+            owner,
+        });
+        *slot = Some(Arc::clone(&opened));
+        Ok(opened)
+    }
+
+    fn owner(&self) -> Result<Arc<Owner>, FileError> {
+        Ok(Arc::clone(&self.opened()?.owner))
+    }
+
+    /// Before a secret is stored: from here on the organization's stores get their copy. The secret is stored also when
+    /// the settings, which name those, cannot be read.
+    fn listen(&self) {
+        if let Err(e) = self.opened() {
+            log(format_args!(
+                "settings: no store gets a copy of a new secret: {e}"
+            ));
+        }
+    }
+
+    /// Takes away the secrets that this program wrote in plain text for a while. For its end.
+    pub fn clean_up(&self) -> CleanupReport {
+        let opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        let opened = opened.clone();
+        opened.map_or_else(CleanupReport::default, |opened| {
+            shutdown_cleanup(&opened.files, self.host())
+        })
+    }
+
+    fn host(&self) -> HostEnv {
+        HostEnv {
+            env: self.env.clone(),
+            ..HostEnv::current()
+        }
     }
 
     /// The settings with their secrets.

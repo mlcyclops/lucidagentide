@@ -13,41 +13,55 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
-use lucid_vault::engine_vault::EngineVault;
+use lucid_vault::engine_vault::{EngineVault, MasterRead, OsKeyStore, VaultBackendKind};
 use lucid_vault::fips_crypto::FipsCrypto;
+use lucid_vault::vault_types::VaultKey;
 use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::usage::js;
 
+use super::vault::hex;
 use super::{Agent, Answer, Config, SettingsGroup};
+use crate::workspace::Workspace;
 
 /// Starts the engine, asks it what `INPUT` says and writes each answer with the settings file after it to `OUTPUT`.
 const SCRIPT: &str = r#"
 const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
 const { createServer } = await import("node:net");
 const { join } = await import("node:path");
+const { createHash, createHmac } = await import("node:crypto");
 const { REPO, INPUT, OUTPUT, SETTINGS, LOG } = process.env;
 const probe = createServer();
 await new Promise((r) => probe.listen(0, "127.0.0.1", r));
 const port = probe.address().port;
 probe.close();
 const token = "ui".padEnd(64, "0");
-const env = { ...process.env, PORT: String(port), LUCID_MAIN_TOKEN: token };
-const engine = Bun.spawn([process.execPath, "--preload", join(REPO, "desktop/scripts/settings_no_key_store.ts"), join(REPO, "desktop/dev.ts")], { env, cwd: process.env.HOME, stdin: "ignore", stdout: "ignore", stderr: Bun.file(LOG) });
-const ask = (method, path, body) => fetch(`http://127.0.0.1:${port}${path}`, { method, body, headers: { "x-lucid-token": token, "content-type": "application/json" }, signal: AbortSignal.timeout(20_000) });
+const env = { ...process.env, PORT: String(port), LUCID_MAIN_TOKEN: token, LUCID_VAULT_MAIN_TOKEN: "vault-token" };
+const engine = Bun.spawn([process.execPath, "--preload", process.env.KEY_STORE, join(REPO, "desktop/dev.ts")], { env, cwd: process.env.HOME, stdin: "ignore", stdout: "ignore", stderr: Bun.file(LOG) });
+const nonce = Buffer.alloc(32, 7);
+const mac = (...parts) => createHmac("sha256", "vault-token").update(Buffer.concat(parts.map((p) => Buffer.from(p)))).digest("hex");
+const sha = (body) => createHash("sha256").update(body).digest();
+const ask = (method, path, body) => fetch(`http://127.0.0.1:${port}${path}`, { method, body, headers: { "x-lucid-token": token, "content-type": "application/json", "x-lucid-vault-nonce": nonce.toString("hex"), "x-lucid-vault-auth": mac("lucid-vault-request-v1\0", `${method}\0${path}\0`, nonce, sha(body ?? "")) }, signal: AbortSignal.timeout(60_000) });
 let up = false;
 for (let i = 0; i < 600 && !up; i++) { up = await ask("GET", "/api/health").then((r) => r.ok, () => false); if (!up) await Bun.sleep(100); }
 const out = [];
 if (up) for (const [method, path, body] of JSON.parse(readFileSync(INPUT, "utf8"))) {
   const r = await ask(method, path, body ?? undefined);
   const text = await r.text();
-  out.push({ status: r.status, text, file: existsSync(SETTINGS) ? readFileSync(SETTINGS, "utf8") : "" });
+  const signed = r.headers.get("x-lucid-vault-mac");
+  out.push({ status: r.status, text, signed: signed === null ? "no" : signed === mac(nonce, sha(text)) ? "right" : "wrong", file: existsSync(SETTINGS) ? readFileSync(SETTINGS, "utf8") : "" });
 }
 engine.kill("SIGKILL");
 await engine.exited;
 writeFileSync(OUTPUT, JSON.stringify(out));
 process.exit(up ? 0 : 1);
+"#;
+
+/// `--preload` this for a vault with the key that [`Fixed`] has.
+const KEY_STORE: &str = r#"
+import { _setVaultBackendForTest } from "REPO/desktop/engine_vault.ts";
+_setVaultBackendForTest(() => ({ kind: "libsecret", read: () => Buffer.alloc(32, 7), create: () => false }));
 "#;
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
@@ -86,6 +100,24 @@ pub(super) struct Begin {
     /// Files below the home folder.
     pub(super) files: Vec<(String, String)>,
     pub(super) env: Vec<(&'static str, &'static str)>,
+    /// Whether the vault has a key store.
+    pub(super) vault: bool,
+}
+
+struct Fixed;
+
+impl OsKeyStore for Fixed {
+    fn kind(&self) -> VaultBackendKind {
+        VaultBackendKind::Libsecret
+    }
+
+    fn read(&self) -> MasterRead {
+        Ok(VaultKey::from([7; 32]))
+    }
+
+    fn create(&self, _: &VaultKey) -> bool {
+        false
+    }
 }
 
 impl Lucid {
@@ -101,7 +133,9 @@ impl Lucid {
         let lucid = Self(root);
         fs::create_dir_all(lucid.home().join(".omp")).expect("a temporary folder");
         if !begin.settings.is_null() {
-            fs::write(lucid.settings(), begin.settings.to_string()).expect("written");
+            let settings = begin.settings.to_string();
+            let settings = settings.replace("HOME/", &format!("{}/", lucid.home().display()));
+            fs::write(lucid.settings(), settings).expect("written");
         }
         if let Some(policy) = &begin.policy {
             fs::write(lucid.policy(), policy.to_string()).expect("written");
@@ -159,11 +193,15 @@ impl Lucid {
     pub(super) fn group(&self, begin: &Begin) -> (SettingsGroup, Arc<Counted>) {
         let env = self.env(begin);
         let vault = self.home().join(".omp/lucid-engine-vault");
+        let store = begin
+            .vault
+            .then(|| -> Box<dyn OsKeyStore> { Box::new(Fixed) });
         let agent = Arc::new(Counted::default());
         let config = Config {
             home: self.home(),
             settings: self.settings(),
-            vault: EngineVault::with_store(&vault, Arc::clone(FipsCrypto::system()), None),
+            vault: EngineVault::with_store(&vault, Arc::clone(FipsCrypto::system()), store),
+            workspace: Workspace::new(self.home(), REPO.into(), self.settings()),
             policy: PolicySources {
                 machine: self.0.join("no-policy"),
                 variable: env.get("LUCID_MANAGED_CONFIG").map(Into::into),
@@ -172,9 +210,10 @@ impl Lucid {
             env,
             ui_token: "ui".to_owned(),
             settings_token: "s".to_owned(),
+            vault_token: VAULT_TOKEN.to_owned(),
         };
         (
-            SettingsGroup::with_agent(config, Box::new(Arc::clone(&agent))),
+            SettingsGroup::with_agent(config, Arc::new(Arc::clone(&agent))),
             agent,
         )
     }
@@ -183,11 +222,17 @@ impl Lucid {
     fn neutral(&self, text: &str) -> String {
         // A time below another key is the one the case gave.
         static MADE: LazyLock<Regex> = LazyLock::new(|| {
-            let made = r#"\b(lp_[a-z0-9_]+_)[0-9a-z]{8}\b|\b(mcp-|agent-)[0-9a-f]{8}\b|("(?:cre|upd)atedAt": ?)1[0-9]{12}\b"#;
+            let made = r#"\b(ws:)[0-9a-f]{16}\b|\b(cred_[a-z0-9]+_)[0-9a-z]+_[0-9a-z]+\b|\b(lp_[a-z0-9_]+_)[0-9a-z]{8}\b|\b(mcp-|agent-)[0-9a-f]{8}\b|("(?:created|updated|added|rotated)At": ?|"until": ?)1[0-9]{12}\b"#;
             Regex::new(made).expect("a valid pattern")
         });
         let text = text.replace(&*self.0.to_string_lossy(), "<root>");
-        MADE.replace_all(&text, "${1}${2}${3}0").into_owned()
+        // What encrypts is another on each side.
+        let text = text.replace("rust-crypto", "bun-boringssl").replace(
+            "RustCrypto (compiled into LUCID)",
+            "node:crypto (Bun 1.4.4 BoringSSL)",
+        );
+        MADE.replace_all(&text, "${1}${2}${3}${4}${5}0")
+            .into_owned()
     }
 }
 
@@ -202,19 +247,29 @@ pub(super) fn post(path: &'static str, body: &Value) -> Asked {
     ("POST", path, Some(body.to_string()))
 }
 
-/// Status, body and settings file, comparable.
+const VAULT_TOKEN: &str = "vault-token";
+
+/// Status, body with whether it is signed, and settings file, comparable.
 type Seen = (u64, String, String);
 
 fn typescript(begin: &Begin, requests: &[Asked]) -> Vec<Seen> {
     let lucid = Lucid::new(begin);
     let at = |name: &str| lucid.0.join(name);
     fs::write(at("input"), json!(requests).to_string()).expect("written");
+    let key_store = if begin.vault {
+        let script = at("key_store.ts");
+        fs::write(&script, KEY_STORE.replace("REPO", REPO)).expect("written");
+        script
+    } else {
+        Path::new(REPO).join("desktop/scripts/settings_no_key_store.ts")
+    };
     let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
     let ran = Command::new(bun)
         .args(["-e", SCRIPT])
         .env_clear()
         .envs(lucid.env(begin))
         .env("REPO", REPO)
+        .env("KEY_STORE", key_store)
         .env("INPUT", at("input"))
         .env("OUTPUT", at("output"))
         .env("SETTINGS", lucid.settings())
@@ -233,7 +288,11 @@ fn typescript(begin: &Begin, requests: &[Asked]) -> Vec<Seen> {
         .map(|seen| {
             let text = |key: &str| lucid.neutral(seen[key].as_str().expect("text"));
             let status = seen["status"].as_u64().expect("a status");
-            (status, text("text"), file(&text("file")))
+            (
+                status,
+                format!("{} signed: {}", text("text"), text("signed")),
+                file(&text("file")),
+            )
         })
         .collect()
 }
@@ -250,11 +309,34 @@ fn rust(begin: &Begin, requests: &[Asked]) -> Vec<Seen> {
     let answer = |(method, path, body): &Asked| {
         let route = SettingsGroup::route(method, path).expect("a route of the group");
         let body = body.as_deref().unwrap_or_default().as_bytes();
-        let (status, text) = match group.answer(route, method, body) {
-            Answer::Json(body) => (200, body),
-            Answer::Status(status, body) => (status.as_u16().into(), body.into_bytes()),
+        let crypto = FipsCrypto::system();
+        let mac = |parts: &[&[u8]]| {
+            let mac = crypto.hmac_sha256(VAULT_TOKEN.as_bytes(), &parts.concat());
+            hex(&mac.expect("made"))
+        };
+        let hash = |body: &[u8]| crypto.sha256(body).expect("made");
+        let nonce = [7; 32];
+        let named = format!("lucid-vault-request-v1\0{method}\0{path}\0");
+        let proof = mac(&[named.as_bytes(), &nonce, &hash(body)]);
+        let asked = super::Asked {
+            method,
+            path,
+            vault_nonce: Some(&hex(&nonce)),
+            vault_auth: Some(&proof),
+            body,
+        };
+        let (status, text, signed) = match group.answer(route, &asked) {
+            Answer::Json(body) => (200, body, None),
+            Answer::Status(status, body) => (status.as_u16().into(), body.into_bytes(), None),
+            Answer::Vault(status, body, signed) => (status.as_u16().into(), body, signed),
+        };
+        let signed = match signed {
+            None => "no",
+            Some(signed) if signed == mac(&[&nonce, &hash(&text)]) => "right",
+            Some(_) => "wrong",
         };
         let text = lucid.neutral(std::str::from_utf8(&text).expect("UTF-8"));
+        let text = format!("{text} signed: {signed}");
         let now = fs::read_to_string(lucid.settings()).unwrap_or_default();
         (status, text, file(&lucid.neutral(&now)))
     };
@@ -522,7 +604,7 @@ fn how_it_listens_and_speaks() {
             settings,
             files,
             env,
-            policy: None,
+            ..Begin::default()
         },
         &requests,
     );
@@ -849,4 +931,279 @@ fn endpoints_another_program_offers() {
         },
         &requests,
     );
+}
+
+#[test]
+fn secrets_of_the_vault() {
+    let (list, put) = ("/api/vault/list", "/api/vault/put");
+    let (rotate, delete) = ("/api/vault/rotate", "/api/vault/delete");
+    let secret = "made-up-secret-1234";
+    let given = |more: Value| {
+        let mut out = json!({ "value": secret, "kind": "pat" });
+        for (key, value) in more.as_object().expect("members") {
+            out[key] = value.clone();
+        }
+        post(put, &out)
+    };
+    let requests = [
+        get(list),
+        post(list, &json!({})),
+        get(put),
+        given(json!({})),
+        given(json!({ "value": "", "label": "a" })),
+        given(json!({ "kind": "x", "label": "a" })),
+        given(json!({ "envName": "1A" })),
+        given(json!({ "envName": " BOX_KEY ", "label": " Box " })),
+        given(json!({ "envName": "BOX_KEY", "value": "another-made-up-one" })),
+        given(json!({ "envName": "WS_KEY", "workspace": "/no/such/folder" })),
+        given(json!({ "envName": "WS_KEY", "workspace": "/tmp" })),
+        given(json!({ "label": " My  Key! \u{e9}\u{212a}x " })),
+        given(json!({ "label": "my key", "expiresAt": 1.5, "rotationIntervalDays": 30 })),
+        given(json!({ "label": "My Key" })),
+        given(json!({ "label": "\u{1f980}", "value": "short" })),
+        given(json!({ "label": "a".repeat(80) })),
+        given(json!({ "ref": "bad ref" })),
+        given(json!({ "ref": "cred_x", "label": 5, "expiresAt": "5" })),
+        ("POST", put, Some("[1]".to_owned())),
+        ("POST", put, Some("{".to_owned())),
+        get(rotate),
+        post(
+            rotate,
+            &json!({ "ref": "cred_x", "value": "new-made-up-one", "expiresAt": 7 }),
+        ),
+        post(rotate, &json!({ "ref": "cred_x" })),
+        post(rotate, &json!({ "ref": "nobody", "value": "v" })),
+        post(rotate, &json!({ "ref": "bad ref", "value": "v" })),
+        get(list),
+        get(delete),
+        post(delete, &json!({ "ref": "cred_x" })),
+        post(delete, &json!({ "ref": "cred_x" })),
+        post(delete, &json!({ "ref": "" })),
+        get(list),
+        get("/api/settings"),
+    ];
+    let begin = Begin {
+        vault: true,
+        ..Begin::default()
+    };
+    same(&begin, &requests);
+    same(&Begin::default(), &requests[..12]);
+}
+
+#[test]
+fn what_the_starting_program_asks_of_the_vault() {
+    let at = |what: &str| -> &'static str {
+        let all = [
+            "status", "list", "store", "rotate", "delete", "import", "shutdown",
+        ];
+        let at = all.iter().position(|w| *w == what).expect("known");
+        [
+            "/api/vault/main/status",
+            "/api/vault/main/list",
+            "/api/vault/main/store",
+            "/api/vault/main/rotate",
+            "/api/vault/main/delete",
+            "/api/vault/main/import",
+            "/api/vault/main/shutdown",
+        ][at]
+    };
+    let legacy = |value: &str, meta: Value| {
+        post(
+            at("import"),
+            &json!({ "ref": "old", "value": value, "meta": meta }),
+        )
+    };
+    let requests = [
+        get(at("status")),
+        post(at("status"), &json!({})),
+        get(at("store")),
+        post(at("store"), &json!({})),
+        post(
+            at("store"),
+            &json!({ "secret": "made-up-secret-1234", "label": " Git ", "kind": "pat", "host": "GIT.example" }),
+        ),
+        post(
+            at("store"),
+            &json!({ "secret": "made-up", "ref": "a", "kind": "x", "expiresAt": 5, "rotationIntervalDays": 3 }),
+        ),
+        post(at("store"), &json!({ "secret": "made-up", "ref": "key:A" })),
+        post(
+            at("rotate"),
+            &json!({ "ref": "a", "secret": "made-up-secret-5678" }),
+        ),
+        post(at("rotate"), &json!({ "ref": "a" })),
+        post(at("rotate"), &json!({ "ref": "b", "secret": "s" })),
+        post(at("rotate"), &json!({ "ref": "key:A", "secret": "s" })),
+        legacy(
+            "one",
+            json!({ "kind": "basic", "label": " L ", "createdAt": 5, "rotatedAt": 9 }),
+        ),
+        legacy("one", json!({})),
+        legacy("two", json!({ "rotatedAt": 10 })),
+        legacy("three", json!({ "rotatedAt": 9 })),
+        legacy("", json!({})),
+        get(at("list")),
+        post(at("delete"), &json!({ "ref": "a" })),
+        post(at("delete"), &json!({ "ref": "a" })),
+        post(at("delete"), &json!({ "ref": "key:A" })),
+        post(at("shutdown"), &json!({})),
+        get(at("shutdown")),
+        get(at("list")),
+        get("/api/vault/list"),
+    ];
+    let begin = Begin {
+        vault: true,
+        ..Begin::default()
+    };
+    same(&begin, &requests);
+}
+
+#[test]
+fn a_backup_opens_on_either_side() {
+    let (backup, restore) = ("/api/vault/backup", "/api/vault/restore");
+    let passphrase = "a made-up passphrase";
+    let entries = [("secret:a", "made-up-1"), ("key:BOX_KEY", "made-up-2")];
+    let begin = Begin {
+        vault: true,
+        ..Begin::default()
+    };
+    let mut requests: Vec<_> = entries
+        .map(|(name, value)| {
+            post(
+                "/api/vault/put",
+                &json!({ "ref": name, "value": value, "kind": "pat", "label": "l" }),
+            )
+        })
+        .to_vec();
+    requests.push(post(backup, &json!({ "passphrase": passphrase })));
+    let file = |seen: Vec<Seen>| {
+        let (status, text, _) = seen.last().expect("an answer");
+        assert_eq!(*status, 200, "{text}");
+        let body = text.split(" signed: ").next().expect("a body");
+        let body: Value = serde_json::from_str(body).expect("JSON");
+        assert_eq!(body["data"]["count"], 2);
+        let name = body["data"]["filename"].as_str().expect("a name");
+        assert!(
+            name.starts_with("lucid-vault-20") && name.ends_with(".lucidvault"),
+            "{name}"
+        );
+        body["data"]["file"].as_str().expect("a file").to_owned()
+    };
+    let (theirs, ours) = (
+        file(typescript(&begin, &requests)),
+        file(rust(&begin, &requests)),
+    );
+    let shape = |file: &str| {
+        let digits = Regex::new(r#""[A-Za-z0-9+/=]{16,}"|[0-9]{13}"#).expect("a valid pattern");
+        digits.replace_all(file, "x").into_owned()
+    };
+    assert_eq!(shape(&theirs), shape(&ours));
+    let open = |file: &Value| post(restore, &json!({ "passphrase": passphrase, "file": file }));
+    let theirs_open: Value = serde_json::from_str(&theirs).expect("JSON");
+    let requests = [
+        get(backup),
+        post(backup, &json!([])),
+        post(backup, &json!({ "passphrase": "" })),
+        post(backup, &json!({ "passphrase": "short" })),
+        post(restore, &json!({ "passphrase": passphrase })),
+        post(
+            restore,
+            &json!({ "passphrase": "the wrong passphrase", "file": ours }),
+        ),
+        open(&json!("{}")),
+        open(&json!("no JSON")),
+        open(&json!([])),
+        open(&json!(5)),
+        open(&json!(ours)),
+        open(&json!(ours)),
+        open(&theirs_open),
+        get("/api/vault/list"),
+        post("/api/vault/delete", &json!({ "ref": "secret:a" })),
+        open(&theirs_open),
+        get("/api/vault/list"),
+    ];
+    same(&begin, &requests);
+}
+
+#[test]
+fn the_env_file_of_the_workspace() {
+    let at = |what: &str| -> &'static str {
+        match what {
+            "scan" => "/api/vault/env/scan",
+            "import" => "/api/vault/env/import",
+            "fill" => "/api/vault/env/materialize",
+            _ => "/api/vault/env/unmaterialize",
+        }
+    };
+    let text = "# mine\nBOX_KEY=\"made up 1\"\nexport OPENAI_API_KEY=sk-made-up-key-0001\nPATH=/x\nEMPTY=\nbad line\nBOX_KEY=again\n";
+    let begin = |settings: Value| Begin {
+        settings,
+        files: vec![
+            ("work/.env".to_owned(), text.to_owned()),
+            (
+                "work/.env.local".to_owned(),
+                "LOCAL_ONE=made-up-2\n".to_owned(),
+            ),
+        ],
+        vault: true,
+        ..Begin::default()
+    };
+    let requests = [
+        get(at("scan")),
+        post(at("scan"), &json!({})),
+        post(at("scan"), &json!({ "file": ".env.none" })),
+        post(at("scan"), &json!({ "file": "../x" })),
+        post(at("fill"), &json!({})),
+        post(at("import"), &json!({ "names": ["BOX_KEY", 5, "NOBODY"] })),
+        post(
+            at("import"),
+            &json!({ "file": ".env.local", "blank": true, "gitignore": true }),
+        ),
+        post(
+            at("import"),
+            &json!({ "confirmReplace": ["OPENAI_API_KEY"], "blank": 1 }),
+        ),
+        post(at("scan"), &json!({})),
+        post(at("scan"), &json!({ "file": ".env.local" })),
+        post(at("fill"), &json!({ "file": ".env.local", "minutes": 2.5 })),
+        post(at("blank"), &json!({ "file": ".env.local" })),
+        post(at("blank"), &json!({ "file": ".env.local" })),
+        get("/api/vault/list"),
+    ];
+    let folder = json!({ "workspace": "HOME/work" });
+    same(&begin(folder), &requests);
+}
+
+#[test]
+fn stores_of_the_organization() {
+    let all = "/api/vault/destinations";
+    let old = json!({ "id": "dest-1", "name": "Old", "kind": "azure-kv", "config": { "vaultUrl": "https://x.vault.azure.net" }, "autoBackup": true, "addedAt": 5 });
+    let requests = [
+        get(all),
+        post(all, &json!({})),
+        get("/api/vault/push"),
+        post("/api/vault/destinations/save", &json!({ "name": "A" })),
+        post(
+            "/api/vault/destinations/auto-backup",
+            &json!({ "id": "dest-1" }),
+        ),
+        post("/api/vault/destinations/check", &json!({ "id": "dest-1" })),
+        post("/api/vault/destinations/list", &json!({ "id": "dest-1" })),
+        post("/api/vault/push", &json!({ "id": "dest-1" })),
+        post("/api/vault/pull", &json!({ "id": "dest-1", "refs": [] })),
+        post("/api/vault/destinations/remove", &json!({ "id": "nobody" })),
+        get(all),
+        post("/api/vault/destinations/remove", &json!({ "id": "dest-1" })),
+        get(all),
+    ];
+    let settings = json!({ "vaultDestinations": [old] });
+    same(
+        &Begin {
+            settings,
+            vault: true,
+            ..Begin::default()
+        },
+        &requests,
+    );
+    same(&Begin::default(), &requests);
 }

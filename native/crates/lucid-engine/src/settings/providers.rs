@@ -226,7 +226,7 @@ fn failed(error: &str) -> Answer {
 }
 
 pub(super) fn local_providers(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
-    if !asked.post {
+    if !asked.post() {
         let values = group.values()?;
         return Ok(done(json!({ "providers": list(&values, PROVIDERS) })));
     }
@@ -359,7 +359,7 @@ fn window_setting(setting: ResultWindowSetting) -> Value {
 
 pub(super) fn result_window(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     const KEY: &str = "resultWindow";
-    if asked.post {
+    if asked.post() {
         let body = asked.members()?;
         let setting = body.get("setting").unwrap_or(&Value::Null);
         // A number is stored as it was sent.

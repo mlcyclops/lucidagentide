@@ -170,7 +170,7 @@ fn change(values: &mut Object, body: &Object, policy: &Policy) -> Option<String>
 
 pub(super) fn settings(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let policy = group.policy().policy;
-    let refused = if asked.post {
+    let refused = if asked.post() {
         let body = asked.members()?;
         group.update(|values| change(values, &body, &policy))?
     } else {
@@ -187,7 +187,7 @@ pub(super) fn settings(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
 
 /// A warning the user has to acknowledge once, kept in the setting `key`.
 fn acknowledged(group: &SettingsGroup, asked: &Asked<'_>, key: &str) -> Routed {
-    let yes = if asked.post {
+    let yes = if asked.post() {
         let yes = on(&asked.members()?, "acknowledge");
         group.update(|values| values.insert(key.to_owned(), yes.into()))?;
         yes
@@ -207,7 +207,7 @@ pub(super) fn thirdparty_ack(group: &SettingsGroup, asked: &Asked<'_>) -> Routed
 
 pub(super) fn codegraph_agent(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     const KEY: &str = "codeGraphAgent";
-    if !asked.post {
+    if !asked.post() {
         return Ok(done(json!({ "enabled": on(&group.values()?, KEY) })));
     }
     let enabled = on(&asked.members()?, "enabled");
@@ -226,7 +226,7 @@ fn prefs(values: &Object) -> Object {
 }
 
 pub(super) fn ui_prefs(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
-    if !asked.post {
+    if !asked.post() {
         return Ok(done(json!({ "prefs": prefs(&group.values()?) })));
     }
     let body = asked.members()?;

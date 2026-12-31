@@ -49,7 +49,7 @@ fn server(entry: &Value) -> Value {
 }
 
 pub(super) fn mcp(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
-    if !asked.post {
+    if !asked.post() {
         let values = group.values()?;
         let all: Vec<_> = list(&values, SERVERS)
             .iter()
@@ -147,7 +147,7 @@ fn agent(entry: &Value) -> Value {
 
 pub(super) fn agents(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let file = agents_file(group);
-    if !asked.post {
+    if !asked.post() {
         return Ok(done(file.list().iter().map(agent).collect()));
     }
     let body = asked.members()?;

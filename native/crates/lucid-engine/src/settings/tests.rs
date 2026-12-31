@@ -16,8 +16,18 @@ use super::{Answer, SettingsGroup};
 /// The answer to a request, as JSON.
 fn ask(group: &SettingsGroup, method: &str, path: &str, body: &Value) -> Value {
     let route = SettingsGroup::route(method, path).expect("a route of the group");
-    match group.answer(route, method, body.to_string().as_bytes()) {
-        Answer::Json(body) => serde_json::from_slice(&body).expect("JSON"),
+    let body = body.to_string();
+    let asked = super::Asked {
+        method,
+        path,
+        vault_nonce: None,
+        vault_auth: None,
+        body: body.as_bytes(),
+    };
+    match group.answer(route, &asked) {
+        Answer::Json(body) | Answer::Vault(_, body, _) => {
+            serde_json::from_slice(&body).expect("JSON")
+        }
         Answer::Status(status, body) => panic!("{status} {body}"),
     }
 }
@@ -81,5 +91,87 @@ fn the_agent_starts_again_when_what_it_gets_changed() {
         let now = agent.restarts.load(Ordering::Relaxed);
         assert_eq!(now - before, times, "{path} {body}");
         before = now;
+    }
+}
+
+#[test]
+fn the_key_of_a_provider_goes_with_it() {
+    let begin = Begin {
+        vault: true,
+        ..Begin::default()
+    };
+    let lucid = Lucid::new(&begin);
+    let (group, asked) = lucid.group(&begin);
+    let names = || -> Vec<_> {
+        group
+            .vault
+            .list()
+            .into_iter()
+            .map(|e| e.reference)
+            .collect()
+    };
+    let save = |vault_ref: Option<&str>| {
+        let mut provider = json!({
+            "id": "p", "name": "P", "ompProvider": "p", "baseUrl": "https://a.example/v1",
+            "api": "openai-completions", "authKind": "bearer", "zone": "external",
+            "models": [{ "id": "m" }],
+        });
+        match vault_ref {
+            Some(name) => provider["vaultRef"] = json!(name),
+            None => provider["authKind"] = json!("none"),
+        }
+        let body = json!({ "provider": provider, "confirmOrigin": "https://a.example", "confirmVaultRef": vault_ref });
+        ask(&group, "POST", "/api/local-providers", &body)
+    };
+    let store = |name: &str| {
+        let body = json!({ "ref": name, "value": "made-up", "kind": "apikey" });
+        assert_eq!(ask(&group, "POST", "/api/vault/put", &body)["ok"], true);
+    };
+    store("lpkey_p");
+    store("lpkey_q");
+    assert_eq!(asked.reloads.load(Ordering::Relaxed), 2);
+    assert_eq!(save(Some("lpkey_p"))["ok"], true);
+    assert_eq!(names(), ["lpkey_p", "lpkey_q"], "it is in use");
+    assert_eq!(save(None)["ok"], true);
+    assert_eq!(names(), ["lpkey_q"]);
+    store("lpkey_p");
+    let gone = ask(
+        &group,
+        "POST",
+        "/api/local-providers/delete",
+        &json!({ "id": "p" }),
+    );
+    assert_eq!(gone["ok"], true);
+    assert_eq!(names(), ["lpkey_q"]);
+}
+
+#[test]
+fn only_who_knows_the_vaults_token_gets_a_signed_answer() {
+    let begin = Begin {
+        vault: true,
+        ..Begin::default()
+    };
+    let lucid = Lucid::new(&begin);
+    let (group, _) = lucid.group(&begin);
+    let path = "/api/vault/main/list";
+    let nonce = "0".repeat(64);
+    for (vault_nonce, vault_auth) in [
+        (None, None),
+        (Some("0"), Some("0")),
+        (Some(&*nonce), None),
+        (Some(&*nonce), Some(&*nonce)),
+        (Some("\u{e9}"), Some("\u{e9}")),
+    ] {
+        let route = SettingsGroup::route("GET", path).expect("a route of the group");
+        let asked = super::Asked {
+            method: "GET",
+            path,
+            vault_nonce,
+            vault_auth,
+            body: b"",
+        };
+        let refused = br#"{"ok":false,"error":"forbidden"}"#.to_vec();
+        let expected = Answer::Vault(hyper::StatusCode::FORBIDDEN, refused, None);
+        assert_eq!(group.answer(route, &asked), expected);
     }
 }

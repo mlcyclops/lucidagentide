@@ -117,7 +117,7 @@ impl Plan {
 
 pub(super) fn judgment(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let before = plan(group, &group.values()?);
-    if !asked.post {
+    if !asked.post() {
         return Ok(done(before.view()));
     }
     let body = asked.members()?;
@@ -188,7 +188,7 @@ fn per_call_view(group: &SettingsGroup) -> Result<(&'static str, &'static str, V
 
 pub(super) fn per_call_model(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let (mut stored, mut effective, mut clamp) = per_call_view(group)?;
-    if asked.post {
+    if asked.post() {
         let next = per_call(asked.members()?.get("setting"));
         group.update(|values| match next {
             "off" => _ = values.shift_remove(PER_CALL),

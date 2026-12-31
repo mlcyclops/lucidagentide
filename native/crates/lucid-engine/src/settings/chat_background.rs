@@ -18,7 +18,7 @@ fn view(background: &ChatBg) -> Value {
 
 pub(super) fn chat_background(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let folder = group.home.join(".omp");
-    if !asked.post {
+    if !asked.post() {
         return Ok(done(view(&load_chat_bg_in(&folder))));
     }
     let body = asked.members()?;

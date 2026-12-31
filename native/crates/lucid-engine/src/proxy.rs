@@ -945,11 +945,39 @@ impl FrontDoor {
         }
         let settings = Arc::clone(settings);
         let method = request.method().clone();
+        let path = path.to_owned();
+        let header = |name: &str| {
+            let value = request.headers().get(name)?.to_str().ok()?;
+            Some(value.to_owned())
+        };
+        let nonce = header("x-lucid-vault-nonce");
+        let proof = header("x-lucid-vault-auth");
+        let answer = move |body: &[u8]| {
+            settings.answer(
+                route,
+                &settings::Asked {
+                    method: method.as_str(),
+                    path: &path,
+                    vault_nonce: nonce.as_deref(),
+                    vault_auth: proof.as_deref(),
+                    body,
+                },
+            )
+        };
         Ok(Started::Own(self.answer_whole(
             request,
             "settings",
-            move |body| match settings.answer(route, method.as_str(), body) {
+            move |body| match answer(body) {
                 settings::Answer::Json(body) => data_reply(Bytes::from(body)),
+                settings::Answer::Vault(status, body, proof) => {
+                    let mut response = data_reply(Bytes::from(body));
+                    *response.status_mut() = status;
+                    if let Some(proof) = proof.and_then(|p| HeaderValue::try_from(p).ok()) {
+                        let name = HeaderName::from_static("x-lucid-vault-mac");
+                        response.headers_mut().insert(name, proof);
+                    }
+                    response
+                }
                 // `Response.json` of the engine.
                 settings::Answer::Status(status, body) => {
                     reply(status, "application/json;charset=utf-8", body)

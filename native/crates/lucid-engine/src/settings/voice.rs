@@ -154,7 +154,7 @@ fn change(values: &mut Object, patch: &Object) -> Result<(), Stop> {
 }
 
 pub(super) fn settings(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
-    if asked.post {
+    if asked.post() {
         let Ok(Value::Object(patch)) = serde_json::from_slice(asked.body) else {
             return Err(Stop::Unusable);
         };
