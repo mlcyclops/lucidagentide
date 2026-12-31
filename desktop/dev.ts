@@ -8472,10 +8472,11 @@ return Bun.serve({
         if (!target) return json({ ok: false, error: "target required" });
         return json({ ok: true, data: await checkouts.peers(target, cwd) });
       }
-      if (p === "/api/checkout/gate" && req.method === "GET") {
+      // POST { command }. GET with &command= is what a held lane started before that sends.
+      if (p === "/api/checkout/gate" && (req.method === "POST" || req.method === "GET")) {
         const target = String(url.searchParams.get("target") ?? "").trim();
         const cwd = String(url.searchParams.get("cwd") ?? "").trim() || currentWorkspace();
-        const command = String(url.searchParams.get("command") ?? "");
+        const command = String((req.method === "POST" ? (await readBody<{ command?: unknown }>(req)).command : url.searchParams.get("command")) ?? "");
         if (!target) return json({ ok: false, error: "target required" });
         const d = await checkouts.gate(target, cwd, command);
         if (d.block) emitSecurityEvent({ category: "exec", type: "checkout_gate", decision: "block", severity: "low", tool: "git", reason: (d.reason ?? "").slice(0, 200) });

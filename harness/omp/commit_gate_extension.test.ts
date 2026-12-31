@@ -44,10 +44,11 @@ function install(): Handler | null {
   return handler;
 }
 
-/** Stub fetch with one canned envelope; records the URLs the gate asked. */
-function stubFetch(envelope: unknown): string[] {
+/** Stub fetch with one canned envelope; records the URLs the gate asked, and the bodies it sent. */
+function stubFetch(envelope: unknown, bodies: unknown[] = []): string[] {
   const urls: string[] = [];
-  globalThis.fetch = ((input: string | URL | Request) => {
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    if (typeof init?.body === "string") bodies.push(JSON.parse(init.body));
     urls.push(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
     return Promise.resolve(new Response(JSON.stringify(envelope), { headers: { "content-type": "application/json" } }));
   }) as typeof globalThis.fetch;
@@ -106,21 +107,23 @@ describe("tool_call handler", () => {
   test("asks the engine with target, the session cwd and the command; a block carries the reason behind the prefix", async () => {
     liveEnv();
     const reason = "lane-2 (Lane 2) owns uncommitted edits: src/a.ts\nStage explicit paths you own instead: git add src/b.ts";
-    const urls = stubFetch({ ok: true, data: { block: true, reason } });
+    const bodies: unknown[] = [];
+    const urls = stubFetch({ ok: true, data: { block: true, reason } }, bodies);
     const r = await install()!(bash("git add -A && git commit -m x"));
     expect(urls.length).toBe(1);
     expect(urls[0]).toBe(
-      `http://127.0.0.1:9/api/checkout/gate?t=tok&target=lane-1&cwd=${encodeURIComponent(process.cwd())}&command=git%20add%20-A%20%26%26%20git%20commit%20-m%20x`,
+      `http://127.0.0.1:9/api/checkout/gate?t=tok&target=lane-1&cwd=${encodeURIComponent(process.cwd())}`,
     );
+    expect(bodies).toEqual([{ command: "git add -A && git commit -m x" }]);
     expect(r).toEqual({ block: true, reason: `${REFUSAL_PREFIX}${reason}` });
   });
 
   test("an allow is undefined", async () => {
     liveEnv();
-    const urls = stubFetch({ ok: true, data: { block: false } });
-    const r = await install()!(bash("git status"));
-    expect(r).toBeUndefined();
-    expect(urls[0]).toContain(`&cwd=${encodeURIComponent(process.cwd())}&command=git%20status`);
+    const bodies: unknown[] = [];
+    stubFetch({ ok: true, data: { block: false } }, bodies);
+    expect(await install()!(bash("git status"))).toBeUndefined();
+    expect(bodies).toEqual([{ command: "git status" }]);
   });
 
   test("P-WAIT.1: a write/edit asks the WRITE url with its file(s) and the wait bound; a hold blocks with the reason", async () => {
