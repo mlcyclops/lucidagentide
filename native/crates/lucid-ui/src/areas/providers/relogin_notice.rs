@@ -16,7 +16,7 @@ use egui::{
     Response, RichText, Shape, Stroke, Ui, pos2, vec2,
 };
 use lucid_ui_kit::paint::paint_icon;
-use lucid_ui_kit::parts::{Button, ButtonKind, IconButton, IconButtonKind};
+use lucid_ui_kit::parts::{Button, ButtonKind};
 
 use super::auth::{AuthStatus, ProviderAuth};
 use super::picker::{LoginPress, cached_config, clean_model_name, login_press, reply_data};
@@ -232,11 +232,6 @@ impl ReloginNotice {
                             row,
                             Layout::right_to_left(Align::Center),
                             |ui| {
-                                let x = ui.add(
-                                    IconButton::new("close", "Not now").kind(IconButtonKind::Toast),
-                                );
-                                note(&x);
-                                later |= x.clicked();
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     let (at, _) = ui.allocate_exact_size(
                                         vec2(15.0, 15.0),

@@ -71,7 +71,9 @@ use self::stop_guard::{StopClick, StopIntent, stop_click_intent};
 use self::subagent::delegation_settled;
 use self::timeline::TimelineDock;
 use self::transcript::{Notice, NoticeKind, Slot, Transcript};
-use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, Reasoning};
+use self::turn_end::{
+    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NO_ACCOUNT, NOT_SENT_BUSY, Reasoning,
+};
 use self::views::images::{Dest, Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
@@ -764,7 +766,7 @@ impl ChatArea {
         if terminal && let Some(i) = live {
             self.turn_done = true;
             self.finish_view(i, ctx, now);
-            self.on_done_card(i, e, ctx);
+            self.on_done_card(i, e, ctx, now);
         }
     }
 
@@ -780,6 +782,11 @@ impl ChatArea {
                     v.card = Some(cards::Card::refused(why));
                     v.hud.set_phase("Not started", now);
                 }
+                true
+            }
+            // Before any snapshot: no account to send with (`noAccountInUse` in provider_error.ts).
+            ChatEvent::Error(why) if !self.saw_snapshot && why.ends_with(NO_ACCOUNT) => {
+                self.not_sent(format!("Not sent: {why}"), ctx, now);
                 true
             }
             // Before any snapshot: the engine refused the send.
@@ -873,18 +880,9 @@ impl ChatArea {
     /// The engine refused the send (another turn was running): say so, check the engine, give
     /// the prompt back (app.ts `refused` + masterRecoveryHooks).
     fn refused_send(&mut self, ctx: &AreaCtx<'_>, now: f64) {
-        let Some(i) = self.transcript.live_index() else {
+        if !self.not_sent(NOT_SENT_BUSY.to_owned(), ctx, now) {
             return;
-        };
-        self.finish_turn(ctx, now);
-        if let Some(v) = self.turns.get_mut(&i) {
-            v.end_text = Some(NOT_SENT_BUSY.to_owned());
-            v.hud.set_phase("Not sent", now);
         }
-        self.composer.pause();
-        self.refused = Some(self.last_prompt.clone());
-        self.rechecks = 0;
-        self.check_status(ctx);
         // The user's next send is the retry.
         ctx.recovery_trigger(
             Trigger::SendAlreadyRunning,
@@ -893,6 +891,23 @@ impl ChatArea {
                 can_retry: false,
             },
         );
+    }
+
+    /// Ends the live turn as not sent, with `why` as its answer; Send pauses until the prompt is back.
+    fn not_sent(&mut self, why: String, ctx: &AreaCtx<'_>, now: f64) -> bool {
+        let Some(i) = self.transcript.live_index() else {
+            return false;
+        };
+        self.finish_turn(ctx, now);
+        if let Some(v) = self.turns.get_mut(&i) {
+            v.end_text = Some(why);
+            v.hud.set_phase("Not sent", now);
+        }
+        self.composer.pause();
+        self.refused = Some(self.last_prompt.clone());
+        self.rechecks = 0;
+        self.check_status(ctx);
+        true
     }
 
     fn check_status(&self, ctx: &AreaCtx<'_>) {

@@ -7,10 +7,13 @@
 
 use std::sync::{Arc, Mutex};
 
+use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, Method};
+use lucid_ui::areas::{
+    Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall,
+};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme;
@@ -43,6 +46,8 @@ struct World {
     oauth_down: bool,
     /// The chat's mode: `None` is not answered, `Some(true)` full auto.
     full_auto: Option<bool>,
+    /// Turns that keep running.
+    running: Vec<lucid_ui::areas::StreamSink>,
     /// The next mode read fails.
     modes_down: bool,
     auth_reads: usize,
@@ -132,7 +137,12 @@ impl Engine for Fake {
             }
             "/api/accounts" => {
                 w.account_reads += 1;
-                (!std::mem::take(&mut w.accounts_down)).then(|| json!({}))
+                (!std::mem::take(&mut w.accounts_down)).then(|| {
+                    json!({ "google": [
+                        { "id": "key:w", "name": "Work", "kind": "key", "active": true, "removable": true },
+                        { "id": "key:h", "name": "Home", "kind": "key", "active": false, "removable": true }
+                    ] })
+                })
             }
             "/api/auth/oauth" => {
                 (!w.oauth_down).then(|| json!({ "started": true, "url": "https://example.com/in" }))
@@ -166,6 +176,12 @@ impl Engine for Fake {
             (None, Some(d)) => Ok(json!({ "ok": true, "data": d }).to_string()),
             (None, None) => Err(EngineError::NotStarted),
         });
+    }
+
+    fn stream(&self, _: StreamCall) -> EngineStream {
+        let (stream, sink) = EngineStream::new();
+        self.world().running.push(sink);
+        stream
     }
 
     fn is_running(&self) -> bool {
@@ -673,6 +689,28 @@ fn providers_relogin_notice_stays_pressable_under_a_toast_beside_a_panel() {
             "{size:?}: the other notice button took its press"
         );
     }
+}
+
+/// A switch restarts the agent: under a running turn it is refused, and nothing is posted.
+#[test]
+fn providers_an_account_is_not_switched_under_a_running_turn() {
+    let fake = Fake::default();
+    let mut h = shell(&fake);
+    h.get_by_role_and_label(Role::MultilineTextInput, "Message the agent")
+        .focus();
+    h.run_steps(2);
+    h.event(Event::Text("count without end".to_owned()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(8);
+    let chip = h.get_by_label_contains("Model: ").rect().center();
+    press_at(&mut h, chip);
+    h.run_steps(8);
+    press(&mut h, "Providers");
+    press(&mut h, "Google \u{b7} Gemini");
+    press(&mut h, "Switch to this account");
+    assert_eq!(fake.posts("/api/accounts/switch"), [Value::Null; 0]);
+    assert!(has(&h, "A turn is still running"));
 }
 
 /// The checklist's four window sizes.

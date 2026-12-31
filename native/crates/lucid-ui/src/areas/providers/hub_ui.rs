@@ -20,7 +20,7 @@ use lucid_ui_kit::parts::form::{Span, link, note_rich, note_with, rich, skeleton
 use lucid_ui_kit::parts::thread::{chevron, turned};
 use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, keyed, surface};
 use lucid_ui_kit::type_scale::{NOTE, ROW_LARGE};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field, tooltip};
+use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone, button, text_field, tooltip};
 
 use super::ProvidersChanged;
 use super::auth::{AuthStatus, ProviderAuth, ProviderField};
@@ -164,7 +164,8 @@ enum Msg {
     LoggedOut(Result<(), String>),
     LoggedOutAll(Result<(), String>),
     Accounts(Option<Accounts>),
-    AcctDone(AcctOp, String, String, Option<Accounts>),
+    /// An account call's answer: the new list, or the engine's reason for a refusal.
+    AcctDone(AcctOp, String, String, Result<Accounts, Option<String>>),
     Asksage(bool),
     Tokens(Option<Usage>),
     Warning(Option<(String, bool)>, u64),
@@ -241,6 +242,10 @@ pub struct HubUi {
     starting: BTreeSet<String>,
     /// Models to put back after a lost sign-in landed again.
     restore: Restore,
+    /// "Use <account>" on the toast after the account in use was removed: its button, provider and account.
+    offer: Option<(ToastAction, String, String)>,
+    /// The tile that was just opened is brought into view once.
+    reveal: Option<()>,
     confirm_sign_out: bool,
     /// Typed values of the open cards' key and extra fields, by env; dropped once posted.
     field_text: BTreeMap<String, String>,
@@ -332,6 +337,8 @@ impl HubUi {
             polls: Vec::new(),
             starting: BTreeSet::new(),
             restore: Restore::default(),
+            offer: None,
+            reveal: None,
             confirm_sign_out: false,
             field_text: BTreeMap::new(),
             saving: BTreeMap::new(),
@@ -398,15 +405,12 @@ impl HubUi {
             .unwrap_or_default()
             .to_owned();
         self.post(ctx, path, body, move |r| {
-            Msg::AcctDone(
-                op,
-                prov,
-                name,
-                r.ok()
-                    .filter(|d| !d.is_null())
-                    .as_ref()
-                    .map(accounts_from_json),
-            )
+            let done = match r {
+                Ok(d) if !d.is_null() => Ok(accounts_from_json(&d)),
+                Ok(_) => Err(None),
+                Err(e) => Err(Some(e)),
+            };
+            Msg::AcctDone(op, prov, name, done)
         });
     }
 
@@ -814,9 +818,9 @@ impl HubUi {
                             .timeout(3000.0),
                     );
                 }
-                Msg::AcctDone(op, prov, name, snap) => {
+                Msg::AcctDone(op, prov, name, done) => {
                     refresh = true;
-                    let ok = snap.is_some();
+                    let ok = done.is_ok();
                     if let Some(typed) = self.acct_edit.get_mut(&prov).filter(|_| op == AcctOp::Add)
                     {
                         if ok {
@@ -825,12 +829,17 @@ impl HubUi {
                             typed.add_refused();
                         }
                     }
-                    if let Some(s) = snap {
-                        self.accounts = s;
-                    } else {
-                        self.load_accounts(ctx);
+                    let mut why = None;
+                    match done {
+                        Ok(s) => self.accounts = s,
+                        Err(reason) => {
+                            why = reason;
+                            self.load_accounts(ctx);
+                        }
                     }
+                    // The engine's own reason where it gave one ("a turn is running").
                     let warn = |t: &str, d: &str| {
+                        let d = why.clone().unwrap_or_else(|| d.to_owned());
                         ToastOpts::new(t, d).tone(ToastTone::Warn).timeout(4200.0)
                     };
                     ctx.toast(match (op, ok) {
@@ -842,7 +851,7 @@ impl HubUi {
                                 .map_or("the selected account", |a| a.name.as_str());
                             ToastOpts::new(
                                 format!("Switched to {name}"),
-                                "omp restarts with it; the next turn uses it.",
+                                "The agent restarts with it and keeps this chat.",
                             )
                             .timeout(3600.0)
                         }
@@ -852,9 +861,7 @@ impl HubUi {
                         ),
                         (AcctOp::Add, true) => ToastOpts::new(
                             "Account added",
-                            format!(
-                                "{name} is saved on this machine. Switch to it to make omp use it."
-                            ),
+                            format!("{name} is saved on this machine. Switch to it to use it."),
                         )
                         .timeout(3400.0),
                         (AcctOp::Add, false) => warn(
@@ -869,11 +876,7 @@ impl HubUi {
                             "Couldn't rename",
                             "The server rejected the rename; the list has been refreshed.",
                         ),
-                        (AcctOp::Remove, true) => ToastOpts::new(
-                            "Account removed",
-                            "Its credential is gone from this machine.",
-                        )
-                        .timeout(3000.0),
+                        (AcctOp::Remove, true) => self.removed_toast(&prov),
                         (AcctOp::Remove, false) => warn(
                             "Couldn't remove",
                             "The server rejected the removal; the list has been refreshed.",
@@ -1293,6 +1296,15 @@ impl HubUi {
             self.load(ctx);
         }
         self.restore.step(ctx);
+        if let Some((action, prov, id)) = &self.offer {
+            if action.take_press() {
+                let (prov, id) = (prov.clone(), id.clone());
+                self.act(ctx, Action::Acct(prov, AcctAction::Switch(id)), now);
+                self.offer = None;
+            } else if !action.is_offered() {
+                self.offer = None;
+            }
+        }
         let mut due = Vec::new();
         for p in self.polls.iter_mut().filter(|p| now >= p.next_at) {
             p.tries += 1;
@@ -1542,11 +1554,34 @@ impl HubUi {
             });
     }
 
+    /// What a removal leaves behind: with no account in use, an offer of the next one.
+    fn removed_toast(&mut self, prov: &str) -> ToastOpts {
+        let left = self.accounts.get(prov).map_or(&[][..], Vec::as_slice);
+        let gone = "Its credential is gone from this machine.";
+        if left.iter().any(|a| a.active) {
+            return ToastOpts::new("Account removed", gone).timeout(3000.0);
+        }
+        let Some(next) = left.first() else {
+            return ToastOpts::new("Account removed", gone).timeout(3000.0);
+        };
+        let action = ToastAction::new(format!("Use {}", next.name));
+        self.offer = Some((action.clone(), prov.to_owned(), next.id.clone()));
+        ToastOpts::new(
+            "No account is in use now",
+            "The removed one was in use. Pick another before you send.",
+        )
+        .tone(ToastTone::Warn)
+        .action(ToastAction::new("OK"))
+        .action(action)
+        .timeout(12_000.0)
+    }
+
     /// Opens one provider's card, as `openProviderHub(_, focusId)` (a picker Login whose sign-in
     /// needs the card's own boxes).
     pub fn open_card(&mut self, provider_id: String) {
         self.close_tile();
         self.open_tile = Some(provider_id);
+        self.reveal = Some(());
     }
 
     /// Whether `env` is a field whose value is shown again once saved, unlike a key.
@@ -1573,6 +1608,7 @@ impl HubUi {
                 self.close_tile();
                 if opening {
                     self.open_tile = Some(id);
+                    self.reveal = Some(());
                 }
             }
             Action::Reveal => {
@@ -1614,6 +1650,19 @@ impl HubUi {
                 self.post(ctx, "/api/auth/logout-all", &json!({}), |r| {
                     Msg::LoggedOutAll(r.map(|_| ()))
                 });
+            }
+            // Switching or removing restarts the agent, which would end the running answer.
+            Action::Acct(_, AcctAction::Switch(_) | AcctAction::Remove(_))
+                if ctx.turn_running() =>
+            {
+                ctx.toast(
+                    ToastOpts::new(
+                        "A turn is still running",
+                        "Wait for it to finish, or stop it. No account was changed.",
+                    )
+                    .tone(ToastTone::Warn)
+                    .timeout(6000.0),
+                );
             }
             Action::Acct(prov, a) => match a {
                 AcctAction::Switch(id) => self.account(
@@ -1789,7 +1838,7 @@ impl HubUi {
             return;
         };
         let n_accts = self.accounts.get(&pa.id).map_or(0, Vec::len);
-        Frame::new()
+        let card = Frame::new()
             .fill(col("bg-2"))
             .stroke(Stroke::new(1.0, col("accent")))
             .corner_radius(CornerRadius::same(11))
@@ -1807,6 +1856,15 @@ impl HubUi {
                         self.card_body(ui, ctx, &pa, act);
                     });
             });
+        // Opened near the fold the card would be below it, and the press would seem to do nothing. One
+        // taller than the view shows its head.
+        if self.reveal.take().is_some() {
+            let all = card.response.rect;
+            let room = ui.clip_rect().height();
+            let align = (all.height() > room).then_some(Align::Min);
+            ui.scroll_to_rect(all, align);
+            ui.ctx().request_repaint();
+        }
     }
 
     /// The named accounts of one provider (`accountsBlock`).
@@ -1845,6 +1903,9 @@ impl HubUi {
             } else {
                 note_rich(ui, NoteTone::Plain, "info", &[Span::T(ASKSAGE_ADD_KEY)]);
             }
+        }
+        if pa.relogin.is_some() && !pa.oauth_active {
+            note_rich(ui, NoteTone::Plain, "shield", &[Span::T(SIGN_IN_LOST)]);
         }
         if pa.can_oauth {
             let has = (pa.oauth_active, pa.key_set);
@@ -1995,6 +2056,9 @@ impl HubUi {
         }
     }
 }
+
+/// The card's note for a sign-in that used to work and is gone.
+const SIGN_IN_LOST: &str = "Your sign-in here ended. Log in again to bring its models back.";
 
 /// Whether a value is saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

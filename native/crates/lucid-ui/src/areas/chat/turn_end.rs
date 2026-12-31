@@ -30,6 +30,8 @@ pub const MAY_STILL_RUN: &str =
 /// The answer text of a send the engine refused because a turn was running.
 pub const NOT_SENT_BUSY: &str =
     "Not sent: the engine reported that another turn was still running. Checking the engine.";
+/// How the engine's refusal of a send with no account in use ends.
+pub const NO_ACCOUNT: &str = " account is in use. Pick one in Providers, then send again.";
 /// The card's title when the session did not start.
 pub const DID_NOT_START: &str = "The agent did not start";
 /// Whether a stream's error is a session that did not start (`harness/omp/protection_refusal.ts`).
@@ -334,6 +336,35 @@ pub fn no_response(
         ),
     };
     (head, body)
+}
+
+/// The head and body of the card under a reply the provider refused with `status`.
+#[must_use]
+pub fn refusal(model: &str, account: Option<&str>, status: u16) -> (String, String) {
+    let head = match status {
+        429 => "Usage limit reached",
+        401 | 403 => "The provider refused the key or sign-in",
+        _ => "The provider returned an error",
+    };
+    let whose = account.map_or_else(
+        || "The reply above is its error.".to_owned(),
+        |a| format!("The account in use is \"{a}\"."),
+    );
+    let next = match status {
+        429 => "Wait for the limit to reset, or switch to another account or model in Providers.",
+        401 | 403 => "Check the key or sign in again in Providers, or switch to another account.",
+        _ => "Try again, or pick another model in Providers.",
+    };
+    (
+        head.to_owned(),
+        format!(
+            "{} answered {status}. {whose} {next}",
+            match provider_label(model) {
+                "the provider" => "The provider",
+                named => named,
+            }
+        ),
+    )
 }
 
 /// app.ts `noteHealth`: the note text of a `health` event, only when the run did not continue

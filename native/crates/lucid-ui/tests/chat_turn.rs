@@ -490,6 +490,19 @@ fn no_response_card_and_health_note_with_dismiss() {
 }
 
 #[test]
+fn a_send_with_no_account_in_use_says_why() {
+    const BODY: &str = "{\"type\":\"error\",\"message\":\"No xAI account is in use. Pick one in Providers, then send again.\"}\n{\"type\":\"done\"}\n";
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "after removal");
+    assert!(has(
+        &h,
+        "Not sent: No xAI account is in use. Pick one in Providers, then send again."
+    ));
+    assert!(!has(&h, NOT_SENT_BUSY));
+}
+
+#[test]
 fn refused_send_pauses_then_gives_the_prompt_back() {
     // APPA-357, APPA-358, APPA-404, APPA-403
     const BODY: &str = "{\"type\":\"error\",\"message\":\"A chat turn is already running\"}\n{\"type\":\"done\"}\n";

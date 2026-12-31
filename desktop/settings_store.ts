@@ -1649,6 +1649,14 @@ export function addKeyAccount(providerId: string, name: string, key: string): St
   save(s);
   return rec;
 }
+/** A key saved in the provider's own field is listed only while it sits in the env slot. Before `next` is
+ *  written over it, keep it as a stored account, unless one already holds it. Throws when the key cannot be
+ *  stored: the caller then leaves the slot alone. */
+export function keepSlotKey(providerId: string, env: string, next: string): void {
+  const slot = (load().keys?.[env] ?? "").trim();
+  if (!slot || slot === next.trim() || providerAccounts(providerId).some((a) => a.key === slot)) return;
+  addKeyAccount(providerId, "API key", slot);
+}
 /** Rename an account. For an oauth-derived id with no record yet, a rename-only record is created. */
 export function renameAccount(providerId: string, accountId: string, name: string): boolean {
   const n = validAccountName(name);

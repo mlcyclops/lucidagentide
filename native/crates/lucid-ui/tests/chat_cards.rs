@@ -453,6 +453,29 @@ fn without_another_account_the_card_stays_as_it_was() {
 }
 
 #[test]
+fn a_refused_key_is_not_done_and_names_the_account() {
+    const REFUSED: &str = "{\"type\":\"token\",\"text\":\"401 Incorrect API key provided\"}\n{\"type\":\"done\",\"model\":\"anthropic/claude-opus-5-5\",\"providerStatus\":401}\n";
+    let engine = Script::new(&[REFUSED]).answer(
+        "/api/accounts",
+        r#"{"ok":true,"data":{"anthropic":[{"id":"key:w","name":"Work","kind":"key","active":true}]}}"#,
+    );
+    let mut h = wide(engine);
+    send(&mut h, "hello");
+    assert!(has(&h, "Refused"), "not Done");
+    assert!(!has(&h, "Done"));
+    assert!(has(&h, "The provider refused the key or sign-in"));
+    assert!(has(
+        &h,
+        "Anthropic answered 401. The account in use is \"Work\". Check the key or sign in again in Providers, or switch to another account."
+    ));
+    h.get_by_label("Open Providers").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("Open Providers").click();
+    settle(&mut h);
+    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
+}
+
+#[test]
 fn a_usage_limit_after_output_adds_its_own_card() {
     let engine = Script::new(&[LIMIT_MID_RUN]).answer("/api/accounts/after-limit", OFFER);
     let mut h = wide(engine);
