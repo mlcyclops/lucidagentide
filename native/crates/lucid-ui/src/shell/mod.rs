@@ -1225,6 +1225,9 @@ impl Shell {
             let resp = EguiArea::new(Id::unique(layer))
                 .order(Order::Foreground)
                 .fixed_pos(rect.min)
+                // Ask Lucid places itself. Held inside the window, its area crept left over the
+                // whole app and took every press meant for what is beside the dock.
+                .constrain(id != AreaId::AskLucid)
                 .show(ui.ctx(), framed);
             (resp.inner, resp.response.layer_id)
         };

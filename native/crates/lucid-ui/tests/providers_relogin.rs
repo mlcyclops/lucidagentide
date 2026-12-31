@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, Method};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
@@ -527,6 +527,53 @@ fn providers_relogin_a_sign_in_that_did_not_start_is_not_polled() {
     pass(&mut h, 2.5);
     pass(&mut h, 2.5);
     assert_eq!(fake.world().account_reads, reads);
+}
+
+#[test]
+fn providers_relogin_not_now_gives_the_focus_back_to_the_model_chip() {
+    let fake = Fake::lost();
+    let mut h = shell(&fake);
+    press(&mut h, "Not now");
+    assert!(!noticed(&h));
+    let chip = h.get_by_label_contains("Model: ");
+    assert!(chip.accesskit_node().is_focused());
+}
+
+/// Ask Lucid open, docked right, docked at the bottom and floating: the notice's buttons still
+/// get their presses.
+#[test]
+fn providers_relogin_notice_stays_pressable_beside_ask_lucid() {
+    for mode in [None, Some("Dock bottom"), Some("Float")] {
+        for size in SIZES {
+            let fake = Fake::lost();
+            let mut h = shell_at(&fake, size, "lucid-dark");
+            press(&mut h, "Ask Lucid");
+            h.run_steps(20);
+            if let Some(button) = mode {
+                press(&mut h, button);
+                h.run_steps(20);
+            }
+            assert!(has(&h, "Close Ask Lucid"), "{mode:?} {size:?}: open");
+            assert!(has(&h, "Log in"), "{mode:?} {size:?}: the notice");
+            if let Ok(dir) = std::env::var("GAPS_SHOTS")
+                && size == SIZES[0]
+            {
+                let name = mode
+                    .unwrap_or("Dock right")
+                    .replace(' ', "-")
+                    .to_lowercase();
+                let img = h.render().expect("render");
+                img.save(format!("{dir}/relogin-asklucid-{name}.png"))
+                    .expect("save");
+            }
+            press(&mut h, "Log in");
+            assert_eq!(
+                fake.posts("/api/auth/oauth").len(),
+                1,
+                "{mode:?} {size:?}: the press reached Log in"
+            );
+        }
+    }
 }
 
 /// The checklist's four window sizes.

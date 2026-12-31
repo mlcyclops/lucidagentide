@@ -413,7 +413,7 @@ impl Shell {
             &format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
         );
         self.model_chip = Some(model.rect);
-        self.requests.set_model_chip(model.rect);
+        self.requests.set_model_chip(model.rect, model.id);
         if model.clicked() {
             self.open_area(ui.ctx(), AreaId::Providers);
             AreaCtx::new(p, &self.requests, self.engine.as_ref()).raise(ShellEvent::of(ShowModels));

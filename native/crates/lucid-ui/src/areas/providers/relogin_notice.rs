@@ -198,11 +198,14 @@ impl ReloginNotice {
         window: Rect,
         ctx: &AreaCtx<'_>,
     ) -> Option<LoginPress> {
+        let (chip, chip_id) = ctx.model_chip()?;
         if self.focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.later();
+            // Focus returns to the control the notice belongs to.
+            ui.memory_mut(|m| m.request_focus(chip_id));
             ui.ctx().request_repaint();
         }
-        let (shown, chip) = (self.shown.as_ref()?, ctx.model_chip()?);
+        let shown = self.shown.as_ref()?;
         let pal = ctx.palette();
         let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
         let width = WIDTH.min(window.width() - 16.0);
@@ -300,6 +303,7 @@ impl ReloginNotice {
         self.focused = focused;
         if later {
             self.later();
+            ui.memory_mut(|m| m.request_focus(chip_id));
             ui.ctx().request_repaint();
         }
         if press.is_some() {

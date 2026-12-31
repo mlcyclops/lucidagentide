@@ -162,15 +162,38 @@ impl Shell {
             reason = "epoch ms is exact in f64"
         )]
         let now = now_ms as f64;
-        let rect = button_segment(ui, p, |ui| meter.segment_ui(ui, p, now));
-        let mut open = meter.open;
-        let again = Popover::new("lucid-usage-pop")
+        let was_open = meter.open;
+        let mut segment = None;
+        let rect = button_segment(ui, p, |ui| {
+            let r = meter.segment_ui(ui, p, now);
+            segment = Some(r.id);
+            r
+        });
+        let shown = meter.open;
+        let mut open = shown;
+        let refresh = Popover::new("lucid-usage-pop")
             .prefer(Side::Above)
             // `.popover { width: 366px }`.
             .width(366.0)
-            .show(ui.ctx(), rect, &mut open, |ui| meter.popover_ui(ui, p, now))
-            .is_some_and(|refresh| refresh.clicked());
+            .show(ui.ctx(), rect, &mut open, |ui| meter.popover_ui(ui, p, now));
         meter.open = open;
+        // The keyboard goes into the card as it opens, and back to the segment when a key
+        // closed it. A press elsewhere keeps the focus where it went.
+        if !was_open
+            && open
+            && let Some(r) = &refresh
+        {
+            r.request_focus();
+        }
+        let pressed = ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released());
+        if shown
+            && !open
+            && !pressed
+            && let Some(id) = segment
+        {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let again = refresh.is_some_and(|r| r.clicked());
         if again {
             let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref());
             meter.refresh(&ctx);

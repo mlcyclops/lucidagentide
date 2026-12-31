@@ -13,6 +13,7 @@ use egui::accesskit::Role;
 use egui::epaint::Shape;
 use egui::{Color32, Key, Vec2, ViewportId};
 use egui_kittest::Harness;
+use egui_kittest::kittest::NodeT;
 use egui_kittest::kittest::Queryable;
 use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply};
 use lucid_ui::shell::{MIN_SIZE, Shell};
@@ -353,4 +354,24 @@ fn the_popover_opens_under_the_pointer_and_esc_closes_it_at_every_size() {
             assert!(!popover_open(&h), "{theme_id} {size:?}");
         }
     }
+}
+
+#[test]
+fn the_keyboard_goes_into_the_popover_and_comes_back_on_esc() {
+    let engine = Fake::answering(two_providers(82.0));
+    let mut h = harness(&engine, "lucid-dark", 0.25);
+    click_segment(&mut h);
+    assert!(
+        h.get_by_label("Refresh").accesskit_node().is_focused(),
+        "into the card"
+    );
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!popover_open(&h));
+    assert!(
+        h.get_by_role_and_label(Role::Button, NAME)
+            .accesskit_node()
+            .is_focused(),
+        "back to the segment"
+    );
 }

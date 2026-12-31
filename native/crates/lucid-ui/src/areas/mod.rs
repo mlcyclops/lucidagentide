@@ -747,8 +747,8 @@ impl<'a> AreaCtx<'a> {
         self.requests.set_net(view, ready);
     }
 
-    /// The model chip's place on screen, once the title bar drew it.
-    pub(crate) fn model_chip(&self) -> Option<Rect> {
+    /// The model chip's place on screen and its widget, once the title bar drew it.
+    pub(crate) fn model_chip(&self) -> Option<(Rect, egui::Id)> {
         self.requests.model_chip.get()
     }
 
@@ -1071,7 +1071,7 @@ pub struct Requests {
     /// What the shell's network monitor last saw.
     net: RefCell<NetSnapshot>,
     /// Where the title bar drew the model chip.
-    model_chip: Cell<Option<Rect>>,
+    model_chip: Cell<Option<(Rect, egui::Id)>>,
     /// A sign-in that used to work is gone: the chip's dot warns.
     login: Cell<LoginDot>,
 }
@@ -1136,8 +1136,8 @@ impl Requests {
         }
     }
 
-    pub(crate) fn set_model_chip(&self, at: Rect) {
-        self.model_chip.set(Some(at));
+    pub(crate) fn set_model_chip(&self, at: Rect, id: egui::Id) {
+        self.model_chip.set(Some((at, id)));
     }
 
     pub(crate) fn login_dot(&self) -> LoginDot {
