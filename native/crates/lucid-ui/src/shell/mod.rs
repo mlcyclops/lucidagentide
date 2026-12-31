@@ -1166,7 +1166,7 @@ impl Shell {
             drawn.extend(rect);
             // The Editor drawer is egui too: an embedded web view would cover it.
             self.main_rect = None;
-            if self.prompt.is_some() {
+            if self.prompt.is_some() && !self.close.is_asking() {
                 ui.ctx()
                     .move_to_top(LayerId::new(Order::Foreground, Id::unique("lucid-prompt")));
             }
@@ -1266,8 +1266,11 @@ impl Shell {
                 .show(ui.ctx(), framed);
             (resp.inner, resp.response.layer_id)
         };
-        // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3).
-        ui.ctx().move_to_top(layer_id);
+        // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3). Not over the close
+        // question: egui keeps the earlier order among layers that all ask for the top.
+        if !self.close.is_asking() {
+            ui.ctx().move_to_top(layer_id);
+        }
         (shown.inner, Some(shown.response.rect))
     }
 }

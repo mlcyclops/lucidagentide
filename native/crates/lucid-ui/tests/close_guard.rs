@@ -230,22 +230,36 @@ fn unsent_text_in_ask_lucid_is_asked_about() {
             h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
                 .type_text("how do I");
             h.run_steps(3);
-            assert!(close(&mut h));
-            assert!(says(
-                &h,
-                "You have unsent text in Ask Lucid. Closing now loses it."
-            ));
-            let report = audit_harness(&h);
-            assert!(report.is_clean(), "{theme} {size:?}: {report:?}");
-            let layer = |h: &Harness<'static, Shell>, button: &str| {
-                h.ctx.layer_id_at(h.get_by_label(button).rect().center())
-            };
-            assert_eq!(layer(&h, "Stay"), layer(&h, "Close anyway"));
-            h.get_by_label("Stay").click();
-            h.run_steps(3);
-            assert_eq!(asks(&h), 0, "{theme} {size:?}: the press reached Stay");
+            for dock in ["Dock right", "Dock bottom", "Float"] {
+                h.get_by_label(dock).click();
+                h.run_steps(4);
+                asks_about_ask_lucid(&mut h, &format!("{theme} {size:?} {dock}"));
+            }
         }
     }
+}
+
+fn asks_about_ask_lucid(h: &mut Harness<'static, Shell>, at: &str) {
+    assert!(close(h));
+    assert!(says(
+        h,
+        "You have unsent text in Ask Lucid. Closing now loses it."
+    ));
+    let report = audit_harness(h);
+    assert!(report.is_clean(), "{at}: {report:?}");
+    let layer = |h: &Harness<'static, Shell>, button: &str| {
+        h.ctx.layer_id_at(h.get_by_label(button).rect().center())
+    };
+    let own = Some(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("lucid-close-guard"),
+    ));
+    for button in ["Stay", "Close anyway"] {
+        assert_eq!(layer(h, button), own, "{at}: {button} is covered");
+    }
+    h.get_by_label("Stay").click();
+    h.run_steps(3);
+    assert_eq!(asks(h), 0, "{at}: the press reached Stay");
 }
 
 /// A Fleet card's box, with the turn and the other boxes: every place is named.
