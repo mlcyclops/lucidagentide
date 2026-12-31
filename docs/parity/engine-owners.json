@@ -445,6 +445,19 @@
       "files": []
     },
     {
+      "name": "market",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "ANY /api/market/auth",
+        "ANY /api/market/auth/clear",
+        "ANY /api/market/auth/renew",
+        "ANY /api/market/receipts"
+      ],
+      "lent": ["POST /api/market/auth/renew"],
+      "files": []
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -617,10 +630,6 @@
         "POST /api/judgment/trace",
         "ANY /api/left-out",
         "POST /api/liveness/stop-call",
-        "ANY /api/market/auth",
-        "ANY /api/market/auth/clear",
-        "ANY /api/market/auth/renew",
-        "ANY /api/market/receipts",
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "ANY /api/modes",
