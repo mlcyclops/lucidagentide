@@ -257,6 +257,20 @@ does not own the group. Way back: `--owners` with `{"fleet-boards": "typescript"
 Differences: a body that is no JSON gets 500 `{"ok":false,"error":"internal error"}`, where the engine's own server
 answers with its error page.
 
+## The group `folders`
+
+The built-in table gives it to this program. It answers `/api/fs/list` with `lucid_attach::fs_browse` inside the
+managed `workspaceRoots`, and `POST /api/fs/pickfolder` with the system's folder dialog. It has no state files.
+
+Differences: the one-dialog-at-a-time rule holds in each program by itself, so the TypeScript engine's dialog for a
+sandbox folder grant and this one can be open at once.
+
+## The group `goal-reads`
+
+The built-in table gives it to this program. It answers `/api/goal/reports`, `resumable`, `stats` and `scopes` from the
+loop files of the current workspace; the loop and the moves of reports are the TypeScript engine's. `scopes` runs git
+under host git's rules, with the saved key names the TypeScript engine gives (`GET /api/vault/list`).
+
 ## The group `incidents`
 
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
