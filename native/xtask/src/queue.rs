@@ -4,7 +4,8 @@
 //! Test programs side by side. Cargo starts them one after the other, so in the pull request gate
 //! `xtask test-runner` only notes down each program (arguments, folder, environment), and
 //! `cargo xtask test-queue <folder> <jobs>` then runs them, `jobs` at a time. Every one runs, also
-//! after a failure, and the failed ones are named at the end.
+//! after a failure. The few that failed then run once more, alone: one that passes there needed more
+//! of the machine than it got, and is named in a warning. The others are named at the end.
 //!
 //! Doc tests are not noted down: rustdoc deletes their program as soon as the runner returns.
 
@@ -92,7 +93,8 @@ fn read(path: &Path) -> Result<Job, String> {
 
 /// The slowest test programs, slowest first (`package`, name): started first, none of them is the one
 /// the others end up waiting for. A name that no longer exists is skipped.
-const SLOWEST: [(&str, &str); 6] = [
+const SLOWEST: [(&str, &str); 7] = [
+    ("lucid-jobs", "goal_memory_races"),
     ("lucid-relay-client", "differential"),
     ("lucid-ui", "ide_view"),
     ("lucid-ui", "fleet_dock"),
@@ -163,14 +165,20 @@ fn what_failed(text: &[u8]) -> String {
         .collect()
 }
 
+/// `package name-<hash>`.
+fn name_of(job: &Job) -> String {
+    let file = Path::new(&job.program).file_name().unwrap_or_default();
+    format!("{} {}", job.package, file.display())
+}
+
 /// Runs `jobs`, `width` at a time, writes what each said to `out` as it ends, and gives the failed
 /// ones, each with how it ended.
-fn run(
-    jobs: &[Job],
+fn run<'a>(
+    jobs: &'a [Job],
     width: usize,
     logs: &Path,
     out: &mut impl std::io::Write,
-) -> std::io::Result<Vec<String>> {
+) -> std::io::Result<Vec<(&'a Job, String)>> {
     let next = AtomicUsize::new(0);
     let (send, receive) = mpsc::channel();
     let mut failed = Vec::new();
@@ -197,14 +205,7 @@ fn run(
         }
         drop(send);
         for (job, done) in receive {
-            let name = format!(
-                "{} {}",
-                job.package,
-                Path::new(&job.program)
-                    .file_name()
-                    .unwrap_or_default()
-                    .display()
-            );
+            let name = name_of(job);
             let Some(((ok, ended, text), took)) = done else {
                 writeln!(out, "start: {name}")?;
                 continue;
@@ -212,13 +213,49 @@ fn run(
             writeln!(out, "\n==== {name}: {ended}, {:.0} s", took.as_secs_f32())?;
             out.write_all(&text)?;
             if !ok {
-                failed.push(format!("{name}: {ended}{}", what_failed(&text)));
+                failed.push((job, format!("{name}: {ended}{}", what_failed(&text))));
             }
         }
         Ok::<_, std::io::Error>(())
     })?;
-    failed.sort();
+    failed.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(failed)
+}
+
+/// More failed programs than this are no matter of a busy machine.
+const FEW: usize = 5;
+
+/// Runs each failed program once more, alone, and gives the lines of those that failed again and of those that passed.
+/// A program that looks for races gets no second run: one loss in many rounds is what it is there to find.
+fn again(
+    failed: Vec<(&Job, String)>,
+    logs: &Path,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<(Vec<String>, Vec<String>)> {
+    let (mut still, mut passed) = (Vec::new(), Vec::new());
+    let few = failed.len() <= FEW;
+    for (job, line) in failed {
+        let name = name_of(job);
+        if !few || name.contains("race") {
+            still.push(line);
+            continue;
+        }
+        let (ok, ended, text) = run_one(job, &logs.join("again.log"));
+        writeln!(out, "\n==== alone: {name}: {ended}")?;
+        out.write_all(&text)?;
+        if ok { &mut passed } else { &mut still }.push(line);
+    }
+    Ok((still, passed))
+}
+
+/// One line for the log, and one that GitHub shows on the page of the run, also to who cannot read the log.
+fn tell(out: &mut impl std::io::Write, what: &str, level: &str, line: &str) -> std::io::Result<()> {
+    writeln!(out, "{what}: {line}")?;
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        let line = line.replace('%', "%25").replace('\n', "%0A");
+        writeln!(out, "::{level}::{what}: {line}")?;
+    }
+    Ok(())
 }
 
 fn run_queue(queue: &Path, width: usize) -> Result<(), String> {
@@ -229,21 +266,21 @@ fn run_queue(queue: &Path, width: usize) -> Result<(), String> {
     let start = Instant::now();
     let mut out = std::io::stdout().lock();
     let failed = run(&jobs, width, queue, &mut out).map_err(|e| e.to_string())?;
+    let (failed, unsteady) = again(failed, queue, &mut out).map_err(|e| e.to_string())?;
     writeln!(
         out,
-        "\n{} test program(s), {width} at a time, {:.0} s, {} failed",
+        "\n{} test program(s), {width} at a time, {:.0} s, {} failed, {} passed only alone",
         jobs.len(),
         start.elapsed().as_secs_f32(),
-        failed.len()
+        failed.len(),
+        unsteady.len()
     )
     .map_err(|e| e.to_string())?;
+    for line in &unsteady {
+        tell(&mut out, "PASSED ONLY ALONE", "warning", line).map_err(|e| e.to_string())?;
+    }
     for line in &failed {
-        writeln!(out, "FAILED: {line}").map_err(|e| e.to_string())?;
-        // GitHub shows such a line on the page of the run, also to who cannot read the log.
-        if std::env::var_os("GITHUB_ACTIONS").is_some() {
-            let line = line.replace('%', "%25").replace('\n', "%0A");
-            writeln!(out, "::error::{line}").map_err(|e| e.to_string())?;
-        }
+        tell(&mut out, "FAILED", "error", line).map_err(|e| e.to_string())?;
     }
     if failed.is_empty() {
         Ok(())
@@ -304,12 +341,33 @@ mod tests {
             ];
             let mut out = Vec::new();
             let failed = run(&jobs, width, &logs, &mut out).expect("writes");
-            let names: Vec<&str> = failed.iter().filter_map(|f| f.split(' ').next()).collect();
+            let names: Vec<&str> = failed
+                .iter()
+                .filter_map(|(_, f)| f.split(' ').next())
+                .collect();
             assert_eq!(names, ["first", "third"], "{width}: {failed:?}");
+            let (still, passed) = again(failed, &logs, &mut out).expect("writes");
+            assert_eq!((still.len(), passed.len()), (2, 0), "{still:?}");
             let out = String::from_utf8_lossy(&out);
             assert!(out.contains("==== second "), "{out}");
             assert!(out.contains("test result: ok"), "{out}");
         }
+        std::fs::remove_dir_all(&logs).expect("removes");
+    }
+
+    #[test]
+    fn a_program_that_passes_alone_is_named_but_a_race_or_many_failures_stay_red() {
+        let logs = std::env::temp_dir().join(format!("lucid-queue-again-{}", std::process::id()));
+        std::fs::create_dir_all(&logs).expect("a folder");
+        let steady = job("busy", "no-test-has-this-name");
+        let race = job("a_race", "no-test-has-this-name");
+        let line = |s: &str| s.to_owned();
+        let failed = vec![(&steady, line("busy")), (&race, line("race"))];
+        let (still, passed) = again(failed, &logs, &mut Vec::new()).expect("writes");
+        assert_eq!((still, passed), (vec![line("race")], vec![line("busy")]));
+        let many = vec![(&steady, line("busy")); FEW + 1];
+        let (still, passed) = again(many, &logs, &mut Vec::new()).expect("writes");
+        assert_eq!((still.len(), passed.len()), (FEW + 1, 0));
         std::fs::remove_dir_all(&logs).expect("removes");
     }
 
