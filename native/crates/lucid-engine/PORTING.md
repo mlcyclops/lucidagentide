@@ -271,6 +271,15 @@ The built-in table gives it to this program. It answers `/api/goal/reports`, `re
 loop files of the current workspace; the loop and the moves of reports are the TypeScript engine's. `scopes` runs git
 under host git's rules, with the saved key names the TypeScript engine gives (`GET /api/vault/list`).
 
+## The group `code-graph`
+
+The built-in table gives it to this program. It answers `/api/codegraph` on the current workspace with
+`lucid_workspace::code_graph`: both levels are read, and the file graph is built and saved as `.omp/codegraph.json`.
+`POST` with `{"level": "symbol"}` is lent to the TypeScript engine, which alone writes `.omp/codegraph-symbol.json`.
+
+Differences: this program lists a folder by name, the TypeScript engine under bun as the system gives it, so nodes and
+edges can come in another order.
+
 ## The group `incidents`
 
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
