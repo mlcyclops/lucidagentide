@@ -1508,6 +1508,7 @@ impl Inner {
                 code,
                 input,
                 intent,
+                ..
             } => {
                 let mut state = lane.state();
                 state.last_activity_at = now;
@@ -1551,6 +1552,7 @@ impl Inner {
                 name,
                 ok,
                 elapsed,
+                ..
             } => {
                 let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
                 let (detail, wrote) = {

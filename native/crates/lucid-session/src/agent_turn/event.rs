@@ -3,16 +3,28 @@
 
 //! What a turn tells the window, and how it reads omp's updates.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
+use lucid_base::image_data_url::{base64_bytes, parse_image_data_url};
+
 use serde_json::{Map, Number, Value, json};
+
+use lucid_models::result_window::{ResultSpill, spill_from_raw_output};
 
 use super::question::Question;
 use crate::ailoc_log::is_internal_uri;
 use crate::tool_code::{TOOL_CODE_CAP, ToolCode, tool_code};
 use crate::tool_failure::{tool_failure_command, tool_failure_detail, tool_failure_reason};
 use crate::tool_input::{TOOL_INPUT_CAP, tool_input, tool_intent};
-use crate::util::js_string;
+use crate::turn_pending::{TaskCallItem, parse_task_call};
+use crate::util::{js_string, js_trim, slice_utf16};
+
+/// UTF-16 units of a task that its card shows.
+const ASSIGNMENT: usize = 200;
+/// Of one tool result.
+const PICTURES: usize = 8;
+const PICTURE_BYTES: usize = 24 * 1024 * 1024;
 
 /// The counts of a turn, as omp last reported them.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,7 +60,11 @@ pub enum TurnEvent {
         input: Option<String>,
         /// What the agent says it is for.
         intent: Option<String>,
+        /// What it hands to other agents, when it does that.
+        tasks: Vec<TaskCallItem>,
     },
+    /// The call the last [`Tool`](Self::Tool) is about, as omp sent it, for the app: it may have more to show for it.
+    Called(Box<Value>),
     /// A tool call ended.
     ToolEnded {
         /// omp's id of the call.
@@ -59,6 +75,17 @@ pub enum TurnEvent {
         ok: bool,
         /// How long it ran.
         elapsed: Duration,
+        /// How much of a long result the agent got.
+        window: Option<ResultSpill>,
+    },
+    /// Pictures a tool made.
+    Images {
+        /// Each as a data URL that was checked, with its type.
+        images: Vec<(String, &'static str)>,
+        /// Its kind.
+        tool: String,
+        /// Its title.
+        title: Option<String>,
     },
     /// A tool call failed or was not run.
     ToolFailed {
@@ -133,17 +160,35 @@ impl TurnEvent {
                 code,
                 input,
                 intent,
-            } => json!({
+                tasks,
+            } if tasks.is_empty() => json!({
                 "type": "tool", "id": id, "name": name, "detail": detail,
                 "code": code.as_ref().map(code_json), "input": input, "intent": intent,
             }),
+            Self::Tool {
+                id, detail, tasks, ..
+            } => handed_over(id.as_deref(), detail, tasks),
+            Self::Called(_) => Value::Null,
             Self::ToolEnded {
                 id,
                 name,
                 ok,
                 elapsed,
+                window,
+            } => json!({
+                "type": "tool-meta", "id": id, "name": name, "ok": ok, "elapsedMs": ms(elapsed),
+                "window": window.as_ref().map(spill_json),
+            }),
+            Self::Images {
+                images,
+                tool,
+                title,
             } => {
-                json!({ "type": "tool-meta", "id": id, "name": name, "ok": ok, "elapsedMs": ms(elapsed) })
+                let images = images.iter();
+                let images: Vec<_> = images
+                    .map(|(url, mime)| json!({ "dataUrl": url, "mimeType": mime }))
+                    .collect();
+                json!({ "type": "tool-image", "images": images, "tool": tool, "title": title })
             }
             Self::ToolFailed {
                 tool,
@@ -181,6 +226,109 @@ impl TurnEvent {
     }
 }
 
+fn spill_json(spill: &ResultSpill) -> Value {
+    let mut out = json!({
+        "storedBytes": Number::from_f64(spill.stored_bytes), "shownBytes": Number::from_f64(spill.shown_bytes),
+    });
+    if let Some(id) = &spill.artifact_id {
+        out["artifactId"] = json!(id);
+    }
+    out
+}
+
+/// The card of work handed to other agents.
+fn handed_over(id: Option<&str>, title: &str, tasks: &[TaskCallItem]) -> Value {
+    let mut agents: Vec<&str> = Vec::new();
+    for task in tasks {
+        if !agents.contains(&task.agent.as_str()) {
+            agents.push(&task.agent);
+        }
+    }
+    let agent = agents.join(" + ");
+    let title = if title.is_empty() {
+        format!("{agent} subagent")
+    } else {
+        title.to_owned()
+    };
+    let assignments: Vec<_> = tasks
+        .iter()
+        .map(|task| assignment(&task.task))
+        .filter(|text| !text.is_empty())
+        .collect();
+    let mut out = json!({
+        "type": "subagent", "id": id.unwrap_or(&title), "agent": agent, "title": title,
+        "assignments": assignments,
+    });
+    let names = tasks.iter().map(|task| &task.name);
+    let names: Vec<_> = names.filter(|name| !name.is_empty()).collect();
+    if !names.is_empty() {
+        out["names"] = json!(names);
+    }
+    out
+}
+
+/// One line of a task, without the marks of its headings.
+fn assignment(task: &str) -> String {
+    let lines = task.split('\n').map(|line| {
+        let text = line.trim_start_matches('#');
+        if text.len() < line.len() {
+            text.trim_start()
+        } else {
+            line
+        }
+    });
+    let words = lines.flat_map(str::split_whitespace);
+    let line = words.collect::<Vec<_>>().join(" ");
+    slice_utf16(js_trim(&line), ASSIGNMENT).to_owned()
+}
+
+/// Every valid picture of a tool result; others are dropped, and count and size are bounded.
+fn pictures(content: &Value) -> Vec<(String, &'static str)> {
+    let blocks = content.as_array().map_or(&[][..], Vec::as_slice).iter();
+    let blocks = blocks.map(|block| match block["type"].as_str() {
+        Some("content") => &block["content"],
+        _ => block,
+    });
+    blocks
+        .filter(|block| block["type"] == "image")
+        .filter_map(|block| {
+            let text = |key: &str| js_trim(block[key].as_str().unwrap_or_default());
+            let (data, uri, mime) = (text("data"), text("uri"), block["mimeType"].as_str());
+            let url = if data.starts_with("data:") {
+                Cow::Borrowed(data)
+            } else if uri.starts_with("data:") {
+                Cow::Borrowed(uri)
+            } else {
+                Cow::Owned(format!("data:{};base64,{data}", mime.unwrap_or_default()))
+            };
+            let picture = parse_image_data_url(&url)?;
+            let bytes = base64_bytes(picture.base64);
+            let mime = picture.mime_type;
+            (1..=PICTURE_BYTES)
+                .contains(&bytes)
+                .then(|| (format!("data:{mime};base64,{}", picture.base64), mime))
+        })
+        .take(PICTURES)
+        .collect()
+}
+
+/// The pictures of an update; None when it has none.
+pub(super) fn images(update: &Value) -> Option<TurnEvent> {
+    let images = pictures(&update["content"]);
+    (!images.is_empty()).then(|| TurnEvent::Images {
+        images,
+        tool: ended_name(update),
+        title: update["title"].as_str().map(str::to_owned),
+    })
+}
+
+/// How much of the result of a call that worked the agent got.
+pub(super) fn window(update: &Value) -> Option<ResultSpill> {
+    (update["status"] == "completed")
+        .then(|| spill_from_raw_output(&update["rawOutput"]))
+        .flatten()
+}
+
 /// `String(a ?? b ?? fallback)`.
 fn first_string(values: [&Value; 2], fallback: &str) -> String {
     values
@@ -201,7 +349,8 @@ fn is_bookkeeping(input: &Value) -> bool {
 /// The step of a `tool_call` update; None for bookkeeping.
 pub(super) fn tool_step(update: &Value, resolve: &dyn Fn(&str) -> String) -> Option<TurnEvent> {
     let input = &update["rawInput"];
-    if is_bookkeeping(input) {
+    let tasks = parse_task_call(input).unwrap_or_default();
+    if tasks.is_empty() && is_bookkeeping(input) {
         return None;
     }
     let path = input["path"].as_str().or(input["file_path"].as_str());
@@ -224,6 +373,7 @@ pub(super) fn tool_step(update: &Value, resolve: &dyn Fn(&str) -> String) -> Opt
         },
         code,
         intent: tool_intent(update),
+        tasks,
     })
 }
 

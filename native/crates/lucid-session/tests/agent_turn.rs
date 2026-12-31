@@ -285,8 +285,8 @@ fn as_the_original(question: &Question, number: usize) -> Value {
 fn tidy(events: &[TurnEvent], ws: &str, asked: &mut usize) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for event in events {
-        // An event of the Rust code only.
-        if matches!(event, TurnEvent::QuestionGone(_)) {
+        // Events of the Rust code only.
+        if matches!(event, TurnEvent::QuestionGone(_) | TurnEvent::Called(_)) {
             continue;
         }
         let event = if let TurnEvent::Question(question) = event {
@@ -364,7 +364,7 @@ fn say(bench: &Bench, turn: &Value) -> Said {
             fs::write(bench.root.join("signals/slow"), "").expect("signal");
         }
         let Some(question) = asked(event) else {
-            if event.to_json()["type"].as_str() == stop_on {
+            if stop_on.is_some() && event.to_json()["type"].as_str() == stop_on {
                 stop();
             }
             return ControlFlow::Continue(());

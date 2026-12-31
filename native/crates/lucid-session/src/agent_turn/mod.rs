@@ -372,29 +372,37 @@ impl Live {
                 .insert(id.to_owned(), Announced::read(update));
         }
         let workspace = &self.workspace;
-        let Some(step) = event::tool_step(update, &|p| resolve(workspace, p)) else {
+        let Some(step) = event::tool_step(update, &|p| workspace_path(workspace, p)) else {
             return;
         };
-        let TurnEvent::Tool { id, name, .. } = &step else {
+        let TurnEvent::Tool {
+            id, name, tasks, ..
+        } = &step
+        else {
             return;
         };
+        let handed_over = !tasks.is_empty();
         // Arrived finished: no update will end it.
-        let ended =
-            id.clone()
-                .filter(|id| !self.calls.contains(id))
-                .map(|id| TurnEvent::ToolEnded {
-                    id,
-                    name: if update["kind"].is_null() {
-                        "tool".into()
-                    } else {
-                        name.clone()
-                    },
-                    ok: update["status"] == "completed",
-                    elapsed: Duration::ZERO,
-                });
+        let ended = id
+            .clone()
+            .filter(|id| !handed_over && !self.calls.contains(id))
+            .map(|id| TurnEvent::ToolEnded {
+                id,
+                name: if update["kind"].is_null() {
+                    "tool".into()
+                } else {
+                    name.clone()
+                },
+                ok: update["status"] == "completed",
+                elapsed: Duration::ZERO,
+                window: None,
+            });
         self.send(step);
         if let Some(ended) = ended {
             self.send(ended);
+        }
+        if !handed_over {
+            self.send(TurnEvent::Called(Box::new(update.clone())));
         }
     }
 
@@ -412,11 +420,14 @@ impl Live {
                     ok: update["status"] == "completed",
                     elapsed: Duration::try_from_secs_f64((self.now() - since) / 1000.0)
                         .unwrap_or_default(),
+                    window: event::window(update),
                 });
             }
         }
         if let Some(failed) = event::tool_failed(update) {
             self.send(failed);
+        } else if let Some(images) = event::images(update) {
+            self.send(images);
         }
     }
 
@@ -431,7 +442,7 @@ impl Live {
 }
 
 /// `absWorkspacePath`: a relative path belongs to the workspace.
-fn resolve(workspace: &str, path: &str) -> String {
+pub fn workspace_path(workspace: &str, path: &str) -> String {
     let b = path.as_bytes();
     let starts = |p: &str| b.len() >= p.len() && b[..p.len()].eq_ignore_ascii_case(p.as_bytes());
     let drive =

@@ -17,6 +17,7 @@
 //!
 //! While no turn runs there is no thread and no clock here.
 
+mod beside;
 mod event;
 mod last_session;
 mod notes;
@@ -27,6 +28,7 @@ mod tests;
 mod turns_log;
 mod window;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -36,8 +38,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::health_watch::{
-    CompactionWatch, HEALTH_DEFAULTS, HealthConfig, HealthEpisode, RecoverMarker, new_episode,
-    on_activity,
+    CompactionWatch, HEALTH_DEFAULTS, HealthAction, HealthConfig, HealthEpisode, RecoverMarker,
+    new_episode, on_activity,
 };
 use lucid_base::leftover_reaper::{
     ProcRow, ProcessOps as _, START_TOLERANCE_MS, StopFate, SystemProcesses, list_until,
@@ -49,6 +51,7 @@ use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready};
 use serde_json::{Value, json};
 
+pub use beside::{Say, Standing};
 pub use event::{ChatEvent, to_json};
 pub use last_session::{LastSession, is_session_id, read_last_session, write_last_session};
 pub use notes::{CARRIED_MARKER, NoteRefused, Notes};
@@ -69,6 +72,8 @@ const HANDSHAKE: Duration = Duration::from_secs(20);
 const SESSION: Duration = Duration::from_secs(30);
 const LOAD: Duration = Duration::from_mins(2);
 const PENDING_SHOWN: usize = 6;
+/// Bytes of a line of omp's stderr. A longer one is read in parts.
+const LINE: usize = 64 * 1024;
 /// How long the omp of a crashed engine may take to end by itself.
 const ORPHAN_ENDS: Duration = Duration::from_secs(2);
 const ORPHAN_STOPS: Duration = Duration::from_secs(10);
@@ -109,6 +114,36 @@ pub trait App: Send + Sync {
     /// # Errors
     /// Why this turn may not run, for the person.
     fn prepare(&self, client: &AcpClient, session: &str, ask: &Ask) -> Result<Prepared, String>;
+
+    /// A turn has its session and is about to run. `say` shows events in it.
+    fn began(&self, _session: &str, _say: Say) {}
+
+    /// What the windows see beside a tool call, as omp announced it: events of their stream.
+    fn beside(&self, _call: &Value) -> Vec<Value> {
+        Vec::new()
+    }
+
+    /// Where the turn stands, as the window shows it. Asked every few seconds and after each call.
+    fn progress(&self, _: &Standing<'_>) -> Option<Value> {
+        None
+    }
+
+    /// The tool `name` ran for `took` in the turn.
+    fn tool_ended(&self, _name: &str, _took: Duration) {}
+
+    /// A line omp wrote to stderr. Called on the thread that reads omp.
+    fn wrote(&self, _session: Option<&str>, _line: &str, _say: &Say) {}
+
+    /// The session did not start because a part that protects it is missing: what `error` says of that, alone.
+    fn refusal(&self, _error: &str) -> Option<String> {
+        None
+    }
+
+    /// The provider's refusal that omp gave as the answer of the last turn in `session`, when that began at
+    /// `since` (epoch ms) or later: its HTTP status and its words.
+    fn provider_refusal(&self, _session: &str, _since: u64) -> Option<(i64, String)> {
+        None
+    }
 
     /// Whether `error` says that the account's limit is used up.
     fn is_usage_limit(&self, _error: &str) -> bool {
@@ -209,6 +244,8 @@ pub struct Clocks {
     pub turn: Limits,
     /// After how much silence a window is told, and again.
     pub slow: Duration,
+    /// How often the windows hear where a turn stands.
+    pub progress: Duration,
     /// When LUCID asks a silent turn, and when it starts omp again.
     pub health: HealthConfig,
 }
@@ -221,6 +258,7 @@ impl Default for Clocks {
                 ..Limits::default()
             },
             slow: Duration::from_mins(2),
+            progress: Duration::from_secs(5),
             health: HEALTH_DEFAULTS,
         }
     }
@@ -396,6 +434,12 @@ struct Pulse {
     calls: OpenCalls,
     /// The calls of this turn, also those omp may not have written down yet.
     made: Vec<Call>,
+    /// The tools' own names by the ids of their calls.
+    names: HashMap<String, String>,
+    steps_done: u32,
+    /// What LUCID did last about a silent turn, and when.
+    acted: Option<(HealthAction, f64)>,
+    model: String,
     disk: OpenTurn,
 }
 
@@ -598,6 +642,21 @@ impl Inner {
                 chat.heard(number, method, params);
             }
             turn(method, params);
+        });
+        let chat: Weak<Self> = Arc::downgrade(self);
+        let half = Mutex::new(String::new());
+        handlers.on_stderr = Box::new(move |chunk| {
+            let Some(chat) = chat.upgrade() else { return };
+            let mut half = locked(&half);
+            for piece in chunk.split_inclusive('\n') {
+                half.push_str(piece);
+                if half.ends_with('\n') || half.len() > LINE {
+                    let session = locked(&chat.state).session.clone();
+                    let say = Say(Arc::downgrade(&chat));
+                    chat.app.wrote(session.as_deref(), half.trim_end(), &say);
+                    half.clear();
+                }
+            }
         });
         handlers
     }
@@ -831,6 +890,10 @@ impl Chat {
                     compaction: CompactionWatch::new(move || ms(since)),
                     calls: OpenCalls::default(),
                     made: Vec::new(),
+                    names: HashMap::new(),
+                    steps_done: 0,
+                    acted: None,
+                    model: String::new(),
                     disk: OpenTurn::default(),
                 })),
                 mark: Mutex::new(RecoverMarker::new()),

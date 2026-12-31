@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use super::open_turn::{Cut, Head, OpenTurn, calls_so_far};
 use super::turns_log::Said;
 use super::{
-    Ask, ChatEvent, Ended, Inner, Live, MASTER, Turn, epoch_ms, event, left_to_user, locked, notes,
-    recovering, unavailable,
+    Ask, ChatEvent, Ended, Inner, Live, MASTER, Say, Turn, epoch_ms, event, left_to_user, locked,
+    notes, recovering, unavailable,
 };
 use crate::agent_turn::{Prompt, TurnEnd, TurnEvent};
 use crate::session_steps::{begin_step_turn, end_step_turn, note_step_event};
@@ -62,11 +62,28 @@ struct Outcome {
 
 impl Inner {
     /// An event of omp for the windows.
-    fn hand_on(&self, turn: &Turn, event: TurnEvent) {
+    fn hand_on(&self, turn: &Turn, mut event: TurnEvent) {
+        if let TurnEvent::Called(call) = &event {
+            for more in self.app.beside(call) {
+                turn.tell(ChatEvent::App(more));
+            }
+            return;
+        }
+        let mut ended = None;
         {
             let mut pulse = locked(&self.pulse);
             let now = self.now();
             pulse.alive(now);
+            if let TurnEvent::ToolEnded {
+                id, name, elapsed, ..
+            } = &mut event
+            {
+                pulse.steps_done += 1;
+                if let Some(own) = pulse.names.get(id) {
+                    name.clone_from(own);
+                }
+                ended = Some((name.clone(), *elapsed));
+            }
             // On disk first: what a window shows survives this process.
             if let TurnEvent::Token(text) = &event {
                 pulse.disk.text(text);
@@ -79,6 +96,10 @@ impl Inner {
             note_step_event(session.as_deref(), &step);
         }
         turn.tell(ChatEvent::Turn(event));
+        if let Some((name, took)) = ended.filter(|(_, took)| !took.is_zero()) {
+            self.app.tool_ended(&name, took);
+            self.tick(turn);
+        }
     }
 
     fn observe(&self, turn: &Turn, omp: &Live, round: &mut Round, event: &TurnEvent) {
@@ -114,6 +135,9 @@ impl Inner {
                 episode: pulse.episode,
             };
             let verdict = health_verdict(&input, &self.clocks.health);
+            if matches!(verdict.action, HealthAction::Probe | HealthAction::Recover) {
+                pulse.acted = Some((verdict.action, now));
+            }
             match verdict.action {
                 HealthAction::Probe => pulse.episode = on_probe(&pulse.episode, now),
                 HealthAction::Recover => pulse.episode = on_recover(&pulse.episode, now),
@@ -239,6 +263,9 @@ impl Inner {
             };
             let mut pulse = locked(&self.pulse);
             pulse.made.clear();
+            pulse.names.clear();
+            pulse.steps_done = 0;
+            pulse.model.clone_from(&prepared.model);
             pulse.disk = OpenTurn::begin(&self.files.open_turn, &head);
         }
         if self.files.steps {
@@ -273,6 +300,7 @@ impl Inner {
             turn.tell(left_to_user(why));
         }
         locked(&turn.live).session_id = Some(session.clone());
+        self.app.began(&session, Say(Arc::downgrade(self)));
         let mut blocks = match self.first_prompt(turn, &omp, &session, ask) {
             Ok((prepared, carried, blocks)) => {
                 *model = prepared;
@@ -281,6 +309,7 @@ impl Inner {
             }
             Err(error) => return Outcome::default().refused(error),
         };
+        self.keep_ticking(turn, self.clocks.progress);
         let mut resumes = 0.0;
         loop {
             let prompt = Prompt {
@@ -321,7 +350,10 @@ impl Inner {
                 Ok(Some(next)) if verdict.resume => {
                     // The rule may have changed, and the new omp may be on another model.
                     match self.app.prepare(next.omp.client(), &session, ask) {
-                        Ok(prepared) => *model = prepared.model,
+                        Ok(prepared) => {
+                            locked(&self.pulse).model.clone_from(&prepared.model);
+                            *model = prepared.model;
+                        }
                         Err(error) => return outcome.refused(error),
                     }
                     omp = next.omp;
@@ -400,18 +432,28 @@ impl Inner {
 
     fn end(&self, turn: &Turn, ask: &Ask, model: &str, notes: Vec<String>, outcome: &Outcome) {
         let error = outcome.error.as_deref();
-        let (id, session, answer) = {
+        let (id, session, answer, started_at) = {
             let live = locked(&turn.live);
             (
                 live.turn_id.clone(),
                 live.session_id.clone(),
                 live.text.clone(),
+                live.started_at,
             )
         };
         let ran = outcome.last.is_some();
         let some = !answer.is_empty() || (ran && !outcome.nothing);
+        let not_started = error.and_then(|e| self.app.refusal(e));
+        let provider = session.as_deref().filter(|_| some && ran);
+        let provider = provider.and_then(|s| self.app.provider_refusal(s, started_at));
         let limit = error.is_some_and(|e| !outcome.refused && self.app.is_usage_limit(e));
-        if let (true, Some(error)) = (outcome.refused, error) {
+        let limited = (limit && some)
+            || provider
+                .as_ref()
+                .is_some_and(|(_, said)| self.app.is_usage_limit(said));
+        if let Some(why) = not_started {
+            turn.tell(ChatEvent::App(json!({ "type": "error", "message": why })));
+        } else if let (true, Some(error)) = (outcome.refused, error) {
             let blocked = TurnEvent::Token(format!("\n[blocked: {error}]"));
             turn.tell(ChatEvent::Turn(blocked));
         } else if !some {
@@ -467,7 +509,8 @@ impl Inner {
             live.text.clone_from(&answer);
             live.finish(Some(LiveEnd {
                 model: Some(model.to_owned()).filter(|m| !m.is_empty()),
-                usage_limit: (limit && some).then_some(true),
+                usage_limit: limited.then_some(true),
+                provider_status: provider.map(|(status, _)| status),
             }));
         }
         locked(&self.log).record(Said {

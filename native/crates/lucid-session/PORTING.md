@@ -304,7 +304,7 @@ The rule of the chat (`Rules`, `tests/tool_rule.rs`, and in front of the scripte
 - With nobody there, whatever would ask is refused.
 - A test reads the tool names out of `harness/omp/*_extension.ts` and fails when one has no rule.
 
-In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.
+In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, goal loops, the website and folder questions, line counts, ownership, and what is kept after a turn. What the app makes of a call (previews, design documents, drafts of agents and slash commands) and the picture of how far a turn is go through the `App` trait of `turn_life`.
 
 ## turn_life (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: what is around `session/prompt`; turns_log.ts, chat_gate.ts, health_watch.ts, turn_recovery.ts; the operator notes of interject_store.ts; the last-session file of engine_recovery.ts)
 
@@ -320,6 +320,7 @@ Rust: `src/turn_life/`: `mod.rs` the chat, its omp and its session; `run.rs` one
 | `addInterject`, `drainInterjects`, `carryPendingNotes` | `Chat::note`, `Chat::notes` |
 | `recordTurns`, `recentTurns` | done at the end of a turn, `Chat::recent_turns` |
 | preamble, model rule, latency, learning, incidents | the `App` trait: `prepare`, `ended`, `recovered` |
+| `progress`, the timer of 5 seconds, previews, handoffs, reports of the agent's tools | the `App` trait: `progress`, `beside`, `tool_ended`, `wrote`; `Say` from `began` for what comes from outside |
 
 Tests: `tests/turn_life.rs` against the scripted omp; `tests/ts_turn_life.rs` and `src/turn_life/tests.rs` have the TypeScript cases; `tests/turn_life_real.rs` ends omp, the engine or the window at a random moment of a turn with a real omp and an offline model (ignored without `LUCID_TEST_OMP`).
 

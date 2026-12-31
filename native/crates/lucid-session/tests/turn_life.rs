@@ -65,6 +65,7 @@ struct Around {
     refuse: Arc<Mutex<Option<String>>>,
     /// Runs before the next prompt.
     before: Arc<Mutex<Option<Hook>>>,
+    say: Arc<Mutex<Option<Say>>>,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -105,6 +106,22 @@ impl App for Around {
             model: "p/chat".into(),
         })
     }
+    fn began(&self, _: &str, say: Say) {
+        *self.say.lock().expect("say") = Some(say);
+    }
+    fn beside(&self, call: &Value) -> Vec<Value> {
+        if !self.root.join("views").exists() {
+            return Vec::new();
+        }
+        vec![json!({ "type": "beside", "of": call["toolCallId"] })]
+    }
+    fn progress(&self, at: &Standing<'_>) -> Option<Value> {
+        if !self.root.join("views").exists() {
+            return None;
+        }
+        let open: Vec<_> = at.open.iter().map(|(_, own)| own.clone()).collect();
+        Some(json!({ "done": at.steps_done, "open": open, "model": at.model }))
+    }
     fn is_usage_limit(&self, error: &str) -> bool {
         error.contains("429")
     }
@@ -125,6 +142,7 @@ struct Bench {
     told: Arc<Mutex<Told>>,
     refuse: Arc<Mutex<Option<String>>>,
     before: Arc<Mutex<Option<Hook>>>,
+    say: Arc<Mutex<Option<Say>>>,
 }
 
 fn files(root: &Path) -> Files {
@@ -162,12 +180,14 @@ impl Bench {
         let told = Arc::default();
         let refuse = Arc::default();
         let before = Arc::default();
+        let say = Arc::default();
         let app = Around {
             root: root.clone(),
             clients: Arc::clone(&clients),
             told: Arc::clone(&told),
             refuse: Arc::clone(&refuse),
             before: Arc::clone(&before),
+            say: Arc::clone(&say),
         };
         let chat = Chat::new(Box::new(app), judge, clocks, files(&root));
         Self {
@@ -177,6 +197,7 @@ impl Bench {
             told,
             refuse,
             before,
+            say,
         }
     }
 
@@ -595,6 +616,7 @@ fn hasty() -> Clocks {
             ..Limits::default()
         },
         slow: Duration::from_millis(150),
+        progress: Duration::from_secs(5),
         health: HealthConfig {
             quiet_ms: 60.0,
             probe_ms: 100.0,
@@ -1281,4 +1303,67 @@ fn another_session_leaves_the_last_turn_behind() {
     bench.chat.new_session();
     assert!(bench.chat.status(None, None).is_none());
     assert!(bench.chat.attach(None, None).is_none());
+}
+
+#[test]
+fn a_window_sees_what_a_call_makes_and_what_the_app_says_of_it() {
+    let start = |id: &str, input: Value| json!({ "update": { "sessionUpdate": "tool_call", "toolCallId": id, "title": "Works", "kind": "other", "rawInput": input } });
+    let end = |id: &str, more: Value| {
+        let mut update =
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed" });
+        let more = more.as_object().expect("fields").clone();
+        update.as_object_mut().expect("fields").extend(more);
+        json!({ "update": update })
+    };
+    let picture = json!({ "type": "content", "content": { "type": "image", "mimeType": "image/jpg", "data": "aGk=" } });
+    let page = json!({ "type": "image", "mimeType": "text/html", "data": "aGk=" });
+    let cut =
+        json!({ "details": { "meta": { "truncation": { "totalBytes": 9, "outputBytes": 3 } } } });
+    let bench = Bench::new(
+        json!({ "prompts": { "go": [
+            start("c1", json!({ "q": 1 })), { "file": "told" },
+            end("c1", json!({ "rawOutput": cut, "content": [picture, page] })), { "file": "read" },
+            start("c2", json!({ "tasks": [{ "agent": "scout", "name": "One", "task": "## Goal\n\nRead  a" }] })), { "chunk": "done" },
+        ] } }),
+        Clocks {
+            progress: Duration::from_millis(40),
+            ..Clocks::default()
+        },
+    );
+    fs::write(bench.root.join("views"), "").expect("the app shows more");
+    let window = bench.start("go");
+    let seen = |event: Value| move |e: &ChatEvent| to_json(&Seen::Live(e.clone())) == event;
+    let progress = |done: u32, open: Value| {
+        let view = json!({ "done": done, "open": open, "model": "p/chat" });
+        seen(json!({ "type": "progress", "progress": view }))
+    };
+    read_to(&window, seen(json!({ "type": "beside", "of": "c1" })));
+    // It comes by the clock, and with the name the app has for the tool.
+    read_to(&window, progress(0, json!([null])));
+    let say = bench.say.lock().expect("say").clone().expect("a turn");
+    assert!(say.event(json!({ "type": "tool-meta", "id": "c1", "name": "own" })));
+    assert!(say.beat());
+    read_to(&window, progress(0, json!(["own"])));
+    bench.signal("told");
+    let events = read_to(&window, |e| {
+        matches!(e, ChatEvent::Turn(TurnEvent::Images { .. }))
+    });
+    let mut events: Vec<_> = events.iter().map(to_json).collect();
+    events.retain(|e| e["type"] != "progress");
+    events[0]["elapsedMs"].take();
+    assert_eq!(
+        events,
+        [
+            json!({ "type": "tool-meta", "id": "c1", "name": "own", "ok": true, "elapsedMs": null, "window": { "storedBytes": 9.0, "shownBytes": 3.0 } }),
+            json!({ "type": "tool-image", "tool": "tool", "images": [{ "dataUrl": "data:image/jpeg;base64,aGk=", "mimeType": "image/jpeg" }] }),
+        ]
+    );
+    read_to(&window, progress(1, json!([])));
+    bench.signal("read");
+    let last: Vec<_> = rest(&window).iter().map(to_json).collect();
+    let card = json!({ "type": "subagent", "id": "c2", "agent": "scout", "title": "Works", "assignments": ["Goal Read a"], "names": ["One"] });
+    assert!(last.contains(&card), "{last:?}");
+    assert!(!last.iter().any(|e| e["type"] == "beside"), "{last:?}");
+    assert!(!say.event(json!({ "type": "note" })), "no turn runs");
+    assert!(!say.beat());
 }
