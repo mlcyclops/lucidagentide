@@ -936,8 +936,18 @@ impl HubUi {
                     ),
                 },
                 Msg::Baseline(id, at, a, s) => {
-                    let base =
-                        Baseline::of(&a.unwrap_or_default(), &s.unwrap_or_default(), &id, at);
+                    // Without both, what was there before is not known, and the first good
+                    // poll would read as a landed sign-in.
+                    let (Some(a), Some(s)) = (a, s) else {
+                        self.starting.remove(&id);
+                        ctx.toast(
+                            ToastOpts::new("Sign-in did not start", "The engine did not answer.")
+                                .tone(ToastTone::Danger)
+                                .timeout(6000.0),
+                        );
+                        continue;
+                    };
+                    let base = Baseline::of(&a, &s, &id, at);
                     self.add_poll(&id, None, base, now);
                     self.oauth(ctx, &id, OauthKind::Outside, &json!({ "oauthId": id }));
                 }
@@ -1038,6 +1048,7 @@ impl HubUi {
                 }
                 Msg::OauthStarted(Err(why), _, id, _) => {
                     self.starting.remove(&id);
+                    self.drop_poll(ctx, &id);
                     ctx.toast(
                         ToastOpts::new("Sign-in did not start", why)
                             .tone(ToastTone::Danger)

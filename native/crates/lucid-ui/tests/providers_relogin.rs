@@ -35,6 +35,12 @@ struct World {
     role: &'static str,
     current: String,
     posts: Vec<(String, Value)>,
+    /// The agent refuses a model switch: it still answers ok, with the model that runs.
+    refuses: bool,
+    /// The next read of the accounts fails.
+    accounts_down: bool,
+    /// The sign-in does not start.
+    oauth_down: bool,
     auth_reads: usize,
     account_reads: usize,
 }
@@ -122,18 +128,22 @@ impl Engine for Fake {
             }
             "/api/accounts" => {
                 w.account_reads += 1;
-                Some(json!({}))
+                (!std::mem::take(&mut w.accounts_down)).then(|| json!({}))
             }
-            "/api/auth/oauth" => Some(json!({ "started": true, "url": "https://example.com/in" })),
+            "/api/auth/oauth" => {
+                (!w.oauth_down).then(|| json!({ "started": true, "url": "https://example.com/in" }))
+            }
             "/api/auth/relogin-restored" => Some(json!(true)),
             "/api/settings" => Some(json!({ "role": w.role })),
             "/api/model/chosen" => Some(json!(SOL)),
             "/api/config" | "/api/config?fresh=1" | "/api/config/refresh" => Some(w.config()),
             "/api/setConfig" => {
-                body["value"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .clone_into(&mut w.current);
+                if !w.refuses {
+                    body["value"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .clone_into(&mut w.current);
+                }
                 Some(w.config())
             }
             "/api/asksage" => Some(json!({ "configured": false, "only": false })),
@@ -476,6 +486,47 @@ fn providers_relogin_pictures_at_the_smallest_window() {
         let mut h = shell_at(&two, size, theme_id);
         save(&mut h, &format!("relogin-two-after-{short}"));
     }
+}
+
+#[test]
+fn providers_relogin_refused_model_switch_is_not_reported_as_back() {
+    let fake = Fake::lost();
+    fake.world().refuses = true;
+    let mut h = shell(&fake);
+    sign_in(&fake, &mut h);
+    assert_eq!(fake.posts("/api/setConfig").len(), 1);
+    assert!(fake.posts("/api/auth/relogin-restored").is_empty(), "kept");
+    assert!(!has(&h, "Back on Claude Opus 5.5"));
+    assert!(has(&h, "Couldn't confirm Model"));
+    assert_eq!(
+        fake.posts("/api/model/chosen").last(),
+        Some(&json!({ "value": SOL }))
+    );
+}
+
+#[test]
+fn providers_relogin_a_failed_first_read_starts_no_sign_in() {
+    let fake = Fake::lost();
+    let mut h = shell(&fake);
+    fake.world().accounts_down = true;
+    press(&mut h, "Log in");
+    pass(&mut h, 2.5);
+    assert!(has(&h, "Sign-in did not start"));
+    assert!(fake.posts("/api/auth/oauth").is_empty());
+    assert!(fake.posts("/api/config/refresh").is_empty());
+}
+
+#[test]
+fn providers_relogin_a_sign_in_that_did_not_start_is_not_polled() {
+    let fake = Fake::lost();
+    fake.world().oauth_down = true;
+    let mut h = shell(&fake);
+    press(&mut h, "Log in");
+    assert!(has(&h, "Sign-in did not start"));
+    let reads = fake.world().account_reads;
+    pass(&mut h, 2.5);
+    pass(&mut h, 2.5);
+    assert_eq!(fake.world().account_reads, reads);
 }
 
 /// The checklist's four window sizes.

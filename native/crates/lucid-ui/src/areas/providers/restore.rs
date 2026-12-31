@@ -132,12 +132,16 @@ impl Restore {
         f: impl FnOnce(Confirmed) -> Msg + Send + 'static,
     ) {
         let body = json!({ "configId": "model", "value": value }).to_string();
-        self.call(ctx, EngineCall::post("/api/setConfig", body), |r| {
-            f(if r.is_ok() {
-                Confirmed::Yes
-            } else {
-                Confirmed::No
-            })
+        let value = value.to_owned();
+        // A refused switch still answers ok, with the model that runs.
+        self.call(ctx, EngineCall::post("/api/setConfig", body), move |r| {
+            f(
+                if r.is_ok_and(|d| ModelConfig::from_json(&d).current == value) {
+                    Confirmed::Yes
+                } else {
+                    Confirmed::No
+                },
+            )
         });
     }
 
@@ -206,11 +210,18 @@ impl Restore {
                     );
                 }
                 Msg::Config(job, cfg) => self.restore(ctx, job, cfg),
-                Msg::Switched(job, cfg, confirmed) => {
-                    if confirmed == Confirmed::No {
-                        unconfirmed(ctx);
-                    }
+                Msg::Switched(job, cfg, Confirmed::Yes) => {
+                    Self::forget(ctx, &job);
                     self.announce(ctx, job, &cfg);
+                }
+                // The old model still runs: the pick comes back and the memory stays.
+                Msg::Switched(job, _, Confirmed::No) => {
+                    if !job.kept.is_empty() {
+                        Self::send(ctx, "/api/model/chosen", &json!({ "value": job.kept }));
+                    }
+                    Self::finish(ctx, job);
+                    // Last, so it is the toast in front.
+                    unconfirmed(ctx);
                 }
                 Msg::KeptSet(confirmed) => {
                     if confirmed == Confirmed::No {
@@ -239,17 +250,22 @@ impl Restore {
             Self::finish(ctx, job);
             return;
         }
-        Self::send(
-            ctx,
-            "/api/auth/relogin-restored",
-            &json!({ "oauthId": job.oauth_id }),
-        );
         if cfg.current == job.target {
+            Self::forget(ctx, &job);
             self.announce(ctx, job, &cfg);
         } else {
             let target = job.target.clone();
             self.set_model(ctx, &target, |c| Msg::Switched(job, cfg, c));
         }
+    }
+
+    /// The displaced model is in use again: the engine drops its memory of it.
+    fn forget(ctx: &AreaCtx<'_>, job: &Landed) {
+        Self::send(
+            ctx,
+            "/api/auth/relogin-restored",
+            &json!({ "oauthId": job.oauth_id }),
+        );
     }
 
     /// "Back on X" when the model in use changed from the outage pick.
