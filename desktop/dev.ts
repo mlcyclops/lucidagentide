@@ -6467,19 +6467,29 @@ return Bun.serve({
       // usable embedder resolves right now (config complete + any needed secret present in the child env).
       if (p === "/api/embeddings-config") {
         if (req.method === "POST") {
-          const b = await readBody<{ config?: unknown }>(req);
+          const b = await readBody<{ config?: unknown; confirmOrigin?: unknown; confirmVaultRef?: unknown }>(req);
           const c = b.config as Record<string, unknown> | null;
           if (c === null) { setEmbeddingsConfig(null); await settingsSaved(); return json({ ok: true, data: { config: null, active: false } }); }
           if (!c || typeof c.baseUrl !== "string" || typeof c.model !== "string" || !c.baseUrl.trim() || !c.model.trim())
             return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder(), error: "Base URL and model are required." } });
           const authKind = c.authKind === "bearer" || c.authKind === "apikey" ? c.authKind : "none";
-          setEmbeddingsConfig({
+          const next = {
             enabled: c.enabled !== false,
             baseUrl: c.baseUrl.trim(), model: c.model.trim(),
             dim: Math.max(1, Math.floor(Number(c.dim) || 0)),
             authKind, headerName: typeof c.headerName === "string" ? c.headerName : undefined,
             vaultRef: typeof c.vaultRef === "string" ? c.vaultRef : undefined,
-          });
+          } as const;
+          try {
+            setEmbeddingsConfig(next, {
+              confirmOrigin: typeof b.confirmOrigin === "string" ? b.confirmOrigin : undefined,
+              confirmVaultRef: typeof b.confirmVaultRef === "string" ? b.confirmVaultRef : undefined,
+            });
+          } catch (e) {
+            if (!(e instanceof HostConfirmRequired)) throw e;
+            const { origin, vaultRef, reasons } = e;
+            return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder(), error: `confirm ${origin} first: ${reasons.join("; ")}`, confirm: { origin, vaultRef, reasons } } });
+          }
           await settingsSaved();
           return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder() } });
         }

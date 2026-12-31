@@ -585,14 +585,14 @@ fn the_custody_note_updates_after_a_save() {
         .get("/api/auth", &vault("unreadable"))
         .post("/api/auth/key", r#"{"ok":true,"data":{}}"#);
     let mut h = card_of("providers", "Google \u{b7} Gemini", e);
-    assert!(has(&h, "could not be decrypted"));
+    assert!(has(&h, "could not be read from the OS vault"));
     h.state_mut().engine = std::mem::take(&mut h.state_mut().engine).get("/api/auth", &vault("ok"));
     paste(&mut h, "GEMINI_API_KEY", "sk-test");
     h.run();
     h.get_by_label("Save").click();
     h.run();
     h.run();
-    assert!(!has(&h, "could not be decrypted"));
+    assert!(!has(&h, "could not be read from the OS vault"));
     assert!(has(&h, "Linux Secret Service"));
 }
 

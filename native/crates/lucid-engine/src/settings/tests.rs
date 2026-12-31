@@ -14,7 +14,7 @@ use super::differential::{Begin, Lucid};
 use super::{Answer, SettingsGroup};
 
 /// The answer to a request, as JSON.
-fn ask(group: &SettingsGroup, method: &str, path: &str, body: &Value) -> Value {
+pub(super) fn ask(group: &SettingsGroup, method: &str, path: &str, body: &Value) -> Value {
     let route = SettingsGroup::route(method, path).expect("a route of the group");
     let body = body.to_string();
     let asked = super::Asked {
@@ -203,10 +203,46 @@ fn what_the_agent_starts_with_is_given_to_it_when_it_changes() {
     ask(&group, "POST", "/api/vault/put", &put);
     let endpoint = json!({ "config": { "baseUrl": "https://a.example", "model": "m", "authKind": "bearer", "vaultRef": "embed" } });
     let saved = ask(&group, "POST", "/api/embeddings-config", &endpoint);
+    assert_eq!(saved["data"]["confirm"]["origin"], "https://a.example");
+    let mut endpoint = endpoint;
+    endpoint["confirmOrigin"] = json!("https://a.example");
+    endpoint["confirmVaultRef"] = json!("embed");
+    let saved = ask(&group, "POST", "/api/embeddings-config", &endpoint);
     assert_eq!(saved["data"]["active"], true);
     assert_eq!(
         counts(),
         (4, 3),
         "the engine that asks the endpoint gets its key"
     );
+}
+
+#[test]
+fn a_saved_change_that_the_agent_does_not_have_says_so() {
+    let begin = Begin::default();
+    let lucid = Lucid::new(&begin);
+    let (group, asked) = lucid.group(&begin);
+    let save = json!({ "persona": "p" });
+    let saved = ask(&group, "POST", "/api/asksage", &save);
+    assert_eq!(saved.get("savedNote"), None);
+    asked.behind.store(true, Ordering::Relaxed);
+    let saved = ask(&group, "POST", "/api/asksage", &save);
+    assert_eq!(saved["ok"], true);
+    assert_eq!(saved["savedNote"], super::SAVED_NOTE);
+    let read = ask(&group, "GET", "/api/asksage", &Value::Null);
+    assert_eq!(read.get("savedNote"), None);
+}
+
+#[test]
+fn the_older_settings_never_replace_a_file_that_is_there() {
+    let lucid = Lucid::new(&Begin::default());
+    let (old, new) = (lucid.home().join("old.json"), lucid.settings());
+    fs::write(&old, r#"{"username":"Ann"}"#).expect("written");
+    assert!(super::copy_new(&old, &new).expect("copied"));
+    let kept = fs::metadata(&new).expect("there").permissions().mode();
+    assert_eq!(kept & 0o777, 0o600);
+    fs::write(&old, r#"{"username":"Eve"}"#).expect("written");
+    assert!(!super::copy_new(&old, &new).expect("left"));
+    super::start_from(&old, &new).expect("left");
+    let there = fs::read_to_string(&new).expect("there");
+    assert_eq!(there, r#"{"username":"Ann"}"#);
 }

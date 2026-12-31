@@ -117,6 +117,10 @@ struct Embeddings {
     saving: (bool, bool),
     /// The config as it stood when Save was pressed.
     submitted: Value,
+    /// The host and key the engine asked about: the next Save says yes to them.
+    asked: Option<Value>,
+    /// The key was typed for the save in flight, which says yes to the address beside it.
+    typed: bool,
 }
 
 /// Base URL, model and dims, auth and key with Test and Save (`.prov-grid`). `busy` is Test's, then
@@ -230,6 +234,24 @@ impl Embeddings {
             }
         }
         if let Some(r) = self.save.poll() {
+            let typed = std::mem::take(&mut self.typed);
+            if let Some(ask) = r.as_ref().ok().and_then(|v| v.pointer("/data/confirm")) {
+                self.asked = Some(ask.clone());
+                if typed {
+                    self.send_config(ctx);
+                    return;
+                }
+                let host = s(ask, "origin");
+                let why = format!(
+                    "The stored key would go to {host}, which does not have it yet. If you know this host, press Save again to send it there."
+                );
+                ctx.toast(
+                    ToastOpts::new("Not saved yet: confirm the host", why)
+                        .tone(ToastTone::Warn)
+                        .timeout(9000.0),
+                );
+                return;
+            }
             let err = match &r {
                 Ok(v) => match v.get("data") {
                     Some(d) => Some(s(d, "error").to_owned()).filter(|e| !e.is_empty()),
@@ -318,6 +340,7 @@ impl Embeddings {
                     }
                     self.submitted["vaultRef"] = json!("embeddings_key");
                     self.saving.1 = self.saving.0;
+                    self.typed = true;
                     self.send_config(ctx);
                 }
                 r => {
@@ -393,12 +416,14 @@ impl Embeddings {
 
     /// Posts the submitted config (`setEmbeddingsConfig`).
     fn send_config(&mut self, ctx: &AreaCtx<'_>) {
+        let mut body = json!({ "config": self.submitted });
+        if let Some(yes) = self.asked.take() {
+            body["confirmOrigin"] = json!(s(&yes, "origin"));
+            body["confirmVaultRef"] = json!(s(&yes, "vaultRef"));
+        }
         self.save.send(
             ctx,
-            EngineCall::post(
-                "/api/embeddings-config",
-                json!({ "config": self.submitted }).to_string(),
-            ),
+            EngineCall::post("/api/embeddings-config", body.to_string()),
         );
     }
 }
