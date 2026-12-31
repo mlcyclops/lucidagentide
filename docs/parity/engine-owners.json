@@ -385,7 +385,7 @@
     {
       "name": "fleet-boards",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "GET /api/fleet/boards",
         "POST /api/fleet/boards/agents",
