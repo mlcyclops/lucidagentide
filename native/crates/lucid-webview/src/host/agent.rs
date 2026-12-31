@@ -26,7 +26,7 @@ pub(super) struct Told {
     page: RefCell<Page>,
     /// The [`Do::Load`] that waits for its page.
     loading: Cell<Option<u64>>,
-    /// The address it waits for, until that or a redirect of it is there: an end before that is of another page.
+    /// The address it was told to load, until that load has started: an end or a failure before that is of another one.
     awaited: RefCell<Option<Awaited>>,
     /// Addresses the page wanted in a new window: they load in this one, at the next turn.
     next: RefCell<Vec<String>>,
@@ -37,11 +37,41 @@ pub(super) struct Told {
     closed: Cell<bool>,
 }
 
-/// `WebKitGTK` does not say which page has ended, and a page may go elsewhere by itself just when an address is loaded.
+/// `WebKitGTK` does not say which load has ended or failed, and its address is already the next one's. So what is told of
+/// the load that was asked for is heard from its start on, and it is under way until its page is there.
 struct Awaited {
     url: Url,
-    /// Another page came first, so it was asked for again. Then any end counts.
+    stage: Stage,
+    /// What the server sent for it is a download, not a page.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only Linux reads it")
+    )]
+    download: bool,
+    /// It was asked for a second time. Then what takes its place is the answer.
     again: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// The window has the address.
+    Told,
+    /// The view asked whether it may go there: the next load to start is this one.
+    Asked,
+    Started,
+    /// A navigation of the page before took, or may have taken, its place. At that one's end it is asked for again.
+    Replaced,
+}
+
+impl Awaited {
+    fn new(url: Url) -> Self {
+        Self {
+            url,
+            stage: Stage::Told,
+            download: false,
+            again: false,
+        }
+    }
 }
 
 impl Told {
@@ -82,16 +112,51 @@ impl Told {
         }
     }
 
+    /// The view asks before it goes to `to`.
+    fn navigates(&self, to: &str) -> bool {
+        let go = self.may_go(to);
+        let mut awaited = self.awaited.borrow_mut();
+        let Some(a) = awaited.as_mut() else {
+            return go;
+        };
+        let ours = Url::parse(to).is_ok_and(|to| to == a.url);
+        match a.stage {
+            Stage::Told if ours => {
+                a.stage = Stage::Asked;
+                // Refused: it never starts, and its failure is the answer.
+                if !go {
+                    *awaited = None;
+                }
+            }
+            // The page before asked to go elsewhere first: the load that starts now may be that one. A frame of it asks
+            // the same way, and then the address is loaded once more than needed.
+            Stage::Asked if go && !ours && !a.again => a.stage = Stage::Replaced,
+            _ => (),
+        }
+        go
+    }
+
+    /// Whether what is told now is of a load before the one that was asked for.
+    fn earlier(&self) -> bool {
+        matches!(
+            self.awaited.borrow().as_ref(),
+            Some(Awaited {
+                stage: Stage::Told | Stage::Asked,
+                ..
+            })
+        )
+    }
+
     /// The page wanted something that does not open in this window.
     pub(super) fn not_opened(&self, what: String) {
         self.change(|p| p.stopped = Some(what));
     }
 
     pub(super) fn moved(&self, url: String) {
-        let there = Url::parse(&url).ok();
-        if self.awaited.borrow().as_ref().map(|a| &a.url) == there.as_ref() {
-            self.awaited.replace(None);
-        }
+        // Its page is there.
+        self.awaited
+            .borrow_mut()
+            .take_if(|a| a.stage == Stage::Started);
         self.change(|p| {
             if p.url != url {
                 *p = Page {
@@ -111,9 +176,10 @@ impl Told {
             url.set_fragment(None);
             Some((url, place))
         };
-        let now = page_of(&self.page.borrow().url);
-        let here = matches!((now, page_of(&url)), (Some((now, _)), Some((to, true))) if now == to);
-        if !here {
+        let shown = self.page.borrow().url.clone();
+        let here = matches!((page_of(&shown), page_of(&url)), (Some((now, _)), Some((to, true))) if now == to);
+        // `WebKitGTK` loads the page again when it is given the very address it shows.
+        if !here || (cfg!(target_os = "linux") && shown == url) {
             return;
         }
         self.awaited.replace(None);
@@ -127,10 +193,46 @@ impl Told {
         self.change(|p| p.title = title);
     }
 
-    /// The server sent the window on: what comes is the page that was asked for.
+    /// A load has started.
     #[cfg(target_os = "linux")]
-    pub(super) fn redirected(&self) {
+    pub(super) fn started(&self) {
+        if let Some(a) = self.awaited.borrow_mut().as_mut()
+            && a.stage == Stage::Asked
+        {
+            a.stage = Stage::Started;
+        }
+    }
+
+    /// The server's answer to the load that has started is no page.
+    #[cfg(target_os = "linux")]
+    pub(super) fn downloads(&self) {
+        if let Some(a) = self.awaited.borrow_mut().as_mut()
+            && a.stage == Stage::Started
+        {
+            a.download = true;
+        }
+    }
+
+    /// Whether an interruption now is a navigation of the page before, taking the place of the load that was asked for:
+    /// that one has started and what the server sent did not end it. Only once, so that there is an answer.
+    #[cfg(target_os = "linux")]
+    pub(super) fn may_be_replaced(&self) -> bool {
+        matches!(
+            self.awaited.borrow().as_ref(),
+            Some(Awaited {
+                stage: Stage::Started,
+                download: false,
+                again: false,
+                ..
+            })
+        )
+    }
+
+    /// The page's process is gone, and with it every load.
+    #[cfg(target_os = "linux")]
+    pub(super) fn crashed(&self) {
         self.awaited.replace(None);
+        self.failed("the page crashed");
     }
 
     /// The page has loaded.
@@ -138,14 +240,20 @@ impl Told {
         if self.left.take() {
             return;
         }
-        if let Some(awaited) = self.awaited.take().filter(|a| !a.again) {
-            self.next.borrow_mut().push(awaited.url.to_string());
-            let again = true;
-            self.awaited.replace(Some(Awaited { again, ..awaited }));
-            return self.say.wake();
-        }
         self.bare.set(true);
         self.say.wake();
+        if self.earlier() {
+            return;
+        }
+        let replaced = self.awaited.borrow_mut().take();
+        if let Some(a) = replaced.filter(|a| a.stage == Stage::Replaced) {
+            self.next.borrow_mut().push(a.url.to_string());
+            self.awaited.replace(Some(Awaited {
+                again: true,
+                ..Awaited::new(a.url)
+            }));
+            return;
+        }
         if let Some(n) = self.loading.take() {
             self.answer(n, Ok(Value::Null));
         }
@@ -153,6 +261,9 @@ impl Told {
 
     /// The page could not be loaded.
     pub(super) fn failed(&self, why: &str) {
+        if self.earlier() {
+            return;
+        }
         self.awaited.replace(None);
         if let Some(n) = self.loading.take() {
             let stopped = self.page.borrow().stopped.clone();
@@ -172,9 +283,18 @@ impl Told {
         expect(dead_code, reason = "wry reports no load failure on macOS")
     )]
     pub(super) fn went_on(&self) {
+        if self.earlier() {
+            return;
+        }
         if self.page.borrow().stopped.is_some() {
             self.failed("the page was left");
         } else {
+            // Left before its page was there: the page before went elsewhere just then.
+            if let Some(a) = self.awaited.borrow_mut().as_mut()
+                && !a.again
+            {
+                a.stage = Stage::Replaced;
+            }
             self.left.set(true);
         }
     }
@@ -289,11 +409,10 @@ impl Agent {
                     self.told.loading.set(Some(n));
                     self.told.change(|p| p.stopped = None);
                     #[cfg(target_os = "linux")]
-                    self.told.awaited.replace(
-                        Url::parse(&url)
-                            .ok()
-                            .map(|url| Awaited { url, again: false }),
-                    );
+                    match Url::parse(&url) {
+                        Ok(url) => drop(self.told.awaited.replace(Some(Awaited::new(url)))),
+                        Err(_) => drop(self.told.awaited.take()),
+                    }
                     self.told.left.set(false);
                     self.first = Some((n, url));
                 }
@@ -345,7 +464,7 @@ fn rules<'a>(builder: WebViewBuilder<'a>, told: &Rc<Told>) -> WebViewBuilder<'a>
         .with_focused(true)
         .with_hotkeys_zoom(false)
         .with_back_forward_navigation_gestures(false)
-        .with_navigation_handler(move |to| goes.may_go(&to))
+        .with_navigation_handler(move |to| goes.navigates(&to))
         .with_new_window_req_handler(move |url, _| {
             // As `setWindowOpenHandler` in `desktop/main.ts`: an empty window or a document of the page's own does not
             // take the place of the page.

@@ -13,8 +13,9 @@ use javascriptcore::ValueExt as _;
 use serde_json::{Value, json};
 use webkit2gtk::{
     CookieManagerExt as _, CookiePersistentStorage, DownloadExt as _, FileChooserRequestExt as _,
-    SettingsExt as _, UserContentInjectedFrames, UserContentManagerExt as _, UserScript,
-    UserScriptInjectionTime, WebContext, WebContextExt as _, WebViewExt as _, WebsiteDataManager,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt as _, SettingsExt as _, URIResponseExt as _,
+    UserContentInjectedFrames, UserContentManagerExt as _, UserScript, UserScriptInjectionTime,
+    WebContext, WebContextExt as _, WebViewExt as _, WebsiteDataManager,
     WebsiteDataManagerExt as _, ffi,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix as _, WebViewExtUnix as _};
@@ -119,18 +120,33 @@ impl Window {
             }
             true
         });
-        let sent_on = Rc::clone(told);
+        let starting = Rc::clone(told);
         view.connect_load_changed(move |_, event| {
-            if event == webkit2gtk::LoadEvent::Redirected {
-                sent_on.redirected();
+            if event == webkit2gtk::LoadEvent::Started {
+                starting.started();
             }
+        });
+        let answering = Rc::clone(told);
+        view.connect_decide_policy(move |_, decision, _| {
+            if let Some(response) = decision.dynamic_cast_ref::<ResponsePolicyDecision>()
+                && (!response.is_mime_type_supported()
+                    || response
+                        .response()
+                        .is_some_and(|r| r.suggested_filename().is_some()))
+            {
+                answering.downloads();
+            }
+            false
         });
         let failing = Rc::clone(told);
         view.connect_load_failed(move |_, _, _, error| {
             let kind = error.domain().as_str();
-            if error.code() == CANCELLED && kind == "WebKitNetworkError" {
+            let interrupted = error.code() == INTERRUPTED && kind == "WebKitPolicyError";
+            if error.code() == CANCELLED && kind == "WebKitNetworkError"
+                || interrupted && failing.may_be_replaced()
+            {
                 failing.went_on();
-            } else if error.code() == INTERRUPTED && kind == "WebKitPolicyError" {
+            } else if interrupted {
                 failing.failed("it is a download, and the agent browser saves no files");
             } else {
                 failing.failed(error.message());
@@ -138,7 +154,7 @@ impl Window {
             false
         });
         let ended = Rc::clone(told);
-        view.connect_web_process_terminated(move |_, _| ended.failed("the page crashed"));
+        view.connect_web_process_terminated(move |_, _| ended.crashed());
         window.show_all();
         window.present();
         view.grab_focus();
