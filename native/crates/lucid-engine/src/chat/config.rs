@@ -496,13 +496,16 @@ impl Host {
         out
     }
 
+    /// The next omp may offer something else.
+    pub(super) fn forget_lists(&self) {
+        let mut lists = self.lists();
+        lists.as_of = Some(0);
+        lists.known = false;
+    }
+
     /// `/api/config/refresh`: a new omp, which reads the accounts again. The conversation goes on in it.
     pub(super) fn refresh(&self, chat: &Chat) -> Value {
-        {
-            let mut lists = self.lists();
-            lists.as_of = Some(0);
-            lists.known = false;
-        }
+        self.forget_lists();
         let (done, wait) = mpsc::channel();
         let chat = chat.clone();
         self.launcher.runtime().spawn_blocking(move || {
@@ -524,6 +527,7 @@ impl Host {
         let taken =
             chat.in_session(|client, session| self.set_option(client, session, id, value))?;
         self.keep();
+        self.chat_changed();
         let now = list(&self.lists().options);
         match taken {
             Ok(()) => Ok(now),

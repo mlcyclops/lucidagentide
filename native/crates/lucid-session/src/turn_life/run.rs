@@ -324,6 +324,7 @@ impl Inner {
         }
         locked(&turn.live).session_id = Some(session.clone());
         self.app.began(&session, Say(Arc::downgrade(self)));
+        self.app.changed();
         let mut blocks = match self.first_prompt(turn, &omp, &session, ask) {
             Ok((prepared, carried, blocks)) => {
                 *model = prepared;
@@ -596,5 +597,6 @@ impl Drop for Ending<'_> {
         self.chat.gate.end();
         *locked(&self.turn.over) = true;
         self.turn.ended.notify_all();
+        self.chat.app.changed();
     }
 }

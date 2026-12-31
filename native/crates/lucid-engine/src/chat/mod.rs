@@ -13,5 +13,6 @@ mod beside;
 mod config;
 pub mod host;
 pub mod launch;
+mod link;
 pub mod routes;
 pub mod stream;

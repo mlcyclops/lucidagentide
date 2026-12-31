@@ -159,6 +159,9 @@ pub trait App: Send + Sync {
     /// A turn is over and its windows know.
     fn ended(&self, _ended: &Ended<'_>) {}
 
+    /// Another session is open than before or none, or a turn began or is over.
+    fn changed(&self) {}
+
     /// omp was started again, or could not be.
     fn recovered(&self, _recovery: &Recovery) {}
 }
@@ -856,6 +859,7 @@ impl Inner {
             },
         );
         self.app.session_opened(omp.client(), session, reply, how);
+        self.app.changed();
     }
 
     /// The chat's session, or a new one. The caller holds `work`.
@@ -1075,13 +1079,15 @@ impl Chat {
     ///
     /// # Errors
     /// [`NoteRefused`], also when no turn runs.
-    pub fn note(&self, text: &str) -> Result<usize, NoteRefused> {
+    pub fn note(&self, note: impl Into<Note>) -> Result<usize, NoteRefused> {
+        let note = note.into();
+        note.check()?;
         let turn = self.turn().ok_or(NoteRefused::Idle)?;
         let live = locked(&turn.live);
         if !live.running() {
             return Err(NoteRefused::Idle);
         }
-        self.inner.notes.add(MASTER, text)
+        self.inner.notes.add(MASTER, note)
     }
 
     /// The notes for the chat's omp, which reads them after a tool.
@@ -1216,6 +1222,7 @@ impl Chat {
         let _work = locked(&self.inner.work);
         self.inner.choose_session();
         self.close_session();
+        self.inner.app.changed();
     }
 
     /// Start omp again because a person asked for it. A running turn goes on in the new one.

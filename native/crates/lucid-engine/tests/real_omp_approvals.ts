@@ -151,6 +151,14 @@ async function guests(): Promise<void> {
   const guest = { guest: true, from: "Guest" };
   const alone = await say(order([touch("guest")]), no, guest);
   check("a guest is asked about", alone.cards.length === 1 && !ran("guest"), alone.cards);
+  for (const who of ["user", "guest"]) {
+    const turn = say(order([{ name: "bash", args: { command: "sleep 3" } }, touch("after")]), no);
+    await Bun.sleep(1500);
+    const taken = await post("/api/interject", { target: "master", text: "and be quick", live: true, guest: who === "guest" });
+    const { cards } = await turn;
+    const asks = who === "guest";
+    check(`after a note of the ${who}, the next command ${asks ? "asks" : "runs"}`, cards.length === (asks ? 1 : 0) && ran("after") !== asks, { taken, cards });
+  }
   for (const gap of [0, 20, 100, 300, 600]) {
     for (const pid of await agents()) process.kill(pid, "SIGKILL");
     await Bun.sleep(700);

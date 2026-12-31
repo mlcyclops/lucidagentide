@@ -505,7 +505,7 @@ fn a_text_sent_into_a_running_turn_is_a_note_and_never_lost() {
     // omp's extension fetches them after a tool.
     assert_eq!(bench.chat.hand_over_notes(), ["also this", "and this"]);
     for i in 0..8 {
-        assert_eq!(bench.chat.note(&format!("note {i}")), Ok(i + 1));
+        assert_eq!(bench.chat.note(format!("note {i}")), Ok(i + 1));
     }
     let Sent::NotAdded(_, why) = bench.chat.send(Ask::new("one too many")) else {
         panic!("eight wait")

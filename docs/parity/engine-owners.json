@@ -402,9 +402,13 @@
         "ANY /api/commands",
         "ANY /api/config",
         "POST /api/config/refresh",
+        "POST /api/interject",
         "ANY /api/modes",
         "POST /api/setConfig",
         "POST /api/uimode"
+      ],
+      "lent": [
+        "POST /api/interject"
       ],
       "files": []
     },
@@ -667,7 +671,6 @@
         "POST /api/image/edit",
         "GET /api/image/edited",
         "GET /api/image/models",
-        "POST /api/interject",
         "GET /api/interject/pending",
         "GET /api/jobs",
         "POST /api/jobs",
@@ -778,6 +781,7 @@
         "ANY /internal/chat/ask",
         "ANY /internal/chat/ended",
         "ANY /internal/chat/events",
+        "ANY /internal/chat/sync",
         "ANY /internal/chat/handoff",
         "ANY /internal/chat/preamble",
         "ANY /internal/chat/startup-model",

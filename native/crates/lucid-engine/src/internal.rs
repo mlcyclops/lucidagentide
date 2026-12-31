@@ -259,6 +259,76 @@ pub enum CreatorMode {
     Off,
 }
 
+/// How the main chat stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct ChatState {
+    /// The session that is open.
+    pub session_id: Option<String>,
+    /// When the turn that runs began, epoch ms.
+    pub started_at: Option<u64>,
+    /// What the user asked for last.
+    pub task: String,
+    /// The model of the session.
+    pub model: String,
+}
+
+/// A want that was carried out, and whether it went well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct Done {
+    /// The number of the want.
+    pub n: u64,
+    /// It went well.
+    pub ok: bool,
+}
+
+/// What the engine wants of the chat.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Wanted {
+    /// The process of the engine, by which the numbers count.
+    pub from: String,
+    /// In this order. One is said again until it is done.
+    pub wants: Vec<Want>,
+}
+
+/// One want.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Want {
+    /// Its number.
+    pub n: u64,
+    /// What is to be done.
+    #[serde(flatten)]
+    pub what: What,
+}
+
+/// What the chat is to do.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum What {
+    /// A new agent and a new session.
+    Restart,
+    /// A new agent, the same session.
+    Keep,
+    /// A new session.
+    New,
+    /// No agent, until [`Free`](Self::Free).
+    Hold,
+    /// The agent may start again.
+    Free,
+    /// Give the agent a note.
+    Note {
+        /// What it says.
+        text: String,
+        /// It came over the edit link of a shared session.
+        guest: bool,
+    },
+}
+
 /// A chat turn of this program that is over, for the profile and the logs of the TypeScript engine.
 #[derive(Clone, Serialize)]
 #[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
@@ -752,6 +822,22 @@ impl InternalCalls {
         }
         self.events("/internal/chat/events", &Turn { session })
             .await
+    }
+
+    /// Says how the chat stands and which wants it carried out, and gets what that engine wants of it. Waits for the
+    /// first, but not for long.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_sync(&self, state: &ChatState, done: &[Done]) -> Result<Wanted, CallError> {
+        #[derive(Serialize)]
+        struct Now<'a> {
+            state: &'a ChatState,
+            done: &'a [Done],
+        }
+        let now = Now { state, done };
+        let wanted = self.data("/internal/chat/sync", &now, SKILLS_MAX).await?;
+        wanted.ok_or_else(no_data)
     }
 
     /// The drafts for the user in a tool call of this title and these arguments, as events of the window's stream.

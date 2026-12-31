@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
+use lucid_base::origin_guard::token_valid;
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::data_root::discovery_files;
 use lucid_cli::egress::AuditFile;
@@ -63,6 +64,7 @@ use tokio::runtime::Handle;
 use crate::engine::TOKENS;
 use crate::internal::{InternalCalls, PreparedAgent};
 use crate::log::log;
+use crate::proof::Secret;
 use crate::settings::{Answer, Asked, SettingsGroup};
 use crate::workspace::Workspace;
 
@@ -130,6 +132,8 @@ pub struct Launcher {
     settings: Arc<SettingsGroup>,
     calls: InternalCalls,
     runtime: Handle,
+    /// Opens this program's routes for the agent of the chat, and for nobody else.
+    agent_token: Option<Secret>,
     /// `<data root>/engine-chat`: the folder of the starts and the settings files written for them.
     folder: PathBuf,
     providers: Arc<VaultEnv>,
@@ -145,6 +149,19 @@ impl fmt::Debug for Launcher {
             .field("folder", &self.folder)
             .finish_non_exhaustive()
     }
+}
+
+/// The link with `token` as its `t`, when it has one.
+fn with_token(link: &str, token: &str) -> String {
+    let Some((base, query)) = link.split_once('?') else {
+        return link.to_owned();
+    };
+    let part = |part: &str| match part.split_once('=') {
+        Some(("t", _)) => format!("t={token}"),
+        _ => part.to_owned(),
+    };
+    let query: Vec<String> = query.split('&').map(part).collect();
+    format!("{base}?{}", query.join("&"))
 }
 
 /// Everything read for one start.
@@ -206,6 +223,7 @@ impl Launcher {
             settings,
             calls,
             runtime,
+            agent_token: Secret::new().ok(),
             folder,
             providers,
             secrets,
@@ -218,6 +236,12 @@ impl Launcher {
     pub(super) fn last(&self) -> (PathBuf, Value) {
         let last = self.last.lock();
         last.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Whether `token` is the one that the agent of the chat has.
+    pub(super) fn is_agent(&self, token: &str) -> bool {
+        let own = self.agent_token.as_ref();
+        own.is_some_and(|own| token_valid(Some(token), own.expose()))
     }
 
     pub(super) fn home(&self) -> &Path {
@@ -347,7 +371,7 @@ impl Launcher {
                 user: self.user(now, resolution),
                 only: None,
                 keys,
-                lucid: self.lucid(now, prepared.env),
+                lucid: self.lucid(now, prepared.env)?,
             },
         };
         let model = if rule.restricts() && !offered.contains(&now.model) {
@@ -637,20 +661,28 @@ impl Launcher {
     }
 
     /// The variables of LUCID's extensions.
-    fn lucid(&self, now: &Now, prepared: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    fn lucid(
+        &self,
+        now: &Now,
+        prepared: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, String> {
         let mut out = prepared;
+        let token = (self.agent_token.as_ref()).ok_or("this computer gives no random numbers")?;
         for name in HANDED_ON {
             if let Some(value) = self.config.env.get(name).filter(|v| !v.is_empty()) {
                 out.insert(name.to_owned(), value.clone());
             }
         }
         let port = self.config.public_port;
+        for (_, link) in out.iter_mut().filter(|(name, _)| name.ends_with("_URL")) {
+            *link = with_token(link, token.expose());
+        }
         out.insert("LUCID_DEV_URL".into(), format!("http://127.0.0.1:{port}"));
         out.insert("LUCID_INTERJECT_TARGET".into(), "master".into());
         if is_on(&now.values, "developerMode") {
             out.insert("LUCID_ASKSAGE_DEBUG".into(), "1".into());
         }
-        out
+        Ok(out)
     }
 
     /// The start inside the sandbox of `resolution`, as `lucid` in a terminal makes it.

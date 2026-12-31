@@ -85,6 +85,7 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 // rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import type { EndedTurn } from "./internal_routes.ts";
+import type { OutsideChat } from "./outside_chat.ts";
 import { OutsideTurn } from "./outside_turn.ts";
 import { turnError } from "./provider_error.ts";
 import { sessionFilePath } from "./sessions.ts";
@@ -1053,7 +1054,7 @@ class Backend {
   carriedNotes: (() => string) | null = null;
   private lastTask = "";
   /** P-OWN.1: what this session is working on, for the other writers' briefing. */
-  currentTask(): string { return this.lastTask; }
+  currentTask(): string { return this.elsewhere ? this.elsewhere.state.task : this.lastTask; }
   // P-IDE.2 (ADR-0029): an active BUNDLED skill's trusted guidance. STANDING guidance: re-delivered
   // every turn (never the frozen prefix, never --append-system-prompt) so the skill keeps guiding the
   // agent until cleared (issue #54). Already wrapped (`<active-skill name="…">…</active-skill>`).
@@ -1244,6 +1245,9 @@ class Backend {
 
   /** The turn of the chat while the Rust engine runs it. */
   readonly outside = new OutsideTurn<ChatEvent>();
+  /** The chat the Rust engine runs, set by dev.ts when it does. This class then has the goals and automations only, in a
+   *  session of its own, and says of Main what that chat says. */
+  elsewhere: OutsideChat | null = null;
   private get outsideRuns(): boolean { return !this.listener && this.outside.running !== null; }
   /** Show what the agent's tools and extensions told this engine, in the turn that runs, here or there. */
   private show(e: ChatEvent): void { if (this.listener) this.emit(e); else this.outside.push(e); }
@@ -2186,9 +2190,10 @@ class Backend {
   private readonly webReads = new WebReads();
   /** P-EGRESS.3 (ADR-0864): the omp process of the main session, or one of its sub-agents, wants to open web addresses
    *  with `tool`. The browser's rules and the browser's card decide. `mine` is false for an omp without a chat of its
-   *  own: nobody can be asked for it, and lockdown counts it as a CUI session. */
-  webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
-    if (mine && this.outsideRuns) return this.outside.decide({ tool, targets }, signal);
+   *  own: nobody can be asked for it, and lockdown counts it as a CUI session. `fromChat`: the agent of the Rust engine's
+   *  chat asks, and that engine decides. */
+  webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal, fromChat = false): Promise<WebAnswer> {
+    if (fromChat) return this.outside.decide({ tool, targets }, signal);
     const audit = (reason: string, severity: "high" | "medium") => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity, tool: "web-read", reason: reason.slice(0, 200), sessionId: this.sessionId ?? undefined });
     const diag = (t: WebTarget, decision: string) => this.recordGateDiag({ kind: "egress", tool: tool.slice(0, 40), target: t.url.slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision });
     const rule = (t: WebTarget): WebRule => {
@@ -2214,14 +2219,14 @@ class Backend {
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
-  async approveCall(tool: string, input: unknown, mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
+  async approveCall(tool: string, input: unknown, mine: boolean, signal?: AbortSignal, fromChat = false): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
     const row = dialRow(tool, "", input);
     if (mine && !isRuled(tool, input) && (row === "edit" || row === "delete" || row === "subagent")) {
-      return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
+      return !fromChat && this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
-    if (mine && this.outsideRuns) return this.outside.decide({ tool, input }, signal);
+    if (fromChat) return this.outside.decide({ tool, input }, signal);
     const ask = mine ? this.acp?.onRequest : undefined;
     const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
     return { allow, reason: allow ? "" : `this ${tool} call was not allowed. Go on without it, or ask the user` };
@@ -2368,7 +2373,9 @@ class Backend {
   }
   /** The live ACP session id (matches the omp on-disk session id), or null when fresh.
    *  Used by the delete route to close the session before removing its file (#53). */
-  currentSessionId(): string | null { return this.sessionId; }
+  currentSessionId(): string | null { return this.elsewhere ? this.elsewhere.state.sessionId : this.sessionId; }
+  /** The session that is open in the omp of this engine. */
+  heldSession(): string | null { return this.sessionId; }
 
   /** P-SWITCH.1 (ADR-0403): why loading another session into Main, or starting a new one, would stop
    *  work right now, or null when nothing would be lost. loadSession/newSession run clearTurnRecovery,
@@ -2379,7 +2386,7 @@ class Backend {
   switchBlocker(): string | null {
     if (this.goalActive) return "a goal loop is running";
     if (this.autoRunning && this.autoOwnsMain) return "an automation is running";
-    if (this.askActive || this.recoveryTurn?.running) return "a turn is running";
+    if (this.askActive || this.recoveryTurn?.running || this.elsewhere?.state.startedAt != null) return "a turn is running";
     return null;
   }
 
@@ -2387,6 +2394,8 @@ class Backend {
    *  Feeds the /api/processes "Master chat turn" entry; a util completion riding the chat connection
    *  counts as busy too (it occupies the session either way). */
   midTurn(): { busy: boolean; startedAt: number | null } {
+    const there = this.elsewhere?.state.startedAt;
+    if (there != null) return { busy: true, startedAt: there };
     return this.listener !== null ? { busy: true, startedAt: this.turnStartedAtMs } : { busy: false, startedAt: null };
   }
 
@@ -2410,17 +2419,21 @@ class Backend {
     try {
       await this.starting?.catch(() => {}); // an omp that is starting works in the folder too, and only a started one can be stopped
       const util = this.utilAcp;
-      this.restart();
+      this.endOwn();
       const main = this.retired;
       const [mainEnded, utilEnded] = await Promise.all([main ? main.stop() : true, util ? util.stop() : true]);
       if (mainEnded && this.retired === main) this.retired = null;
-      if (!mainEnded || !utilEnded) throw new Error("Main's agent could not be confirmed stopped, so its folder may still be open. Nothing changed. Try again in a moment.");
+      const chatEnded = !this.elsewhere || await this.elsewhere.want({ kind: "hold" });
+      if (!mainEnded || !utilEnded || !chatEnded) throw new Error("Main's agent could not be confirmed stopped, so its folder may still be open. Nothing changed. Try again in a moment.");
       return await work();
     } finally {
+      void this.elsewhere?.want({ kind: "free" });
       this.folderHold = null;
       resolve();
     }
   }
+  /** Throws while an agent of the Rust engine may not start, for the same reason. */
+  mayStart(): void { if (this.folderHold) throw new Error("the folder of the chat is being changed"); }
 
   private recoveryTurn: LiveTurn<ChatEvent> | null = null;
 
@@ -2462,7 +2475,9 @@ class Backend {
   }
 
   /** P-COLLAB.3: the model Main is on (for the shared-session welcome header, and a new Fleet agent's default). */
-  activeModelName(): string { return this.modelNext || this.activeModel(); }
+  activeModelName(): string {
+    return this.elsewhere ? this.elsewhere.state.model : this.modelNext || this.activeModel();
+  }
 
   /** Resume a past session so the next prompt continues it. */
   async loadSession(id: string): Promise<void> {
@@ -2495,6 +2510,7 @@ class Backend {
   }
 
   async newSession(): Promise<void> {
+    if (this.elsewhere) { await this.elsewhere.want({ kind: "new" }); return; }
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
     this.leftByRestart = false;
@@ -2513,6 +2529,12 @@ class Backend {
    *  key changes - the new env is picked up on the fresh spawn). P-RECOVER.1: the next spawn waits until
    *  the old child's whole process tree is confirmed ended (see `retired`). */
   restart(options?: { preserveTurn?: boolean }): void {
+    if (!options?.preserveTurn) void this.elsewhere?.want({ kind: "restart" });
+    this.endOwn(options);
+  }
+
+  /** The same for the processes of this engine alone. */
+  private endOwn(options?: { preserveTurn?: boolean }): void {
     if (!options?.preserveTurn) this.clearTurnRecovery();
     // Detach before stopping so the exit handler knows this death was deliberate (no "[recover]" line).
     const old = this.acp;
@@ -2542,7 +2564,8 @@ class Backend {
   restartKeepingSession(): void {
     const id = this.sessionId ?? this.reviveId; // the second: omp died and was not started again yet
     const kept = this.asleep ? { ...this.asleep } : id ? { id, mode: this.currentModeId, selected: selected(this.shownOptions()) } : null;
-    this.restart();
+    void this.elsewhere?.want({ kind: "keep" });
+    this.endOwn();
     if (!kept) return;
     this.sessionId = kept.id; // as after an idle stop: the chat stays the one that is open
     this.currentModeId = kept.mode; // the window goes on showing it

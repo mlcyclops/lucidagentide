@@ -66,6 +66,12 @@ struct Bench {
 struct Calls {
     told: Vec<(String, Value)>,
     events: Vec<Value>,
+    /// What it wants of the chat, until that says it is done.
+    wants: Vec<Value>,
+    /// How the chat stood when it asked last.
+    state: Value,
+    /// Every want that was carried out.
+    done: Vec<Value>,
 }
 
 async fn helper(
@@ -102,6 +108,20 @@ async fn helper(
             "/internal/chat/events" => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 json!({ "events": std::mem::take(&mut calls.lock().expect("not poisoned").events) })
+            }
+            "/internal/chat/sync" => {
+                let wants = {
+                    let mut calls = calls.lock().expect("not poisoned");
+                    let done = body["done"].as_array().expect("a list").clone();
+                    calls
+                        .wants
+                        .retain(|want| done.iter().all(|d| d["n"] != want["n"]));
+                    calls.done.extend(done);
+                    calls.state = body["state"].clone();
+                    calls.wants.clone()
+                };
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                json!({ "from": "one", "wants": wants })
             }
             "/internal/chat/ended" | "/internal/chat/answer" | "/internal/security/event" => {
                 let mut calls = calls.lock().expect("not poisoned");
@@ -337,6 +357,31 @@ impl Bench {
             }
         })
         .await
+    }
+
+    /// Has the chat carry `want` out, and gives how that went and how the chat stands then.
+    async fn want(&self, n: u64, mut want: Value) -> (Value, Value) {
+        want["n"] = json!(n);
+        self.calls.lock().expect("not poisoned").wants.push(want);
+        soon("the want", async {
+            loop {
+                {
+                    let calls = self.calls.lock().expect("not poisoned");
+                    if let Some(done) = calls.done.iter().find(|done| done["n"] == n) {
+                        return (done["ok"].clone(), calls.state.clone());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+    }
+
+    /// The token that the agent got for this program's routes.
+    async fn agent_token(&self) -> String {
+        let variables = file(self.root().join("variables"), Value::is_object).await;
+        let link = variables["LUCID_KB_RETRIEVE_URL"].as_str().expect("a link");
+        link.split_once("t=").expect("a token").1.to_owned()
     }
 
     fn overlay(&self, name: &str) -> String {
@@ -728,7 +773,11 @@ async fn omp_starts_with_what_is_stored_now() {
     assert_eq!(var("ASKSAGE_DATASETS"), Some("a,b"), "of the settings");
     assert_eq!(var("EDITOR"), Some("ed"), "the user's own");
     assert_eq!(var("LUCID_MAIN_TOKEN"), None, "the page's token stays here");
-    assert_eq!(var("LUCID_KB_RETRIEVE_URL"), Some(LINK), "as prepared");
+    let link = |name: &str| var(name).and_then(|l| l.split_once("?t="));
+    let (to, token) = link("LUCID_KB_RETRIEVE_URL").expect("a link");
+    assert_eq!(LINK.split_once("?t="), Some((to, "agents")), "as prepared");
+    assert_eq!(token.len(), 64, "with the token of this agent alone");
+    assert_eq!(link("LUCID_TOOL_APPROVAL_URL"), Some((to, token)));
     assert_eq!(var("LUCID_DEV_URL"), Some("http://127.0.0.1:4242"), "ours");
     assert_eq!(var("LUCID_INTERJECT_TARGET"), Some("master"), "the chat");
     assert_eq!(var("LUCID_ASKSAGE_DEBUG"), Some("1"), "developer mode");
@@ -1022,6 +1071,127 @@ async fn a_guests_words_that_open_the_users_next_message_are_still_a_guests() {
     to_the_end(&mut window).await;
     let window = tell(addr, "run").await;
     assert!(!window.contains(r#""type":"permission""#), "{window}");
+}
+
+/// Has the agent ask for `npm install x`, which LUCID allows by itself in full auto.
+fn a_command(id: &str) -> Value {
+    json!({ "type": "decide", "id": id, "tool": "bash", "input": { "command": "npm install x" } })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guests_note_makes_the_turn_a_guests_when_the_agent_takes_it() {
+    let stored =
+        json!({ "mainFullAuto": true, "fleetAutoRiskAcceptedAt": 1, "guestFullAuto": false });
+    let mut bench = Bench::with(&stored, None, that_asks("npm install x"));
+    let addr = front(&mut bench).await;
+    let note = |more: Value| {
+        let mut note = json!({ "target": "master", "text": " and that " });
+        let all = note.as_object_mut().expect("an object");
+        all.extend(more.as_object().expect("an object").clone());
+        note
+    };
+    let early = ask(addr, "/api/interject", note(json!({ "live": true }))).await;
+    let idle = json!({ "ok": false, "code": "idle", "error": "the turn had already ended" });
+    assert_eq!(early, idle);
+    let empty = ask(
+        addr,
+        "/api/interject",
+        note(json!({ "text": " ", "live": true })),
+    )
+    .await;
+    assert_eq!(empty["code"], "empty", "first of all");
+
+    let calls = Arc::clone(&bench.calls);
+    let come = |event: Value| calls.lock().expect("not poisoned").events.extend([event]);
+    let mut window = Conn::open(addr).await;
+    let wait = json!({ "text": "wait" });
+    window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
+    soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    let token = bench.agent_token().await;
+    let notes_for = format!("/api/interject/pending?target=master&t={token}");
+    let agent = |path: String| async move {
+        let mut agent = Conn::open(addr).await;
+        let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+        let (status, _, answer) = agent.ask(request).await;
+        (
+            status,
+            serde_json::from_slice::<Value>(&answer).unwrap_or_default(),
+        )
+    };
+    let user = ask(addr, "/api/interject", note(json!({ "live": true }))).await;
+    assert_eq!(user, json!({ "ok": true, "data": { "pending": 1 } }));
+    let notes = |notes: &[&str]| json!({ "ok": true, "data": { "notes": notes, "peer": [] } });
+    assert_eq!(agent(notes_for.clone()).await, (200, notes(&["and that"])));
+    come(a_command("c1"));
+    let told = bench.calls("/internal/chat/answer", 1).await;
+    assert_eq!(told[0]["allow"], true, "the user's: {told:?}");
+
+    let guest = ask(addr, "/api/interject", note(json!({ "guest": true }))).await;
+    assert_eq!(guest["data"]["pending"], 1);
+    assert_eq!(agent(notes_for.clone()).await, (200, notes(&["and that"])));
+    assert_eq!(agent(notes_for).await, (200, notes(&[])), "once");
+    come(a_command("c2"));
+    let card = next_card(&mut window).await;
+    assert!(choose(addr, &card, "exec:deny").await, "a guest is asked");
+    let told = bench.calls("/internal/chat/answer", 2).await;
+    assert_eq!(told[1]["allow"], false);
+
+    // One that came by a shared session is the other engine's to hand on.
+    ask(addr, "/api/chat/cancel", json!({})).await;
+    to_the_end(&mut window).await;
+    let from_there = json!({ "kind": "note", "text": "theirs", "guest": true });
+    assert_eq!(bench.want(1, from_there).await.0, true);
+    let mut window = Conn::open(addr).await;
+    window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
+    soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    come(a_command("c3"));
+    let card = next_card(&mut window).await;
+    assert!(choose(addr, &card, "exec:deny").await);
+
+    // Another token opens nothing here.
+    let (status, _) = agent("/api/interject/pending?target=master&t=agents".to_owned()).await;
+    assert_ne!(status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_other_engine_knows_the_session_and_can_have_the_chat_start_again_or_hold_still() {
+    let mut bench = Bench::with(&json!({}), None, with_modes(&json!([])));
+    let addr = front(&mut bench).await;
+    tell(addr, "hello").await;
+    let stands = |sent: &[(String, Value)]| sent.iter().filter(|(m, _)| m == "session/new").count();
+    let (ok, state) = bench.want(1, json!({ "kind": "keep" })).await;
+    let session = state["sessionId"].clone();
+    assert_eq!(ok, true);
+    assert!(
+        session.is_string() && state["startedAt"].is_null(),
+        "{state}"
+    );
+    assert_eq!(
+        (&state["task"], &state["model"]),
+        (&json!("hello"), &json!("p/one"))
+    );
+    tell(addr, "hello").await;
+    let (_, state) = bench.want(2, json!({ "kind": "free" })).await;
+    assert_eq!(state["sessionId"], session, "it goes on");
+    assert_eq!(stands(&bench.sent()), 1, "the first omp opened it");
+
+    assert_eq!(bench.want(3, json!({ "kind": "hold" })).await.0, true);
+    let window = tell(addr, "hello").await;
+    assert!(
+        window.contains("The folder of this chat is being changed"),
+        "{window}"
+    );
+    assert_eq!(bench.want(4, json!({ "kind": "free" })).await.0, true);
+    let window = tell(addr, "hello").await;
+    assert!(window.contains("good day"), "{window}");
+
+    let (_, state) = bench.want(5, json!({ "kind": "new" })).await;
+    assert_eq!(
+        state["sessionId"],
+        Value::Null,
+        "the next message opens one"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

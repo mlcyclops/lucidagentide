@@ -9,13 +9,15 @@ use std::sync::{Arc, LazyLock};
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
-use lucid_session::turn_life::{Ask, Chat, Clocks, Files, NoteRefused, Sent, Window};
+use lucid_session::turn_life::{Ask, Chat, Clocks, Files, MASTER, Note, NoteRefused, Sent, Window};
+use lucid_session::util::js_trim;
 use serde_json::{Map, Value, json};
 
 use super::config::{Fresh, NotMade};
 use super::host::Host;
 use super::stream::Lines;
 use crate::internal::ChatAsk;
+use crate::local::Asker;
 use crate::log::log;
 
 /// Images of one message.
@@ -36,6 +38,9 @@ pub(crate) enum Plan {
     SetMode,
     SetUiMode,
     Commands,
+    Interject,
+    /// The agent takes the notes for it, and those of other agents.
+    TakeNotes,
 }
 
 /// An answer, by how the TypeScript engine writes it.
@@ -95,12 +100,17 @@ impl Answer {
     }
 }
 
+/// The notes of the other agents for the chat, which the TypeScript engine has.
+const NOTES_THERE: &str = "/api/interject/pending?target=master";
+
 /// The group's state.
 pub struct ChatGroup {
     host: Host,
     /// Reads and writes nothing before the first request: until then another engine may have the chat.
     chat: LazyLock<Chat, Box<dyn FnOnce() -> Chat + Send>>,
     ui_token: String,
+    /// For the lanes, which are that engine's.
+    asker: Asker,
 }
 
 impl fmt::Debug for ChatGroup {
@@ -118,9 +128,12 @@ impl ChatGroup {
             chat: LazyLock::new(Box::new(move || {
                 app.restore();
                 let judge = Arc::new(app.rules());
-                Chat::new(Box::new(app), judge, clocks, files)
+                let chat = Chat::new(Box::new(app.clone()), judge, clocks, files);
+                app.link(&chat);
+                chat
             })),
             ui_token,
+            asker: Asker::default(),
         }
     }
 
@@ -133,9 +146,7 @@ impl ChatGroup {
             ("POST", "/api/chat/permission") => Plan::Answer,
             ("GET", "/api/chat/status") => Plan::Status,
             (_, "/api/config") => {
-                let mut query = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
-                let fresh = query.find(|(name, _)| name == "fresh");
-                Plan::Config(if fresh.is_some_and(|(_, value)| value == "1") {
+                Plan::Config(if param(query, "fresh").is_some_and(|value| value == "1") {
                     Fresh::Yes
                 } else {
                     Fresh::No
@@ -147,6 +158,7 @@ impl ChatGroup {
             (_, "/api/modes") => Plan::Modes,
             ("POST", "/api/uimode") => Plan::SetUiMode,
             (_, "/api/commands") => Plan::Commands,
+            ("POST", "/api/interject") => Plan::Interject,
             _ => return None,
         })
     }
@@ -156,8 +168,30 @@ impl ChatGroup {
         token_valid(token, &self.ui_token)
     }
 
+    /// What the agent of the chat asks of this program; `None` for what the TypeScript engine answers it.
+    pub(crate) fn plan_of_agent(method: &str, path: &str) -> Option<Plan> {
+        match (method, path) {
+            ("GET", "/api/interject/pending") => Some(Plan::TakeNotes),
+            _ => None,
+        }
+    }
+
+    /// Whether the `t` of `query` is the token of the chat's agent.
+    pub(crate) fn is_agent(&self, query: Option<&str>) -> bool {
+        param(query, "t").is_some_and(|token| self.host.launcher.is_agent(&token))
+    }
+
+    pub(crate) fn ui_token(&self) -> &str {
+        &self.ui_token
+    }
+
+    pub(crate) const fn asker(&self) -> &Asker {
+        &self.asker
+    }
+
     /// Ends the turn and the agent with everything it started. Blocks.
     pub fn shut_down(&self) {
+        self.host.unlink();
         if let Some(chat) = LazyLock::get(&self.chat)
             && !chat.shut_down()
         {
@@ -175,6 +209,7 @@ impl ChatGroup {
             Plan::Refresh => return Answer::made(Ok(self.host.refresh(chat))),
             Plan::Modes => return Answer::made(self.host.modes(chat)),
             Plan::Commands => return Answer::made(self.host.commands(chat)),
+            Plan::TakeNotes => return self.take_notes(),
             Plan::Stop if body.is_empty() => return self.stop(&Map::new()),
             _ => {}
         }
@@ -198,6 +233,7 @@ impl ChatGroup {
                 Answer::made(self.host.omp_mode(chat, &mode))
             }
             Plan::SetUiMode => Answer::made(self.host.ui_mode(chat, &body)),
+            Plan::Interject => self.interject(&body),
             Plan::SetConfig => {
                 let field = |name: &str| body.get(name).and_then(Value::as_str);
                 Answer::made(match (field("configId"), field("value")) {
@@ -208,9 +244,12 @@ impl ChatGroup {
                 })
             }
             // Answered above.
-            Plan::Status | Plan::Config(_) | Plan::Refresh | Plan::Modes | Plan::Commands => {
-                Answer::internal_error()
-            }
+            Plan::Status
+            | Plan::Config(_)
+            | Plan::Refresh
+            | Plan::Modes
+            | Plan::Commands
+            | Plan::TakeNotes => Answer::internal_error(),
         }
     }
 
@@ -250,7 +289,12 @@ impl ChatGroup {
                 return Answer::not_started("The chat stream failed.");
             }
         };
-        match self.chat.send(ask) {
+        let asked = ask.text.clone();
+        let sent = self.chat.send(ask);
+        if let Sent::Started(_) = sent {
+            self.host.works_on(&asked);
+        }
+        match sent {
             Sent::Started(window)
             | Sent::Added(window)
             | Sent::NotAdded(window, NoteRefused::Empty) => Answer::watch(window, &[]),
@@ -296,6 +340,67 @@ impl ChatGroup {
         Answer::json(&json!({ "ok": true, "data": { "cancelled": true } }))
     }
 
+    /// A note for the agent of the chat, or of a lane.
+    fn interject(&self, body: &Map<String, Value>) -> Answer {
+        let field = |name: &str| match body.get(name) {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(text)) => text.clone(),
+            Some(other) => other.to_string(),
+        };
+        let is = |name: &str| body.get(name) == Some(&Value::Bool(true));
+        let target = field("target");
+        if js_trim(&target) != MASTER {
+            return self.there("/api/interject", body);
+        }
+        let note = Note {
+            text: field("text"),
+            guest: is("guest"),
+        };
+        // The user's own push is for a turn that runs. Another one waits for the next.
+        let taken = if is("live") {
+            self.chat.note(note)
+        } else {
+            self.chat.notes().add(MASTER, note)
+        };
+        Answer::json(&match taken {
+            Ok(pending) => json!({ "ok": true, "data": { "pending": pending } }),
+            Err(why) => json!({ "ok": false, "code": why.code(), "error": why.to_string() }),
+        })
+    }
+
+    /// The TypeScript engine's answer, for a lane.
+    fn there(&self, path: &'static str, body: &Map<String, Value>) -> Answer {
+        let body = Value::Object(body.clone()).to_string();
+        match self.asker.post(path, body.into()) {
+            Some((StatusCode::OK, answer)) => {
+                Answer::Json(String::from_utf8_lossy(&answer).into_owned())
+            }
+            Some((status, answer)) => {
+                Answer::Status(status, String::from_utf8_lossy(&answer).into_owned())
+            }
+            None => {
+                log(format_args!("chat: no answer to {path}"));
+                Answer::internal_error()
+            }
+        }
+    }
+
+    /// The notes for the agent, which reads them after a tool.
+    fn take_notes(&self) -> Answer {
+        let notes = self.chat.hand_over_notes();
+        // Those of other agents are there. The user's come without them.
+        let there = self.asker.get(NOTES_THERE);
+        let there = there.filter(|(status, _)| *status == StatusCode::OK);
+        let mut there: Value = there
+            .and_then(|(_, body)| serde_json::from_slice(&body).ok())
+            .unwrap_or_default();
+        let peer = match there["data"]["peer"].take() {
+            Value::Array(peer) => peer,
+            _ => Vec::new(),
+        };
+        Answer::json(&json!({ "ok": true, "data": { "notes": notes, "peer": peer } }))
+    }
+
     /// Anything but a choice the question offers allows nothing.
     fn permission(&self, body: &Map<String, Value>) -> Answer {
         let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -306,6 +411,14 @@ impl ChatGroup {
         };
         Answer::json(&json!({ "ok": true, "data": { "resolved": resolved } }))
     }
+}
+
+/// The first value of `name` in a query.
+fn param(query: Option<&str>, name: &str) -> Option<String> {
+    let mut query = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
+    query
+        .find(|(known, _)| known == name)
+        .map(|(_, value)| value.into_owned())
 }
 
 /// A text of the body, or none. Err: something else.

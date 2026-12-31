@@ -81,6 +81,19 @@ pub struct Note {
     pub guest: bool,
 }
 
+impl Note {
+    /// What it says, when that can be a note.
+    pub(super) fn check(&self) -> Result<&str, NoteRefused> {
+        let text = js_trim(&self.text);
+        let chars = len_utf16(text);
+        match chars {
+            0 => Err(NoteRefused::Empty),
+            1..=MAX_CHARS => Ok(text),
+            _ => Err(NoteRefused::TooLong(chars)),
+        }
+    }
+}
+
 impl<S: AsRef<str>> From<S> for Note {
     /// A note of the user's.
     fn from(text: S) -> Self {
@@ -107,15 +120,8 @@ impl Notes {
         if target.is_empty() {
             return Err(NoteRefused::NoTarget);
         }
-        let Note { text, guest } = note.into();
-        let text = js_trim(&text);
-        if text.is_empty() {
-            return Err(NoteRefused::Empty);
-        }
-        let chars = len_utf16(text);
-        if chars > MAX_CHARS {
-            return Err(NoteRefused::TooLong(chars));
-        }
+        let note = note.into();
+        let text = note.check()?;
         let mut waiting = locked(&self.waiting);
         let notes = waiting.entry(target.to_owned()).or_default();
         if notes.len() >= MAX_NOTES {
@@ -123,7 +129,7 @@ impl Notes {
         }
         notes.push(Note {
             text: text.to_owned(),
-            guest,
+            guest: note.guest,
         });
         Ok(notes.len())
     }

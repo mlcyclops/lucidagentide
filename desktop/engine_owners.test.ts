@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_HANDOFF, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
+import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_HANDOFF, CHAT_LIMIT, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -529,11 +529,30 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF, CHAT_SYNC]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
 describe("internal calls", () => {
+  test("an engine without the chat says of it what the other one says, and has that start it again", async () => {
+    const e = await boot(newHome(), { owners: without("chat") });
+    const call = (path: string, body?: unknown): Promise<Reply> => ask(e, "POST", path, { [INTERNAL_HEADER]: e.internal }, body);
+    const state = { sessionId: "rust-1", startedAt: 5, task: "fix it", model: "p/m" };
+    for (const bad of [{ state }, { state: {}, done: [] }, { state, done: [{ n: 1 }] }]) expect((await call(CHAT_SYNC, bad)).status).toBe(400);
+    const open = call(CHAT_SYNC, { state, done: [] });
+    await Bun.sleep(100);
+    expect((await call(CURRENT_SESSION)).json.data).toEqual({ sessionId: "rust-1" });
+    expect((await call(HISTORY_LIVE)).json.data).toMatchObject({ sessionId: "rust-1", busy: true });
+    expect((await call(BUSY)).json.data).toEqual({ busy: "a turn is running" });
+    expect((await ui(e, "GET", "/api/processes")).json.data.processes).toContainEqual(expect.objectContaining({ id: "master-turn", startedAt: 5, detail: "p/m" }));
+    expect((await call(AGENT_RESTART)).json).toEqual({ ok: true, data: null });
+    const wanted = (await open).json.data;
+    expect(wanted).toEqual({ from: expect.any(String), wants: [{ n: 1, kind: "restart" }] });
+    void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [{ n: 1, ok: true }] }).catch(() => {});
+    await Bun.sleep(100);
+    expect((await call(CURRENT_SESSION)).json.data).toEqual({ sessionId: null });
+  }, 120_000);
+
   test("each one needs its own token, does its work and takes no other method", async () => {
     const h = newHome({ asksageBaseUrl: "http://127.0.0.1:9/one", asksagePersona: "7" });
     // A repository to clone, under an address that git finds on this disk.
@@ -569,7 +588,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_ANSWER, { id: "i", allow: false, reason: "" }], [CHAT_HANDOFF, { title: "t", args: {} }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_ANSWER, { id: "i", allow: false, reason: "" }], [CHAT_HANDOFF, { title: "t", args: {} }], [CHAT_SYNC, { state: { sessionId: null, startedAt: null, task: "", model: "" }, done: [] }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -680,7 +699,9 @@ describe("internal calls", () => {
     // A call the agent asks about waits for the answer of that turn, and is a no when the turn is over.
     for (const bad of [{}, { id: "i", allow: 1, reason: "" }]) expect((await call(CHAT_ANSWER, bad)).status).toBe(400);
     expect((await call(CHAT_ANSWER, { id: "none", allow: true, reason: "" })).json.data).toEqual({ taken: false });
-    const agent = (path: string, body: object): Promise<{ json: any }> => ui(e, "POST", path, { target: "master", ...body });
+    const agent = (path: string, body: object): Promise<{ json: any }> => ask(e, "POST", `${path}?t=its-own`, { [INTERNAL_HEADER]: e.internal, [AGENT_HEADER]: "chat" }, { target: "master", ...body });
+    // That header alone, or beside that token on another route, opens nothing.
+    for (const [path, headers] of [["/api/agent/web-read?t=its-own", { [AGENT_HEADER]: "chat" }], ["/api/agent/web-read?t=its-own", { [INTERNAL_HEADER]: e.internal }], ["/api/security?t=its-own", { [INTERNAL_HEADER]: e.internal, [AGENT_HEADER]: "chat" }], ["/api/agent/web-read", { [INTERNAL_HEADER]: e.internal, [AGENT_HEADER]: "chat" }]] as [string, Record<string, string>][]) expect(`${path} ${(await ask(e, "POST", path, headers, {})).status}`).toBe(`${path} 403`);
     const next = async (session = "rust-2"): Promise<any> => (await call(CHAT_EVENTS, { session })).json.data.events[0];
     expect((await agent("/api/agent/tool-approval", { tool: "write", input: { path: "a" } })).json.data).toEqual({ allow: true, reason: "" });
     const search = agent("/api/agent/tool-approval", { tool: "web_search", input: { query: "q" } });

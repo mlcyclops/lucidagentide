@@ -12,9 +12,13 @@ import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts";
 import { slashCommandCreateDraft } from "../harness/commands/handoff.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
+import { chatStateOf, type ChatState, type Wanted } from "./outside_chat.ts";
 import type { WebAnswer } from "./web_read_policy.ts";
 
 export const INTERNAL_HEADER = "x-lucid-internal";
+/** Beside the internal token: the request came from the agent of the chat that the Rust engine runs. That engine takes
+ *  the header off every request of its public port. */
+export const AGENT_HEADER = "x-lucid-agent";
 export const AGENT_RESTART = "/internal/agent/restart";
 export const CREDENTIALS_RELOAD = "/internal/credentials/reload";
 export const BLOCK_RECORD = "/internal/security/block";
@@ -32,6 +36,7 @@ export const CHAT_ENDED = "/internal/chat/ended";
 export const CHAT_LIMIT = "/internal/chat/usage-limit";
 export const CHAT_EVENTS = "/internal/chat/events";
 export const CHAT_ANSWER = "/internal/chat/answer";
+export const CHAT_SYNC = "/internal/chat/sync";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
@@ -78,6 +83,8 @@ export interface InternalCalls {
   chatEvents(session: string): Promise<unknown[]>;
   /** Whether a call that was among those events may run. False when it does not wait (any more). */
   chatAnswer(id: string, answer: WebAnswer): boolean;
+  /** How the chat of the Rust engine stands, and which wants it carried out. Gives what is wanted of it, or waits. */
+  chatSync(state: ChatState, done: readonly { n: number; ok: boolean }[]): Promise<Wanted>;
   /** Whether a provider's error says that the account's limit is used up. */
   isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
@@ -159,6 +166,12 @@ async function ask(calls: InternalCalls, { model, asked }: Record<string, unknow
   return done(await calls.chatAsk({ ...asked }, model));
 }
 
+async function sync(calls: InternalCalls, { state, done: over }: Record<string, unknown>): Promise<Response> {
+  const now = chatStateOf(state);
+  const result = (d: unknown): d is { n: number; ok: boolean } => typeof d === "object" && d !== null && "n" in d && typeof d.n === "number" && "ok" in d && typeof d.ok === "boolean";
+  return now && Array.isArray(over) && over.every(result) ? done(await calls.chatSync(now, over)) : bad("not a state");
+}
+
 /** The drafts a call hands to the user: an agent for the Agent Builder, a slash command. Only a valid one without a
  *  secret in it. */
 function handoff({ title, args }: Record<string, unknown>): Response {
@@ -202,6 +215,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_EVENTS: run = async ({ session }) => typeof session === "string" && session ? done({ events: await calls.chatEvents(session) }) : bad("not a turn"); break;
     case CHAT_ANSWER: run = ({ id, allow, reason, anySite }) => typeof id === "string" && typeof allow === "boolean" && typeof reason === "string"
       ? done({ taken: calls.chatAnswer(id, { allow, reason, ...(allow && anySite === true ? { anySite } : {}) }) }) : bad("not an answer"); break;
+    case CHAT_SYNC: run = (body) => sync(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;

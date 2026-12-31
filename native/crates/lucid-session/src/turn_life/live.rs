@@ -240,6 +240,7 @@ impl Chat {
         for omp in old.into_iter().flatten() {
             gone &= inner.let_go(omp);
         }
+        inner.app.changed();
         gone
     }
 

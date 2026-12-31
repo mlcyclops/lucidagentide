@@ -54,6 +54,10 @@ use crate::skills::{self, Skills};
 use crate::usage::{self, Asked, Plan, Read, Usage};
 use crate::voice::{self, Action, InUse, Prepare, Voice};
 
+/// Tells the TypeScript engine, beside the internal token, that the agent of the chat sent a request (`AGENT_HEADER` of
+/// `desktop/internal_routes.ts`).
+const AGENT: &str = "x-lucid-agent";
+
 /// How long a request whose client has left may still take to reach the engine whole. A client may send a request and
 /// leave without waiting for the answer.
 const LATE_WAIT: Duration = Duration::from_secs(30);
@@ -345,6 +349,9 @@ impl FrontDoor {
         for asker in door.locals.iter().filter_map(|local| local.asker()) {
             asker.fill(door.ask_engine(&door.ui_token));
         }
+        if let Some(chat) = &door.chat {
+            chat.asker().fill(door.ask_engine(chat.ui_token()));
+        }
         let slots = Arc::new(Semaphore::new(door.limits.connections));
         let spare = Arc::new(Semaphore::new(SPARE_CONNECTIONS));
         let mut trouble = None;
@@ -551,6 +558,17 @@ impl FrontDoor {
         let first = path.trim_start_matches('/').split('/').next();
         if first == Some("internal") {
             return self.start_change(request, &path);
+        }
+        // Only this program says who the agent is.
+        request.headers_mut().remove(AGENT);
+        if let Some(chat) = self.chat_of_agent(&request) {
+            if let Some(plan) = ChatGroup::plan_of_agent(request.method().as_str(), &path) {
+                return Ok(self.answer_chat(chat, plan, request));
+            }
+            let calls = self.internal.as_ref().ok_or(Refusal::NotServed)?;
+            let headers = request.headers_mut();
+            calls.mark(headers).map_err(|_| Refusal::NotServed)?;
+            headers.insert(AGENT, HeaderValue::from_static("chat"));
         }
         let (owner, name, lent) = self.owner_now(request.method().as_str(), &path);
         // The TypeScript engine answers it for this program only.
@@ -1033,8 +1051,24 @@ impl FrontDoor {
         if !chat.opens(asked.token) {
             return Err(Refusal::Unauthorized);
         }
+        Ok(self.answer_chat(chat, plan, request))
+    }
+
+    /// The chat of this program, when its agent sent `request`.
+    fn chat_of_agent(&self, request: &Request<Incoming>) -> Option<&Arc<ChatGroup>> {
+        let chat = self.chat.as_ref()?;
+        (chat.is_agent(request.uri().query()) && self.owners.borrow().is_ours("chat"))
+            .then_some(chat)
+    }
+
+    fn answer_chat(
+        &self,
+        chat: &Arc<ChatGroup>,
+        plan: routes::Plan,
+        request: Request<Incoming>,
+    ) -> Started {
         let chat = Arc::clone(chat);
-        Ok(Started::Own(self.answer_whole(
+        Started::Own(self.answer_whole(
             request,
             "chat",
             move |body| match chat.answer(plan, body) {
@@ -1051,7 +1085,7 @@ impl FrontDoor {
                     response
                 }
             },
-        )))
+        ))
     }
 
     /// A request of the group `skills`, which this program answers.

@@ -664,7 +664,8 @@ import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
-import { handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
+import { OutsideChat } from "./outside_chat.ts";
+import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
@@ -1114,6 +1115,7 @@ const collabManager = new CollabManager({
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
   onGuestInterject: (target, text) => {
+    if (target === "master" && backend.elsewhere) { void backend.elsewhere.want({ kind: "note", text: String(text), guest: true }); return; }
     if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
     addInterject(String(target).slice(0, 64), String(text));
   },
@@ -2067,6 +2069,7 @@ const checkouts: CheckoutRegistry = new CheckoutRegistry({
 });
 backend.onAuthoredPath = (path) => checkouts.recordWrite({ id: "master", name: "main composer" }, path, currentWorkspace());
 // P-WAIT.1: a write claim counts only while its holder's turn runs (the backstop behind endTurn).
+if (!owns("chat")) backend.elsewhere = new OutsideChat(publishOwnSessions);
 backend.writeClaims.isRunning = (id) => id === "master" ? backend.midTurn().busy : fleet.sessionsView().some((s) => s.id === id && s.running);
 backend.checkoutBriefing = () => checkouts.briefingFor("master", currentWorkspace());
 // P-PROGRESS.1: the estimate's history starts from the latency ledger's tail (every past chat turn's
@@ -2354,6 +2357,8 @@ function ownSessionIds(): Set<string> {
   const ids = new Set<string>();
   const main = backend.currentSessionId();
   if (main) ids.add(main);
+  const own = backend.heldSession(); // a goal of this engine, while the chat is the Rust engine's
+  if (own) ids.add(own);
   for (const l of fleet.owners()) if (l.sessionId) ids.add(l.sessionId);
   return ids;
 }
@@ -2363,6 +2368,8 @@ function publishOwnSessions(): void {
   const stopped = new Set(ids);
   const main = backend.currentSessionId();
   if (main) stopped.delete(main);
+  const own = backend.heldSession();
+  if (own) stopped.delete(own);
   for (const l of fleet.owners()) if (l.sessionId && l.status !== "stopped") stopped.delete(l.sessionId);
   publishLiveSessions(ids, stopped);
 }
@@ -3330,6 +3337,8 @@ enforceOneActiveAccounts();
 
 import { discoverRaw, skillNamesInUse } from "./skills_data.ts";
 import { emitCommandEvent } from "./user_commands.ts";
+/** The session of the Rust engine's chat that the recall block was read for. */
+let recalledFor = "";
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
@@ -3341,17 +3350,22 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,
   prepareAgent: async (workspace) => {
+    backend.mayStart();
     enforceOneActiveAccounts();
     const links = Object.entries(process.env).filter((e): e is [string, string] => /^LUCID_\w+_URL$/.test(e[0]) && !!e[1]?.includes(AGENT_TOKEN));
     const img = process.env.LUCID_IMG2THREEJS;
     return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}), ...masterSecretRequestEnv() }, mcpServers: mcpServersForAcp() };
   },
-  chatPreamble: (session, creator) => backend.preambleFor(session, creator),
+  chatPreamble: async (session, creator) => {
+    if (session !== recalledFor) { recalledFor = session; await refreshRecall(); } // as at /api/newSession
+    return backend.preambleFor(session, creator);
+  },
   chatAsk: askOfChat,
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
   chatEnded: (turn) => backend.turnEnded(turn),
   chatEvents: (session) => backend.outside.next(session),
   chatAnswer: (id, answer) => backend.outside.answer(id, answer),
+  chatSync: (state, done) => { if (!backend.elsewhere) throw new Error("this engine runs the chat itself"); return backend.elsewhere.next(state, done); },
   isUsageLimit: matchesUsageLimitText,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
@@ -3420,6 +3434,9 @@ return Bun.serve({
     }
     if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
     const internal = await handleInternal(req, p, INTERNAL_CALLS); if (internal) return internal; // its own token, on the socket file only
+    const fromRust = INTERNAL_CALLS !== null && tokenValid(req.headers.get(INTERNAL_HEADER), INTERNAL_CALLS.token);
+    // The agent of the chat that the Rust engine runs, which has a token of that engine. It opens what AGENT_TOKEN opens, by the token that engine checked.
+    const fromChat = fromRust && req.headers.get(AGENT_HEADER) === "chat";
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
     // page (and thus the token) exists, and it returns no data. Static assets/HTML aren't /api/*.
@@ -3450,11 +3467,11 @@ return Bun.serve({
       // LH-03 (ADR-0544 as amended): a request that authenticated as a held lane (above) opens CHANNEL_AUTH_ROUTES,
       // and only where every speaker it names is that lane (a beat's session is the omp session the lane runs).
       const channelAuthorized = channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
-      const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
+      const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: fromChat ? url.searchParams.get("t") ?? "" : AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }
-    const refused = refusedRequest(req.method, p, INTERNAL_CALLS !== null && tokenValid(req.headers.get(INTERNAL_HEADER), INTERNAL_CALLS.token)); if (refused) return notOwnerReply(refused);
+    const refused = refusedRequest(req.method, p, fromRust); if (refused) return notOwnerReply(refused);
     try {
       if (frameTickets && p === "/api/frame-ticket" && req.method === "POST") {
         const b = await readBody<{ ticket?: unknown; address?: unknown }>(req);
@@ -4630,7 +4647,7 @@ return Bun.serve({
         const targets = parseWebTargets(b.targets);
         if (!targets) return json({ ok: false, error: "no web address given" });
         const lane = target !== "" && target !== "master";
-        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal, fromChat)) });
       }
       // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
       if (p === "/api/agent/tool-approval" && req.method === "POST") {
@@ -4638,7 +4655,7 @@ return Bun.serve({
         const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
         const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
         const lane = target !== "" && target !== "master";
-        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master", req.signal)) });
+        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master", req.signal, fromChat)) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
