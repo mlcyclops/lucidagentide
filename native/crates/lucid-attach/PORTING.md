@@ -12,6 +12,7 @@ Rust port of pure TypeScript modules from `desktop/`. Library only; std plus `ge
 | `src/ooxml_text.rs` | `desktop/ooxml_text.ts` | 1025490c03d8d5a379f0e169983ddf594dfc10e5 |
 | `src/preview_activity.rs` | `desktop/preview_activity.ts` | 187fed9d1754f3f0f2073752842901c2d84167f5 |
 | `src/preview_inspect_relay.rs` | `desktop/preview_inspect_relay.ts` | 2c72bff7c4765304a857b9da8b93a581b2b80255 |
+| `src/preview_paths.rs` (`normalizePreviewPath`, `previewOpenPath`, `previewablePath`) | `desktop/preview_resolve.ts` | b12afb579577887e1eeb8eb3641caaec487f00b6 |
 | `src/preview_pick.rs`, `src/preview_pick/*.js` | `desktop/preview_pick.ts` | a584985c3e4f13663972e516dc9a1df463e748d7 |
 | `src/viz_artifact_gate.rs` | `desktop/viz_artifact_gate.ts` | 2a5222599df404c136f7f7d6e70bd377777ea5fb |
 
