@@ -75,6 +75,7 @@ use super::{
     Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, RecoveryEvent, ShellEvent,
     StreamCall, StreamItem,
 };
+use crate::shell::AtRisk;
 use composer::attachments::Attachment;
 
 /// Status checks after a refused send, one a second.
@@ -1225,6 +1226,14 @@ fn tail_note(ui: &mut Ui, msg: &str) -> bool {
 impl Area for ChatArea {
     fn id(&self) -> AreaId {
         AreaId::Chat
+    }
+
+    fn at_risk(&self) -> Option<AtRisk> {
+        if self.busy() {
+            Some(AtRisk::Turn)
+        } else {
+            self.composer.has_draft().then_some(AtRisk::Draft)
+        }
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {

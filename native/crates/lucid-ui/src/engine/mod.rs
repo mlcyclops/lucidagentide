@@ -101,6 +101,20 @@ impl ApiEngine {
         (self.repaint)();
     }
 
+    /// [`Engine::call`] that does not wake the window: for a watch that runs beside it, so that a
+    /// window at rest is not drawn for it.
+    pub fn call_quiet(&self, call: EngineCall, reply: EngineReply) {
+        let client = self.client.clone();
+        let up = self.is_running();
+        self.rt.spawn(async move {
+            reply(if up {
+                Self::send(&client, call).await
+            } else {
+                Err(down())
+            });
+        });
+    }
+
     async fn send(client: &Client, call: EngineCall) -> Result<String, EngineError> {
         let req = match call.method {
             Method::Get => client.get(&call.path),

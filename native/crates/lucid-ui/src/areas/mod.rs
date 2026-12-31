@@ -246,6 +246,11 @@ pub trait Area: fmt::Debug {
     /// Which area this is.
     fn id(&self) -> AreaId;
 
+    /// Work of this area that closing the window would lose. The default has none.
+    fn at_risk(&self) -> Option<crate::shell::AtRisk> {
+        None
+    }
+
     /// One-line title; defaults to [`AreaId::title`].
     fn title(&self) -> &str {
         self.id().title()

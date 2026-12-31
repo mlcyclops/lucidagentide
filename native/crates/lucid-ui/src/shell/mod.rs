@@ -7,6 +7,7 @@
 //!
 //! Holds no security policy (ADR-R001 rule 8).
 
+mod close_guard;
 mod frame;
 mod inspector;
 mod memory;
@@ -25,6 +26,7 @@ mod statusbar;
 mod titlebar;
 pub(crate) mod windows;
 
+pub use close_guard::AtRisk;
 pub use mounts::Reveal;
 pub use nav::Nav;
 
@@ -204,6 +206,10 @@ pub struct Shell {
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
+    /// The question before a close that would lose work.
+    close: close_guard::CloseGuard,
+    /// Fleet agents at work, as the app last read them from the engine.
+    working_agents: usize,
 }
 
 /// How long after a key the user still counts as typing.
@@ -297,6 +303,8 @@ impl Shell {
             model_chip: None,
             old: None,
             focus_layer: None,
+            close: close_guard::CloseGuard::default(),
+            working_agents: 0,
         }
     }
 
@@ -344,6 +352,35 @@ impl Shell {
     /// The dialog an area raised over everything, if any (see [`Area::wants_float`]).
     pub fn prompt(&self) -> Option<AreaId> {
         self.prompt
+    }
+
+    /// The next close goes through without a question: the app closes itself (a restart, the end
+    /// of the session).
+    pub fn allow_close(&mut self) {
+        self.close.allow();
+    }
+
+    /// How many Fleet agents work right now: closing would cut them off.
+    pub fn set_working_agents(&mut self, count: usize) {
+        self.working_agents = count;
+    }
+
+    /// Opens the agent of `lane` as a press on its "Needs you" row does, over any open dialog.
+    pub fn open_agent(&mut self, lane: &str) {
+        if self.nav.overlay().is_some() {
+            self.nav = self.nav.back();
+        }
+        self.mounts.bell.open_lane(lane);
+    }
+
+    /// What a close would lose: a running turn before a working agent before unsent text.
+    fn at_risk(areas: &[Box<dyn Area>], working_agents: usize) -> Option<AtRisk> {
+        let found = areas.iter().find_map(|a| a.at_risk());
+        if found != Some(AtRisk::Turn) && working_agents > 0 {
+            Some(AtRisk::Agent)
+        } else {
+            found
+        }
     }
 
     /// Takes the relaunch an area asked for, with the tickets it answers. The app acts on it
@@ -659,6 +696,8 @@ impl Shell {
 
     /// Draws one frame of the window into the root `ui`.
     pub fn ui(&mut self, ui: &mut Ui) {
+        let (areas, agents) = (&self.areas, self.working_agents);
+        self.close.hold(ui, || Self::at_risk(areas, agents));
         let palette = self.palette();
         self.apply_theme(ui);
         let mut window = ui.max_rect();
@@ -706,6 +745,7 @@ impl Shell {
             || self.prompt.is_some()
             || self.frame.search.is_open()
             || self.mounts.about.is_open()
+            || self.close.is_asking()
             || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
@@ -743,6 +783,7 @@ impl Shell {
         avoid.extend(floats);
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        self.close.ui(ui);
         // A picture sent to a phone holds the preview only (`phone`).
         let all = self.frame.search.is_open()
             || self.mounts.about.is_open()

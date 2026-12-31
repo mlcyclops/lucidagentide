@@ -24,7 +24,7 @@
 //! An installed app finds its engine through [`packaged`]. It is the Agent flavor with no capabilities.
 
 use std::fmt::Write as _;
-use std::io;
+use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,12 +33,17 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::leftover_reaper::{
-    ChildRecord, LeftoverTarget, ProcRow, ProcessOps, StopFate, SystemProcesses, list_until,
-    plan_leftovers, recorded_alive, stop_processes,
+    ChildRecord, EngineVerdict, LeftoverTarget, ProcRow, ProcessOps, StopFate, SystemProcesses,
+    list_until, plan_leftovers, recorded_alive, stop_processes,
 };
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
+use lucid_policy::incident_report::{
+    IncidentEvent, IncidentInput, IncidentKind, IncidentLog, IncidentOutcome, IncidentProcess,
+    IncidentProcessAction, to_iso_string,
+};
+use lucid_policy::incident_store::{incident_dir, record_incident};
 use lucid_shell::engine::front_door::{self, DoorSays};
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
@@ -371,6 +376,21 @@ fn epoch_ms() -> f64 {
         .floor()
 }
 
+/// A whole number of milliseconds as the incident keeps it.
+fn whole_ms(ms: f64) -> i64 {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "a time in ms; `as` saturates"
+    )]
+    let ms = ms as i64;
+    ms
+}
+
+fn now_ms() -> i64 {
+    whole_ms(epoch_ms())
+}
+
 /// The last non-blank line of the engine's output (`bestEngineLine`, roughly), the front door's own left out.
 fn last_line(tail: &str) -> Option<&str> {
     let of_engine = |l: &&str| !l.is_empty() && !l.contains(front_door::LOG_MARK);
@@ -461,6 +481,145 @@ struct Recovery {
     keep_ledger: bool,
     /// The process list could not be read, so nothing else here says anything.
     unchecked: bool,
+    /// What the incident report says happened; empty when the previous run is still open.
+    events: Vec<IncidentEvent>,
+    /// The leftovers it tried to stop.
+    processes: Vec<IncidentProcess>,
+}
+
+impl Recovery {
+    /// Its report begins with the run that did not end cleanly.
+    fn after(prev: &RunLedger) -> Self {
+        let version = if prev.app_version.is_empty() {
+            "unknown"
+        } else {
+            &prev.app_version
+        };
+        let what = format!(
+            "The previous run (version {version}, main process {}) started and never recorded a clean exit.",
+            prev.main_pid
+        );
+        let at = whole_ms(prev.main_started_at);
+        Self {
+            events: vec![IncidentEvent { at, what }],
+            ..Self::default()
+        }
+    }
+
+    /// One leftover it tried to stop.
+    fn tried(&mut self, t: &LeftoverTarget, fate: StopFate) {
+        self.processes.push(IncidentProcess {
+            pid: i64::from(t.row.pid),
+            name: t.row.name.clone(),
+            role: t.role.to_owned(),
+            started_at: t.row.started_at.and_then(to_iso_string),
+            action: if fate == StopFate::Stopped {
+                IncidentProcessAction::Stopped
+            } else {
+                IncidentProcessAction::StopFailed
+            },
+        });
+    }
+
+    fn event(&mut self, what: impl Into<String>) {
+        let at = now_ms();
+        self.events.push(IncidentEvent {
+            at,
+            what: what.into(),
+        });
+    }
+}
+
+/// `ENGINE_VERDICT_TEXT`, `main.ts`.
+fn verdict_text(v: EngineVerdict) -> &'static str {
+    match v {
+        EngineVerdict::NoRecord => "The previous run recorded no engine process",
+        EngineVerdict::AliveOurs => {
+            "The previous run's engine was still running (its pid, image path and start time match the run ledger)"
+        }
+        EngineVerdict::Gone => "The previous run's engine had already exited",
+        EngineVerdict::PidReused => {
+            "The previous run's engine had exited and its process id now belongs to an unrelated program, which was left alone"
+        }
+    }
+}
+
+/// The report of an unclean previous run (`recoverFromUncleanExit`, `main.ts`), which the window
+/// shows while it restores the session. `log` is the end of engine.log.
+fn incident(found: &Recovery, l: &Launch, log: String) -> IncidentInput {
+    let stopped = found
+        .processes
+        .iter()
+        .any(|p| p.action == IncidentProcessAction::Stopped);
+    let product = l.flavor.product_name;
+    let summary = if stopped {
+        format!(
+            "{product} did not shut down cleanly last time and left processes running. They were identified from the run ledger and stopped before the new engine started. The window will try to resume the previous chat session."
+        )
+    } else {
+        format!(
+            "{product} did not shut down cleanly last time (a crash, a forced close, or a power loss). No leftover processes needed stopping. The window will try to resume the previous chat session."
+        )
+    };
+    IncidentInput {
+        kind: if stopped {
+            IncidentKind::LeftoverProcesses
+        } else {
+            IncidentKind::UncleanShutdown
+        },
+        outcome: IncidentOutcome::Pending,
+        product: product.to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        platform: platform().to_owned(),
+        // `process.arch`.
+        arch: match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            other => other,
+        }
+        .to_owned(),
+        summary,
+        events: found.events.clone(),
+        processes: Some(found.processes.clone()),
+        logs: Some(vec![IncidentLog {
+            name: "engine.log (tail)".to_owned(),
+            text: log,
+        }]),
+        home: Some(l.home.display().to_string()),
+    }
+}
+
+/// Writes what was done into engine.log, and the incident into `<userData>/incidents`, where the
+/// engine reads it for the window.
+fn record(found: &Recovery, l: &Launch, log: &Path) {
+    append_log(log, "startup recovery", &found.log);
+    if found.events.is_empty() {
+        return;
+    }
+    let input = incident(found, l, log_tail(log));
+    let dir = incident_dir(
+        Some(&l.user_data.display().to_string()),
+        input.home.as_deref(),
+    );
+    let line = match record_incident(&input, dir.as_deref(), now_ms()) {
+        Some(meta) => format!("- Incident {} recorded.\n", meta.id),
+        None => "- The incident report could not be written.\n".to_owned(),
+    };
+    append_log(log, "startup recovery", &line);
+}
+
+/// The last part of `log`, for a report; empty when it cannot be read.
+fn log_tail(log: &Path) -> String {
+    const MOST: u64 = 64 * 1024;
+    let read = || -> io::Result<Vec<u8>> {
+        let mut f = std::fs::File::open(log)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(MOST)))?;
+        let mut bytes = Vec::new();
+        f.take(MOST).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
 }
 
 /// Startup recovery (`desktop/main.ts:296`): a run that died leaves its engine behind. A run that still
@@ -472,7 +631,7 @@ fn recover(
     platform: &str,
     end: Duration,
 ) -> Recovery {
-    let mut out = Recovery::default();
+    let mut out = Recovery::after(prev);
     let rows = match list_until(ops, None, end) {
         Ok(rows) => rows,
         Err(e) => {
@@ -482,6 +641,7 @@ fn recover(
                 prev.main_pid
             );
             (out.keep_ledger, out.unchecked) = (true, true);
+            out.event("The process list could not be read, so nothing was stopped.");
             return out;
         }
     };
@@ -492,6 +652,7 @@ fn recover(
             prev.main_pid
         );
         out.keep_ledger = true;
+        out.events.clear();
         return out;
     }
     let _ = writeln!(
@@ -502,6 +663,7 @@ fn recover(
     if prev.engine.is_none() {
         out.log
             .push_str("- The previous run recorded no engine process.\n");
+        out.event("The previous run recorded no engine process, so there was nothing to stop.");
     }
     let at = epoch_ms();
     let mut targets: Vec<LeftoverTarget> = Vec::new();
@@ -513,6 +675,11 @@ fn recover(
             engine.pid,
             plan.engine_verdict.as_str()
         );
+        out.event(format!(
+            "{}. {} leftover process(es) were proven to belong to it.",
+            verdict_text(plan.engine_verdict),
+            plan.targets.len()
+        ));
         targets.extend(plan.targets);
         out.left.extend(plan.unproven);
     }
@@ -524,12 +691,20 @@ fn recover(
     for (t, (pid, fate)) in targets.into_iter().zip(fates) {
         let (name, role) = (&t.row.name, t.role);
         let _ = writeln!(out.log, "- {}: pid {pid} {name} ({role})", fate.as_str());
+        out.tried(&t, fate);
         if fate == StopFate::StopFailed {
             let mut engines = prev.engine.iter().chain(&prev.earlier);
             out.earlier
                 .extend(engines.find(|e| e.pid == u64::from(pid)).cloned());
             failed.push(t);
         }
+    }
+    if !out.processes.is_empty() {
+        let gone = out.processes.len() - failed.len();
+        out.event(format!(
+            "Stopped {gone} of {} leftover process(es).",
+            out.processes.len()
+        ));
     }
     // Helpers often end by themselves once their engine is gone.
     if !stop.is_empty()
@@ -695,7 +870,7 @@ impl EngineRun {
         {
             let end = procs.now() + START_BUDGET;
             found = recover(&mut procs, &prev, self_pid, p, end);
-            append_log(&log, "startup recovery", &found.log);
+            record(&found, l, &log);
         }
         let port = engine_port(l); // after the reap, as in main.ts:1687
         let token = Token::generate()?;
@@ -1048,6 +1223,8 @@ mod tests {
     use lucid_base::leftover_reaper::engine_record_from_probe;
     #[cfg(unix)]
     use lucid_base::short_folder::ShortFolder;
+
+    use lucid_policy::incident_store::list_incidents;
 
     use super::*;
 
@@ -1694,6 +1871,43 @@ mod tests {
             name: "omp".into(),
         }];
         l
+    }
+
+    /// The window reads this report while it restores the session, so it must be on disk and say
+    /// what was stopped.
+    #[test]
+    fn an_unclean_run_leaves_the_incident_the_window_shows() {
+        let root = std::env::temp_dir().join(format!("lucid-app-incident-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let l = no_engine(&root);
+        let user_data = l.user_data.clone();
+        std::fs::create_dir_all(&user_data).expect("folder");
+        let log = l.log_path();
+        std::fs::write(&log, "last words\n").expect("log");
+        let mut t = Table::new(Some(vec![table_row(100, "bun")]));
+        record(
+            &recover(&mut t, &dead_run(), 7, "linux", START_BUDGET),
+            &l,
+            &log,
+        );
+        let found = list_incidents(Some(&user_data.join("incidents")));
+        let [one] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(one.kind, IncidentKind::LeftoverProcesses);
+        assert!(!one.seen, "not shown yet");
+        assert!(
+            one.input.summary.contains("left processes running"),
+            "{one:?}"
+        );
+        let report = std::fs::read_to_string(&one.report_path).expect("report");
+        assert!(report.contains("Stopped 1 of 1"), "{report}");
+        assert!(report.contains("last words"), "{report}");
+        // A run that is still open is not a crash.
+        let mut t = Table::new(Some(vec![table_row(90, "lucid-app")]));
+        let open = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
+        assert!(open.keep_ledger && open.events.is_empty(), "{open:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

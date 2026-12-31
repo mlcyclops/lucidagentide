@@ -11,6 +11,7 @@ build = "../lucid-ui-kit/build.rs"
 
 [dependencies]
 lucid-base.workspace = true
+lucid-policy.workspace = true
 lucid-ui.workspace = true
 lucid-webview.workspace = true
 lucid-api.workspace = true
@@ -20,6 +21,14 @@ eframe.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+
+# The signals a session's end sends (src/session_end.rs).
+[target.'cfg(unix)'.dependencies]
+tokio = { workspace = true, features = ["rt", "signal"] }
+
+# macOS: the event loop's default menu is switched off (src/main.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"

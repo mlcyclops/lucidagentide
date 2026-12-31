@@ -3102,6 +3102,7 @@ dependencies = [
  "libloading",
  "lucid-api",
  "lucid-base",
+ "lucid-policy",
  "lucid-shell",
  "lucid-ui",
  "lucid-ui-kit",
@@ -3112,6 +3113,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
  "winit",
  "x11rb",
  "zbus",
@@ -3368,6 +3370,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "url",
+ "windows",
 ]
 
 [[package]]

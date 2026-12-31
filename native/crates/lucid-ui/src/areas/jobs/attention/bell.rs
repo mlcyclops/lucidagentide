@@ -92,6 +92,8 @@ pub struct AttentionBell {
     run: u64,
     /// The lane the composer is attached to (`viewingLane`).
     viewing: Option<String>,
+    /// A lane the app asked to open (a click on its OS notification).
+    requested: Option<String>,
     /// Focus to move next frame.
     focus_next: Option<Focus>,
     /// The bell button's id, from the last frame it was drawn.
@@ -148,6 +150,11 @@ impl AttentionBell {
     /// poll while the window is known to have focus: it is not news there.
     pub fn set_viewing_lane(&mut self, lane_id: Option<String>) {
         self.viewing = lane_id;
+    }
+
+    /// Opens `lane` on the next frame, as a press on its row does.
+    pub fn open_lane(&mut self, lane: &str) {
+        self.requested = Some(lane.to_owned());
     }
 
     /// The open items as last read from the engine.
@@ -348,6 +355,10 @@ impl AttentionBell {
             std::mem::replace(&mut self.seen, seen) != Seen::Front && seen == Seen::Front;
         self.focused = focused;
         self.drain(ui, ctx);
+        if let Some(lane) = self.requested.take() {
+            self.open = false;
+            self.open_item(ui, ctx, &lane);
+        }
         let t = ui.input(|i| i.time);
         if self.loading && t - self.asked_at >= LIST_DEADLINE_SECS {
             // Never answered: unknown, and a late answer is stale.

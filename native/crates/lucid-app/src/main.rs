@@ -21,10 +21,12 @@ mod dialogs;
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
 mod frameless;
+mod notify;
 mod old_data;
 mod packaged;
 mod prefs;
 mod screens;
+mod session_end;
 mod software_gl;
 mod web;
 
@@ -206,6 +208,10 @@ struct App {
     relaunch: RelaunchCell,
     /// The preferences file was damaged and set aside: said once, when the shell shows.
     prefs_set_aside: Rc<Cell<bool>>,
+    /// What the watch beside the window reads and tells.
+    watch: Arc<notify::Watch>,
+    /// The session ends: the window closes without a question.
+    session_over: Arc<AtomicBool>,
     /// An engine restart under way: the tickets that asked, and where its outcome arrives.
     restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
 }
@@ -249,11 +255,36 @@ impl App {
         }
     }
 
+    /// The closes the window system does not send: the end of the session, which is not asked
+    /// about, and Cmd+Q, since macOS has no menu here (`show`).
+    fn closes_from_outside(&mut self, ctx: &egui::Context) {
+        if self.session_over.load(Ordering::SeqCst) {
+            self.shell.allow_close();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if cfg!(target_os = "macos")
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// The shell, with what the watch beside the window has for it.
+    fn draw_shell(&mut self, ui: &mut egui::Ui) {
+        self.watch.see(ui.ctx());
+        self.shell.set_working_agents(self.watch.working());
+        if let Some(lane) = self.watch.take_clicked() {
+            self.shell.open_agent(&lane);
+        }
+        self.shell.ui(ui);
+    }
+
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
         ctx.set_zoom_factor(self.shell.scale());
         frameless::resize_edges(&ctx);
+        self.closes_from_outside(&ctx);
         self.take_arrival();
         if let Some((tickets, rx)) = &self.restarting
             && let Ok(outcome) = rx.try_recv()
@@ -295,7 +326,7 @@ impl App {
                 if self.prefs_set_aside.take() {
                     self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
                 }
-                self.shell.ui(ui);
+                self.draw_shell(ui);
                 if let Some(w) = &self.wire {
                     // The engine died under a live window: the status line says so at once.
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
@@ -321,7 +352,11 @@ impl App {
                 }
                 if let Some((what, mut tickets)) = self.shell.take_relaunch() {
                     let refused = match (what, &self.wire) {
-                        (Relaunch::App, _) => relaunch_app(&ctx, &self.relaunch),
+                        (Relaunch::App, _) => {
+                            // The user asked for the restart: it is not asked about again.
+                            self.shell.allow_close();
+                            relaunch_app(&ctx, &self.relaunch)
+                        }
                         (Relaunch::Engine, Some(w)) => {
                             // One restart at a time: later tickets wait for the same outcome.
                             if let Some((waiting, _)) = &mut self.restarting {
@@ -358,7 +393,7 @@ fn single_instance(
             let c = Arc::clone(ctx);
             let _ = lock.listen(move |_argv| {
                 if let Some(c) = c.get() {
-                    c.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    notify::raise(c);
                 }
             });
             ControlFlow::Continue(Some(lock))
@@ -471,6 +506,7 @@ fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
     end: Ending,
+    seen: Arc<notify::Watch>,
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -482,6 +518,9 @@ fn start_engine(
             let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
             let engine = w.engine.clone();
             std::thread::spawn(move || watch(&run, &engine, &ending));
+            let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
+            let window = Arc::clone(&ctx);
+            std::thread::spawn(move || notify::run(&seen, &engine, &window, &ending));
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
@@ -490,6 +529,38 @@ fn start_engine(
         }
     });
     (thread, rx)
+}
+
+/// True once the session ends; the window behind `ctx` is woken to close.
+fn heed_session_end(ctx: &Arc<OnceLock<egui::Context>>) -> Arc<AtomicBool> {
+    let over = Arc::<AtomicBool>::default();
+    let (said, woken) = (Arc::clone(&over), Arc::clone(ctx));
+    session_end::listen(move || {
+        said.store(true, Ordering::SeqCst);
+        if let Some(c) = woken.get() {
+            c.request_repaint();
+        }
+    });
+    over
+}
+
+/// Makes the shell over an engine; `set_aside` is set when the preferences file was damaged.
+fn shells(
+    ctx: &Arc<OnceLock<egui::Context>>,
+    user_data: Option<PathBuf>,
+    set_aside: &Rc<Cell<bool>>,
+) -> impl Fn(Box<dyn Engine>) -> Shell + use<> {
+    let (dialogs_ctx, told) = (Arc::clone(ctx), Rc::clone(set_aside));
+    move |engine| {
+        let (kept, damaged) = open_prefs(user_data.clone());
+        told.set(told.get() || damaged);
+        Shell::new(engine)
+            .with_prefs(kept)
+            .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&dialogs_ctx))))
+            .with_file_reveal(Box::new(|path| {
+                opener::show_in_folder(path, &opener::SystemOpener)
+            }))
+    }
 }
 
 fn main() -> eframe::Result {
@@ -536,9 +607,12 @@ fn main() -> eframe::Result {
     });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
+    let watch = Arc::<notify::Watch>::default();
+    let session_over = heed_session_end(&ctx_cell);
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
-            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
+            let (thread, rx) =
+                start_engine(l, Arc::clone(&ctx_cell), ending.clone(), Arc::clone(&watch));
             (Some(thread), Some(rx), None)
         }
         Err(why) => (None, None, Some(why)),
@@ -549,19 +623,8 @@ fn main() -> eframe::Result {
         boot: thread,
         ending: ending.flag,
     };
-    let dialogs_ctx = Arc::clone(&ctx_cell);
     let prefs_set_aside = Rc::new(Cell::new(false));
-    let told = Rc::clone(&prefs_set_aside);
-    let make_shell = move |engine| {
-        let (kept, set_aside) = open_prefs(user_data.clone());
-        told.set(told.get() || set_aside);
-        Shell::new(engine)
-            .with_prefs(kept)
-            .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&dialogs_ctx))))
-            .with_file_reveal(Box::new(|path| {
-                opener::show_in_folder(path, &opener::SystemOpener)
-            }))
-    };
+    let make_shell = shells(&ctx_cell, user_data, &prefs_set_aside);
     let relaunch = RelaunchCell::default();
     let app = App {
         old,
@@ -575,6 +638,8 @@ fn main() -> eframe::Result {
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
         prefs_set_aside,
+        watch,
+        session_over,
         restarting: None,
     };
     let r = show(app, ctx_cell, offers_old);
@@ -607,6 +672,12 @@ fn show(
             .with_decorations(false)
             .with_inner_size(START_SIZE)
             .with_min_inner_size(MIN_SIZE),
+        // winit's default menu quits on Cmd+Q without asking the window.
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::macos::EventLoopBuilderExtMacOS as _;
+            builder.with_default_menu(false);
+        })),
         ..Default::default()
     };
     web::run(
