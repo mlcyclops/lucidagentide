@@ -44,6 +44,7 @@ use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
+use crate::settings::{self, SettingsGroup};
 use crate::skills::{self, Skills};
 use crate::usage::{self, Asked, Plan, Read, Usage};
 use crate::voice::{self, Action, InUse, Prepare, Voice};
@@ -161,6 +162,7 @@ pub struct FrontDoor {
     voice: Option<Arc<Voice>>,
     /// The group `skills`, for when the table gives it to this program.
     skills: Option<Arc<Skills>>,
+    settings: Option<Arc<SettingsGroup>>,
     compare: Option<Arc<Compare>>,
     /// The group `bundled`, for when the table gives it to this program.
     bundled: Option<Arc<Bundled>>,
@@ -189,6 +191,7 @@ impl FrontDoor {
             incidents: None,
             voice: None,
             skills: None,
+            settings: None,
             compare: None,
             bundled: None,
             internal: None,
@@ -257,6 +260,14 @@ impl FrontDoor {
             Box::pin(chat_status(way.clone(), host.clone(), Arc::clone(&token)))
         }));
         self.skills = Some(skills);
+        self
+    }
+
+    /// Answers the routes of the group `settings` with `settings` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<SettingsGroup>) -> Self {
+        self.settings = Some(settings);
         self
     }
 
@@ -431,6 +442,7 @@ impl FrontDoor {
                 "reports",
                 "incidents",
                 "skills",
+                "settings",
             ]
             .into_iter()
             .find(|n| *n == g.name())
@@ -480,6 +492,9 @@ impl FrontDoor {
         }
         if owner == Some(Owner::Rust) && name == Some("skills") {
             return self.start_skills(request, &path);
+        }
+        if owner == Some(Owner::Rust) && name == Some("settings") {
+            return self.start_settings(request, &path);
         }
         if owner == Some(Owner::Rust) && name == Some("reports") {
             let Some(reports) = self.reports.as_ref() else {
@@ -917,6 +932,30 @@ impl FrontDoor {
             reports::Plan::Pass => return Err(Refusal::NotServed),
         };
         Ok(Started::Own(own))
+    }
+
+    fn start_settings(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        let asked = asked(&request, path);
+        let route = SettingsGroup::route(asked.method, asked.path);
+        let (Some(settings), Some(route)) = (self.settings.as_ref(), route) else {
+            return Err(Refusal::NotServed);
+        };
+        if !settings.opens(asked.token) {
+            return Err(Refusal::Unauthorized);
+        }
+        let settings = Arc::clone(settings);
+        let method = request.method().clone();
+        Ok(Started::Own(self.answer_whole(
+            request,
+            "settings",
+            move |body| match settings.answer(route, method.as_str(), body) {
+                settings::Answer::Json(body) => data_reply(Bytes::from(body)),
+                // `Response.json` of the engine.
+                settings::Answer::Status(status, body) => {
+                    reply(status, "application/json;charset=utf-8", body)
+                }
+            },
+        )))
     }
 
     /// Reads a request's body within the limit, then makes this program's answer to it on a thread that may block,
