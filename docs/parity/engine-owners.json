@@ -447,7 +447,7 @@
     {
       "name": "market",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/market/auth",
         "ANY /api/market/auth/clear",
