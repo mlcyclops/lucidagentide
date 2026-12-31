@@ -256,8 +256,15 @@ fn element(kind: Kind, url: &str) -> Source {
         Kind::Sound => "audio",
     };
     let src = url.replace('&', "&amp;").replace('"', "&quot;");
+    // The view's own policy allows this machine; the page narrows that to the engine's origin.
+    let origin = url::Url::parse(url).map_or_else(
+        |_| "'none'".to_owned(),
+        |u| u.origin().ascii_serialization(),
+    );
     let body = format!(
-        "<!doctype html><meta charset=\"utf-8\"><style>html,body{{margin:0;height:100%}}\
+        "<!doctype html><meta charset=\"utf-8\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"media-src {origin}\">\
+         <style>html,body{{margin:0;height:100%}}\
          video,audio{{display:block;width:100%}}video{{height:100%}}</style>\
          <{tag} controls autoplay playsinline controlslist=\"nodownload noremoteplayback\" src=\"{src}\"></{tag}>"
     );

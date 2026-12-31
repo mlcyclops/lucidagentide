@@ -128,6 +128,9 @@ fn shell_execute(path: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt as _;
     use std::ptr;
 
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -140,6 +143,10 @@ fn shell_execute(path: &Path) -> io::Result<()> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     file.push(0);
+    // Some handlers of a file type are COM objects, and the calling thread may not have set COM up.
+    let flags = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
+    // SAFETY: the reserved pointer is null, as the call requires.
+    let com = unsafe { CoInitializeEx(ptr::null(), flags.cast_unsigned()) };
     // SAFETY: `file` is a NUL-terminated UTF-16 string that outlives the call; every other pointer may be null.
     let done = unsafe {
         ShellExecuteW(
@@ -151,6 +158,11 @@ fn shell_execute(path: &Path) -> io::Result<()> {
             SW_SHOWNORMAL,
         )
     };
+    // Success, also "already set up", is balanced; a failure set nothing up.
+    if com >= 0 {
+        // SAFETY: balances the successful call above on this thread.
+        unsafe { CoUninitialize() };
+    }
     // Above 32 is success.
     if done.addr() > 32 {
         Ok(())

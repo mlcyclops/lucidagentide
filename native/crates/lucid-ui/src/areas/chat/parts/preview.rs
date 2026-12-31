@@ -76,6 +76,11 @@ impl ChatPart for Part {
         }
     }
 
+    /// A picture sent from the thread before this one opens nothing in the next.
+    fn on_reset(&mut self, _chat: &mut ChatArea) {
+        self.sending = None;
+    }
+
     fn background(&mut self, _chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
         let Some(path) = self
             .sending

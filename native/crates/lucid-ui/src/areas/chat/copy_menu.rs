@@ -46,8 +46,8 @@ struct Thread {
     place: Option<(LayerId, Rect)>,
     /// It was drawn in this pass.
     drawn: bool,
-    /// A drag or a multi-click selected text, and no press since has dropped it.
-    highlighted: bool,
+    /// What a drag or a multi-click on the conversation selected.
+    highlight: Highlight,
     /// The selected text, as egui last settled it.
     selected: String,
     /// A right press was kept from egui; its release is the click.
@@ -61,13 +61,15 @@ struct Thread {
     opened: u64,
 }
 
-/// Whether the text field with the focus has text selected. A field keeps its focus through a drag on the thread,
-/// so the focus alone does not say whose selection settled.
-fn field_has_selection(ctx: &Context) -> bool {
-    ctx.memory(egui::Memory::focused)
-        .and_then(|id| egui::text_edit::TextEditState::load(ctx, id))
-        .and_then(|state| state.cursor.char_range())
-        .is_some_and(|range| range.primary != range.secondary)
+/// The conversation's highlight, dropped by the next press.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Highlight {
+    #[default]
+    None,
+    /// Made, and its text has not settled yet. A text field settles its selection through the same command; only
+    /// this says the next one is the conversation's.
+    Unsettled,
+    Settled,
 }
 
 fn selecting(ctx: &Context) -> bool {
@@ -104,7 +106,8 @@ impl Plugin for Thread {
                 return true;
             };
             if pressed {
-                self.held = self.highlighted && selecting(ctx) && self.covers(ctx, pos);
+                self.held =
+                    self.highlight != Highlight::None && selecting(ctx) && self.covers(ctx, pos);
                 !self.held
             } else if std::mem::take(&mut self.held) {
                 self.clicked = Some(pos);
@@ -130,22 +133,23 @@ impl Plugin for Thread {
             )
         });
         if dropped {
-            self.highlighted = false;
+            self.highlight = Highlight::None;
             self.selected.clear();
         }
-        self.highlighted |= made;
+        if made {
+            self.highlight = Highlight::Unsettled;
+        }
     }
 
-    fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
+    fn output_hook(&mut self, _ctx: &Context, output: &mut FullOutput) {
         if !std::mem::take(&mut self.drawn) {
             self.place = None;
         }
-        // A text field settles its selection the same way; that one is not the conversation's.
-        if field_has_selection(ctx) {
-            return;
-        }
         for command in &output.platform_output.commands {
-            if let OutputCommand::TextSelectionSettled(text) = command {
+            if let OutputCommand::TextSelectionSettled(text) = command
+                && self.highlight == Highlight::Unsettled
+            {
+                self.highlight = Highlight::Settled;
                 self.selected.clone_from(text);
             }
         }
@@ -179,7 +183,7 @@ pub(super) fn show(ui: &Ui, click: Option<Pos2>, answer: Option<&str>) {
     let (menu, id) = {
         let mut thread = thread.lock();
         if let Some(at) = click {
-            let selected = thread.highlighted && selecting(ctx);
+            let selected = thread.highlight != Highlight::None && selecting(ctx);
             let menu = Menu {
                 at,
                 selection: (selected && !thread.selected.trim().is_empty())

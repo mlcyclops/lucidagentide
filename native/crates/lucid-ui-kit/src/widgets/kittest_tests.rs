@@ -174,6 +174,73 @@ fn a_tall_dialogs_button_stays_in_the_window() {
     }
 }
 
+/// A press beside the pinned button does not reach what lies under it, and a field the keyboard walks to is not
+/// left behind the row.
+#[test]
+fn a_pinned_dialog_row_covers_what_is_under_it() {
+    #[derive(Default)]
+    struct Seen {
+        under: u32,
+        fields: Vec<String>,
+    }
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(940.0, 600.0))
+        // The fields are bare: what is measured here is where they are, not their names.
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, seen: &mut Seen| {
+                let mut open = true;
+                crate::parts::Dialog::new(egui::Id::unique("covered"), "Covered").show(
+                    ui.ctx(),
+                    &mut open,
+                    |ui| {
+                        seen.fields.resize(40, String::new());
+                        for (n, value) in seen.fields.iter_mut().enumerate() {
+                            let row = ui.add_sized(
+                                [ui.available_width(), 22.0],
+                                egui::TextEdit::singleline(value).id(egui::Id::unique(("f", n))),
+                            );
+                            seen.under += u32::from(row.clicked());
+                        }
+                        let button = crate::parts::Button::new("Go on");
+                        crate::parts::dialog_actions(ui, [button]);
+                    },
+                );
+            },
+            Seen::default(),
+        );
+    h.run();
+    let button = h.get_by_label("Go on").rect();
+    let beside = egui::pos2(button.left() - 60.0, button.center().y);
+    h.event(egui::Event::PointerMoved(beside));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: beside,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+    assert_eq!(h.state().under, 0, "the field under the row took the press");
+
+    for n in 0..30 {
+        h.key_press(Key::Tab);
+        h.run();
+        let top = h.get_by_label("Go on").rect().top();
+        let Some(focused) = h.ctx.memory(egui::Memory::focused) else {
+            continue;
+        };
+        let at = h.ctx.read_response(focused).expect("focused control").rect;
+        if at.height() < 24.0 {
+            assert!(
+                at.bottom() <= top,
+                "tab {n}: {at:?} behind the row at {top}"
+            );
+        }
+    }
+}
+
 /// Toasts keep left of the room a side panel takes, and stay in a window too narrow for that.
 #[test]
 fn toasts_stand_left_of_the_right_inset() {

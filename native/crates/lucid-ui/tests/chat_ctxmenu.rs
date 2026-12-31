@@ -472,9 +472,25 @@ fn a_selection_in_a_field_does_not_replace_the_one_on_the_thread() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.run();
     right_click(&mut h, from + vec2(30.0, 0.0));
-    if has(&h, "Copy Ctrl+C") {
-        assert_eq!(pick(&mut h, "Copy Ctrl+C").copied, on_thread);
-    }
+    assert_eq!(pick(&mut h, "Copy Ctrl+C").copied, on_thread);
+}
+
+/// The other order: the message box holds a selection and the keyboard while the thread is dragged over.
+#[test]
+fn a_thread_selection_made_over_a_field_selection_is_offered_for_copy() {
+    let mut h = answered("lucid-dark", WIDE);
+    write(&mut h, "typed words");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    let line = h.get_by_label("Alpha bravo charlie delta echo.").rect();
+    let from = line.left_center() + vec2(1.0, 0.0);
+    drag(&mut h, from, from + vec2(120.0, 0.0));
+    right_click(&mut h, from + vec2(30.0, 0.0));
+    let copied = pick(&mut h, "Copy Ctrl+C").copied;
+    assert!(
+        copied.len() == 1 && copied[0].starts_with("Alpha"),
+        "{copied:?}"
+    );
 }
 
 /// The hover buttons of a short prompt stand at the thread's right edge, clear of its text.
