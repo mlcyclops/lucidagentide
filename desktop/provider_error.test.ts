@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { turnError } from "./provider_error.ts";
+import { noAccountInUse, turnError } from "./provider_error.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "lucid-turn-error-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -24,5 +24,18 @@ describe("turnError", () => {
     expect(turnError(session(refused, { role: "user" }, { role: "assistant", stopReason: "stop", timestamp: 3000 }), 1000)).toBeNull();
     expect(turnError(session(refused), 2500)).toBeNull();
     expect(turnError(join(dir, "none.jsonl"), 0)).toBeNull();
+  });
+});
+
+describe("noAccountInUse", () => {
+  const providers = [{ id: "xai", name: "xAI", env: "XAI_API_KEY", oauthId: "xai-oauth" }];
+  test("saved accounts, none in use and no key: not sent", () => {
+    expect(noAccountInUse("xai/grok", providers, { xai: [{ active: false }] }, {})).toContain("No xAI account is in use");
+  });
+  test("an account in use, a key in the environment or no saved account: sent", () => {
+    expect(noAccountInUse("xai/grok", providers, { xai: [{ active: true }] }, {})).toBeUndefined();
+    expect(noAccountInUse("xai/grok", providers, { xai: [{ active: false }] }, { XAI_API_KEY: "k" })).toBeUndefined();
+    expect(noAccountInUse("xai/grok", providers, {}, {})).toBeUndefined();
+    expect(noAccountInUse("other/model", providers, { xai: [{ active: false }] }, {})).toBeUndefined();
   });
 });

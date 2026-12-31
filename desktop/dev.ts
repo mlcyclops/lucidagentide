@@ -107,6 +107,7 @@ import { TTS_PROVIDERS, mapDotsVoices, normalizeTtsProvider, resolveVoice, ttsEn
 import { digestSpokenReply } from "../harness/voice/spoken_digest.ts"; // P-VOICE.6: slow-engine spoken digest
 import { parseVoiceEndpointConfig } from "../harness/voice/voice_endpoint.ts"; // P-VOICE.7: portable endpoint contract
 import { activateVoiceEndpoint, importVoiceEndpoint, removeVoiceEndpoint, type VoiceSettings } from "./settings_store.ts";
+import { noAccountInUse } from "./provider_error.ts";
 import { enclaveHostSet, httpHost, lockdownEgressExempt, lockdownVoiceVerdict, type VoiceKind } from "./lockdown_route.ts"; // CUI lockdown: cloud voice refused, loopback/enclave engines allowed
 import { OpenAiCompatibleSttBackend, WhisperCppSttBackend, WhistleSttBackend, sttTransportFailed } from "../harness/voice/transcription.ts";
 import { WhistleClient, type WhistleTranscriber } from "../harness/voice/whistle_client.ts"; // CREATOR-WHISTLE (ADR-0432): the one in-process STT worker
@@ -8542,6 +8543,8 @@ return Bun.serve({
           const error = files.error;
           return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: error }); emit({ type: "done" }); }, req.signal);
         }
+        const noAccount = noAccountInUse(backend.activeModelName(), [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env);
+        if (noAccount) return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: noAccount }); emit({ type: "done" }); }, req.signal);
         // P-VISION.1 (ADR-0136): pasted-image content blocks ride alongside the text (defensively filtered).
         const imgs = Array.isArray(images)
           ? images.filter((im): im is { data: string; mimeType: string } => !!im && typeof (im as { data?: unknown }).data === "string" && typeof (im as { mimeType?: unknown }).mimeType === "string").slice(0, 6)

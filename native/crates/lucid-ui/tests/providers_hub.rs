@@ -822,7 +822,7 @@ fn providers_accounts_block_switch_add_rename_remove() {
     assert!(
         toasts
             .iter()
-            .any(|t| t.desc == "Team is saved on this machine. Switch to it to make omp use it."),
+            .any(|t| t.desc == "Team is saved on this machine. Switch to it to use it."),
         "{toasts:?}"
     );
 

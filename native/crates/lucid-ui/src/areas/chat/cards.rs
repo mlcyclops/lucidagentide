@@ -440,8 +440,11 @@ impl Card {
             if limit_only {
                 return;
             }
-            ui.add_space(8.0);
-            ROW.line(1.5).label(ui, &body, l.txt_2);
+            // The offer already says which account reached its limit and what to do.
+            if !(self.offer.is_some() && refused == Some(429)) {
+                ui.add_space(8.0);
+                ROW.line(1.5).label(ui, &body, l.txt_2);
+            }
             if refused.is_some() {
                 ui.add_space(10.0);
                 if part_button(

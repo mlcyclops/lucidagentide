@@ -1138,7 +1138,12 @@ impl Hud {
             )]
             let ink = l.txt_2.gamma_multiply(swap as f32);
             if !phase.is_empty() {
-                let w = phase_w.min((room - taken - GAP).max(30.0));
+                // "Refused" is the outcome: it keeps its width, the counters after it give way.
+                let w = if refused.is_some() {
+                    phase_w
+                } else {
+                    phase_w.min((room - taken - GAP).max(30.0))
+                };
                 ui.allocate_ui_with_layout(vec2(w, h), line, |ui| {
                     ui.set_min_width(w);
                     HUD.line_label(ui, &phase, ink);

@@ -2746,7 +2746,7 @@ class Backend {
     // account under the partial answer.
     const model = this.activeModel();
     // A refusal that omp wrote as the reply: the turn is not "done" for the user.
-    const file = !errored && sawOutput && this.sessionId ? sessionFilePath(this.sessionId) : null;
+    const file = sawOutput && this.sessionId ? sessionFilePath(this.sessionId) : null;
     const refused = file ? turnError(file, startedAt) : null;
     const limited = (usageLimit && sawOutput) || (!!refused && matchesUsageLimitText(refused.message));
     turn.finish({ ...(model ? { model } : {}), ...(limited ? { usageLimit: true } : {}), ...(refused ? { providerStatus: refused.status } : {}) });

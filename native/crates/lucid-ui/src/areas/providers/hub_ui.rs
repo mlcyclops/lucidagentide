@@ -861,9 +861,7 @@ impl HubUi {
                         ),
                         (AcctOp::Add, true) => ToastOpts::new(
                             "Account added",
-                            format!(
-                                "{name} is saved on this machine. Switch to it to make omp use it."
-                            ),
+                            format!("{name} is saved on this machine. Switch to it to use it."),
                         )
                         .timeout(3400.0),
                         (AcctOp::Add, false) => warn(
