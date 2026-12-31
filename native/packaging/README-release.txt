@@ -13,8 +13,8 @@ Before the first start the settings, keys and jobs there are copied once to ~/.o
 (the preview's name; it is the same copy).
 
 Linux
-  The deb and rpm put the app in /opt/LucidAgentIDE. It needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13,
-  Fedora 40). Install bubblewrap for the sandbox, and xdg-dbus-proxy for the agent's own browser window.
+  The deb and rpm put the app in /opt/LucidAgentIDE. It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
+  Fedora 36). Install bubblewrap for the sandbox, and xdg-dbus-proxy for the agent's own browser window.
 
 The lucid command in a terminal
   Windows  lucid, once the app has been opened.

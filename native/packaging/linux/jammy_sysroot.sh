@@ -1,0 +1,55 @@
+#!/bin/sh
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+#
+# usage: jammy_sysroot.sh <new folder>
+#
+# For building the Linux release on a newer Ubuntu than the oldest one it has to run on (22.04, glibc 2.35): puts
+# 22.04's libraries and headers into <new folder>/root and a compiler that links against them beside it, and prints
+# the variables a build needs, for $GITHUB_ENV. The build's own tools stay the machine's. The packages come signed from
+# Ubuntu's mirror (the machine's archive keyring) and are only unpacked, so it needs no root and no container.
+set -eu
+dir=$(mkdir -p "$1" && cd "$1" && pwd)
+root=$dir/root
+apt=$dir/apt
+mkdir -p "$root" "$apt/state/lists/partial" "$apt/cache/archives/partial" "$dir/bin"
+: >"$apt/status"
+for pocket in jammy jammy-updates; do
+    echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu $pocket main universe"
+done >"$apt/sources.list"
+echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://security.ubuntu.com/ubuntu jammy-security main universe" \
+    >>"$apt/sources.list"
+get() {
+    apt-get -o Dir::Etc::sourcelist="$apt/sources.list" -o Dir::Etc::sourceparts=- -o Dir::Etc::preferencesparts=- \
+        -o Dir::State="$apt/state" -o Dir::State::status="$apt/status" -o Dir::Cache="$apt/cache" \
+        -o APT::Architecture=amd64 -o APT::Architectures=amd64 -o Debug::NoLocking=1 "$@" >&2
+}
+get update
+# What the program, liblucid_webview.so and the small programs are compiled and linked against (ci's image has the
+# same for 24.04).
+get install --download-only -y --no-install-recommends \
+    libc6-dev libstdc++-11-dev libwebkit2gtk-4.1-dev libasound2-dev libssl-dev libfontconfig-dev libdbus-1-dev \
+    libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+    libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl-dev libegl-dev
+for deb in "$apt/cache/archives"/*.deb; do
+    dpkg-deb -x "$deb" "$root"
+done
+# A link to an absolute path would lead out of the folder, to the newer library of this machine.
+find "$root" -type l -lname '/*' | while IFS= read -r link; do
+    target=$root$(readlink "$link")
+    ln -sfn "$(realpath -m -s --relative-to="${link%/*}" "$target")" "$link"
+done
+[ -e "$root/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so" ] || { echo "FAIL: no WebKitGTK in $root" >&2; exit 1; }
+
+for tool in gcc g++; do
+    printf '#!/bin/sh\nexec %s --sysroot=%s "$@"\n' "$tool" "$root" >"$dir/bin/jammy-$tool"
+    chmod +x "$dir/bin/jammy-$tool"
+done
+cat <<EOF
+CC=$dir/bin/jammy-gcc
+CXX=$dir/bin/jammy-g++
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$dir/bin/jammy-gcc
+PKG_CONFIG_SYSROOT_DIR=$root
+PKG_CONFIG_LIBDIR=$root/usr/lib/x86_64-linux-gnu/pkgconfig:$root/usr/lib/pkgconfig:$root/usr/share/pkgconfig
+BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$root
+EOF

@@ -10,8 +10,8 @@ name: Package the Rust app
 # Each system builds twice: the preview (runs beside the released app) and the release (takes its place, with
 # latest*.yml for the updater). Nothing is published.
 #
-# All three are built on our own runners. Linux is built on Ubuntu 24.04, so the packages need glibc 2.39 or
-# newer (Ubuntu 24.04, Debian 13, Fedora 40). macOS is built on our ARM runner; there is no Intel build. The Mac
+# All three are built on our own runners. Linux is built against Ubuntu 22.04's libraries, so the packages need
+# glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). macOS is built on our ARM runner; there is no Intel build. The Mac
 # and Windows machines stay between runs, so the last step deletes the build there. The installers are tried on our own
 # runners too: each Linux job has a fresh container (the rpm in an unpacked Fedora by chroot, as a runner can run no
 # container of its own); the Windows test installs for real, one at a time, and removes everything before and after.
@@ -72,6 +72,9 @@ jobs:
       - name: WebKitGTK, ALSA headers, and a screen to start the app on (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy file binutils
+      - name: Ubuntu 22.04's libraries to link against, the oldest system the packages run on (Linux)
+        if: runner.os == 'Linux'
+        run: sh native/packaging/linux/jammy_sysroot.sh "$RUNNER_TEMP/jammy" >> "$GITHUB_ENV"
       # Checks on the way that the package takes only the omp of the lock file that the gate probe has passed, that the
       # built app uses its own Bun, omp and Python, and that it refuses without one of them.
       - name: Build the preview
@@ -219,6 +222,7 @@ jobs:
       matrix:
         include:
           - { kind: deb, old: "lucidagentide-desktop_2.8.4_amd64.deb" }
+          - { kind: deb-22.04, old: "lucidagentide-desktop_2.8.4_amd64.deb" }
           - { kind: rpm, old: "lucidagentide-desktop-2.8.4.x86_64.rpm" }
           - { kind: appimage, old: "" }
     steps:
@@ -239,8 +243,16 @@ jobs:
       - name: Install, upgrade over the released package, remove (deb)
         if: matrix.kind == 'deb'
         run: |
-          sudo apt-get update
+          sudo sh native/packaging/linux/test_deb_update.sh release "old/${{ matrix.old }}"
           sudo sh native/packaging/linux/test_packages.sh release deb "old/${{ matrix.old }}"
+      - name: Update as the released app does it, then install, upgrade, remove (deb, on Ubuntu 22.04 by chroot)
+        if: matrix.kind == 'deb-22.04'
+        run: |
+          root="$RUNNER_TEMP/jammy"
+          sudo sh native/packaging/linux/jammy_root.sh "$root"
+          sudo mkdir "$root/work"
+          sudo cp -a release old native/packaging/linux/test_deb_update.sh native/packaging/linux/test_packages.sh "$root/work"
+          sudo chroot "$root" /bin/sh -c 'cd /work && sh test_deb_update.sh release "old/${{ matrix.old }}" && sh test_packages.sh release deb "old/${{ matrix.old }}"'
       # A runner can run no container, so an unpacked Fedora and chroot; dnf crashes under proot. There is no /proc,
       # so the engine cannot run there: the deb and the AppImage run the same app.
       - name: Install, upgrade over the released package, remove (rpm, in an unpacked Fedora)
