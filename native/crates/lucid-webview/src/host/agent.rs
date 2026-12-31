@@ -225,6 +225,7 @@ impl Agent {
         let mut store = wry::WebContext::new(Some(a.store.clone()));
         #[cfg(not(target_os = "linux"))]
         let builder = WebViewBuilder::new_with_web_context(&mut store);
+        let builder = super::no_menu::builder(builder);
         let window = Window::open(a, rules(builder, &told), &told)?;
         let guarded = Rc::new(Cell::new(None));
         let (tell, wake) = (Rc::clone(&guarded), Rc::clone(&told));

@@ -58,7 +58,8 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
 - Half emoji (`\ud83d`) in any reply reads as U+FFFD, as the renderer shows it.
 - URLs that carry the token as `?t=` (`/api/worlds/export`, `/api/kgw/asset`, `/api/preview/serve`) are built
   by free functions that take the token from the caller (`world_export_url`, `kgw_asset_url`,
-  `preview_serve_url`); `Client` exposes no token accessor.
+  `preview_serve_url`); `Client` exposes no token accessor. `Client::src_url` puts it on an address a web view
+  loads (`/api/chat/media`, `chatMediaUrl`).
 - Some creator calls (`creator_generate_image`, `creator_store_artifact`, `creator_build_sheet`,
   `creator_build_gif`, `creator_editor_*`) return `ApiError::Refused` for `{ ok: false, error }` where the TS
   returns that object; the error text is the same.

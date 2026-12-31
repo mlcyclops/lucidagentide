@@ -778,6 +778,16 @@ fn turn_evidence(theme: &str, size: Vec2, tag: &str) {
     type_enter(&mut h, "Fix the parser");
     h.get_by_label("Tool Call Actions").click();
     h.run();
+    // The tool's picture is decoded on another thread; the still is taken once it is drawn.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while h.query_by_label("generated image").is_none() {
+        assert!(
+            std::time::Instant::now() < end,
+            "{tag}: the picture never came"
+        );
+        h.step();
+    }
+    h.run();
     save(&mut h, &format!("CHAT-108-after-{tag}"));
 }
 

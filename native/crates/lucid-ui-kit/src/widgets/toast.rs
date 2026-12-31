@@ -189,9 +189,16 @@ pub struct ToastStack {
     last_time: Option<f64>,
     /// The pointer was on it in the last frame.
     held: bool,
+    /// Room at the right edge the toasts keep clear of.
+    right_inset: f32,
 }
 
 impl ToastStack {
+    /// Keeps the toasts left of a panel `width` wide at the right edge of the window; 0 for none.
+    pub fn set_right_inset(&mut self, width: f32) {
+        self.right_inset = width;
+    }
+
     /// Show a toast; returns its id for [`ToastStack::dismiss`]. Past the cap the oldest goes.
     pub fn push(&mut self, opts: ToastOpts) -> u64 {
         if let Some(key) = opts.key {
@@ -286,14 +293,13 @@ impl ToastStack {
 
         let screen = ctx.content_rect();
         let on = enabled(ctx);
-        let origin = if on {
-            pos2(
-                screen.right() - kit::WIDTH - kit::RIGHT,
-                screen.top() + kit::TOP,
-            )
+        let take = if on {
+            kit::WIDTH + kit::RIGHT
         } else {
-            pos2(screen.right() - WIDTH - EDGE, screen.top() + kit::TOP)
+            WIDTH + EDGE
         };
+        let left = (screen.right() - self.right_inset - take).max(screen.left() + EDGE);
+        let origin = pos2(left, screen.top() + kit::TOP);
         let open: Vec<usize> = (0..self.toasts.len())
             .rev()
             .filter(|&i| self.toasts[i].life.phase != Phase::Closing)

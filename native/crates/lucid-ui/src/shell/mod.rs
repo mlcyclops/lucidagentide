@@ -945,6 +945,10 @@ impl Shell {
         } else {
             (None, Some(self.inspector(ui, palette)))
         };
+        // Toasts stand left of the side panel, clear of its head and tools.
+        let right = ui.ctx().content_rect().right();
+        self.toasts
+            .set_right_inset(side.map_or(0.0, |(all, _)| right - all.left()));
 
         let Self {
             areas,

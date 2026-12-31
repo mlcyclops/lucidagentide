@@ -8,6 +8,7 @@ pub mod answer;
 pub mod approvals;
 mod cards;
 pub mod composer;
+mod copy_menu;
 mod cull;
 pub mod events;
 pub(crate) mod goal;
@@ -16,6 +17,8 @@ pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
+mod links;
+mod media_player;
 mod omp_needed;
 pub(crate) mod parts;
 pub mod queue;
@@ -69,7 +72,7 @@ use self::subagent::delegation_settled;
 use self::timeline::TimelineDock;
 use self::transcript::{Notice, NoticeKind, Slot, Transcript};
 use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, Reasoning};
-use self::views::images::{Download, downloads_dir, save};
+use self::views::images::{Dest, Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
 use super::context_meter::share_usage;
@@ -1344,8 +1347,8 @@ impl Area for ChatArea {
         self.ask_name(ctx);
         self.composer.set_drop_zone(ui.max_rect());
         agent_browser::ui(self, ui, ctx);
-        // Areas never open links themselves. Take the `OpenUrl` commands the transcript emitted this
-        // draw and hand each to the shell's checked opener instead.
+        // Areas never open links themselves. Take the `OpenUrl` commands the thread emitted this
+        // draw and hand each to `links.rs` instead.
         self.poll_runs(ui, ctx);
         let before = ui.ctx().output(|o| o.commands.len());
         let mut picked = None;
@@ -1491,6 +1494,8 @@ impl Area for ChatArea {
             self.open_session(&id, ctx);
             self.composer.pause();
         }
+        self.timeline.ui(ui.ctx(), ctx);
+        self.each_part(|p, chat| p.thread_ui(chat, ui, ctx));
         let urls = ui.ctx().output_mut(|o| {
             let tail = o.commands.split_off(before.min(o.commands.len()));
             let mut urls = Vec::new();
@@ -1503,14 +1508,14 @@ impl Area for ChatArea {
             urls
         });
         for url in urls {
-            if let Err(e) = ctx.open_external(&url) {
-                ctx.toast(ToastOpts::new("Link not opened", format!("{e}.")));
-            }
+            self.each_part(|p, _| p.on_link(&url, ui, ctx));
         }
-        self.timeline.ui(ui.ctx(), ctx);
-        self.each_part(|p, chat| p.thread_ui(chat, ui, ctx));
-        if let Some(d) = download {
-            self.download(&d, ctx);
+        match download {
+            Some(d) if d.dest == Dest::Preview => {
+                ctx.raise(ShellEvent::of(parts::preview::SendToPreview(d.data_url)));
+            }
+            Some(d) => self.download(&d, ctx),
+            None => {}
         }
     }
 

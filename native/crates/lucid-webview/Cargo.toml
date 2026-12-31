@@ -44,7 +44,8 @@ windows = { version = "0.62", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
-# The agent's window (src/host/agent_macos.rs): the crates wry is built on.
+# The agent's window (src/host/agent_macos.rs) and the right-press menu (src/host/no_menu.rs): the crates wry is
+# built on.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"

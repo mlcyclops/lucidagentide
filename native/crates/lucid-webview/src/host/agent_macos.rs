@@ -172,6 +172,7 @@ impl Window {
             })
             .build(&Parent(content))
             .map_err(|e| format!("the system web view could not start: {e}"))?;
+        super::no_menu::view(&web);
         let view: Retained<WKWebView> = web.webview().into_super();
         fill_parent(&view);
         no_full_screen(&view);

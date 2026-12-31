@@ -2,22 +2,24 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Single-line text fields with the right-click Cut, Copy, Paste, Select all menu
-//! (`desktop/renderer/ctxmenu.ts` `installTextContextMenu`, P-SECACK.1). The selection keeping is
-//! the tl187-dgx-loader `ui/textmenu.rs` pattern.
+//! (`desktop/renderer/ctxmenu.ts` `installTextContextMenu`, P-SECACK.1), the same menu for a
+//! caller's own `TextEdit` ([`clipboard_menu`]) and its rows for other content ([`menu_at`]). The
+//! selection keeping is the tl187-dgx-loader `ui/textmenu.rs` pattern.
 
 use std::ops::Range;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Button, Context, FontFamily, FontId, Frame, Id, PointerButton, Response, Shape, TextEdit, Ui,
-    ViewportCommand, vec2,
+    Button, Context, Event, FontFamily, FontId, Frame, Id, Key, LayerId, PointerButton, Popup,
+    PopupCloseBehavior, PopupKind, Pos2, Response, Shape, TextEdit, Ui, Vec2, ViewportCommand,
+    vec2,
 };
 
 use crate::look::{Part, enabled, look};
-use crate::parts::{context_menu, frame_field, menu_item};
+use crate::parts::{frame_field, menu_item, popup_menu};
 use crate::type_scale::{INPUT, TypeStyle};
 
-use super::ctxmenu::{CtxAction, CtxTargetState, menu_items_for, splice_text};
+use super::ctxmenu::{CtxAction, CtxItem, CtxTargetState, menu_items_for, splice_text};
 
 /// A single-line text field with the clipboard context menu. `name` is its accessible name (the
 /// visible label a screen reader announces).
@@ -219,33 +221,111 @@ fn set_cursor(ctx: &Context, id: Id, range: CCursorRange) {
 /// egui's `TextEdit` moves the caret on any press, so a right-click would drop the selection
 /// before Cut or Copy could act. Remember it while no right-click is under way and put it back
 /// when the menu opens on a point inside it, as Chromium keeps it.
+///
+/// While the menu is open it stays: a press on a row (or Esc) takes the focus off the field, and
+/// an unfocused `TextEdit` drops its selection. ctxmenu.ts cancels the row's mousedown for that.
 fn keep_selection(resp: &Response) {
     let ctx = &resp.ctx;
     let key = resp.id.with("lucid-textmenu-selection");
+    let saved = || {
+        ctx.data(|d| d.get_temp::<Option<Range<usize>>>(key))
+            .flatten()
+    };
+    let restore = |r: Range<usize>| {
+        let range = CCursorRange::two(CCursor::new(r.start), CCursor::new(r.end));
+        set_cursor(ctx, resp.id, range);
+    };
+    let save = || {
+        let sel = selection(ctx, resp.id);
+        ctx.data_mut(|d| d.insert_temp(key, sel));
+    };
     if resp.secondary_clicked() {
-        let saved = ctx
-            .data(|d| d.get_temp::<Option<Range<usize>>>(key))
-            .flatten();
         let at = TextEdit::load_state(ctx, resp.id)
             .and_then(|s| s.cursor.char_range())
             .map(|r| usize::from(r.primary.index));
-        if let (Some(r), Some(at)) = (saved, at)
+        if let (Some(r), Some(at)) = (saved(), at)
             && r.start <= at
             && at <= r.end
         {
-            set_cursor(
-                ctx,
-                resp.id,
-                CCursorRange::two(CCursor::new(r.start), CCursor::new(r.end)),
-            );
+            restore(r);
+        }
+        save();
+    } else if resp.context_menu_opened() {
+        if let Some(r) = saved() {
+            restore(r);
+        }
+        let menu = Popup::default_response_id(resp);
+        let on_menu = ctx
+            .pointer_interact_pos()
+            .and_then(|at| ctx.layer_id_at(at))
+            .is_some_and(|layer| layer.id == menu);
+        if on_menu || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            ctx.memory_mut(|m| m.request_focus(resp.id));
         }
     } else if !ctx.input(|i| {
         i.pointer.button_down(PointerButton::Secondary)
             || i.pointer.button_released(PointerButton::Secondary)
     }) {
-        let sel = selection(ctx, resp.id);
-        ctx.data_mut(|d| d.insert_temp(key, sel));
+        save();
     }
+}
+
+/// Gives a caller's own `TextEdit` the clipboard menu of [`text_field`]; call it with the field's
+/// response, every frame. True when the menu changed `value`.
+pub fn clipboard_menu(resp: &Response, value: &mut String) -> bool {
+    resp.enabled() && menu(resp, value, Kind::Plain)
+}
+
+/// [`clipboard_menu`] for a field whose text is a secret: Cut and Copy stay off.
+pub fn secret_clipboard_menu(resp: &Response, value: &mut String) -> bool {
+    resp.enabled() && menu(resp, value, Kind::Secret)
+}
+
+/// The menu of `items` at `pos`, for content that is no field, drawn while the popup `id` is open
+/// (`Popup::open_id` opens it, a pick or a dismissal closes it). Returns the picked action.
+pub fn menu_at<A: Copy>(
+    ctx: &Context,
+    (id, layer, pos): (Id, LayerId, Pos2),
+    items: &[CtxItem<A>],
+) -> Option<A> {
+    let popup = Popup::new(id, ctx.clone(), pos, layer)
+        .kind(PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .open_memory(None);
+    let mut picked = None;
+    show(ctx, popup, |ui| picked = rows(ui, items));
+    picked
+}
+
+/// `popup` in the kit's menu look, or egui's while the kit's look is off.
+fn show(ctx: &Context, popup: Popup<'_>, add: impl FnOnce(&mut Ui)) {
+    if enabled(ctx) {
+        popup_menu(popup, add);
+    } else {
+        popup.show(add);
+    }
+}
+
+/// The menu's rows; a pick closes it. So does what ctxmenu.ts closes on besides Esc and a press
+/// outside: Tab, a wheel turned outside the menu, and the window losing the focus.
+fn rows<A: Copy>(ui: &mut Ui, items: &[CtxItem<A>]) -> Option<A> {
+    let kit = enabled(ui.ctx());
+    let picked = items.iter().find(|it| {
+        if kit {
+            return menu_item(ui, it.enabled, it.label, it.kbd).clicked();
+        }
+        ui.add_enabled(it.enabled, Button::new(it.label).shortcut_text(it.kbd))
+            .clicked()
+    });
+    let wheel = !ui.rect_contains_pointer(ui.min_rect())
+        && ui.input(|i| i.smooth_scroll_delta() != Vec2::ZERO);
+    let left =
+        ui.input(|i| i.key_pressed(Key::Tab) || i.events.contains(&Event::WindowFocused(false)));
+    if picked.is_some() || wheel || left {
+        ui.close();
+    }
+    picked.map(|it| it.act)
 }
 
 /// Attach the menu; true when it changed the text.
@@ -254,22 +334,18 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
     let ctx = resp.ctx.clone();
     let id = resp.id;
     let mut changed = false;
-    let kit = enabled(&ctx);
-    let mut body = |ui: &mut Ui| {
+    show(&ctx, Popup::context_menu(resp), |ui| {
         let sel = selection(&ctx, id);
         let state = CtxTargetState {
             editable: true,
             has_selection: sel.is_some(),
             secret: kind == Kind::Secret,
         };
-        let picked = menu_items_for(state).into_iter().find(|it| {
-            if kit {
-                return menu_item(ui, it.enabled, it.label, it.kbd).clicked();
-            }
-            ui.add_enabled(it.enabled, Button::new(it.label).shortcut_text(it.kbd))
-                .clicked()
-        });
-        let Some(it) = picked else { return };
+        let Some(act) = rows(ui, &menu_items_for(state)) else {
+            return;
+        };
+        // app.ts runAction starts with `field.focus()`.
+        ctx.memory_mut(|m| m.request_focus(id));
         let selected = || {
             sel.clone().map(|r| {
                 value
@@ -279,7 +355,7 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
                     .collect::<String>()
             })
         };
-        match it.act {
+        match act {
             CtxAction::Cut => {
                 if let (Some(r), Some(text)) = (sel.clone(), selected()) {
                     ctx.copy_text(text);
@@ -295,22 +371,15 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
                 }
             }
             CtxAction::Paste => {
-                // The platform answers with a paste event the focused field takes next frame, as Ctrl+V.
-                ctx.memory_mut(|m| m.request_focus(id));
+                // The platform answers with a paste event (text or an image) that the focused field
+                // takes next frame, as Ctrl+V.
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
             }
             CtxAction::SelectAll => {
-                ctx.memory_mut(|m| m.request_focus(id));
                 set_cursor(&ctx, id, CCursorRange::select_all_str(value));
             }
         }
-        ui.close();
-    };
-    if kit {
-        context_menu(resp, body);
-    } else {
-        resp.context_menu(&mut body);
-    }
+    });
     changed
 }
 

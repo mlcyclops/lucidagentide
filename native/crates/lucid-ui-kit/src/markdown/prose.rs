@@ -57,6 +57,20 @@ pub enum Ends {
     Keep,
 }
 
+/// Where [`hovered_code`] keeps the block under the pointer, with the pass that saw it there.
+fn hovered_code_id() -> Id {
+    Id::unique("lucid-prose-hovered-code")
+}
+
+/// The text of the code block the pointer was over in this pass (the "Copy code block" of the
+/// thread's right-click menu).
+#[must_use]
+pub fn hovered_code(ctx: &Context) -> Option<String> {
+    let pass = ctx.cumulative_pass_nr();
+    let (seen, code) = ctx.data(|d| d.get_temp::<(u64, Arc<Galley>)>(hovered_code_id()))?;
+    (seen == pass).then(|| code.text().to_owned())
+}
+
 /// Draws a parsed reply in the conversation's type.
 pub fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) -> ProseOutput {
     draw(ui, doc, ends, &THREAD)
@@ -473,10 +487,11 @@ impl Flow<'_> {
             let under =
                 Rect::from_min_size(hit.left_bottom() - vec2(0.0, 1.0), vec2(hit.width(), 1.0));
             ui.painter().rect_filled(under, 0.0, ink);
-            if r.on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(url)
-                .clicked()
-            {
+            let r = r
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(url);
+            // `openAppLink` also takes the middle button (`auxclick`).
+            if r.clicked() || r.middle_clicked() {
                 self.out.link = Some(url.to_owned());
             }
         }
@@ -568,6 +583,10 @@ impl Flow<'_> {
         let height = g.size().y + 2.0 * pad.y + 2.0;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let hot = ui.rect_contains_pointer(rect);
+        if hot {
+            let seen = (ui.ctx().cumulative_pass_nr(), Arc::clone(&g));
+            ui.data_mut(|d| d.insert_temp(hovered_code_id(), seen));
+        }
         let share = if hot { 0.72 } else { 0.58 };
         let edge = mix(l.accent, share, l.line_strong);
         let p = ui.painter();

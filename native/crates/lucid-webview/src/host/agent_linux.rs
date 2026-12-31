@@ -63,6 +63,7 @@ impl Window {
             .with_related_view(beside)
             .build_gtk(&window)
             .map_err(|e| format!("the system web view could not start: {e}"))?;
+        super::no_menu::view(&web);
         let view = web.webview();
         if view.context().as_ref() != Some(&context) {
             return Err("the web view did not take its sandbox".to_owned());

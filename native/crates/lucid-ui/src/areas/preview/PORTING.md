@@ -22,8 +22,9 @@ on a page, the agent's `preview_screenshot`) exist on Linux only; elsewhere the 
 from before this panel. Later sections that say "needs the web view", "not wired" or "no Show in folder", Reload or
 screenshot describe the build without one.
 
-Files arrive as events: the chat raises `Offer::Agent` and `Activity`, Ask Lucid raises `Offer::AskLucid`, and the panel
-raises `Screenshot` for the thread.
+Files arrive as events: the chat raises `Offer::Agent` and `Activity`, and `Offer::Open` for a file link pressed in an
+answer (`openPreviewFile`, the user's tab), Ask Lucid raises `Offer::AskLucid`, and the panel raises `Screenshot` for
+the thread.
 
 Intended differences:
 

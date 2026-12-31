@@ -12,18 +12,24 @@
 
 use lucid_base::number::to_fixed;
 use std::collections::{HashSet, VecDeque};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use egui::accesskit::Role as A11yRole;
 use egui::{
-    Button, ColorImage, Event, Frame, Image, Margin, Rect, RichText, Sense, TextureHandle,
-    TextureOptions, Ui, WidgetInfo, vec2,
+    Button, ColorImage, Event, Frame, Image, Key, Margin, Modifiers, Rect, RichText, Sense,
+    TextureHandle, TextureOptions, Ui, WidgetInfo, vec2,
 };
 use lucid_ui_kit::widgets::popover_place::Side;
 use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{Popover, icon_button, one_line_label, tooltip};
 use serde_json::Value as Json;
 
+use crate::areas::chat::composer::attach_menu::{
+    PlusEvent, PlusItemId, PlusMenu, PlusMenuConfig, item_text, plus_button_tip,
+};
+use crate::areas::chat::composer::tray::off_thread;
 use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
@@ -779,7 +785,7 @@ impl Sent {
 }
 
 /// A file the user added. Its bytes are read only once the checks on its name and size let it
-/// through.
+/// through, and then off the UI thread.
 #[derive(Debug)]
 pub struct Incoming {
     /// File name.
@@ -823,45 +829,60 @@ impl Incoming {
         }
     }
 
-    /// A dropped file: its size from the file system, its bytes later. Where the size cannot be
-    /// read (no real path), the bytes are read now to learn it.
-    pub fn dropped(d: &egui::DroppedFileHandle) -> Self {
-        let path = d.path().to_path_buf();
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let source_path = path
-            .is_absolute()
-            .then(|| path.to_string_lossy().into_owned());
-        let opened = std::fs::File::open(&path)
-            .and_then(|f| f.metadata().map(|m| (f, m)))
+    /// The file at `path`: opened and sized now, read later. `None` when it is no file that opens.
+    fn opened(path: &Path) -> Option<Self> {
+        // Asked before the open, which would wait on a pipe.
+        std::fs::metadata(path)
             .ok()
-            .filter(|(_, m)| m.is_file());
-        let (size, data) = if let Some((f, m)) = opened {
-            (
-                f64::from(u32::try_from(m.len()).unwrap_or(u32::MAX)),
-                Data::File(f, m.len()),
-            )
-        } else {
-            let b = d.bytes();
-            (b.as_ref().map_or(0.0, |b| num(b.len())), Data::Bytes(b))
-        };
+            .filter(std::fs::Metadata::is_file)?;
+        let file = std::fs::File::open(path).ok()?;
+        let meta = file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+        Some(Self {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            size: f64::from(u32::try_from(meta.len()).unwrap_or(u32::MAX)),
+            source_path: path
+                .is_absolute()
+                .then(|| path.to_string_lossy().into_owned()),
+            data: Data::File(file, meta.len()),
+        })
+    }
+
+    /// A file that cannot be opened or sized, with what there is of it.
+    fn closed(path: &Path, bytes: Result<Vec<u8>, String>) -> Self {
         Self {
-            name,
-            size,
-            source_path,
-            data,
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            size: bytes.as_ref().map_or(0.0, |b| num(b.len())),
+            source_path: path
+                .is_absolute()
+                .then(|| path.to_string_lossy().into_owned()),
+            data: Data::Bytes(bytes),
         }
     }
 
-    fn read(&self) -> Result<Vec<u8>, String> {
-        match &self.data {
-            Data::Bytes(b) => b.clone(),
+    /// A dropped file: its size from the file system, its bytes later. Where the size cannot be
+    /// read (no real path), the bytes are read now to learn it.
+    pub fn dropped(d: &egui::DroppedFileHandle) -> Self {
+        Self::opened(d.path()).unwrap_or_else(|| Self::closed(d.path(), d.bytes()))
+    }
+
+    /// A file picked in the dialog or typed as a path.
+    fn picked(path: &Path) -> Self {
+        Self::opened(path)
+            .unwrap_or_else(|| Self::closed(path, Err("It could not be opened.".to_owned())))
+    }
+
+    fn read(self) -> Result<Vec<u8>, String> {
+        match self.data {
+            Data::Bytes(b) => b,
             Data::Pasted(_) => Err("A pasted image has no file bytes.".to_owned()),
-            Data::File(f, checked) => {
-                use std::io::{Read, Seek};
-                let (checked, mut f) = (*checked, f);
+            Data::File(mut f, checked) => {
+                use std::io::{Read as _, Seek as _};
                 let mut out = Vec::new();
                 f.rewind()
                     .and_then(|()| f.take(checked + 1).read_to_end(&mut out))
@@ -880,6 +901,23 @@ impl Incoming {
 }
 
 type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
+
+/// What is read off the UI thread; `None` when the file could not be read.
+type Read = Receiver<Option<String>>;
+
+/// The data URL of an image file.
+fn image_url(f: Incoming) -> Option<String> {
+    let mime = image_mime_of(&f.name);
+    let bytes = f.read().ok()?;
+    Some(format!("data:{mime};base64,{}", base64(&bytes)))
+}
+
+/// The `POST /api/attachments` body of `f`, under the chip's name.
+fn file_body((name, f): (String, Incoming)) -> Option<String> {
+    let source_path = f.source_path.clone();
+    let bytes = f.read().ok()?;
+    Some(stage_request(&name, &bytes, "", source_path.as_deref()))
+}
 
 fn call(ctx: &AreaCtx<'_>, c: EngineCall) -> Slot {
     let slot: Slot = Arc::default();
@@ -910,6 +948,16 @@ enum MenuPick {
     Knowledge,
 }
 
+/// Whether a pick landed this frame, so the input takes the keyboard again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Picker {
+    /// Nothing picked.
+    Idle,
+    /// Files were added.
+    Added,
+}
+
 /// The attachment state of the Ask Lucid bar.
 #[derive(Debug, Default)]
 pub struct Attach {
@@ -923,11 +971,17 @@ pub struct Attach {
     /// Files added before the policy was known.
     waiting: Vec<Incoming>,
     queue: VecDeque<(u64, Incoming)>,
+    /// The request body of the next file, being read.
+    reading: Option<(u64, Read)>,
     staging: Option<(u64, Slot)>,
     dropped: HashSet<u64>,
+    /// Images being read, by name, in the order they were added.
+    loading: VecDeque<(String, Read)>,
     notes: Vec<String>,
     menu_open: bool,
     mounted: bool,
+    /// The system dialog of "Add files or photos", or the path field in its place.
+    picker: PlusMenu,
 }
 
 impl Attach {
@@ -939,6 +993,22 @@ impl Attach {
     /// The "+" menu is open (it takes Escape first).
     pub fn menu_open(&self) -> bool {
         self.menu_open
+    }
+
+    /// The path field has the keyboard (Escape is then its own).
+    pub fn path_focused(&self) -> bool {
+        self.picker.path_focused()
+    }
+
+    /// Images on the bar and on their way to it: a question with these alone is a question too.
+    pub fn image_count(&self) -> usize {
+        self.images.len() + self.loading.len()
+    }
+
+    /// Pictures or files the user has put on the question, read yet or not.
+    #[must_use]
+    pub fn unsent(&self) -> bool {
+        !self.images().is_empty() || self.chips().next().is_some() || self.is_reading()
     }
 
     /// Images on the bar.
@@ -972,8 +1042,9 @@ impl Attach {
         }
     }
 
-    /// Lands engine replies: the policy, then staging results.
+    /// Lands what was read and what the engine answered: the policy, images, staging results.
     pub fn poll(&mut self, ctx: &AreaCtx<'_>) {
+        self.land_images();
         if let Some(res) = self.asking.as_ref().and_then(take) {
             self.asking = None;
             let raw = data_of(res);
@@ -985,6 +1056,7 @@ impl Attach {
                 self.add_one(f, pol);
             }
         }
+        // The next file's bytes, once read, go to the engine.
         loop {
             if let Some((key, slot)) = &self.staging {
                 let key = *key;
@@ -993,25 +1065,71 @@ impl Attach {
                 self.staged(key, parse_stage_result(res), ctx);
             }
             // One at a time: a 25 MB file is posted whole.
+            if let Some((key, read)) = &self.reading {
+                let (key, body) = match read.try_recv() {
+                    Err(TryRecvError::Empty) => return,
+                    read => (*key, read.ok().flatten()),
+                };
+                self.reading = None;
+                if self.dropped.remove(&key) {
+                    continue;
+                }
+                match body {
+                    Some(body) => {
+                        self.staging = Some((key, call(ctx, EngineCall::post(STAGE_PATH, body))));
+                    }
+                    None => self.staged(
+                        key,
+                        Some(Err("The file could not be read.".to_owned())),
+                        ctx,
+                    ),
+                }
+                continue;
+            }
             let Some((key, f)) = self.queue.pop_front() else {
                 return;
-            };
-            let Ok(bytes) = f.read() else {
-                self.staged(
-                    key,
-                    Some(Err("The file could not be read.".to_owned())),
-                    ctx,
-                );
-                continue;
             };
             // The chip's name ("Pasted file" for a nameless one), as the TS posts `item.name`.
             let name = self
                 .tray
                 .iter()
                 .find(|(k, _)| *k == key)
-                .map_or(f.name.as_str(), |(_, c)| c.name.as_str());
-            let body = stage_request(name, &bytes, "", f.source_path.as_deref());
-            self.staging = Some((key, call(ctx, EngineCall::post(STAGE_PATH, body))));
+                .map_or_else(|| f.name.clone(), |(_, c)| c.name.clone());
+            self.reading = off_thread(vec![(name, f)], file_body)
+                .pop()
+                .map(|read| (key, read));
+        }
+    }
+
+    /// Puts the images that have been read on the bar, in order (`stageImages`).
+    fn land_images(&mut self) {
+        while let Some((_, read)) = self.loading.front() {
+            let url = match read.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                read => read.ok().flatten(),
+            };
+            let Some((name, _)) = self.loading.pop_front() else {
+                return;
+            };
+            let shown = if name.is_empty() { "The image" } else { &name };
+            let Some(url) = url else {
+                self.notes.push(format!(
+                    "\"{shown}\" was not attached: it could not be read."
+                ));
+                continue;
+            };
+            self.image_seq += 1;
+            match accept_attachment(
+                self.images.len(),
+                url,
+                format!("al_{}", self.image_seq),
+                &name,
+            ) {
+                Ok(a) => self.images.push(a),
+                Err(reason) => self
+                    .notes
+                    .push(format!("\"{shown}\" was not attached: {reason}.")),
+            }
         }
     }
 
@@ -1055,7 +1173,7 @@ impl Attach {
             .iter()
             .filter(|(_, c)| matches!(c.state, ChipState::Staging | ChipState::Ready))
             .count();
-        num(self.images.len() + files)
+        num(self.image_count() + files)
     }
 
     /// Adds files (dropped, pasted or picked): images go to the image chips, the rest to the tray
@@ -1097,7 +1215,7 @@ impl Attach {
                 let c = blocked(&mut self.seq, full);
                 self.tray.push(c);
             } else {
-                self.stage_image(&f);
+                self.stage_image(f);
             }
             return;
         }
@@ -1126,17 +1244,12 @@ impl Attach {
         self.queue.push_back((self.seq, f));
     }
 
-    /// An image file to the image chips (`stageImages`).
-    fn stage_image(&mut self, f: &Incoming) {
+    /// An image file starts being read for the image chips (`stageImages`).
+    fn stage_image(&mut self, f: Incoming) {
         if let Data::Pasted(img) = &f.data {
             self.paste_image(img);
             return;
         }
-        let shown = if f.name.is_empty() {
-            "The image"
-        } else {
-            &f.name
-        };
         if f.size() > MAX_ATTACHMENT_BYTES {
             self.notes.push(format!(
                 "\"{}\" was not attached: each image must be under 12 MB.",
@@ -1144,25 +1257,24 @@ impl Attach {
             ));
             return;
         }
-        let Ok(b) = f.read() else {
+        // No more are read than the bar can take.
+        if self.image_count() >= MAX_ATTACHMENTS {
+            let shown = if f.name.is_empty() {
+                "The image"
+            } else {
+                &f.name
+            };
             self.notes.push(format!(
-                "\"{shown}\" was not attached: it could not be read."
+                "\"{shown}\" was not attached: up to {MAX_ATTACHMENTS} images per message."
             ));
             return;
-        };
-        let url = format!("data:{};base64,{}", image_mime_of(&f.name), base64(&b));
-        self.image_seq += 1;
-        match accept_attachment(
-            self.images.len(),
-            url,
-            format!("al_{}", self.image_seq),
-            &f.name,
-        ) {
-            Ok(a) => self.images.push(a),
-            Err(reason) => self
-                .notes
-                .push(format!("\"{shown}\" was not attached: {reason}.")),
         }
+        let name = f.name.clone();
+        self.loading.extend(
+            off_thread(vec![f], image_url)
+                .pop()
+                .map(|read| (name, read)),
+        );
     }
 
     /// A pasted image (`Event::PasteImage`), as a PNG data URL.
@@ -1193,7 +1305,9 @@ impl Attach {
             ChipState::Staging => {
                 self.dropped.insert(k);
                 self.queue.retain(|(q, _)| *q != k);
-                if self.staging.as_ref().is_none_or(|(s, _)| *s != k) {
+                let in_hand = self.staging.as_ref().is_some_and(|(s, _)| *s == k)
+                    || self.reading.as_ref().is_some_and(|(r, _)| *r == k);
+                if !in_hand {
                     self.dropped.remove(&k);
                 }
             }
@@ -1206,7 +1320,7 @@ impl Attach {
         }
     }
 
-    /// Files still being copied and scanned.
+    /// Files still being read, copied and scanned.
     // quirk: also counts files waiting on the policy read, so a send in that gap says
     // "Ask again in a moment".
     pub fn pending(&self) -> usize {
@@ -1215,6 +1329,7 @@ impl Attach {
             .filter(|(_, c)| c.state == ChipState::Staging)
             .count()
             + self.waiting.len()
+            + self.loading.len()
     }
 
     /// Staged files that go with the next question.
@@ -1341,6 +1456,26 @@ impl Attach {
         }
     }
 
+    /// Takes the dialog's answer and draws the path field where no dialog could open.
+    pub fn picker_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Picker {
+        let Some(PlusEvent::Add(files, _)) = self.picker.path_ui(ui, ctx) else {
+            return Picker::Idle;
+        };
+        let files = files
+            .into_iter()
+            .filter_map(|f| f.path.as_deref().map(Incoming::picked))
+            .collect();
+        self.add(files, ctx);
+        Picker::Added
+    }
+
+    /// Ctrl+U (Cmd+U) in the input opens "Add files or photos" (`isAttachShortcut`).
+    pub fn shortcut(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        if self.allowed() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::U)) {
+            self.picker.pick_files(ctx);
+        }
+    }
+
     /// The "+" button and its menu, when the policy allows attachments.
     pub fn plus_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         if !self.allowed() {
@@ -1352,40 +1487,34 @@ impl Attach {
                 .min_size(vec2(28.0, 38.0)),
         );
         resp.widget_info(|| WidgetInfo::labeled(A11yRole::Button, true, PLUS_LABEL));
-        let resp = tooltip(
-            resp,
-            &tip_value(
-                "Add \u{b7} Ctrl+U",
-                Some("Files or photos, and quick access to Knowledge."),
-            ),
-        );
+        let resp = tooltip(resp, &plus_button_tip(&PlusMenuConfig::ask_lucid()));
         if resp.clicked() {
             self.menu_open = !self.menu_open;
         }
         let mut pick = None;
         let mut open = self.menu_open;
-        Popover::new("ask-lucid-plus")
-            .prefer(Side::Above)
-            .show(ui.ctx(), resp.rect, &mut open, |ui| {
+        Popover::new("ask-lucid-plus").prefer(Side::Above).show(
+            ui.ctx(),
+            resp.rect,
+            &mut open,
+            |ui| {
                 ui.ctx()
                     .accesskit_node_builder(ui.scope_id(), |n| n.set_label(MENU_LABEL));
-                for (p, label, tip) in [
-                    (MenuPick::Files, "Add files or photos", "Add files or photos|Documents, code, data or images. Each file is copied into LUCID's own folder (kept 7 days) and scanned before it can go with your prompt."),
-                    (MenuPick::Knowledge, "Knowledge", "Knowledge|Ground answers on your own notes and documents."),
+                for (p, id) in [
+                    (MenuPick::Files, PlusItemId::Files),
+                    (MenuPick::Knowledge, PlusItemId::Knowledge),
                 ] {
+                    let (label, tip, _) = item_text(id);
                     let r = ui.add(Button::new(label).frame(false).min_size(vec2(180.0, 28.0)));
-                    if tooltip(r, tip).clicked() {
+                    if tooltip(r, &tip).clicked() {
                         pick = Some(p);
                     }
                 }
-            });
+            },
+        );
         self.menu_open = open && pick.is_none();
         match pick {
-            // ponytail: no OS file picker without a dialog dependency (rfd); drop or paste instead.
-            Some(MenuPick::Files) => self.notes.push(
-                "The file picker is not available here yet: drop the files on the panel or paste an image."
-                    .to_owned(),
-            ),
+            Some(MenuPick::Files) => self.picker.pick_files(ctx),
             // The app opens its knowledge menu at the "+"; the Rust app opens the Knowledge area.
             Some(MenuPick::Knowledge) => ctx.open(AreaId::KnowledgeFlat),
             None => {}
@@ -1429,7 +1558,12 @@ impl Attach {
 
     /// Asks for a repaint while staging or asking (replies land from another thread).
     pub fn busy(&self) -> bool {
-        self.asking.is_some() || self.staging.is_some()
+        self.asking.is_some() || self.staging.is_some() || self.is_reading()
+    }
+
+    /// Whether a file is being read off the UI thread.
+    pub fn is_reading(&self) -> bool {
+        self.reading.is_some() || !self.loading.is_empty()
     }
 }
 
@@ -1577,4 +1711,60 @@ pub fn sent_files_ui(ui: &mut Ui, sent: &Sent) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+    use crate::areas::{NoEngine, Requests};
+
+    /// Closing while a picture or folder is still read would lose it too.
+    #[test]
+    fn a_file_still_being_read_is_reported_as_unsent() {
+        let mut attach = Attach::default();
+        let (_keep, read) = mpsc::channel();
+        attach.loading.push_back(("a.png".to_owned(), read));
+        assert!(attach.unsent());
+    }
+
+    #[test]
+    fn images_still_being_read_count_and_land_in_the_order_added() {
+        let requests = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &NoEngine);
+        let mut attach = Attach::default();
+        let (first, first_read) = mpsc::channel();
+        let (second, second_read) = mpsc::channel();
+        attach.loading.push_back(("a.png".to_owned(), first_read));
+        attach.loading.push_back(("b.png".to_owned(), second_read));
+        assert_eq!((attach.image_count(), attach.pending()), (2, 2));
+        assert!(attach.busy() && attach.is_reading());
+
+        let url = "data:image/png;base64,QUJD".to_owned();
+        second.send(Some(url.clone())).expect("awaited");
+        attach.poll(&ctx);
+        assert!(attach.images().is_empty(), "the first one is not read yet");
+        first.send(Some(url)).expect("awaited");
+        attach.poll(&ctx);
+        let names: Vec<_> = attach
+            .images()
+            .iter()
+            .filter_map(|a| a.name.as_deref())
+            .collect();
+        assert_eq!(names, ["a.png", "b.png"]);
+        assert_eq!(attach.pending(), 0);
+        assert!(!attach.is_reading());
+
+        // One that cannot be read says so.
+        let (lost, lost_read) = mpsc::channel();
+        attach.loading.push_back(("c.png".to_owned(), lost_read));
+        lost.send(None).expect("awaited");
+        attach.poll(&ctx);
+        assert_eq!(
+            attach.take_notes(),
+            ["\"c.png\" was not attached: it could not be read."]
+        );
+        assert_eq!(attach.image_count(), 2);
+    }
 }

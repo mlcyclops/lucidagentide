@@ -230,6 +230,11 @@ impl Engine for ApiEngine {
         *self.running.borrow()
     }
 
+    fn src_url(&self, path_and_query: &str) -> Option<String> {
+        self.is_running()
+            .then(|| self.client.src_url(path_and_query))
+    }
+
     fn stream(&self, call: StreamCall) -> EngineStream {
         let (stream, sink) = EngineStream::new();
         let repaint = Arc::clone(&self.repaint);

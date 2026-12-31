@@ -86,6 +86,11 @@ pub enum Offer {
         /// The saved image.
         path: String,
     },
+    /// A file the user asked for, a link in an answer: the user's tab, opened and shown (`openPreviewFile`).
+    Open {
+        /// The file, as the engine resolved it.
+        path: String,
+    },
 }
 
 /// The agent looks at or tests its preview; the text for the pill (`preview-activity`).
@@ -467,6 +472,10 @@ impl PreviewArea {
                 self.ask_tab = upsert_ask_lucid_tab(&self.ask_tab, &target);
                 self.load(Tab::AskLucid, target, ctx);
                 self.bring_up(Tab::AskLucid, ctx);
+            }
+            Offer::Open { path } => {
+                self.load(Tab::Yours, path, ctx);
+                self.bring_up(Tab::Yours, ctx);
             }
         }
     }
@@ -1149,7 +1158,7 @@ impl PreviewArea {
                 .tone(ToastTone::Warn)
                 .timeout(3400.0),
             ),
-            FileDialogResult::Cancelled => {}
+            FileDialogResult::Cancelled | FileDialogResult::PickedMany(_) => {}
         }
     }
 

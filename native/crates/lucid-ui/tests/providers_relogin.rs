@@ -653,6 +653,28 @@ fn providers_relogin_badge_says_full_auto_may_be_on_beside_the_lost_sign_in() {
     ));
 }
 
+/// A toast with Ask Lucid docked: it stands left of the panel, and leaves the notice's
+/// buttons free.
+#[test]
+fn providers_relogin_notice_stays_pressable_under_a_toast_beside_a_panel() {
+    for size in SIZES {
+        let fake = Fake::lost();
+        fake.world().chatgpt_lost = true;
+        fake.world().oauth_down = true;
+        let mut h = shell_at(&fake, size, "lucid-dark");
+        press(&mut h, "Ask Lucid");
+        h.run_steps(20);
+        press(&mut h, "Log in to Claude");
+        assert!(has(&h, "Sign-in did not start"), "{size:?}: a toast is up");
+        press(&mut h, "Log in");
+        assert_eq!(
+            fake.posts("/api/auth/oauth").len(),
+            2,
+            "{size:?}: the other notice button took its press"
+        );
+    }
+}
+
 /// The checklist's four window sizes.
 const SIZES: [Vec2; 4] = [
     Vec2::new(MIN_SIZE[0], MIN_SIZE[1]),
