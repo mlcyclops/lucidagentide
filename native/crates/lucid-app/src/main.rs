@@ -693,7 +693,7 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
         {
-            println!("{}", update::running_version());
+            println!("{}", env!("CARGO_PKG_VERSION"));
         }
         return Ok(());
     }

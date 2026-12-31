@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use lucid_base::version::APP_VERSION;
 use lucid_features::update_lanes::{
     Action, Decision, LaneDeps, Prompt, UpdateCheck, decide_install, parse_update_check,
     update_prompt,
@@ -32,11 +33,6 @@ use serde_json::{Value, json};
 
 use crate::boot::{Launch, lock, platform};
 use crate::packaged;
-
-/// The running app's version, the one the feed's is compared with.
-pub(crate) fn running_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
 
 /// How often the timer asks the schedule whether 4 hours have passed.
 const TICK_MS: i64 = 15 * 60_000;
@@ -179,7 +175,7 @@ fn installed_site(
     let kind = InstallKind::read(resources);
     Some(Site {
         source: source(policy)?,
-        running: running_version().to_owned(),
+        running: APP_VERSION.to_owned(),
         platform: platform(),
         kind,
         plan: plan(kind, exe, appimage),
@@ -190,7 +186,7 @@ fn installed_site(
 /// What the start-failure screen adds when the version that fails was just installed.
 pub(crate) fn way_back(launch: &Launch) -> Option<String> {
     let note = Note::read(&updates_dir(&launch.user_data))?;
-    if note.to != running_version() {
+    if note.to != APP_VERSION {
         return None;
     }
     let page = source(update_policy())
