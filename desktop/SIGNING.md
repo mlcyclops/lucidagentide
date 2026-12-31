@@ -94,7 +94,7 @@ How it behaves:
   signed (Microsoft's VC++ runtime and DirectX DLLs, the PSF's, DuckDB's) keep
   that signature byte for byte, and `resources/mxc` is never touched: re-signing
   Microsoft's MXC files broke MXC once (#735). The verify step
-  ([`build/verify-win-signatures.ps1`](build/verify-win-signatures.ps1)) checks
+  ([`native/packaging/windows/verify-win-signatures.ps1`](../native/packaging/windows/verify-win-signatures.ps1)) checks
   every one under `win-unpacked` and requires Microsoft's signature on
   `resources/mxc`. `make demo-P-RELEASE.10` proves it.
 - `app-update.yml` carries `publisherName: TECHLEAD 187 LLC`, so an installed

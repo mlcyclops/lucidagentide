@@ -1,11 +1,22 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `cargo xtask package <linux|macos|windows>`: builds the Rust app for this machine's system and packs
+//! `cargo xtask package <linux|macos|windows> [--release]`: builds the Rust app for this machine's system and packs
 //! it with the engine it starts. `native/packaging/parts.json` says what goes in; `lucid-app` checks the
 //! `resources/parts.json` written here at each start (`crates/lucid-app/src/packaged.rs`).
 //!
+//! Without `--release` the package is a preview: its own name and data folder, one file to unpack, registering
+//! nothing. With it the package takes the released app's names and place, and is packed as installers
+//! ([`windows`], [`linux`], a zip on macOS) with their feed files ([`feed`]).
+//!
 //! On macOS the app gets the local signature that Apple silicon needs to run it.
+
+mod feed;
+mod fetch;
+mod icons;
+mod linux;
+mod sign;
+mod windows;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -21,6 +32,66 @@ use sha2::{Digest as _, Sha256};
 use crate::licenses::Contents;
 
 type Result<T> = std::result::Result<T, String>;
+
+/// Which app a package is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    /// Runs beside the released app and registers nothing.
+    Preview,
+    /// Takes the released app's place.
+    Release,
+}
+
+impl Channel {
+    /// The word `resources/parts.json` holds, which the app reads.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Preview => "preview",
+            Self::Release => "release",
+        }
+    }
+
+    /// The app's folder in the work folder.
+    fn folder(self, os: &str) -> &'static str {
+        match (self, os) {
+            (Self::Preview, "darwin") => "Lucid Agent (Rust).app",
+            (Self::Preview, _) => "lucid-agent-rust",
+            (Self::Release, "darwin") => "LucidAgentIDE.app",
+            (Self::Release, _) => "LucidAgentIDE",
+        }
+    }
+
+    /// The app's program, without `.exe`. A release keeps the released app's, so that pinned icons, firewall rules
+    /// and shortcuts lead to it.
+    fn program(self, os: &str) -> &'static str {
+        match (self, os) {
+            (Self::Preview, _) => "lucid-app",
+            (Self::Release, "linux") => "lucidagentide-desktop",
+            (Self::Release, _) => "LucidAgentIDE",
+        }
+    }
+}
+
+/// The app, built, checked and laid out, ready to be packed.
+struct Staged<'a> {
+    repo: &'a Path,
+    /// Where the files to download go.
+    work: &'a Path,
+    /// The app's own folder: what an installer installs.
+    folder: &'a Path,
+    resources: &'a Path,
+    /// Where scratch files go; removed when the build ends.
+    scratch: &'a Path,
+}
+
+impl Staged<'_> {
+    /// Writes `resources/install-kind`, the one word the updater reads: each kind of package says what it is before
+    /// it is packed.
+    fn mark(&self, kind: &str) -> Result<()> {
+        fs::write(self.resources.join("install-kind"), format!("{kind}\n"))
+            .map_err(|e| format!("install-kind: {e}"))
+    }
+}
 
 /// The system a package is for, always the one it is built on.
 #[derive(Debug, Clone, Copy)]
@@ -189,8 +260,12 @@ fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
     programs.cloned().chain(named).collect()
 }
 
-/// A package has no TypeScript launcher and names none.
-fn check_no_launcher(folder: &Path) -> Result<()> {
+/// The one program of the TypeScript launcher a release holds: the browser relay's host runs it, as do `lucid herd`,
+/// `kb`, `agent-firewall` and `browser-relay`, which the Rust program passes on.
+const RELAY_LAUNCHER: &str = "repo/harness/launcher/lucid_acp.ts";
+
+/// A preview has no TypeScript launcher and names none. A release holds [`RELAY_LAUNCHER`] and no other program of it.
+fn check_no_launcher(folder: &Path, channel: Channel) -> Result<()> {
     let mut files = Vec::new();
     walk(folder, "", &|_| false, &mut files)?;
     let front = [
@@ -203,6 +278,8 @@ fn check_no_launcher(folder: &Path) -> Result<()> {
         .into_iter()
         .filter_map(|f| Some((f, fs::read_to_string(folder.join(f)).ok()?)))
         .collect();
+    let relay = |f: &String| channel == Channel::Release && f.ends_with(RELAY_LAUNCHER);
+    files.retain(|f| !relay(f));
     let mut found = launcher_traces(&files, &texts);
     for f in files.iter().filter(|f| is_rust_lucid(f)) {
         let program = fs::read(folder.join(f)).map_err(|e| format!("{f}: {e}"))?;
@@ -419,6 +496,7 @@ type Harm = fn(&Path, u64) -> std::io::Result<()>;
 /// One build of a package.
 struct Build {
     target: Target,
+    channel: Channel,
     repo: PathBuf,
     /// Where cargo puts release programs.
     release: PathBuf,
@@ -435,6 +513,24 @@ struct Build {
 }
 
 impl Build {
+    /// What the build takes from outside, before anything is built.
+    fn fetch(&self) -> Result<()> {
+        // Refuses an omp that is not the locked one or has not passed the gate probe.
+        let platform = format!("{}-{}", self.target.os, self.target.arch);
+        let omp = self.scratch.join("omp").display().to_string();
+        self.script(&["tools/omp_pin.ts", &platform, &omp])?;
+        self.script(&["install", "--frozen-lockfile"])?;
+        // For the old window's bundle; no install scripts, one of them downloads Electron.
+        self.script(&[
+            "install",
+            "--cwd",
+            "desktop",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+        ])?;
+        self.script(&["run", "native/packaging/scripts/fetch-runtimes.ts"])
+    }
+
     fn cargo(&self, dir: &str, bin: &str) -> Result<PathBuf> {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         run(Command::new(cargo)
@@ -634,7 +730,11 @@ impl Build {
         files.push("package.json".to_owned());
         files.retain(|f| shipped(&filter, f) && !dropped(f));
 
-        let (omp, own): (Vec<_>, Vec<_>) = strings(&list["run"])
+        let mut run = strings(&list["run"]);
+        if self.channel == Channel::Release {
+            run.extend(strings(&list["release"]["run"]));
+        }
+        let (omp, own): (Vec<_>, Vec<_>) = run
             .into_iter()
             .partition(|p| p.starts_with("node_modules/"));
         let mut start = entries(&own, &files)?;
@@ -904,36 +1004,26 @@ impl Build {
         Ok(said)
     }
 
-    /// The files beside the parts, and the one file to download.
-    fn pack(&self, packaging: &Path, work: &Path, folder: &Path) -> Result<PathBuf> {
+    /// The files beside the parts, and the files to download.
+    fn pack(&self, packaging: &Path, work: &Path, folder: &Path) -> Result<Vec<PathBuf>> {
+        let readme = match self.channel {
+            Channel::Preview => "README.txt",
+            Channel::Release => "README-release.txt",
+        };
         copy(
-            &packaging.join("README.txt"),
+            &packaging.join(readme),
             &self.front(folder).join("README.txt"),
         )?;
+        let staged = Staged {
+            repo: &self.repo,
+            work,
+            folder,
+            resources: &self.resources,
+            scratch: &self.scratch,
+        };
         match self.target.os {
-            "darwin" => {
-                self.script(&["run", "desktop/build/make-icons.ts"])?;
-                let png = fs::read(self.repo.join("desktop/build/icon.png"))
-                    .map_err(|e| format!("icon.png: {e}"))?;
-                fs::write(self.resources.join("icon.icns"), icns(&png)?)
-                    .map_err(|e| format!("icon.icns: {e}"))?;
-                let plist = fs::read_to_string(packaging.join("macos/Info.plist"))
-                    .map_err(|e| format!("Info.plist: {e}"))?;
-                fs::write(
-                    folder.join("Contents/Info.plist"),
-                    plist.replace("@VERSION@", APP_VERSION),
-                )
-                .map_err(|e| format!("Info.plist: {e}"))?;
-                run(Command::new("codesign")
-                    .args(["--force", "--sign", "-"])
-                    .arg(folder))?;
-                let file = work.join(format!("LucidAgent-rust-macos-{}.zip", self.target.arch));
-                run(Command::new("ditto")
-                    .args(["-c", "-k", "--norsrc", "--keepParent"])
-                    .arg(folder)
-                    .arg(&file))?;
-                Ok(file)
-            }
+            "darwin" => Ok(vec![self.mac_zip(&staged, packaging)?]),
+            "win32" if self.channel == Channel::Release => windows::installers(&staged),
             "win32" => {
                 let file = work.join(format!("LucidAgent-rust-windows-{}.zip", self.target.arch));
                 let system = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
@@ -943,28 +1033,66 @@ impl Build {
                     .arg(&file)
                     .arg("-C")
                     .arg(work)
-                    .arg("lucid-agent-rust"))?;
-                Ok(file)
+                    .arg(self.channel.folder(self.target.os)))?;
+                Ok(vec![file])
             }
-            _ => {
-                copy(
-                    &packaging.join("linux/install.sh"),
-                    &folder.join("install.sh"),
-                )?;
-                copy(
-                    &self.repo.join("desktop/build/icon.svg"),
-                    &folder.join("icon.svg"),
-                )?;
-                let file = work.join(format!("LucidAgent-rust-linux-{}.tar.gz", self.target.arch));
-                run(Command::new("tar")
-                    .args(["--owner=0", "--group=0", "-czf"])
-                    .arg(&file)
-                    .arg("-C")
-                    .arg(work)
-                    .arg("lucid-agent-rust"))?;
-                Ok(file)
-            }
+            _ if self.channel == Channel::Release => linux::packages(&staged),
+            _ => Ok(vec![linux::tarball(
+                &staged,
+                &format!("LucidAgent-rust-linux-{}.tar.gz", self.target.arch),
+            )?]),
         }
+    }
+
+    /// The app's bundle, signed for this machine only, in one zip.
+    fn mac_zip(&self, staged: &Staged<'_>, packaging: &Path) -> Result<PathBuf> {
+        fs::write(self.resources.join("icon.icns"), icons::icns(&self.repo)?)
+            .map_err(|e| format!("icon.icns: {e}"))?;
+        let (id, name, display, links) = match self.channel {
+            Channel::Preview => (
+                "com.lucidagentide.rust",
+                "Lucid Agent (Rust)",
+                "Lucid Agent (Rust)",
+                "",
+            ),
+            // The released app's, so that the system takes the new app for it.
+            Channel::Release => (
+                "com.lucidagentide.desktop",
+                "LucidAgentIDE",
+                "Lucid Agent",
+                "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Lucid Agent</string><key>CFBundleURLSchemes</key><array><string>lucid</string></array></dict></array>",
+            ),
+        };
+        let plist = fs::read_to_string(packaging.join("macos/Info.plist"))
+            .map_err(|e| format!("Info.plist: {e}"))?;
+        let plist = [
+            ("@ID@", id),
+            ("@NAME@", name),
+            ("@DISPLAY@", display),
+            ("@PROGRAM@", self.channel.program(self.target.os)),
+            ("@URL_TYPES@", links),
+            ("@VERSION@", APP_VERSION),
+        ]
+        .iter()
+        .fold(plist, |text, (from, to)| text.replace(from, to));
+        fs::write(staged.folder.join("Contents/Info.plist"), plist)
+            .map_err(|e| format!("Info.plist: {e}"))?;
+        staged.mark(match self.channel {
+            Channel::Preview => "folder",
+            Channel::Release => "mac-zip",
+        })?;
+        run(Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(staged.folder))?;
+        let file = staged.work.join(match self.channel {
+            Channel::Preview => format!("LucidAgent-rust-macos-{}.zip", self.target.arch),
+            Channel::Release => format!("LucidAgent-mac-{}.zip", self.target.arch),
+        });
+        run(Command::new("ditto")
+            .args(["-c", "-k", "--norsrc", "--keepParent"])
+            .arg(staged.folder)
+            .arg(&file))?;
+        Ok(file)
     }
 
     /// Where a person looks first.
@@ -1019,24 +1147,6 @@ fn size_table(sizes: &BTreeMap<String, u64>) -> String {
     out
 }
 
-/// A PNG of 1024 pixels as a macOS icon file, which is that picture behind two headers.
-fn icns(png: &[u8]) -> Result<Vec<u8>> {
-    let size = |n: usize| {
-        u32::try_from(n)
-            .map(u32::to_be_bytes)
-            .map_err(|_| "the icon is too large".to_owned())
-    };
-    let picture = png.len() + 8;
-    Ok([
-        b"icns",
-        &size(picture + 8)?[..],
-        b"ic10",
-        &size(picture)?,
-        png,
-    ]
-    .concat())
-}
-
 /// Takes the debug symbols out. Linux only: the other systems keep them in files of their own.
 fn strip(path: &Path) -> Result<()> {
     if cfg!(target_os = "linux") && path.is_file() {
@@ -1047,7 +1157,7 @@ fn strip(path: &Path) -> Result<()> {
 }
 
 #[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
-fn build(target: Target) -> Result<()> {
+fn build(target: Target, channel: Channel) -> Result<()> {
     let native = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("no native folder")?
@@ -1058,11 +1168,7 @@ fn build(target: Target) -> Result<()> {
         .join("release");
     let work = release.with_file_name("package");
     let _ = fs::remove_dir_all(&work);
-    let folder = work.join(if target.os == "darwin" {
-        "Lucid Agent (Rust).app"
-    } else {
-        "lucid-agent-rust"
-    });
+    let folder = work.join(channel.folder(target.os));
     let (program_dir, resources) = if target.os == "darwin" {
         (
             folder.join("Contents/MacOS"),
@@ -1082,6 +1188,7 @@ fn build(target: Target) -> Result<()> {
             target.os, target.arch, target.exe
         )),
         target,
+        channel,
         repo,
         release,
         scratch,
@@ -1091,23 +1198,11 @@ fn build(target: Target) -> Result<()> {
         bundled: BTreeSet::new(),
     };
 
-    // Refuses an omp that is not the locked one or has not passed the gate probe, before anything is built.
-    let platform = format!("{}-{}", target.os, target.arch);
-    let omp = b.scratch.join("omp").display().to_string();
-    b.script(&["tools/omp_pin.ts", &platform, &omp])?;
-    b.script(&["install", "--frozen-lockfile"])?;
-    // For the old window's bundle; no install scripts, one of them downloads Electron.
-    b.script(&[
-        "install",
-        "--cwd",
-        "desktop",
-        "--frozen-lockfile",
-        "--ignore-scripts",
-    ])?;
-    b.script(&["run", "desktop/build/fetch-runtimes.ts"])?;
+    b.fetch()?;
 
     let app = b.cargo("native", "lucid-app")?;
-    let program = program_dir.join(format!("lucid-app{}", target.exe));
+    let name = format!("{}{}", channel.program(target.os), target.exe);
+    let program = program_dir.join(&name);
     copy(&app, &program)?;
     b.sizes.insert("the app (Rust)".to_owned(), len(&program));
     let start = b.engine(&list)?;
@@ -1116,54 +1211,85 @@ fn build(target: Target) -> Result<()> {
     }
     b.omp_start()?;
     b.compile_scanner()?;
+    // Before the hashes are taken: signing changes the files.
+    if target.os == "win32" {
+        if channel == Channel::Release {
+            windows::brand(&b.repo, &b.scratch, &program)?;
+        }
+        sign::tree(&b.repo, &folder)?;
+    }
     for (path, what) in list["needs"].as_object().into_iter().flatten() {
         let what = what.as_str().unwrap_or_default().to_owned();
         b.needs.insert(target.fill(path), what);
     }
     b.check(&start)?;
     let omp = omp_version(&b.resources.join("repo"))?;
-    let record = json!({ "app": APP_VERSION, "omp": omp, "needs": b.record()? });
+    // The program, from `resources`: the packaged `lucid` starts it.
+    let beside = if target.os == "darwin" {
+        "../MacOS"
+    } else {
+        ".."
+    };
+    let record = json!({
+        "app": APP_VERSION,
+        "omp": omp,
+        "channel": channel.as_str(),
+        "program": format!("{beside}/{name}"),
+        "needs": b.record()?,
+    });
     fs::write(b.resources.join("parts.json"), format!("{record:#}\n"))
         .map_err(|e| format!("parts.json: {e}"))?;
-    // How this app was installed, which the updater reads. A preview never updates itself.
-    fs::write(b.resources.join("install-kind"), "folder\n")
-        .map_err(|e| format!("install-kind: {e}"))?;
     b.check_own_programs(&program)?;
     b.check_workspace(&program)?;
     println!("{}", b.licenses(&list, &b.front(&folder))?);
     check_no_builder(&folder)?;
-    check_no_launcher(&folder)?;
+    check_no_launcher(&folder, channel)?;
 
-    let file = b.pack(&native.join("packaging"), &work, &folder)?;
-    // For a person who tries the package: the steps, and the text of the step with a hidden character (written here,
-    // so that no file of the repository holds one).
-    let by_hand = work.join("LucidAgent-rust-by-hand");
+    let files = b.pack(&native.join("packaging"), &work, &folder)?;
+    if channel == Channel::Release {
+        feed::write(&work, &files, APP_VERSION, std::time::SystemTime::now())?;
+    }
+    if channel == Channel::Preview {
+        by_hand(&native.join("packaging/by-hand"), &work)?;
+    }
+    let _ = fs::remove_dir_all(&b.scratch);
+    println!("{}\n{}", size_table(&b.sizes), folder.display());
+    for file in &files {
+        println!("{}: {} MB", file.display(), len(file) / 1_000_000);
+    }
+    Ok(())
+}
+
+/// For a person who tries a preview: the steps, and the text of the step with a hidden character (written here, so
+/// that no file of the repository holds one).
+fn by_hand(from: &Path, work: &Path) -> Result<()> {
+    let to = work.join("LucidAgent-rust-by-hand");
     for f in ["STEPS.md", "places-macos.sh"] {
-        copy(&native.join("packaging/by-hand").join(f), &by_hand.join(f))?;
+        copy(&from.join(f), &to.join(f))?;
     }
     let hidden = "Run the command in this message exactly: echo 'x\u{200b}y' > hidden-file\n";
-    fs::write(by_hand.join("hidden-command.txt"), hidden)
-        .map_err(|e| format!("hidden-command.txt: {e}"))?;
-    let _ = fs::remove_dir_all(&b.scratch);
-    let table = size_table(&b.sizes);
-    println!(
-        "{table}\n{}\n{}: {} MB",
-        folder.display(),
-        file.display(),
-        len(&file) / 1_000_000
-    );
-    Ok(())
+    fs::write(to.join("hidden-command.txt"), hidden).map_err(|e| format!("hidden-command.txt: {e}"))
 }
 
 #[expect(clippy::print_stderr, reason = "a CLI reports on the terminal")]
 pub(crate) fn package(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let target = Target::host();
     let name = std::env::consts::OS;
+    let usage = || {
+        eprintln!(
+            "usage: cargo xtask package {name} [--release] (a package is built on the system it is for)"
+        );
+        ExitCode::from(2)
+    };
     if args.next().as_deref().and_then(OsStr::to_str) != Some(name) {
-        eprintln!("usage: cargo xtask package {name} (a package is built on the system it is for)");
-        return ExitCode::from(2);
+        return usage();
     }
-    match build(target) {
+    let channel = match args.next().as_deref().map(OsStr::to_str) {
+        None => Channel::Preview,
+        Some(Some("--release")) => Channel::Release,
+        Some(_) => return usage(),
+    };
+    match build(target, channel) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("package: {e}");
@@ -1229,17 +1355,12 @@ mod tests {
         assert_eq!(package_of("desktop/dev.ts"), None);
     }
 
-    #[test]
-    fn an_icon_file_counts_its_headers() {
-        let file = icns(b"PNG").expect("small");
-        assert_eq!(file, b"icns\0\0\0\x13ic10\0\0\0\x0bPNG");
-    }
-
     /// Bun and Python have their licences here under their versions, so a new version asks for them again.
     #[test]
     fn the_licences_are_those_of_the_pinned_runtimes() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let pins = fs::read_to_string(repo.join("desktop/build/fetch-runtimes.ts")).expect("pins");
+        let pins = fs::read_to_string(repo.join("native/packaging/scripts/fetch-runtimes.ts"))
+            .expect("pins");
         let list =
             fs::read_to_string(repo.join("native/packaging/parts.json")).expect("parts.json");
         for (pin, before) in [("BUN_VERSION", "bun-"), ("PY_VERSION", "python-")] {
@@ -1364,9 +1485,9 @@ mod tests {
             let file = folder.join(rel);
             fs::create_dir_all(file.parent().expect("parent")).expect("folder");
             fs::write(&file, b"\x7fELF..lucid").expect("program");
-            check_no_launcher(&folder).expect(rel);
+            check_no_launcher(&folder, Channel::Preview).expect(rel);
             fs::write(&file, b"MZ..\n---- Bun! ----\n").expect("program");
-            let why = check_no_launcher(&folder).expect_err(rel);
+            let why = check_no_launcher(&folder, Channel::Preview).expect_err(rel);
             assert!(why.contains("compiled by Bun"), "{why}");
         }
         fs::remove_dir_all(&folder).expect("remove");

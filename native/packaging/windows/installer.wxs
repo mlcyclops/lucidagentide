@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (c) 2026 TechLead 187 LLC
+     SPDX-License-Identifier: BUSL-1.1
+
+     LucidAgent-win-x64.msi, per machine, for management tools. It has the upgrade code of the Electron app's MSI, so
+     it replaces that one. `cargo xtask package windows release` passes Version, Source (the app's folder) and Icon,
+     and compiles it with the list of the app's files that heat.exe writes (component group AppFiles). -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="LucidAgentIDE" Language="1033" Version="$(var.Version)" Manufacturer="TECHLEAD 187 LLC"
+           UpgradeCode="2568ebca-6784-4546-9463-9765440afaf3">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Lucid Agent is installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="app.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="app.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="LucidAgentIDE" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <!-- The shortcuts and lucid:// for every user; the app also registers the link for who starts it. -->
+      <Component Id="Links" Guid="6c1f1d3e-4a0e-4d57-9a53-2f0c9f1b7a41" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\Classes\lucid" Type="string" Value="URL:lucid" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\lucid" Name="URL Protocol" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\lucid\shell\open\command" Type="string"
+                       Value="&quot;[INSTALLFOLDER]LucidAgentIDE.exe&quot; &quot;%1&quot;" />
+        <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Lucid Agent"
+                  Target="[INSTALLFOLDER]LucidAgentIDE.exe" WorkingDirectory="INSTALLFOLDER" Icon="app.ico" />
+        <Shortcut Id="Desktop" Directory="DesktopFolder" Name="Lucid Agent"
+                  Target="[INSTALLFOLDER]LucidAgentIDE.exe" WorkingDirectory="INSTALLFOLDER" Icon="app.ico" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="Links" />
+    </Feature>
+
+    <!-- What runs from the folder is ended before its files are replaced or removed. -->
+    <CustomAction Id="SetStopApp" Property="WixQuietExecCmdLine"
+                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]resources\windows\cleanup.ps1&quot; -InstallDir &quot;[INSTALLFOLDER].&quot;" />
+    <CustomAction Id="StopApp" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+    <!-- A real removal takes the tasks, the `lucid` command and the links away: as the user for what is theirs, and
+         as the system for every user's tasks. -->
+    <CustomAction Id="SetCleanUpUser" Property="CleanUpUser"
+                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]resources\windows\cleanup.ps1&quot; -InstallDir &quot;[INSTALLFOLDER].&quot; -Uninstall" />
+    <CustomAction Id="CleanUpUser" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="deferred" Impersonate="yes"
+                  Return="ignore" />
+    <CustomAction Id="SetCleanUpAll" Property="CleanUpAll"
+                  Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]resources\windows\cleanup.ps1&quot; -InstallDir &quot;[INSTALLFOLDER].&quot; -Uninstall" />
+    <CustomAction Id="CleanUpAll" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="SetStopApp" After="CostFinalize">Installed OR WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="StopApp" After="SetStopApp">Installed OR WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="SetCleanUpUser" Before="CleanUpUser">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CleanUpUser" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="SetCleanUpAll" Before="CleanUpAll">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CleanUpAll" After="CleanUpUser">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

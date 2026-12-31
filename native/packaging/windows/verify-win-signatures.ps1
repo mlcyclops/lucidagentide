@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TechLead 187 LLC
 # SPDX-License-Identifier: BUSL-1.1
 
-# desktop/build/verify-win-signatures.ps1 - the "Verify Authenticode signatures" step of build-desktop.yml
+# native/packaging/windows/verify-win-signatures.ps1 - the "Verify Authenticode signatures" step of build-desktop.yml
 # and build-creator.yml, run on the Windows runner after electron-builder and before anything uploads.
 #
 # P-RELEASE.6 (ADR-0447): every installer and the app exe carry a VALID Authenticode signature from the
@@ -15,13 +15,14 @@
 # those bytes, and re-signing them is what broke MXC in issue #735.
 param(
   [Parameter(Mandatory = $true)] [string] $ReleaseDir,
-  [string[]] $InstallerExtensions = @('.exe')
+  [string[]] $InstallerExtensions = @('.exe'),
+  [string] $UnpackedDir = ''
 )
 $ErrorActionPreference = "Stop"
 
 $Publisher = 'TECHLEAD 187 LLC'
 $PeExtensions = @('.exe', '.dll', '.node', '.pyd')
-$unpacked = Join-Path $ReleaseDir 'win-unpacked'
+$unpacked = if ($UnpackedDir) { $UnpackedDir } else { Join-Path $ReleaseDir 'win-unpacked' }
 $mxcPrefix = (Join-Path $unpacked 'resources\mxc') + [IO.Path]::DirectorySeparatorChar
 
 $installers = @(Get-ChildItem -LiteralPath $ReleaseDir -File | Where-Object { $_.Extension -in $InstallerExtensions })

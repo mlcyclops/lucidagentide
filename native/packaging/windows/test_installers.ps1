@@ -1,0 +1,146 @@
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+
+# Tries the built Windows installers on a clean machine with administrator rights (a hosted runner; it installs and
+# removes for real). Never run this on a computer somebody uses.
+#   test_installers.ps1 -Dir <folder with LucidAgent-Setup.exe and LucidAgent-win-x64.msi> -Released 2.8.4
+# Setup: over the released Electron app while it runs, as electron-updater starts it; the start of the new app and its
+# `lucid`; over itself while it runs; the uninstaller; back to the released app. MSI: over the released MSI; removal.
+param(
+  [Parameter(Mandatory = $true)] [string] $Dir,
+  [Parameter(Mandatory = $true)] [string] $Released
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$script:failed = 0
+
+function Check([bool] $ok, [string] $what) {
+  if ($ok) { Write-Host "ok    $what" } else { Write-Host "::error::$what"; $script:failed++ }
+}
+function Run([string] $file, [string[]] $arguments) {
+  $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+  if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "$file did not end" }
+  $p.ExitCode
+}
+function Wait-Until([scriptblock] $done, [int] $seconds) {
+  for ($i = 0; $i -lt $seconds * 5; $i++) {
+    if (& $done) { return $true }
+    Start-Sleep -Milliseconds 200
+  }
+  $false
+}
+
+$work = Join-Path $env:RUNNER_TEMP 'lucid-installers'
+New-Item -ItemType Directory -Force $work | Out-Null
+$setup = (Resolve-Path (Join-Path $Dir 'LucidAgent-Setup.exe')).Path
+$msi = (Resolve-Path (Join-Path $Dir 'LucidAgent-win-x64.msi')).Path
+$from = "https://github.com/mlcyclops/lucidagentide/releases/download/v$Released"
+$oldSetup = Join-Path $work 'old-Setup.exe'
+$oldMsi = Join-Path $work 'old.msi'
+Invoke-WebRequest "$from/LucidAgent-Setup.exe" -OutFile $oldSetup
+Invoke-WebRequest "$from/LucidAgent-$Released-x64.msi" -OutFile $oldMsi
+
+$app = "$env:LOCALAPPDATA\Programs\LucidAgentIDE"
+$uninstaller = "$app\Uninstall LucidAgentIDE.exe"
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\06dfb053-4084-54aa-85ca-1f4e4d9425da'
+$links = @("$([Environment]::GetFolderPath('Desktop'))\Lucid Agent.lnk", "$([Environment]::GetFolderPath('Programs'))\Lucid Agent.lnk")
+$marker = "$env:APPDATA\lucidagentide-desktop\installer-test-data.txt"
+New-Item -ItemType Directory -Force (Split-Path $marker) | Out-Null
+Set-Content -LiteralPath $marker 'kept'
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+function Get-Running { Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$app\", 'OrdinalIgnoreCase') } }
+function Get-Job-Task { Get-ScheduledTask -TaskName 'LUCID Job installer-test' -ErrorAction SilentlyContinue }
+
+# The app is started with an empty home of its own.
+$real = @{ USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
+$blank = Join-Path $work 'home'
+New-Item -ItemType Directory -Force "$blank\AppData\Roaming", "$blank\AppData\Local" | Out-Null
+function Use-Blank-Home { $env:USERPROFILE = $blank; $env:APPDATA = "$blank\AppData\Roaming"; $env:LOCALAPPDATA = "$blank\AppData\Local" }
+function Use-Real-Home { foreach ($k in $real.Keys) { Set-Item "env:$k" $real[$k] } }
+function Start-App { Use-Blank-Home; $env:LUCID_JOB_OS_TASKS = '0'; Start-Process "$app\LucidAgentIDE.exe"; Use-Real-Home }
+
+Write-Host "--- released app $Released"
+Check ((Run $oldSetup '/S', '/currentuser') -eq 0) 'the released Setup installs'
+Check (Test-Path "$app\resources\app.asar") 'the released app is installed'
+schtasks /Create /TN 'LUCID Job installer-test' /SC ONCE /ST 23:59 /TR 'cmd /c exit' /F | Out-Null
+Start-App
+Check (Wait-Until { Get-Running } 60) 'the released app runs'
+
+Write-Host '--- update, as electron-updater starts it'
+Check ((Run $setup '/S', '--updated') -eq 0) 'Setup installs over the running released app'
+Check (-not (Test-Path "$app\resources\app.asar")) 'the old program is gone'
+Check ((Get-Content "$app\resources\install-kind" -Raw).Trim() -eq 'nsis') 'install-kind is nsis'
+Check ((Get-Item "$app\LucidAgentIDE.exe").VersionInfo.CompanyName -eq 'TECHLEAD 187 LLC') 'the program names its maker'
+Check ((icacls $app | Out-String) -match 'ALL APPLICATION PACKAGES') 'sandboxes may read the program'
+Check ((Get-Content $marker) -eq 'kept') 'the old data is untouched'
+Check ([bool](Get-Job-Task)) "the scheduled job's task stays"
+Check (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) 'desktop and Start menu shortcuts'
+
+Write-Host '--- the new app'
+$said = Join-Path $work 'check-install.txt'
+Use-Blank-Home
+$p = Start-Process "$app\LucidAgentIDE.exe" '--check-install' -Wait -PassThru -RedirectStandardOutput $said
+Use-Real-Home
+Get-Content $said
+Check ($p.ExitCode -eq 0) '--check-install'
+Start-App
+Check (Wait-Until { try { (Invoke-RestMethod -TimeoutSec 2 http://127.0.0.1:5319/api/health).ok } catch { $false } } 180) 'the app starts and its engine answers on the release port'
+Use-Blank-Home
+$version = & "$app\resources\repo\bin\lucid.exe" --no-engine --version 2>&1 | Out-String
+$code = $LASTEXITCODE
+Use-Real-Home
+Write-Host $version
+Check ($code -eq 0) 'lucid --version'
+Check (Wait-Until { Test-Path "$blank\AppData\Local\Microsoft\WindowsApps\lucid.cmd" } 30) 'the lucid command is written'
+Check (Wait-Until { (Get-ItemProperty 'HKCU:\Software\Classes\lucid\shell\open\command' -ErrorAction SilentlyContinue).'(default)' -like "*$app*" } 30) 'lucid:// opens this app'
+
+Write-Host '--- over itself, while it runs'
+Check ((Run $setup '/S') -eq 0) 'Setup installs over the running app'
+Check (-not (Get-Running)) 'the running app was closed'
+
+Write-Host '--- uninstall'
+Use-Blank-Home
+[void](Run $uninstaller '/currentuser', '/S')
+Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path $uninstaller) } 90) 'the uninstaller ends'
+Use-Real-Home
+Check (-not (Test-Path $app)) 'no program is left'
+Check (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) 'no shortcut is left'
+Check (-not (Get-Job-Task)) 'no task is left'
+Check (-not (Test-Path "$blank\AppData\Local\Microsoft\WindowsApps\lucid.cmd")) 'no lucid command is left'
+Check (-not (Test-Path 'HKCU:\Software\Classes\lucid')) 'no lucid:// link is left'
+Check ([Environment]::GetEnvironmentVariable('Path', 'User') -eq $userPath) 'PATH is as before'
+Check ((Get-Content $marker) -eq 'kept') 'the data stays'
+
+Write-Host '--- back to the released app'
+Check ((Run $setup '/S') -eq 0) 'Setup installs'
+Check ((Run $oldSetup '/S', '/currentuser') -eq 0) 'the released Setup installs over it'
+Check (Test-Path "$app\resources\app.asar") 'the released app is back'
+Check (-not (Test-Path "$app\resources\install-kind")) 'the Rust app is gone'
+Check ((Get-Content $marker) -eq 'kept') 'the data stays'
+[void](Run $uninstaller '/currentuser', '/S')
+Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path $uninstaller) } 90) 'the released app uninstalls'
+
+Write-Host '--- MSI'
+$all = "$env:ProgramFiles\LucidAgentIDE"
+function Get-Msi { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'LucidAgentIDE' }
+function Msi([string] $verb, [string] $package) { Run 'msiexec.exe' $verb, "`"$package`"", '/qn', '/norestart', '/l*v', "`"$work\msi.log`"" }
+Check ((Msi '/i' $oldMsi) -eq 0) 'the released MSI installs'
+Check ((Msi '/i' $msi) -eq 0) 'the MSI installs over it'
+Check (@(Get-Msi).Count -eq 1) 'one installed program'
+Check (-not (Test-Path "$all\resources\app.asar")) 'the old program is gone'
+Check ((Get-Content "$all\resources\install-kind" -Raw).Trim() -eq 'msi') 'install-kind is msi'
+Use-Blank-Home
+$p = Start-Process "$all\LucidAgentIDE.exe" '--check-install' -Wait -PassThru -RedirectStandardOutput $said
+Use-Real-Home
+Check ($p.ExitCode -eq 0) '--check-install'
+schtasks /Create /TN 'LUCID Job installer-test' /SC ONCE /ST 23:59 /TR 'cmd /c exit' /F | Out-Null
+Check ((Msi '/x' $msi) -eq 0) 'the MSI removes'
+Check (-not (Test-Path $all)) 'no program is left'
+Check (@(Get-Msi).Count -eq 0) 'no entry is left'
+Check (-not (Get-Job-Task)) 'no task is left'
+Check (-not (Test-Path 'HKLM:\Software\Classes\lucid')) 'no lucid:// link is left'
+Check ((Get-Content $marker) -eq 'kept') 'the data stays'
+if ($script:failed) { Get-Content "$work\msi.log" -Tail 60 -ErrorAction SilentlyContinue }
+
+Write-Host "$($script:failed) checks failed"
+exit ([int] ($script:failed -gt 0))

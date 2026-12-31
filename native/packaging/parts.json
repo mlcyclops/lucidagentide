@@ -7,6 +7,7 @@
     "tools/git-broker/git_shim.ts",
     "node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js"
   ],
+  "release": { "//": "what only a release holds: the launcher's program, which the browser relay's host runs", "run": ["harness/launcher/lucid_acp.ts"] },
   "imported_only": {
     "the TypeScript `lucid` launcher is not in a package; the engine imports a few modules of its folder, and only those go in": ["harness/launcher/**"]
   },
@@ -50,10 +51,10 @@
     { "name": "the `lucid` terminal command", "cargo": "native/crates/lucid-cli", "bin": "lucid", "to": "repo/bin/lucid", "os": "darwin" },
     { "name": "the `lucid` terminal command", "cargo": "native/crates/lucid-cli", "bin": "lucid", "to": "repo/bin/lucid", "os": "linux" },
     { "name": "the `lucid` terminal command", "cargo": "native/crates/lucid-cli", "bin": "lucid", "to": "repo/bin/lucid.exe", "os": "win32" },
-    { "name": "Secure Enclave helper", "script": ["run", "desktop/build/compile-sep.ts"], "from": "bin/lucid-sep", "to": "repo/bin/lucid-sep", "os": "darwin", "license": "own" },
+    { "name": "Secure Enclave helper", "script": ["run", "native/packaging/scripts/compile-sep.ts"], "from": "bin/lucid-sep", "to": "repo/bin/lucid-sep", "os": "darwin", "license": "own" },
     { "name": "small Rust programs", "cargo": "native/crates/lucid-base", "bin": "lucid-appcontainer", "to": "repo/bin/lucid-appcontainer.exe", "os": "win32" },
     { "name": "OpenGL in software (Mesa), loaded only on a Windows without OpenGL 2", "script": ["run", "native/packaging/windows/fetch_software_gl.ts", "bin/software-gl"], "from": "bin/software-gl", "to": "software-gl", "needs": { "*": "opengl32.dll" }, "os": "win32", "license": ["native/packaging/windows/software-gl-license.txt"] },
-    { "name": "MXC sandbox", "script": ["run", "desktop/build/fetch-mxc.ts"], "from": "desktop/mxc/{os}-{arch}", "to": "mxc/{os}-{arch}", "needs": { "*": "wxc-exec.exe" }, "os": "win32", "license": ["native/packaging/licenses/mxc-1.0.0.md"] }
+    { "name": "MXC sandbox", "script": ["run", "native/packaging/scripts/fetch-mxc.ts"], "from": "desktop/mxc/{os}-{arch}", "to": "mxc/{os}-{arch}", "needs": { "*": "wxc-exec.exe" }, "os": "win32", "license": ["native/packaging/licenses/mxc-1.0.0.md"] }
   ],
   "vendored": {
     "repo/desktop/renderer/vendor/katex/": ["node_modules/katex/LICENSE"]

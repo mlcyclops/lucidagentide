@@ -1,12 +1,19 @@
 name: Package the Rust app
 
-# Builds the Rust app to install, for three systems, and keeps the files for two weeks. By hand only:
+# Builds the Rust app to install, for three systems, tries the installers and keeps the files for two weeks. By hand
+# only:
 #   git push origin HEAD:refs/heads/package/<name>
-# and delete the branch after. (workflow_dispatch would need this file on the default branch.)
+# and delete the branch after. (workflow_dispatch would need this file on the default branch.) Windows files are
+# signed only from a branch package/sign-<name>, and only when the Azure secrets are there; else they are unsigned,
+# and the run says so.
+#
+# Each system builds twice: the preview (runs beside the released app) and the release (takes its place, with
+# latest*.yml for the updater). Nothing is published.
 #
 # All three are built on our own runners. Linux is built on Ubuntu 24.04, so the packages need glibc 2.39 or
 # newer (Ubuntu 24.04, Debian 13, Fedora 40). macOS is built on our ARM runner; there is no Intel build. The Mac
-# and Windows machines stay between runs, so the last step deletes the build there.
+# and Windows machines stay between runs, so the last step deletes the build there. The installers that install for
+# real are tried on clean hosted machines, which are free for this public repository.
 
 on:
   push:
@@ -24,12 +31,14 @@ env:
   CARGO_INCREMENTAL: "0"
   # The Windows machine stays and its runners share one rustup: another job may change the default toolchain.
   RUSTUP_TOOLCHAIN: "1.100"
+  # The last release of the Electron app, which the installers have to replace.
+  ELECTRON_RELEASED: "2.8.4"
 
 jobs:
   package:
     name: ${{ matrix.system }}
     runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -51,22 +60,22 @@ jobs:
           toolchain: "1.100"
       - name: Bun, the version the package holds
         shell: bash
-        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' desktop/build/fetch-runtimes.ts)" >> "$GITHUB_ENV"
+        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' native/packaging/scripts/fetch-runtimes.ts)" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
       - name: WebKitGTK, ALSA headers, and a screen to start the app on (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy file binutils
       # Checks on the way that the package takes only the omp of the lock file that the gate probe has passed, that the
       # built app uses its own Bun, omp and Python, and that it refuses without one of them.
-      - name: Build the package
+      - name: Build the preview
         shell: bash
         working-directory: native
         run: |
           set -o pipefail
           cargo xtask package ${{ matrix.system }} | tee package.log
-          { echo "### ${{ matrix.system }}"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### ${{ matrix.system }}, preview"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Start it, wait for its engine, and run its lucid
         shell: bash
         run: tools/package_start.sh native/target/package
@@ -77,7 +86,68 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
-      # After the upload, so that the package is there whatever these say. They need WebKitGTK and a screen
+
+      - name: Sign, when this is a signing branch and the secrets are there (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          ASKED: ${{ startsWith(github.ref, 'refs/heads/package/sign-') && '1' || '' }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          if [[ -n "$ASKED" && -n "$AZURE_CLIENT_ID" ]]; then
+            echo "LUCID_WIN_AZURE_SIGN=1" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=Unsigned::the Windows installers of this run are NOT signed"
+          fi
+      - name: Stage Azure Artifact Signing tools (Windows)
+        if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
+        shell: pwsh
+        run: ./native/packaging/windows/stage-trusted-signing.ps1
+      - name: Build the release
+        shell: bash
+        working-directory: native
+        env:
+          # Read by the signing module only, and only when LUCID_WIN_AZURE_SIGN is 1.
+          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: |
+          set -o pipefail
+          cargo xtask package ${{ matrix.system }} --release | tee release.log
+          { echo "### ${{ matrix.system }}, release"; sed -n '/^| part/,$p' release.log; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the Authenticode signatures (Windows)
+        if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
+        shell: pwsh
+        run: ./native/packaging/windows/verify-win-signatures.ps1 -ReleaseDir native/target/package -UnpackedDir native/target/package/LucidAgentIDE
+      - name: The Mac app keeps the released app's identity and starts its own programs (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          ditto -x -k native/target/package/LucidAgent-mac-arm64.zip "$work"
+          app="$work/LucidAgentIDE.app"
+          codesign --verify --deep --strict "$app"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = com.lucidagentide.desktop ]
+          [ "$(cat "$app/Contents/Resources/install-kind")" = mac-zip ]
+          env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/MacOS/LucidAgentIDE" --check-install
+          env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/Resources/repo/bin/lucid" --no-engine --version
+          rm -rf "$work"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lucid-agent-release-${{ matrix.system }}
+          path: |
+            native/target/package/LucidAgent-Setup.exe
+            native/target/package/LucidAgent-win-x64.msi
+            native/target/package/LucidAgent-mac-arm64.zip
+            native/target/package/LucidAgent-x86_64.AppImage
+            native/target/package/lucidagentide-desktop_*.deb
+            native/target/package/lucidagentide-desktop-*.rpm
+            native/target/package/latest*.yml
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      # After the uploads, so that the packages are there whatever these say. They need WebKitGTK and a screen
       # (native/crates/lucid-webview/PORTING.md, "The agent's browser").
       - name: The agent's browser on real pages (Linux)
         if: runner.os == 'Linux'
@@ -98,3 +168,62 @@ jobs:
         if: always() && runner.os != 'Linux'
         shell: bash
         run: rm -rf native/target
+
+  installers-windows:
+    name: try the Windows installers
+    needs: package
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lucid-agent-release-windows
+          path: release
+      - name: Install, update, uninstall
+        shell: powershell
+        run: ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED
+
+  installers-linux:
+    name: try the ${{ matrix.kind }}
+    needs: package
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: deb, image: "debian:trixie", old: "lucidagentide-desktop_2.8.4_amd64.deb" }
+          - { kind: rpm, image: "fedora:43", old: "lucidagentide-desktop-2.8.4.x86_64.rpm" }
+          - { kind: appimage, image: "ubuntu:24.04", old: "" }
+    steps:
+      - name: Tools of the test
+        if: matrix.kind == 'appimage'
+        run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates xvfb xauth libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libgl1 libegl1 libasound2t64
+      - name: Tools of the test (deb)
+        if: matrix.kind == 'deb'
+        run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lucid-agent-release-linux
+          path: release
+      - name: Install, upgrade over the released package, remove
+        env:
+          OLD: ${{ matrix.old }}
+        run: |
+          set -e
+          if [ -n "$OLD" ]; then
+            mkdir -p old
+            curl -fsSL -o "old/$OLD" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$ELECTRON_RELEASED/$OLD"
+            sh native/packaging/linux/test_packages.sh release ${{ matrix.kind }} "old/$OLD"
+          else
+            sh native/packaging/linux/test_packages.sh release ${{ matrix.kind }}
+          fi
