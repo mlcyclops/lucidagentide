@@ -5,7 +5,7 @@
 # usage: fedora_root.sh <new folder>
 #
 # Unpacks the root folder of Fedora's container image there, for a machine that can run no container: the rpm test runs
-# in it under proot. Needs curl, jq and tar.
+# in it by chroot. Needs curl, jq and tar.
 set -eu
 root=$1
 api=https://registry.fedoraproject.org/v2/fedora
@@ -19,4 +19,9 @@ for layer in $(get "$api/manifests/$digest" | jq -r '.layers[].digest'); do
     tar -xf "$root.layer" -C "$root"
 done
 rm -f "$root.layer"
+# A chroot that may mount nothing and make no device: a plain file takes the output, and the names of the network's
+# servers come along.
+: >"$root/dev/null"
+chmod 666 "$root/dev/null"
+cp /etc/resolv.conf "$root/etc/resolv.conf"
 [ -x "$root/usr/bin/dnf" ] || { echo "FAIL: no Fedora was unpacked into $root" >&2; exit 1; }

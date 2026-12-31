@@ -13,7 +13,7 @@ name: Package the Rust app
 # All three are built on our own runners. Linux is built on Ubuntu 24.04, so the packages need glibc 2.39 or
 # newer (Ubuntu 24.04, Debian 13, Fedora 40). macOS is built on our ARM runner; there is no Intel build. The Mac
 # and Windows machines stay between runs, so the last step deletes the build there. The installers are tried on our own
-# runners too: each Linux job has a fresh container (the rpm in an unpacked Fedora under proot, as a runner can run no
+# runners too: each Linux job has a fresh container (the rpm in an unpacked Fedora by chroot, as a runner can run no
 # container of its own); the Windows test installs for real, one at a time, and removes everything before and after.
 
 on:
@@ -241,14 +241,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo sh native/packaging/linux/test_packages.sh release deb "old/${{ matrix.old }}"
+      # A runner can run no container, so an unpacked Fedora and chroot; dnf crashes under proot. There is no /proc,
+      # so the engine cannot run there: the deb and the AppImage run the same app.
       - name: Install, upgrade over the released package, remove (rpm, in an unpacked Fedora)
         if: matrix.kind == 'rpm'
         run: |
-          sudo apt-get update && sudo apt-get install -y proot jq
-          sh native/packaging/linux/fedora_root.sh "$RUNNER_TEMP/fedora"
-          # -k: dnf crashes under this proot with the system calls of a newer kernel, so it is told of an older one.
-          PROOT_TMPDIR="$RUNNER_TEMP" proot -k 5.4.0 -S "$RUNNER_TEMP/fedora" -b "$PWD:/work" -w /work \
-            /bin/sh native/packaging/linux/test_packages.sh release rpm "old/${{ matrix.old }}"
+          sudo apt-get update && sudo apt-get install -y jq
+          root="$RUNNER_TEMP/fedora"
+          sh native/packaging/linux/fedora_root.sh "$root"
+          mkdir "$root/work"
+          cp -a release old native/packaging/linux/test_packages.sh "$root/work"
+          sudo chroot "$root" /bin/sh -c 'cd /work && sh test_packages.sh release rpm "old/${{ matrix.old }}"'
       - name: Start it (AppImage)
         if: matrix.kind == 'appimage'
         run: |

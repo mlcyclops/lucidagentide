@@ -6,7 +6,8 @@
 #
 # Checks what `cargo xtask package linux --release` put into <folder>, as root inside ONE clean container or machine:
 # it installs and removes the package there. deb: Debian 13 or Ubuntu 24.04; rpm: Fedora; appimage: any of these with
-# the app's libraries, xvfb and curl installed. With a released package (kept outside <folder>) the upgrade from it is checked too.
+# the app's libraries, xvfb and curl installed. With a released package (kept outside <folder>) the upgrade from it is
+# checked too. Without /proc (a chroot that may not mount it) the engine cannot run: only --version of the app does.
 set -eu
 name=lucidagentide-desktop
 app=/opt/LucidAgentIDE
@@ -33,10 +34,14 @@ installed_ok() {
     [ "$(readlink -f "$link")" = "$app/$name" ] || fail "$link does not lead to the program"
     said=$("$link" --version) || fail "$name --version"
     [ "$said" = "$version" ] || fail "$name --version says $said, not $version"
-    "$link" --check-install || fail "$name --check-install"
-    said=$("$app/resources/repo/bin/lucid" --version) || fail "lucid --version"
-    echo "lucid --version: $said"
-    case $said in *[0-9].[0-9]*) ;; *) fail "lucid --version names no version" ;; esac
+    if [ -e /proc/self/exe ]; then
+        "$link" --check-install || fail "$name --check-install"
+        said=$("$app/resources/repo/bin/lucid" --version) || fail "lucid --version"
+        echo "lucid --version: $said"
+        case $said in *[0-9].[0-9]*) ;; *) fail "lucid --version names no version" ;; esac
+    else
+        echo "SKIPPED: --check-install and lucid --version (no /proc here)"
+    fi
     [ "$(cat "$app/resources/install-kind")" = "$kind" ] || fail "install-kind is not $kind"
     grep -qx "Exec=$app/$name %U" "$entry" || fail "the menu entry starts something else"
     grep -qx 'MimeType=x-scheme-handler/lucid;' "$entry" || fail "the menu entry takes no lucid: links"
