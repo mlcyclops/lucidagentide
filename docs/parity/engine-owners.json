@@ -435,6 +435,16 @@
       ]
     },
     {
+      "name": "system",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "ANY /api/system"
+      ],
+      "lent": ["GET /api/system"],
+      "files": []
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -695,7 +705,6 @@
         "POST /api/skill",
         "POST /api/skill/activated",
         "ANY /api/subagents",
-        "ANY /api/system",
         "ANY /api/timeline",
         "POST /api/timeline/session",
         "POST /api/tool/meta",
