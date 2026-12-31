@@ -782,7 +782,7 @@ impl Composer {
                     .max_height(max)
                     .min_scrolled_height(max)
                     .show(ui, |ui| {
-                        let field = ui.add(
+                        let mut field = ui.add(
                             TextEdit::multiline(&mut self.text)
                                 .id(id)
                                 .frame(Frame::NONE)
@@ -791,7 +791,7 @@ impl Composer {
                                 .desired_width(f32::INFINITY)
                                 .layouter(&mut layouter),
                         );
-                        clipboard_menu(&field, &mut self.text);
+                        clipboard_menu(&mut field, &mut self.text);
                     })
                     .content_size
                     .y

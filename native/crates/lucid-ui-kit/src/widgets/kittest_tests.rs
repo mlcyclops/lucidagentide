@@ -115,7 +115,7 @@ fn a_secret_fields_menu_keeps_cut_and_copy_off() {
     let own = |ui: &mut egui::Ui, value: &mut String| {
         let name = ui.label("Passphrase");
         let resp = ui.add(egui::TextEdit::singleline(value).password(true));
-        super::secret_clipboard_menu(&resp.labelled_by(name.id), value);
+        super::secret_clipboard_menu(&mut resp.labelled_by(name.id), value);
     };
     let kit = |ui: &mut egui::Ui, value: &mut String| {
         super::secret_field(ui, value, "Passphrase");

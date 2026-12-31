@@ -25,7 +25,7 @@ use lucid_ui_kit::paint::{alpha, box_shadows, mix, paint_icon};
 use lucid_ui_kit::parts::{Button, ButtonKind};
 use lucid_ui_kit::type_scale::SMALL;
 use lucid_ui_kit::widgets::tip_text::tip_esc;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, keep_clear, tooltip};
 
 use super::ChatArea;
 use crate::areas::{AreaCtx, EngineCall};
@@ -316,6 +316,7 @@ fn pill(ui: &mut Ui, column: Rect, view: &View, state: &State, now: f64) -> (f32
         .max(column.top());
     let left = (column.center().x - size.x / 2.0).round();
     let rect = Rect::from_min_size(pos2(left, top), size);
+    keep_clear(&egui, rect);
 
     let painter = ui.painter_at(column);
     paint_body(&painter, rect, state.ring, now);

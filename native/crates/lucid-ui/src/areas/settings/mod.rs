@@ -8,6 +8,8 @@
 //! The shell draws it inside its overlay and owns Esc and the close button. Cards that are not
 //! ported yet show an honest one-line note instead of a body.
 
+use lucid_ui_kit::widgets::clipboard_menu;
+use lucid_ui_kit::widgets::keep_clear;
 use std::collections::{HashMap, HashSet};
 
 use egui::{Align, Rect, ScrollArea, Sense, TextEdit, Ui, WidgetInfo, pos2, vec2};
@@ -183,6 +185,7 @@ impl SettingsArea {
         let part = &l.panel_head;
         let height = part.pad.top + BUTTON + part.pad.bottom + 1.0;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        keep_clear(ui.ctx(), rect);
         let rule = rect.with_min_y(rect.bottom() - 1.0);
         hairline(ui.painter(), rule, l.line_soft);
         let mid = rect.top() + part.pad.top + BUTTON / 2.0;
@@ -463,7 +466,8 @@ fn search_box(ui: &mut Ui, query: &mut String) -> egui::Response {
         pos2(rect.left() + lead, rect.top() + 6.0),
         pos2(rect.right() - part.margin().rightf(), rect.bottom() - 6.0),
     );
-    let resp = ui.put(inner, edit.desired_width(inner.width()));
+    let mut resp = ui.put(inner, edit.desired_width(inner.width()));
+    clipboard_menu(&mut resp, query);
     ui.ctx()
         .accesskit_node_builder(resp.id, |n| n.set_label("Search settings"));
     let face = if resp.has_focus() {

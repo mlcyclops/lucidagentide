@@ -15,7 +15,7 @@ use lucid_ui_kit::parts::form::Chip;
 use lucid_ui_kit::parts::thread::chevron;
 use lucid_ui_kit::parts::{Button, ButtonKind, Chosen, paint_part, set_face};
 use lucid_ui_kit::type_scale::{MICRO, ROW, SMALL, TypeStyle};
-use lucid_ui_kit::widgets::{Popover, field_id, tooltip};
+use lucid_ui_kit::widgets::{Popover, clipboard_menu, field_id, tooltip};
 
 use super::layout::{
     self, CARD_GAP, CARD_MIN_H, CardRect, CardSize, FitWeight, default_card_w, focus_plan,
@@ -612,7 +612,7 @@ fn rename_field(
     old: &str,
 ) {
     let l = look(ui.ctx());
-    let r = boxed_line(
+    let mut r = boxed_line(
         ui,
         &l.board_rename,
         150.0,
@@ -620,6 +620,7 @@ fn rename_field(
             .char_limit(BOARD_NAME_MAX)
             .id(Id::unique(("fleet-board-rename", &rn.id))),
     );
+    clipboard_menu(&mut r, &mut rn.buf);
     ui.ctx()
         .accesskit_node_builder(r.id, |n| n.set_label("Board name"));
     if std::mem::take(&mut rn.focus) {
@@ -1156,7 +1157,7 @@ fn group_menu(ui: &Ui, d: &mut Dock, lane: &Lane, anchor: Rect) {
                     .job(ui.ctx(), "New group\u{2026}", l.txt_4, f32::INFINITY);
             let room = ui.available_width() - w - 6.0;
             let new = field_id(ui, "New group");
-            let field = boxed_line(
+            let mut field = boxed_line(
                 ui,
                 &l.spawn_input,
                 room,
@@ -1165,6 +1166,7 @@ fn group_menu(ui: &Ui, d: &mut Dock, lane: &Lane, anchor: Rect) {
                     .hint_text(hint)
                     .char_limit(40),
             );
+            clipboard_menu(&mut field, &mut buf);
             ui.ctx()
                 .accesskit_node_builder(field.id, |n| n.set_label("New group"));
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));

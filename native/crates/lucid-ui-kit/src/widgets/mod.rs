@@ -27,12 +27,12 @@ mod toast;
 
 pub use controls::{button, icon_button, one_line_label, tooltip};
 pub use palette::CommandPalette;
-pub use popover::Popover;
+pub use popover::{Popover, raise_panel};
 pub use text_field::{
     clipboard_menu, field_id, field_inset, menu_at, secret_clipboard_menu, secret_field,
     secret_field_hint, text_field, text_field_hint,
 };
-pub use toast::{ToastAction, ToastOpts, ToastStack, ToastTone};
+pub use toast::{ToastAction, ToastOpts, ToastStack, ToastTone, hold as hold_toasts, keep_clear};
 
 #[cfg(test)]
 mod fixtures;

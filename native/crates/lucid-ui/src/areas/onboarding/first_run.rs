@@ -15,7 +15,7 @@ use lucid_ui_kit::parts::{
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::{NOTE, TypeStyle};
-use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone, tooltip};
+use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone, hold_toasts, tooltip};
 use serde_json::{Value, json};
 
 use super::{ANSWER_WITHIN, Inbox, Repeat, keep_all, place, send, take, wake_at};
@@ -437,7 +437,11 @@ impl FirstRun {
         };
         match self.step {
             Step::Loading | Step::Done => {}
-            Step::Role => self.role_dialog(egui, ctx),
+            // The welcome is read first: what was to be said is said after it.
+            Step::Role => {
+                hold_toasts(egui);
+                self.role_dialog(egui, ctx);
+            }
             Step::Email { .. } => self.email_dialog(egui, ctx),
             Step::Gov => self.gov_dialog(egui, ctx),
             Step::GovSetup { .. } => self.setup_dialog(egui, ctx),

@@ -7318,3 +7318,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** Browser permissions show the real website and honor saved approvals; Main fits a roughly 400px laptop split without removing the drawers.
 - **stubbed:** nothing in the browser or layout fixes.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
+
+## UX: menus, toasts, focus and right-click in the Rust app
+- **shipped:** Menus open over Ask Lucid and the docks; toasts stay below header rows and wait while the welcome is up; Settings and Session Share give focus back; text fields have a right-click menu; docked Ask Lucid leaves the chat usable at 940x600.
+- **stubbed:** the read-only "whole request" field of an approval has no right-click menu.
+- **next:** a real-desktop check with a window manager.

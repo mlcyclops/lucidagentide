@@ -36,7 +36,7 @@ use egui::{
     Order, Panel, Rect, Ui, UiBuilder, vec2,
 };
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
-use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
+use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone, raise_panel};
 
 use self::frame::ZOOM_STEP;
 use self::paint::color;
@@ -159,6 +159,9 @@ fn surface(kind: &'static str, title: &'static str, rect: Rect) -> Surface {
     }
 }
 
+/// Under this window width, Ask Lucid docked right and the sessions panel leave the chat no room.
+const NARROW_WITH_ASK: f32 = 1100.0;
+
 /// The whole window: navigation, the areas, the theme and the toasts.
 #[derive(Debug)]
 pub struct Shell {
@@ -181,6 +184,8 @@ pub struct Shell {
     /// Navigation of the last frame, to see which surface opened.
     last_nav: Nav,
     /// What had the focus when the overlay opened; it gets it back.
+    /// Ask Lucid was docked at the right in the last frame.
+    ask_right: bool,
     opener: Option<Id>,
     /// Typed before the message box could take it, oldest first.
     ahead: Vec<egui::Event>,
@@ -291,6 +296,7 @@ impl Shell {
             prompt: None,
             last_nav: Nav::default(),
             opener: None,
+            ask_right: false,
             ahead: Vec::new(),
             typed_at: None,
             in_field: false,
@@ -911,7 +917,7 @@ impl Shell {
                     ui.painter().rect_filled(bar, 0, scrim);
                 }
             });
-        ui.ctx().move_to_top(bar.response.layer_id);
+        raise_panel(ui.ctx(), bar.response.layer_id);
     }
 
     /// Everything between the title bar and the bottom edge: the status bar, the rail, the
@@ -1060,7 +1066,7 @@ impl Shell {
         // Right-edge surfaces are mutually exclusive (`closeIde` in app.ts).
         if self.nav != self.last_nav {
             if self.last_nav.overlay().is_none() && self.nav.overlay().is_some() {
-                self.opener = focused;
+                self.opener = focused.or(self.opener);
             }
             // A side panel gives the chat the sidebar's room (`toggleSidebar(true)`).
             if self.nav.main() != self.last_nav.main() && form(self.nav.main()) == Form::Side {
@@ -1211,8 +1217,8 @@ impl Shell {
             // The Editor drawer is egui too: an embedded web view would cover it.
             self.main_rect = None;
             if self.prompt.is_some() && !self.close.is_asking() {
-                ui.ctx()
-                    .move_to_top(LayerId::new(Order::Foreground, Id::unique("lucid-prompt")));
+                let prompt = LayerId::new(Order::Foreground, Id::unique("lucid-prompt"));
+                raise_panel(ui.ctx(), prompt);
             }
         }
         drawn
@@ -1221,6 +1227,7 @@ impl Shell {
     /// Ask Lucid docked at the right or the bottom takes its room from the window, so nothing lies
     /// under him (`--ask-r`, `--ask-b`). Cuts it off `ui` and `window`.
     fn reserve_ask_lucid(&mut self, ui: &mut Ui, palette: &'static Palette, window: &mut Rect) {
+        let docked_right = std::mem::take(&mut self.ask_right);
         if self.floating != Some(AreaId::AskLucid) {
             return;
         }
@@ -1243,6 +1250,12 @@ impl Shell {
             window.max.y -= h;
         } else if dock.top() <= under_bar.top() {
             let w = (window.right() - dock.left() - 3.0).max(0.0);
+            // In a narrow window the chat gets the sessions panel's room, as beside any side panel.
+            // Once, when he docks there: it can be opened again.
+            self.ask_right = true;
+            if !docked_right && window.width() < NARROW_WITH_ASK {
+                self.frame.show_sidebar(false, self.prefs.as_ref());
+            }
             Panel::right("lucid-ask-room")
                 .frame(Frame::NONE)
                 .exact_size(w)
@@ -1319,7 +1332,7 @@ impl Shell {
         // dialog goes on asking, to stay above the Editor. Nothing asks over the close question.
         let under_a_dialog = layer != "lucid-prompt" && Self::dialog_up(ui).is_some();
         if !self.close.is_asking() && !under_a_dialog {
-            ui.ctx().move_to_top(layer_id);
+            raise_panel(ui.ctx(), layer_id);
         }
         (shown.inner, Some(shown.response.rect))
     }
@@ -1420,5 +1433,74 @@ mod tests {
         h.key_press(Key::Escape);
         h.run();
         assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings));
+    }
+
+    fn sized(size: [f32; 2]) -> Harness<'static, Shell> {
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::from(size))
+            .build_ui_state(|ui, s: &mut Shell| s.ui(ui), Shell::new(Box::new(NoEngine)));
+        h.run_steps(4);
+        h
+    }
+
+    /// A toast that stays lies over no header: the dialog's close button and search, the side
+    /// panel's close button and address box all take a real press.
+    #[test]
+    fn a_toast_lies_over_no_header() {
+        for size in [MIN_SIZE, START_SIZE] {
+            let cases: [(AreaId, &[&str]); 3] = [
+                (AreaId::Settings, &["Close Settings", "Search settings"]),
+                (AreaId::Preview, &["Close Preview", "Open a local file"]),
+                (AreaId::Vault, &["Close Vault"]),
+            ];
+            for (area, controls) in cases {
+                let mut h = sized(size);
+                h.state_mut().toasts.push(ToastOpts::new(
+                    "Not used in LUCID",
+                    "Four files made for omp.",
+                ));
+                let nav = h.state().nav().open(area);
+                h.state_mut().set_nav(nav);
+                h.run_steps(8);
+                let toast = h.get_by_label("Dismiss notification").rect().center();
+                for name in controls {
+                    let at = h.get_by_label(name).rect().center();
+                    let top = h.ctx.layer_id_at(at).expect("something is there");
+                    assert_ne!(top.order, Order::Tooltip, "{name} at {size:?}");
+                }
+                assert!(h.ctx.content_rect().contains(toast), "{area:?} {size:?}");
+            }
+        }
+    }
+
+    /// Settings and Session Share give the keys back to their rail button, however they were
+    /// opened, and Session Share takes them when it opens.
+    #[test]
+    fn a_closed_dialog_and_dock_give_the_keys_back() {
+        let cases = [
+            ("Settings", "Close Settings"),
+            ("Share session (live)", "Close Session Share"),
+        ];
+        for (button, close) in cases {
+            for by_esc in [false, true] {
+                let mut h = sized(START_SIZE);
+                h.get_by_label(button).click();
+                h.run_steps(6);
+                if close == "Close Session Share" {
+                    assert!(
+                        h.get_by_label(close).is_focused(),
+                        "the dock takes the keys"
+                    );
+                }
+                if by_esc {
+                    h.key_press(Key::Escape);
+                } else {
+                    h.get_by_label(close).click();
+                }
+                h.run_steps(6);
+                assert!(h.query_by_label(close).is_none(), "{button} closed");
+                assert!(h.get_by_label(button).is_focused(), "{button} esc={by_esc}");
+            }
+        }
     }
 }

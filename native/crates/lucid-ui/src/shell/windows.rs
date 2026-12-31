@@ -10,6 +10,7 @@ use egui::{
     UiKind, ViewportCommand, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::keep_clear;
 use lucid_ui_kit::widgets::{button, tooltip};
 
 use super::paint::{self, color};
@@ -57,6 +58,7 @@ fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> (bool, Rect) {
         _ => (HEAD_H, 16.0, 14.0),
     };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
+    keep_clear(ui.ctx(), rect);
     let y = rect.center().y;
     let painter = ui.painter();
     painter.hline(
@@ -434,6 +436,7 @@ impl Shell {
                 paint::border(painter, rect, 12, color(p, "line"));
                 // Before the content, so its controls win the press.
                 let grip = rect.with_max_y(rect.top() + DOCK_HEAD_H);
+                keep_clear(ui.ctx(), grip);
                 let r = ui
                     .interact(grip, layer.with("grip"), Sense::drag())
                     .on_hover_cursor(CursorIcon::Grab);

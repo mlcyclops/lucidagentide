@@ -271,14 +271,18 @@ fn keep_selection(resp: &Response) {
 }
 
 /// Gives a caller's own `TextEdit` the clipboard menu of [`text_field`]; call it with the field's
-/// response, every frame. True when the menu changed `value`.
-pub fn clipboard_menu(resp: &Response, value: &mut String) -> bool {
-    resp.enabled() && menu(resp, value, Kind::Plain)
+/// response, every frame and before anything asks it `lost_focus`. A cut marks `resp` changed.
+pub fn clipboard_menu(resp: &mut Response, value: &mut String) {
+    if resp.enabled() && menu(resp, value, Kind::Plain) {
+        resp.mark_changed();
+    }
 }
 
 /// [`clipboard_menu`] for a field whose text is a secret: Cut and Copy stay off.
-pub fn secret_clipboard_menu(resp: &Response, value: &mut String) -> bool {
-    resp.enabled() && menu(resp, value, Kind::Secret)
+pub fn secret_clipboard_menu(resp: &mut Response, value: &mut String) {
+    if resp.enabled() && menu(resp, value, Kind::Secret) {
+        resp.mark_changed();
+    }
 }
 
 /// The menu of `items` at `pos`, for content that is no field, drawn while the popup `id` is open
@@ -328,11 +332,20 @@ fn rows<A: Copy>(ui: &mut Ui, items: &[CtxItem<A>]) -> Option<A> {
     picked.map(|it| it.act)
 }
 
+/// What the menu still owes its field once the click on a row is over.
+#[derive(Clone, Copy)]
+struct Owed {
+    cursor: Option<CCursorRange>,
+    paste: bool,
+}
+
 /// Attach the menu; true when it changed the text.
 fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
     keep_selection(resp);
     let ctx = resp.ctx.clone();
     let id = resp.id;
+    let owed = id.with("lucid-textmenu-owed");
+    pay(&ctx, id, owed);
     let mut changed = false;
     show(&ctx, Popup::context_menu(resp), |ui| {
         let sel = selection(&ctx, id);
@@ -355,13 +368,16 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
                     .collect::<String>()
             })
         };
+        let mut cursor = sel
+            .clone()
+            .map(|r| CCursorRange::two(CCursor::new(r.start), CCursor::new(r.end)));
         match act {
             CtxAction::Cut => {
                 if let (Some(r), Some(text)) = (sel.clone(), selected()) {
                     ctx.copy_text(text);
                     let cut = splice_text(value, r.start, r.end, "");
                     *value = cut.value;
-                    set_cursor(&ctx, id, CCursorRange::one(CCursor::new(cut.caret)));
+                    cursor = Some(CCursorRange::one(CCursor::new(cut.caret)));
                     changed = true;
                 }
             }
@@ -370,17 +386,40 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
                     ctx.copy_text(text);
                 }
             }
-            CtxAction::Paste => {
-                // The platform answers with a paste event (text or an image) that the focused field
-                // takes next frame, as Ctrl+V.
-                ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
-            }
-            CtxAction::SelectAll => {
-                set_cursor(&ctx, id, CCursorRange::select_all_str(value));
-            }
+            CtxAction::Paste => {}
+            CtxAction::SelectAll => cursor = Some(CCursorRange::select_all_str(value)),
         }
+        if let Some(range) = cursor {
+            set_cursor(&ctx, id, range);
+        }
+        let paste = act == CtxAction::Paste;
+        ctx.data_mut(|d| d.insert_temp(owed, Owed { cursor, paste }));
+        ctx.request_repaint();
     });
     changed
+}
+
+/// A second pass of the frame a row was pressed in sees a press outside the field and takes the keys,
+/// and the selection, from it again. So they are given once more after the click, and only then is a
+/// paste asked for.
+fn pay(ctx: &Context, id: Id, owed: Id) {
+    let Some(Owed { cursor, paste }) = ctx.data(|d| d.get_temp::<Owed>(owed)) else {
+        return;
+    };
+    if ctx.input(|i| i.pointer.any_click() || i.pointer.any_down()) {
+        ctx.request_repaint();
+        return;
+    }
+    ctx.data_mut(|d| d.remove::<Owed>(owed));
+    ctx.memory_mut(|m| m.request_focus(id));
+    if let Some(range) = cursor {
+        set_cursor(ctx, id, range);
+    }
+    if paste {
+        // The platform answers with a paste event (text or an image) that the focused field
+        // takes next frame, as Ctrl+V.
+        ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+    }
 }
 
 #[cfg(test)]

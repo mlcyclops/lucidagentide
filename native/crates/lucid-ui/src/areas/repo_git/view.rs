@@ -18,7 +18,7 @@ use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
-use lucid_ui_kit::widgets::{field_id, tooltip};
+use lucid_ui_kit::widgets::{clipboard_menu, field_id, tooltip};
 
 use super::archive::Unread;
 use super::glyph::{self, Glyph};
@@ -654,9 +654,10 @@ fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
         .align(egui::Align2::LEFT_CENTER)
         .desired_width(inner.width());
     // A child of its own: `Ui::put` would move the row's cursor back into the box.
-    let field = ui
+    let mut field = ui
         .new_child(egui::UiBuilder::new().max_rect(inner))
         .add_sized(inner.size(), edit);
+    clipboard_menu(&mut field, text);
     ui.ctx()
         .accesskit_node_builder(field.id, |n| n.set_label(SEARCH_NAME));
     let focused = field.has_focus();

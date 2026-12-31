@@ -14,7 +14,7 @@ use egui::{
     Modifiers, RichText, Stroke, TextEdit, TextureHandle, Ui, vec2,
 };
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone, button, tooltip};
+use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone, button, clipboard_menu, tooltip};
 use serde_json::{Map, Value, json};
 
 use super::Tab;
@@ -504,12 +504,13 @@ impl Pick {
                     let why = RichText::new(why).size(12.0).color(color("txt-3"));
                     ui.add(Label::new(why).wrap());
                 }
-                let note = ui.add(
+                let mut note = ui.add(
                     TextEdit::singleline(&mut card.note)
                         .char_limit(NOTE_MAX)
                         .hint_text("Note for the agent (optional)")
                         .desired_width(f32::INFINITY),
                 );
+                clipboard_menu(&mut note, &mut card.note);
                 ui.ctx().accesskit_node_builder(note.id, |node| {
                     node.set_label("Note for the agent (optional)");
                 });

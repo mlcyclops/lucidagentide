@@ -8,6 +8,7 @@ use egui::accesskit::Role;
 use egui::{Id, Key, Modifiers, Order, Vec2, ViewportEvent, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use lucid_ui::areas::ask_lucid::attach::{PLUS_LABEL, POLICY_PATH};
 use lucid_ui::areas::{AreaId, Engine, EngineCall, EngineReply};
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell};
 
@@ -147,4 +148,131 @@ fn opened_over_a_dialog_or_beside_settings_he_is_on_top() {
     h.run_steps(8);
     let (float, overlay) = places(&h);
     assert!(float > overlay, "over Settings: {float} {overlay}");
+}
+
+/// Allows attachments, so the "+" shows.
+#[derive(Debug)]
+struct Allows;
+
+impl Engine for Allows {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        if call.path == POLICY_PATH {
+            reply(Ok(
+                r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#
+                    .to_owned(),
+            ));
+        }
+    }
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// His "+" (the composer has one of the same name).
+fn press_plus(h: &mut Harness<'static, Shell>) {
+    let all: Vec<_> = h
+        .query_all_by_label(PLUS_LABEL)
+        .map(|n| n.rect().center())
+        .collect();
+    let at = all
+        .into_iter()
+        .find(|at| {
+            let layer = h.ctx.layer_id_at(*at);
+            layer.is_some_and(|l| l.id == Id::unique("lucid-float"))
+        })
+        .expect("his +");
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.run_steps(4);
+}
+
+/// Real presses: a menu he opens lies over him, docked right, docked at the bottom and floating.
+#[test]
+fn his_menus_open_over_him_in_every_place() {
+    for size in [MIN_SIZE, START_SIZE] {
+        for place in ["Dock right", "Dock bottom", "Float"] {
+            let mut h = Harness::builder()
+                .with_size(Vec2::from(size))
+                .build_ui_state(
+                    |ui, shell: &mut Shell| shell.ui(ui),
+                    Shell::new(Box::new(Allows)),
+                );
+            h.run_steps(4);
+            ask_lucid(&mut h);
+            h.get_by_label(place).click();
+            h.run_steps(6);
+
+            press_plus(&mut h);
+            let items: Vec<_> = h
+                .query_all_by_label("Knowledge")
+                .map(|n| n.rect().center())
+                .collect();
+            let item = items
+                .into_iter()
+                .find(|at| {
+                    let layer = h.ctx.layer_id_at(*at);
+                    layer.is_some_and(|l| l.id == Id::unique("ask-lucid-plus"))
+                })
+                .unwrap_or_else(|| panic!("his menu is behind him: {place} {size:?}"));
+            let top = h.ctx.layer_id_at(item).map(|l| l.id);
+            assert_eq!(top, Some(Id::unique("ask-lucid-plus")), "{place} {size:?}");
+            // Shut it and open it again: the second time it is as much in front.
+            press_plus(&mut h);
+            press_plus(&mut h);
+            let top = h.ctx.layer_id_at(item).map(|l| l.id);
+            assert_eq!(
+                top,
+                Some(Id::unique("ask-lucid-plus")),
+                "again {place} {size:?}"
+            );
+            press_plus(&mut h);
+
+            // The right-click menu of his box: "Select all", then what is typed replaces the text.
+            let typed = |h: &mut Harness<'static, Shell>, text: &str| {
+                h.event(egui::Event::Text(text.to_owned()));
+                h.run_steps(3);
+            };
+            h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                .click();
+            h.run_steps(3);
+            typed(&mut h, "how");
+            h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                .click_secondary();
+            h.run_steps(4);
+            h.get_by_label_contains("Select all").click();
+            h.run_steps(4);
+            typed(&mut h, "x");
+            let value = h
+                .get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+                .value();
+            assert_eq!(value.as_deref(), Some("x"), "{place} {size:?}");
+        }
+    }
+}
+
+/// Docked right in the smallest window, the chat beside him keeps a message box one can type in, and
+/// his own name and status line are whole.
+#[test]
+fn docked_right_he_leaves_the_chat_its_message_box() {
+    let mut h = open(MIN_SIZE);
+    ask_lucid(&mut h);
+    h.get_by_label("Dock right").click();
+    h.run_steps(6);
+    let composer = h
+        .get_by_role_and_label(Role::MultilineTextInput, "Message the agent")
+        .rect();
+    assert!(composer.width() >= 250.0, "{composer:?}");
+    let title = h
+        .query_all_by_label("Ask Lucid")
+        .map(|n| n.rect())
+        .find(|r| r.left() > composer.right() && r.height() < 24.0);
+    assert!(title.is_some_and(|r| r.width() > 60.0), "{title:?}");
 }
