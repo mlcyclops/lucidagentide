@@ -57,6 +57,7 @@ fn program_with(data: &Path, line: Option<Value>, args: &[&str]) -> (Child, Sock
         "LUCID_SETTINGS_ROLE",
         "LUCID_WHISPER_PORT",
         "LUCID_LANE_HOLDERS",
+        "LUCID_ENGINE_VAULT_DIR",
     ] {
         program.env_remove(name);
     }
@@ -86,6 +87,160 @@ fn program_with(data: &Path, line: Option<Value>, args: &[&str]) -> (Child, Sock
         tokio::spawn(async move { input.write_all(line.as_bytes()).await });
     }
     (child, addr)
+}
+
+/// A program that owns the settings, told a line as the app tells it.
+fn door(data: &Path) -> (Child, SocketAddr) {
+    let line = json!({ "v": 1, "mainToken": "ui".repeat(32), "settingsToken": TOKEN });
+    program_with(data, Some(line), &[])
+}
+
+/// The answer of the program at `addr`, once it serves the route.
+async fn answer(addr: SocketAddr, method: &str, path: &str, body: &Value) -> Value {
+    let ui = "ui".repeat(32);
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nx-lucid-token: {ui}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    soon("an answer of the route", async {
+        loop {
+            let mut client = connect_when_up(addr).await;
+            let (status, _, answer) = client.ask(&request).await;
+            if status == 200 {
+                return serde_json::from_slice(&answer).expect("JSON");
+            }
+            let answer = String::from_utf8_lossy(&answer);
+            assert!([502, 503].contains(&status), "{path}: {status} {answer}");
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await
+}
+
+/// Two LUCIDs on one data folder: each program adds entries of its own, and neither writes over what the other added.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_programs_on_one_folder_save_at_the_same_time() {
+    const EACH: usize = 25;
+    let data = Folder::new();
+    let (_one, one) = door(&data.0);
+    let (_two, two) = door(&data.0);
+    for addr in [one, two] {
+        answer(addr, "GET", "/api/mcp", &Value::Null).await;
+    }
+    let adds = |addr: SocketAddr, of: &'static str| async move {
+        for n in 0..EACH {
+            let body = json!({ "name": format!("{of} {n}"), "url": "https://mcp.example/" });
+            let said = answer(addr, "POST", "/api/mcp", &body).await;
+            assert_eq!(said["ok"], true, "{of} {n}: {said}");
+        }
+    };
+    tokio::join!(adds(one, "one"), adds(two, "two"));
+    for addr in [one, two] {
+        let list = answer(addr, "GET", "/api/mcp", &Value::Null).await;
+        let names = list["data"].as_array().expect("a list");
+        assert_eq!(names.len(), 2 * EACH, "{list}");
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_settings_file_another_program_holds_is_not_written_and_is_after() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let data = Folder::new();
+    let (_program, addr) = door(&data.0);
+    let ann = json!({ "username": "Ann" });
+    let bob = json!({ "username": "Bob" });
+    let said = answer(addr, "POST", "/api/settings", &ann).await;
+    assert_eq!(said["ok"], true, "{said}");
+    let file = data.0.join("lucid-gui.json");
+    let before = std::fs::read(&file).expect("there");
+
+    // Shared with nobody, as an editor or a scanner may hold it.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .expect("held");
+    let said = answer(addr, "POST", "/api/settings", &bob).await;
+    assert_eq!(said["ok"], false, "{said}");
+    let error = said["error"].as_str().expect("an error");
+    assert!(error.starts_with("Nothing was saved"), "{error}");
+    drop(held);
+    assert_eq!(std::fs::read(&file).expect("there"), before, "whole");
+
+    let said = answer(addr, "POST", "/api/settings", &bob).await;
+    assert_eq!(said["ok"], true, "{said}");
+    let after: Value = serde_json::from_slice(&std::fs::read(&file).expect("there")).expect("JSON");
+    assert_eq!(after["username"], "Bob");
+}
+
+/// Every file below `folder` that can be read, with its bytes.
+#[cfg(windows)]
+fn files_below(folder: &Path, into: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+    for entry in std::fs::read_dir(folder).expect("a folder").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files_below(&path, into);
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            into.push((path, bytes));
+        }
+    }
+}
+
+/// A master key that DPAPI cannot open: no secret is taken, other settings are saved, and no secret is in a file.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_damaged_master_key_refuses_a_secret_and_not_a_setting() {
+    const FIRST: &str = "sk-made-up-first-0123456789";
+    const SECOND: &str = "sk-made-up-second-0123456789";
+    let put =
+        |value: &str, name: &str| json!({ "value": value, "kind": "apikey", "envName": name });
+
+    let data = Folder::new();
+    let (mut program, addr) = door(&data.0);
+    let said = answer(addr, "POST", "/api/vault/put", &put(FIRST, "FIRST_KEY")).await;
+    assert_eq!(said["ok"], true, "{said}");
+    program.kill().await.expect("ends");
+    let master = data.0.join("lucid-engine-vault").join("master.dpapi");
+    assert!(master.is_file(), "the key is kept by DPAPI");
+    std::fs::write(&master, b"not a DPAPI blob").expect("damaged");
+
+    let (mut program, addr) = door(&data.0);
+    let said = answer(addr, "POST", "/api/vault/put", &put(SECOND, "SECOND_KEY")).await;
+    assert_eq!(said["ok"], false, "{said}");
+    assert!(!said.to_string().contains(SECOND), "{said}");
+    let said = answer(addr, "POST", "/api/settings", &json!({ "username": "Bob" })).await;
+    assert_eq!(said["ok"], true, "{said}");
+    program.kill().await.expect("ends");
+
+    let mut files = Vec::new();
+    files_below(&data.0, &mut files);
+    let has = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(
+        files
+            .iter()
+            .any(|(path, bytes)| path.ends_with("lucid-gui.json") && has(bytes, "Bob")),
+        "the setting is stored"
+    );
+    for (path, bytes) in &files {
+        assert!(
+            !has(bytes, FIRST) && !has(bytes, SECOND),
+            "{}",
+            path.display()
+        );
+    }
+    assert_eq!(
+        std::fs::read(&master).expect("there"),
+        b"not a DPAPI blob",
+        "left for the user"
+    );
 }
 
 /// What the stand-in engine behind `addr` was given: its environment, its start line and its process.

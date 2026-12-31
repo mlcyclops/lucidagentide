@@ -175,6 +175,66 @@ fn a_restore_never_replaces_a_file() {
     );
 }
 
+/// A chat that another program holds without letting it be removed, as an editor or a scanner may on Windows: it is
+/// not moved, not deleted and not there twice, and both engines say the same.
+#[cfg(windows)]
+#[test]
+fn a_held_chat_stays_where_it_is_and_once() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    const SCRIPT: &str = r#"
+Bun.plugin({ name: "no-duckdb", setup(b) { b.module("@duckdb/node-api", () => ({ exports: { DuckDBInstance: {} }, loader: "object" })); } });
+const { join } = require("node:path");
+const s = await import(join(process.env.REPO, "desktop/sessions.ts"));
+const [root, cwd] = [process.env.ROOT, process.env.CWD];
+console.log(JSON.stringify([s.archiveSession("s-here", { root }), s.deleteSession("s-here", cwd, root), s.restoreSession("s-away", root)]));
+"#;
+    let home = Home::new();
+    let here = home.root.join("w/here.jsonl");
+    let away = home.archive.join("w/away.jsonl");
+    put(&here, home.chat("s-here", "here").as_bytes());
+    put(&away, home.chat("s-away", "away").as_bytes());
+    // Others may read and write, and nobody may remove or rename: FILE_SHARE_READ and FILE_SHARE_WRITE.
+    let opened = |path: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 2)
+            .open(path)
+            .expect("held")
+    };
+    let held = (opened(&here), opened(&away));
+
+    let ran = std::process::Command::new(
+        std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into()),
+    )
+    .args(["-e", SCRIPT])
+    .env("HOME", &home.at)
+    .env("USERPROFILE", &home.at)
+    .env("REPO", concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
+    .env("ROOT", &home.root)
+    .env("CWD", &home.workspace)
+    .output()
+    .expect("bun runs");
+    let theirs: Value = serde_json::from_slice(&ran.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&ran.stderr)));
+    assert_eq!(theirs[0]["ok"], false, "{theirs}");
+    assert_eq!(theirs[1]["ok"], false, "{theirs}");
+    assert_eq!(theirs[2]["restored"], false, "{theirs}");
+
+    let ours = restore::restore(&Index::default(), &home.root, "s-away");
+    let why = theirs[2]["error"].as_str().expect("why");
+    assert_eq!(ours, Some(Restored::Failed(why.to_owned())));
+    assert!(!home.root.join("w/away.jsonl").exists(), "there once");
+    assert!(!home.archive.join("w/here.jsonl").exists(), "there once");
+    assert!(here.is_file() && away.is_file());
+
+    drop(held);
+    assert_eq!(
+        restore::restore(&Index::default(), &home.root, "s-away"),
+        Some(Restored::Done)
+    );
+}
+
 #[test]
 fn a_damaged_file_is_listed_and_left_as_it_is() {
     let home = Home::new();

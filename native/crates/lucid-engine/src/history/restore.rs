@@ -9,6 +9,8 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::Path;
 
+use lucid_base::atomic_file;
+
 use super::index::{Index, archive_root, within};
 use super::list::Folder;
 use super::text::{Kind, first_user_text, is_ingest_prompt, parse_row};
@@ -61,10 +63,14 @@ fn refusal(e: &io::Error) -> String {
         io::ErrorKind::AlreadyExists => {
             "a session file with that name is already there; nothing was moved".to_owned()
         }
-        io::ErrorKind::ResourceBusy | io::ErrorKind::PermissionDenied => {
-            "the session file is in use by a running agent; close it and try again".to_owned()
-        }
-        kind => format!("could not move the session file ({kind})"),
+        // By the code as TypeScript reads it: a file that another program holds is no `ErrorKind` of its own.
+        kind => match atomic_file::err_code(e) {
+            Some("EBUSY" | "EPERM") => {
+                "the session file is in use by a running agent; close it and try again".to_owned()
+            }
+            Some(code) => format!("could not move the session file ({code})"),
+            None => format!("could not move the session file ({kind})"),
+        },
     }
 }
 

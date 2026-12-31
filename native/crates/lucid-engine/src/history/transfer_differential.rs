@@ -104,9 +104,10 @@ const cases = [
   ["a finding in the project", rehashed((v) => { v.manifest.project = i.finding; })],
   ["a finding in the app", rehashed((v) => { v.manifest.app = i.finding; })],
   ["a finding in the app's version", rehashed((v) => { v.manifest.app_version = i.finding; })],
+  ["device names", rehashed((v) => { ["NUL", "CON", "COM1", "LPT1"].forEach((n, k) => { v.sessions[k].id = n; }); })],
 ];
 for (const [name, text] of cases) {
-  const r = await x.importHistory(text, { cwd: i.other, root: i.importRoot, decide, record, now: () => i.now, home: i.home });
+  const r = await x.importHistory(text, { cwd: i.other, root: i.importRoot + (name === "device names" ? "-devices" : ""), decide, record, now: () => i.now, home: i.home });
   out.cases.push({ name, text, result: r, blocks: taken() });
 }
 // A session that is there under its id with other content, and a scanner that dies on the way in.
@@ -117,6 +118,7 @@ for (const [name, text, dead] of [["conflict", whole, false], ["dead scanner", w
   out.cases.push({ name, text, result: r, blocks: taken() });
 }
 out.written = files(i.importRoot);
+out.devices = files(i.importRoot + "-devices");
 writeFileSync(process.env.OUTPUT, JSON.stringify(out));
 process.exit(0);
 "#;
@@ -401,6 +403,7 @@ fn history_files_match_the_typescript_engine() {
         }
         let into = match name {
             "dead scanner" => at.join("in-rs-dead"),
+            "device names" => at.join("in-rs-devices"),
             _ => ours_root.clone(),
         };
         let dead = |_: &str| Verdict::Unavailable {
@@ -434,4 +437,12 @@ fn history_files_match_the_typescript_engine() {
     assert_eq!(undated(&ours), undated(written));
     assert_eq!(ours[0][1], written[0][1]);
     assert!(!at.join("in-rs-dead").exists());
+    // A session named as a device of Windows is a file as any other there too: it is written, and read back.
+    let devices = theirs["devices"].as_array().expect("files");
+    assert_eq!(devices.len(), 4);
+    let ours = at.join("in-rs-devices");
+    assert_eq!(listing(&ours), *devices);
+    for id in ["NUL", "CON", "COM1", "LPT1"] {
+        assert!(Index::default().find(id, &ours).is_some(), "{id}");
+    }
 }
