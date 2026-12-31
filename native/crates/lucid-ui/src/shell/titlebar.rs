@@ -253,6 +253,8 @@ struct Chip<'a> {
     icon: Option<&'a str>,
     /// Token of a status dot before the text.
     dot: Option<&'a str>,
+    /// A short word in full auto's amber, ahead of the text.
+    word: Option<&'a str>,
     chevron: bool,
     max_w: f32,
 }
@@ -263,7 +265,12 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         Some(_) => 19.0,
         None => 0.0,
     };
-    let lead = icon_w + if chip.dot.is_some() { 13.0 } else { 0.0 };
+    let word = chip.word.map(|w| {
+        let ink = color(p, "amber-txt");
+        paint::line(ui, w, FontId::proportional(11.0), ink, 0.0, chip.max_w)
+    });
+    let word_w = word.as_ref().map_or(0.0, |w| w.size().x + 7.0);
+    let lead = icon_w + word_w + if chip.dot.is_some() { 13.0 } else { 0.0 };
     let tail = if chip.chevron { 20.0 } else { 0.0 };
     let text = paint::line(
         ui,
@@ -288,8 +295,8 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         x += 13.0;
     }
     if let Some(icon) = chip.icon {
-        // The bolt and the note are only ever full auto's, in its amber.
-        let tint = if icon == "bolt" || icon == "info" {
+        // The note is only ever full auto's, in its amber.
+        let tint = if icon == "info" {
             color(p, "amber-txt")
         } else if hot {
             color(p, "accent-2")
@@ -298,6 +305,10 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         };
         paint::icon(painter, pos2(x + 7.0, y), 14.0, icon, tint);
         x += 19.0;
+    }
+    if let Some(word) = word {
+        painter.galley(pos2(x, y - word.size().y / 2.0), word, ink);
+        x += word_w;
     }
     painter.galley(pos2(x, y - text.size().y / 2.0), text, ink);
     if chip.chevron {
@@ -403,8 +414,10 @@ impl Shell {
             .map(|a| a.mode_mark())
             .find(|m| *m != ModeMark::Off)
             .unwrap_or_default();
+        // A word, not a bolt: the bolt is the Fleet's.
+        let word = (mark == ModeMark::Full).then_some("AUTO");
         let (said, tip, icon) = match mark {
-            ModeMark::Full => (". Full auto is on", Some(ON_TIP), Some("bolt")),
+            ModeMark::Full => (". Full auto is on", Some(ON_TIP), None),
             ModeMark::UnreadWasFull => (
                 ". Full auto may be on: the mode could not be read",
                 Some(MAY_BE_ON_TIP),
@@ -440,6 +453,7 @@ impl Shell {
                 name: &label,
                 text: name,
                 icon,
+                word,
                 dot: Some(if lost {
                     "amber"
                 } else if self.engine.is_running() {
@@ -549,6 +563,7 @@ impl Shell {
                 name: ASK_LUCID,
                 text: if short { "" } else { ASK_LUCID },
                 icon: Some("spark"),
+                word: None,
                 dot: None,
                 chevron: false,
                 max_w: 120.0,

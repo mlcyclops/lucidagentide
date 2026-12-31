@@ -708,3 +708,29 @@ fn providers_relogin_notice_is_on_top_and_spaced_at_every_size() {
         }
     }
 }
+
+/// Agent's two kinds come up inside the dialog, with every login button above them.
+#[test]
+fn providers_relogin_both_kinds_of_agent_are_inside_the_dialog() {
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in SIZES {
+            let fake = Fake::lost();
+            fake.world().full_auto = Some(false);
+            let mut h = shell_at(&fake, size, theme_id);
+            let chip = h.get_by_label_contains("Model: ").rect().center();
+            press_at(&mut h, chip);
+            h.run_steps(8);
+            press(&mut h, "Agent");
+            // The dialog ends above the status bar.
+            let head = h.get_by_label("Close Providers and models").rect().bottom();
+            let foot = size.y - 44.0;
+            for kind in ["Agent: ", "Full auto: "] {
+                let r = h.get_by_label_contains(kind).rect();
+                assert!(
+                    r.top() >= head && r.bottom() <= foot,
+                    "{theme_id} {size:?} {kind}: {r:?} not between {head} and {foot}"
+                );
+            }
+        }
+    }
+}

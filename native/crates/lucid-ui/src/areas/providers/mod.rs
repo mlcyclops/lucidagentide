@@ -177,7 +177,14 @@ impl Area for ProvidersArea {
         }
         match self.screen {
             Screen::Hub => self.hub.ui(ui, ctx),
-            Screen::Models => self.picker.ui(ui, ctx),
+            // Several sign-in buttons and Agent's two kinds can be more than a low dialog holds:
+            // the page scrolls, and nothing is drawn past the dialog.
+            Screen::Models => {
+                egui::ScrollArea::vertical()
+                    .id_salt("lucid-models-page")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.picker.ui(ui, ctx));
+            }
             Screen::Local => self.local.ui(ui, ctx),
             Screen::Mcp => self.mcp.ui(ui, ctx),
         }

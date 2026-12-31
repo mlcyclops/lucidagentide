@@ -486,18 +486,20 @@ fn ready(
         return;
     }
     sections.show(ui, "sec-options", "Sharing options", First::Open, |ui| {
-        hint(
-            ui,
-            "Starting a share opens an end-to-end-encrypted room and broadcasts this session live. You can stop any time.",
-        );
+        // Not "your approvals": in full auto a guest's prompt may run without one, as the switch says.
         let words = [
             Part::Strong("Let a guest drive this session"),
-            Part::Plain(" (edit) - their prompts run here, through "),
-            Part::Strong("your"),
-            Part::Plain(" approvals + security gate. Otherwise guests are view-only."),
+            Part::Plain(
+                " (edit) - their prompts run here, through your security gate. Otherwise guests are view-only.",
+            ),
         ];
         ui.add_enabled_ui(idle, |ui| check(ui, &mut share.allow_edit, &words));
     });
+    // Above Start: what a driving guest may do is read before the share is live.
+    if share.allow_edit {
+        share.guest_auto.ui(ui, ctx);
+        ui.add_space(6.0);
+    }
     let start = Button::new("Start sharing")
         .kind(ButtonKind::Ok)
         .icon("shareLive");
@@ -510,10 +512,10 @@ fn ready(
         let to = format!("Connecting to {} and minting your invite", relay.label);
         progress(ui, "Opening the room\u{2026}", &to);
     }
-    // Under Start, which stays where it is: it matters only to a share that guests may drive.
-    if share.allow_edit {
-        share.guest_auto.ui(ui, ctx);
-    }
+    hint(
+        ui,
+        "Starting a share opens an end-to-end-encrypted room and broadcasts this session live. You can stop any time.",
+    );
 }
 
 /// `.share-prog`: what a start is doing. Its dot stands still.
@@ -565,7 +567,7 @@ fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut
             id: "sec-invite",
             title: "Edit invite link",
             label: "Edit invite link (guest can drive)",
-            hint: "Send this to someone who should DRIVE this session - every prompt still runs here, through your security gate, and outside of full auto your approvals. The room key rides the link end-to-end; the relay never reads it.",
+            hint: "Send this to someone who should DRIVE this session - every prompt still runs here, through your security gate. The room key rides the link end-to-end; the relay never reads it.",
         };
         invite(ui, sections, ctx, &words, drive);
         let words = InviteWords {

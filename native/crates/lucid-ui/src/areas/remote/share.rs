@@ -326,7 +326,7 @@ impl Share {
                             let (title, desc) = if self.drives() {
                                 (
                                     "Sharing started (edit)",
-                                    "Guests with this link can drive the session, through your approvals.",
+                                    "Guests with this link can drive the session.",
                                 )
                             } else {
                                 (

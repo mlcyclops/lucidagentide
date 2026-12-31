@@ -142,6 +142,7 @@ impl Preflight {
     ) -> Step {
         let mut open = true;
         let mut step = Step::Open;
+        lucid_ui_kit::parts::ask_question(egui);
         Dialog::new(Id::unique("goal-preflight"), "Pre-Flight Audit")
             .width(640.0)
             .show(egui, &mut open, |ui| {

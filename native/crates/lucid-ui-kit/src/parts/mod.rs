@@ -25,7 +25,10 @@ pub use button::{Button, ButtonKind};
 pub use chip::{
     PillButton, Tone, badge, badge_icon, count_badge, fact, fact_toned, pill, stat_chip, tag,
 };
-pub use floating::{Dialog, Dock, Drawer, Scrim, dialog_actions, dialog_header, panel_header};
+pub use floating::{
+    Dialog, Dock, Drawer, Scrim, ask_question, dialog_actions, dialog_header, panel_header,
+    question_up,
+};
 pub use icon_button::{IconButton, IconButtonKind};
 pub(crate) use input::frame_field;
 pub use input::{SearchInput, TextInput};

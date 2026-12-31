@@ -56,6 +56,21 @@ impl Scrim {
     }
 }
 
+const QUESTION: &str = "lucid-dialog-up";
+
+/// Says that a question that must be answered is up: call each frame it is drawn. A [`Dialog`] that
+/// [settles](Dialog::settling) or is [over everything](Dialog::over_everything) says it by itself.
+pub fn ask_question(ctx: &Context) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::unique(QUESTION), frame));
+}
+
+/// Whether such a question was up in this frame or the one before. The window opens no panel over it.
+pub fn question_up(ctx: &Context) -> bool {
+    let at = ctx.data(|d| d.get_temp::<u64>(Id::unique(QUESTION)));
+    at.is_some_and(|at| at + 1 >= ctx.cumulative_frame_nr())
+}
+
 /// `.modal`: a dialog in the middle of the window over a [`Scrim::Dialog`]. Escape or a press on the scrim asks
 /// it to close.
 #[derive(Clone, Copy, Debug)]
@@ -109,6 +124,9 @@ impl<'a> Dialog<'a> {
     ) -> Option<R> {
         if !*open {
             return None;
+        }
+        if self.settling.is_some() || self.order == Order::Debug {
+            ask_question(ctx);
         }
         let l = look(ctx);
         let part = &l.dialog;

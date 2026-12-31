@@ -474,6 +474,8 @@ impl ModeSwitch {
     /// Draws Agent's two kinds while they are open; the mode to ask for.
     fn pick_kind(&mut self, ui: &mut Ui) -> Option<UiMode> {
         let (true, None, Known::Is(on)) = (self.kinds, self.asked, self.known) else {
+            // Opened again, they are scrolled to again.
+            self.kinds_h = 0.0;
             return None;
         };
         let top = ui.cursor().top();
@@ -483,6 +485,9 @@ impl ModeSwitch {
         let h = ui.cursor().top() - top;
         if (h - self.kinds_h).abs() > 0.5 {
             self.kinds_h = h;
+            // Into view, where the page is higher than the dialog.
+            let kinds = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + h);
+            ui.scroll_to_rect(kinds, None);
             ui.ctx().request_repaint();
         }
         let kind = chosen?;

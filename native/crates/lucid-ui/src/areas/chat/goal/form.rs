@@ -35,6 +35,8 @@ use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skil
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 const STEPS: usize = 5;
+/// The most height the form takes; it keeps it, so that its buttons never move.
+const FORM_H: f32 = 640.0;
 const MODE_KEY: &str = "lucid.goalMode";
 const DIAL_KEY: &str = "lucid.goalDial";
 
@@ -289,6 +291,10 @@ pub(super) struct Form {
     schedule: Schedule,
     /// A Save automation waits for its answer; the button is off until then.
     saving: bool,
+    /// The goal of the last automation the engine saved: it is no draft any more.
+    saved: Option<String>,
+    /// The height of the pinned foot, as last drawn.
+    foot: f32,
     pub(super) history: History,
     preflight: Option<Preflight>,
     brief: Brief,
@@ -454,6 +460,8 @@ impl Form {
             scheduled: false,
             schedule: Schedule::default(),
             saving: false,
+            saved: None,
+            foot: 0.0,
             history: History::default(),
             preflight: None,
             brief: Brief::open(ctx),
@@ -649,6 +657,14 @@ impl Form {
             .collect()
     }
 
+    /// The typed goal, to keep for the next `/goal`; none once it was saved as an automation.
+    pub(super) fn draft(&mut self) -> String {
+        if self.saved.as_ref() == Some(&self.goal) {
+            return String::new();
+        }
+        std::mem::take(&mut self.goal)
+    }
+
     pub(super) fn preflight_mut(&mut self) -> Option<&mut Preflight> {
         self.preflight.as_mut()
     }
@@ -791,67 +807,85 @@ impl Form {
         ui.spacing_mut().item_spacing.y = 7.0;
         // A focused field's edge is the accent, as `.prov-key:focus`.
         ui.visuals_mut().selection.stroke.color = l.accent;
-        // A new form or step starts at its top: the dialog keeps the offset it was closed at.
-        if self.focus {
-            let top = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO);
-            ui.scroll_to_rect_animation(top, Some(Align::TOP), ScrollAnimation::none());
-        }
-        ui.horizontal(|ui| {
-            title(ui, "bolt", "Run a goal loop");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (label, tip) = if self.guided {
-                    ("Advanced", "Advanced mode|Show every option on one screen, for power users. You can switch back to the guided walkthrough anytime.")
-                } else {
-                    ("Guided walkthrough", "Show one step at a time.")
-                };
-                if ui.add(Button::new(label).kind(ButtonKind::Link).tip(tip)).clicked() {
-                    self.guided = !self.guided;
-                    if self.guided {
-                        self.step = 1;
-                    }
-                    self.focus = true;
-                    let _ = ctx
-                        .prefs()
-                        .set(MODE_KEY, if self.guided { "guided" } else { "advanced" });
+        // What is above the buttons scrolls; the form keeps one height, so they stay where they are.
+        let total = (ui.clip_rect().bottom() - ui.cursor().top() - 4.0).min(FORM_H);
+        let height = (total - self.foot).max(80.0);
+        let above = egui::ScrollArea::vertical()
+            .id_salt("goal-body")
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // A new form or step starts at its top: the dialog keeps the offset it was closed at.
+                if self.focus {
+                    let top = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO);
+                    ui.scroll_to_rect_animation(top, Some(Align::TOP), ScrollAnimation::none());
                 }
-            });
-        });
-        note(
-            ui,
-            "The agent iterates until a verifiable condition holds. A separate checker grades each round; the security gate scans every action.",
-        );
-        let folded = !self.guided || self.step > 1;
-        self.history.mode_read = self.auto.ready().is_some();
-        let mut run = self
-            .history
-            .ui(ui, &self.ask, ctx, folded, &mut self.closing);
-        // The run takes what stood at the press, so the fields rest while its choices are applied.
-        ui.add_enabled_ui(self.apply.is_none(), |ui| {
-            for step in 1..=STEPS {
-                if self.guided && step != self.step {
-                    continue;
-                }
-                ui.push_id(step, |ui| {
-                    if self.guided {
-                        CAPTION.upper().line_label(
-                            ui,
-                            &format!("Step {step} of {STEPS}"),
-                            l.accent_2,
-                        );
-                    }
-                    match step {
-                        1 => self.step_goal(ui, ctx),
-                        2 => self.step_command(ui),
-                        3 => self.step_with(ui),
-                        4 => self.step_effort(ui, ctx),
-                        _ => self.step_schedule(ui, ctx),
+                ui.horizontal(|ui| {
+                    title(ui, "bolt", "Run a goal loop");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (label, tip) = if self.guided {
+                            ("Advanced", "Advanced mode|Show every option on one screen, for power users. You can switch back to the guided walkthrough anytime.")
+                        } else {
+                            ("Guided walkthrough", "Show one step at a time.")
+                        };
+                        if ui.add(Button::new(label).kind(ButtonKind::Link).tip(tip)).clicked() {
+                            self.guided = !self.guided;
+                            if self.guided {
+                                self.step = 1;
+                            }
+                            self.focus = true;
+                            let _ = ctx
+                                .prefs()
+                                .set(MODE_KEY, if self.guided { "guided" } else { "advanced" });
+                        }
+                    });
+                });
+                note(
+                    ui,
+                    "The agent iterates until a verifiable condition holds. A separate checker grades each round; the security gate scans every action.",
+                );
+                let folded = !self.guided || self.step > 1;
+                self.history.mode_read = self.auto.ready().is_some();
+                let run = self
+                    .history
+                    .ui(ui, &self.ask, ctx, folded, &mut self.closing);
+                // The run takes what stood at the press, so the fields rest while its choices are applied.
+                ui.add_enabled_ui(self.apply.is_none(), |ui| {
+                    for step in 1..=STEPS {
+                        if self.guided && step != self.step {
+                            continue;
+                        }
+                        ui.push_id(step, |ui| {
+                            if self.guided {
+                                CAPTION.upper().line_label(
+                                    ui,
+                                    &format!("Step {step} of {STEPS}"),
+                                    l.accent_2,
+                                );
+                            }
+                            match step {
+                                1 => self.step_goal(ui, ctx),
+                                2 => self.step_command(ui),
+                                3 => self.step_with(ui),
+                                4 => self.step_effort(ui, ctx),
+                                _ => self.step_schedule(ui, ctx),
+                            }
+                        });
+                        self.focus = false;
                     }
                 });
-                self.focus = false;
-            }
-        });
+                run
+            });
         ui.add_space(7.0);
-        run = run.or(self.actions(ui, ctx));
+        // The buttons are drawn also in the frame the history starts a loop.
+        let pressed = self.actions(ui, ctx);
+        let run = above.inner.or(pressed);
+        let foot = ui.min_rect().bottom() - above.inner_rect.bottom();
+        if (foot - self.foot).abs() > 0.5 {
+            self.foot = foot;
+            ui.ctx().request_discard("goal form foot");
+        }
         run
     }
 
@@ -1323,9 +1357,23 @@ impl Form {
         }
         let ready = self.auto.ready().is_some();
         self.mode_line(ui, ctx);
+        let full_auto = if !last {
+            None
+        } else if self.scheduled {
+            self.save_in_full_auto()
+                .then_some("Full auto: each scheduled run will use every tool without asking.")
+        } else {
+            self.seen()
+                .on
+                .then_some("Full auto is on: this loop will use every tool without asking.")
+        };
+        if let Some(words) = full_auto {
+            SMALL.label(ui, words, l.amber_txt);
+        }
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if last && self.apply.is_none() {
+                // A schedule has its own main button; "Run loop" would leave the schedule out.
+                if last && !self.scheduled && self.apply.is_none() {
                     let b = Button::new("Run loop").icon("bolt").kind(ButtonKind::Ok);
                     if ui.add_enabled(ready && !self.run_checked, b).clicked() {
                         // The mode may have changed since the form read it.
@@ -1351,7 +1399,9 @@ impl Form {
                     }
                 }
                 if last && self.scheduled {
-                    let save = Button::new("Save automation").icon("clock");
+                    let save = Button::new("Save automation")
+                        .icon("clock")
+                        .kind(ButtonKind::Ok);
                     let r = ui.add_enabled(ready && !self.saving, save);
                     // Checked before the note: an accept must not end in "Add a goal".
                     if r.clicked() && self.savable(ctx) {
@@ -1591,8 +1641,12 @@ impl Form {
         }
         let call = EngineCall::post("/api/automations", body.to_string());
         self.saving = true;
+        let goal = self.goal.clone();
         self.ask.data(ctx, call, move |f, d, ctx| {
             f.saving = false;
+            if d.is_ok() {
+                f.saved = Some(goal);
+            }
             match d {
                 // The engine saves the schedule also when it refuses its full auto.
                 Ok(saved) if auto && saved["fullAuto"] != true => warn(

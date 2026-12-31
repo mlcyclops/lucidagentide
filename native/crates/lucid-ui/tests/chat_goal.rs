@@ -1126,7 +1126,7 @@ fn the_form_opens_at_its_top_again() {
     let mut h = harness(&engine);
     open_advanced(&mut h);
     let top = h.get_by_label("Guided walkthrough").rect().top();
-    h.get_by_role_and_label(Role::Button, "Cancel")
+    h.get_by_role_and_label(Role::ComboBox, "Schedule")
         .scroll_to_me();
     settle(&mut h);
     assert!(
@@ -1860,4 +1860,166 @@ fn a_picked_kind_leaves_the_focus_on_agents_segment() {
     );
     press_full_auto(&mut h);
     assert!(focused(&h, Role::RadioButton, "Full auto"));
+}
+
+/// The window at its smallest and its usual size.
+const FOLD: [Vec2; 2] = [Vec2::new(940.0, 600.0), Vec2::new(1320.0, 860.0)];
+
+/// A press with the pointer where the control is drawn now: no scrolling to it first.
+fn tap<S>(h: &mut Harness<'static, S>, role: Role, label: &str) {
+    h.get_by_role_and_label(role, label).click();
+    settle(h);
+}
+
+fn saved_list(n: usize) -> String {
+    let list: Vec<_> = (0..n)
+        .map(|i| {
+            json!({ "id": format!("a{i}"), "goal": format!("nightly {i}"), "enabled": false,
+                "cadence": { "kind": "daily", "hhmm": "02:00" } })
+        })
+        .collect();
+    json!({ "ok": true, "data": list }).to_string()
+}
+
+#[test]
+fn next_and_back_are_on_screen_at_every_step_of_the_guided_goal() {
+    for size in FOLD {
+        let mut h = sized(&Fake::default(), "lucid-dark", size);
+        open_form(&mut h);
+        type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+        for step in 1..5 {
+            tap(&mut h, Role::Button, "Next");
+            assert!(
+                has(&h, &format!("STEP {} OF 5", step + 1)),
+                "{size:?}: Next of step {step} is out of reach"
+            );
+        }
+        for step in (2..=5).rev() {
+            tap(&mut h, Role::Button, "Back");
+            assert!(
+                has(&h, &format!("STEP {} OF 5", step - 1)),
+                "{size:?}: Back of step {step} is out of reach"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_closed_goal_form_keeps_the_typed_goal_until_it_is_used() {
+    let engine = Fake::default().answer("/api/automations", r#"{"ok":true,"data":[]}"#);
+    let mut h = harness(&engine);
+    let goal = |h: &Harness<'static, Shell>| {
+        h.get_by_role_and_label(Role::MultilineTextInput, "Goal")
+            .value()
+            .unwrap_or_default()
+    };
+    open_form(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "tidy");
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!has(&h, "Run a goal loop"));
+    open_form(&mut h);
+    assert_eq!(goal(&h), "tidy", "after Escape");
+    press(&mut h, "Cancel");
+    open_advanced(&mut h);
+    assert_eq!(goal(&h), "tidy", "after Cancel");
+    // Saved: nothing is left over.
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    press(&mut h, "Cancel");
+    open_form(&mut h);
+    assert_eq!(goal(&h), "", "after a save");
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "sweep");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 1);
+    engine.stream_at(0).2.finish(Ok(()));
+    settle(&mut h);
+    open_form(&mut h);
+    assert_eq!(goal(&h), "", "after a start");
+}
+
+#[test]
+fn a_schedule_leaves_one_main_button() {
+    let mut h = harness(&Fake::default());
+    open_advanced(&mut h);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Run loop")
+            .is_some()
+    );
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Run loop")
+            .is_none()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Save automation")
+            .is_some()
+    );
+}
+
+#[test]
+fn the_last_step_says_in_words_when_the_run_is_in_full_auto() {
+    const NOW: &str = "this loop will use every tool without asking";
+    const LATER: &str = "each scheduled run will use every tool without asking";
+    let auto = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&auto);
+    open_advanced(&mut h);
+    assert!(has(&h, NOW) && !has(&h, LATER));
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    assert!(has(&h, LATER) && !has(&h, NOW));
+    h.get_by_role_and_label(Role::CheckBox, "Run it in full auto")
+        .click_accesskit();
+    settle(&mut h);
+    assert!(!has(&h, LATER), "the box is off");
+    let mut h = harness(&Fake::default());
+    open_advanced(&mut h);
+    assert!(!has(&h, NOW) && !has(&h, LATER), "an Agent chat");
+}
+
+#[test]
+fn saving_an_automation_does_not_move_the_buttons() {
+    for size in FOLD {
+        let engine = Fake::default().answer("/api/automations", &saved_list(0));
+        let mut h = sized(&engine, "lucid-dark", size);
+        open_form(&mut h);
+        type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+        for _ in 1..5 {
+            press(&mut h, "Next");
+        }
+        choose(&mut h, "Schedule", "Daily at\u{2026}");
+        let at = |h: &Harness<'static, Shell>| {
+            ["Back", "Cancel", "Save automation"]
+                .map(|b| h.get_by_role_and_label(Role::Button, b).rect())
+        };
+        let before = at(&h);
+        set_answer(&engine, "/api/automations", &saved_list(4));
+        tap(&mut h, Role::Button, "Save automation");
+        assert!(has(&h, "nightly 3"), "{size:?}: the list is shown");
+        assert_eq!(at(&h), before, "{size:?}");
+    }
+}
+
+#[test]
+fn deleting_a_saved_automation_asks_first() {
+    let engine = Fake::default().answer("/api/automations", &saved_list(1));
+    let mut h = harness(&engine);
+    open_form(&mut h);
+    let ask = "Delete this automation?";
+    tap(&mut h, Role::Button, "Delete");
+    assert_eq!(engine.count("/api/automations/delete"), 0, "asked first");
+    assert!(has(&h, ask));
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!has(&h, ask));
+    assert!(
+        has(&h, "Run a goal loop"),
+        "Escape closes the question only"
+    );
+    assert!(focused(&h, Role::Button, "Delete"), "focus is back");
+    tap(&mut h, Role::Button, "Delete");
+    tap(&mut h, Role::Button, "OK");
+    assert_eq!(
+        engine.body_of("/api/automations/delete"),
+        json!({ "id": "a0" })
+    );
 }
