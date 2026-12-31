@@ -92,14 +92,21 @@ candidate: make it pub there and delete the copy.
   context menu and Steer (`POST /api/interject`). Stop holds the stack; the first held item sends
   when a turn ends on its own. The Stop guard reads press times on the egui clock.
 - Settled turns draw sections and chips, the step window and fold, the failed-tool badge, the
-  judgment window, tool images with Download (saved under the Downloads folder, never
-  overwriting) and the delegation card, which polls `GET /api/subagents` every 2.5 s until its runs
-  settle.
+  judgment window, tool images and the delegation card, which polls `GET /api/subagents` every
+  2.5 s until its runs settle.
+- A tool image is drawn at most 360 px on a side over its Download button (saved under the
+  Downloads folder, never overwriting). It is decoded on a thread of its own, one at a time, into a
+  texture of at most 720 px that is freed with the conversation. Broken data, a format other than
+  PNG, JPEG, GIF or WebP, or more than 48 million pixels reads "generated image (cannot be shown)".
+  A GIF shows its first frame. "Send to preview" and the click that opens it there are not ported.
 
 ## PR 7: attachments
 
 - The `+` menu, file tray, image strip, path field, drag and drop and Ctrl+U live in
   `composer/`; `Composer::ui_with` draws them for a bar built `ComposerOpts::with_attachments`.
+- Add files, Add folder and Ctrl+U open the system dialog (`AreaCtx::file_dialog`). It takes one
+  file at a time: `FileDialog::PickFile` has no multiple selection, the old picker had. Where no
+  dialog can open, a path field under the bar takes a typed path.
 - The bar asks `GET /api/attachments/policy` once, and again on focus after a failed ask; with no
   policy the `+` is hidden and dropped files are refused.
 - Files go out as `attachments` ids on `POST /api/chat` and settle from its reply: kept as sent,
@@ -261,8 +268,8 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 - CHAT-035: done, tests/chat_attach.rs::images_go_to_the_strip
 - CHAT-036: done, tests/chat_attach.rs::images_go_to_the_strip
 - CHAT-037: done, tests/chat_attach.rs::ask_lucid_menu_is_reduced, tests/chat_attach.rs::images_go_to_the_strip
-- CHAT-038: done, tests/chat_views.rs::settled_turn_views, chat/images.rs::extract_caps_count
-- CHAT-039: done, tests/chat_views.rs::settled_turn_views
+- CHAT-038: done, tests/chat_tool_images.rs::a_picture_is_drawn_bounded_and_downloads_by_pointer_and_keys, chat/images.rs::extract_caps_count, chat/images/pictures.rs::a_picture_that_claims_too_many_pixels_is_not_decoded
+- CHAT-039: done, tests/chat_tool_images.rs::a_picture_is_drawn_bounded_and_downloads_by_pointer_and_keys, tests/chat_views.rs::settled_turn_views
 - CHAT-040: left, page builder done (chat/images.rs::preview_embeds_validated_image); nothing opens it in the Preview area yet
 - CHAT-179: done, tests/chat_views.rs::settled_turn_views
 - CHAT-180: done, tests/chat_views.rs::settled_turn_views
@@ -282,13 +289,13 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 
 - CHAT-001: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-002: done, tests/chat_attach.rs::pick_stage_send_and_settle, tests/chat_attach.rs::policy_unreachable_reads_off_then_asks_again_on_focus
-- CHAT-003: done, tests/chat_attach.rs::plus_menu_rows_and_toggle, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x
-- CHAT-004: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-003: done, tests/chat_attach.rs::plus_menu_rows_and_toggle, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
+- CHAT-004: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
 - CHAT-005: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-006: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-007: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
 - CHAT-008: done, tests/chat_attach.rs::plus_menu_keyboard
-- CHAT-009: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-009: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u, tests/chat_attach.rs::add_files_and_folder_use_the_system_dialog_at_every_size
 - CHAT-010: left, egui hands the app no clipboard files, so there is no file paste (the "Pasted file" name is in `tray.rs`, untested)
 - CHAT-011: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
 - CHAT-012: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u

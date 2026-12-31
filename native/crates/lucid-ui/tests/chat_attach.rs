@@ -30,8 +30,8 @@ use lucid_ui::areas::chat::composer::tray::folder_files;
 use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray};
 use lucid_ui::areas::chat::composer::{Composer, ComposerAction, ComposerOpts, DROP_LABEL};
 use lucid_ui::areas::{
-    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
-    StreamCall,
+    Area, AreaCtx, AreaId, DialogTicket, Engine, EngineCall, EngineError, EngineReply,
+    EngineStream, FakeDialogs, FileDialog, FileDialogResult, FileDialogs, Requests, StreamCall,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
@@ -198,13 +198,24 @@ fn file(dir: &Path, name: &str, body: &[u8]) -> PathBuf {
     p
 }
 
-/// "+" > Add files or photos, then the path typed into the path field and Enter.
-fn pick<S>(h: &mut Harness<'static, S>, path: &Path) {
+/// "+" > Add files or photos, then `path` picked in the system dialog.
+fn pick(h: &mut Harness<'static, Direct>, path: &Path) {
     h.get_by_label(PLUS_BUTTON_NAME).click();
     h.run();
     h.get_by_label("Add files or photos").click();
     h.run();
-    add_path(h, PATH_FIELD_FILES, path);
+    answer(h, FileDialogResult::Picked(path.to_owned()));
+}
+
+/// Ends the one dialog the bar has open with `result`.
+fn answer(h: &mut Harness<'static, Direct>, result: FileDialogResult) -> FileDialog {
+    let mut open = h.state().requests.take_dialogs();
+    assert_eq!(open.len(), 1, "one dialog: {open:?}");
+    let (ticket, dialog) = open.remove(0);
+    h.state().requests.deliver_dialog(ticket, result);
+    h.run();
+    h.run();
+    dialog
 }
 
 fn add_path<S>(h: &mut Harness<'static, S>, field: &str, path: &Path) {
@@ -760,7 +771,8 @@ fn folder_add_cuts_to_the_limit_with_a_note() {
     h.run();
     h.get_by_label("Add folder").click();
     h.run();
-    add_path(&mut h, PATH_FIELD_FOLDER, &root);
+    let asked = answer(&mut h, FileDialogResult::Picked(root));
+    assert!(matches!(asked, FileDialog::PickFolder { .. }), "{asked:?}");
     for _ in 0..12 {
         h.run();
     }
@@ -788,6 +800,7 @@ fn dropped_folder_note_and_ctrl_u() {
     let d = tmp("drop");
     let sub = d.join("sub");
     std::fs::create_dir_all(&sub).expect("sub");
+    file(&d, "sub2/c.txt", b"c");
     drop_paths(&mut h, &[sub, file(&d, "a.txt", b"a")]);
     assert_eq!(
         toasts(&h),
@@ -806,6 +819,9 @@ fn dropped_folder_note_and_ctrl_u() {
     h.run();
     h.key_press_modifiers(Modifiers::COMMAND, Key::U);
     h.run();
+    let why = "no file dialog on this system";
+    let asked = answer(&mut h, FileDialogResult::Failed(why.to_owned()));
+    assert!(matches!(asked, FileDialog::PickFile { .. }), "{asked:?}");
     assert!(
         h.query_by_label(PATH_FIELD_FILES).is_some(),
         "path field open"
@@ -816,6 +832,23 @@ fn dropped_folder_note_and_ctrl_u() {
         h.query_by_label(PATH_FIELD_FILES).is_none(),
         "Esc closes it"
     );
+    // Where no dialog opens, a typed path is added as a picked one is.
+    h.get_by_label(PLUS_BUTTON_NAME).click();
+    h.run();
+    h.get_by_label("Add folder").click();
+    h.run();
+    answer(
+        &mut h,
+        FileDialogResult::Failed("no folder dialog on this system".to_owned()),
+    );
+    add_path(&mut h, PATH_FIELD_FOLDER, &d.join("gone"));
+    assert!(h.query_by_label("No folder at that path.").is_some());
+    h.get_by_label(PATH_FIELD_FOLDER).focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    add_path(&mut h, PATH_FIELD_FOLDER, &d.join("sub2"));
+    assert!(h.query_by_label(PATH_FIELD_FOLDER).is_none(), "added");
+    assert!(h.query_by_label("c.txt, 1 B").is_some());
     // The drop highlight.
     h.input_mut()
         .hovered_files
@@ -1184,4 +1217,127 @@ fn a_second_press_takes_no_second_attachment() {
     double_press::one_each(&mut h, "Remove n.txt", |h| {
         3 - h.query_all_by_label("Remove n.txt").count()
     });
+}
+
+/// [`FakeDialogs`] the test keeps a hand on while the shell runs it.
+#[derive(Debug, Clone, Default)]
+struct Picker(Arc<Mutex<FakeDialogs>>);
+
+impl FileDialogs for Picker {
+    fn open(&mut self, ticket: DialogTicket, dialog: FileDialog) {
+        self.0.lock().expect("picker").open(ticket, dialog);
+    }
+
+    fn poll(&mut self) -> Vec<(DialogTicket, FileDialogResult)> {
+        self.0.lock().expect("picker").poll()
+    }
+}
+
+/// A press and release of the pointer at the middle of `label`: whatever lies on top there
+/// gets it.
+fn press(h: &mut Harness<'static, Shell>, label: &str) {
+    let at = h.get_by_label(label).rect().center();
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run();
+}
+
+fn dialog_shell(engine: &Eng, picker: &Picker, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(engine.clone())).with_dialogs(Box::new(picker.clone()));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_max_steps(64)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    h
+}
+
+#[test]
+fn add_files_and_folder_use_the_system_dialog_at_every_size() {
+    // CHAT-003, CHAT-004
+    let d = tmp("dialog");
+    let one = file(&d, "a.txt", b"a");
+    file(&d, "proj/b.txt", b"bb");
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in [
+            NARROW,
+            WIDE,
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
+        ] {
+            let at = format!("{theme} {size}");
+            let eng = Eng::new(POLICY_ON);
+            let picker = Picker::default();
+            picker.0.lock().expect("picker").script.extend([
+                FileDialogResult::Cancelled,
+                FileDialogResult::Picked(one.clone()),
+                FileDialogResult::Picked(d.join("proj")),
+                FileDialogResult::Failed("no file dialog on this system".to_owned()),
+            ]);
+            let mut h = dialog_shell(&eng, &picker, theme, size);
+            let choose = |h: &mut Harness<'static, Shell>, row: &str| {
+                press(h, PLUS_BUTTON_NAME);
+                press(h, row);
+                h.step();
+                h.run();
+            };
+            choose(&mut h, "Add files or photos");
+            assert!(eng.calls_to("/api/attachments").is_empty(), "{at}: cancel");
+            assert!(h.query_by_label(PATH_FIELD_FILES).is_none(), "{at}");
+            assert!(h.get_by_label(PLUS_BUTTON_NAME).is_focused(), "{at}");
+            choose(&mut h, "Add files or photos");
+            choose(&mut h, "Add folder");
+            let staged: Vec<_> = eng
+                .calls_to("/api/attachments")
+                .iter()
+                .map(|b| b["name"].as_str().expect("name").to_owned())
+                .collect();
+            assert_eq!(staged, ["a.txt", "b.txt"], "{at}");
+            choose(&mut h, "Add files or photos");
+            assert!(h.get_by_label(PATH_FIELD_FILES).is_focused(), "{at}");
+            assert!(
+                h.query_by_label("no file dialog on this system: type the path instead.")
+                    .is_some(),
+                "{at}"
+            );
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+            h.key_press(Key::Escape);
+            h.run();
+            h.run();
+            assert!(h.query_by_label(PATH_FIELD_FILES).is_none(), "{at}: Esc");
+            assert!(h.get_by_label(PLUS_BUTTON_NAME).is_focused(), "{at}");
+            let asked = &picker.0.lock().expect("picker").asked;
+            assert!(
+                matches!(
+                    asked.as_slice(),
+                    [
+                        FileDialog::PickFile { title: files, .. },
+                        FileDialog::PickFile { .. },
+                        FileDialog::PickFolder { title: folder, .. },
+                        FileDialog::PickFile { .. },
+                    ] if files == "Add files or photos" && folder == "Add folder"
+                ),
+                "{at}: {asked:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_second_pick_waits_for_the_open_dialog() {
+    // A dialog that has not answered yet must not get a sibling.
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    for row in ["Add files or photos", "Add folder"] {
+        h.get_by_label(PLUS_BUTTON_NAME).click();
+        h.run();
+        h.get_by_label(row).click();
+        h.run();
+    }
+    let asked = answer(&mut h, FileDialogResult::Cancelled);
+    assert!(matches!(asked, FileDialog::PickFile { .. }), "{asked:?}");
 }

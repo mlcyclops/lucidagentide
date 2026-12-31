@@ -367,7 +367,7 @@ impl Composer {
 
     /// Draws the bar with ctx: as [`Self::ui`], plus (for a bar built
     /// [`ComposerOpts::with_attachments`]) the image strip, the file tray, the "+" menu, the path
-    /// field, drag and drop with its highlight, and Ctrl+U. Menu rows for Knowledge, Skills and
+    /// field where no system dialog can open, drag and drop with its highlight, and Ctrl+U. Menu rows for Knowledge, Skills and
     /// Connectors open their areas. A bar with files or images sends with no text.
     #[expect(
         clippy::fn_params_excessive_bools,
@@ -399,7 +399,7 @@ impl Composer {
         let enabled = self.tray.policy().is_some_and(|p| p.enabled);
         // Ctrl+U (Cmd+U) on the focused field opens Add files (`isAttachShortcut`).
         if enabled && focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::U)) {
-            self.menu.pick_files();
+            self.menu.pick_files(ctx);
         }
         // An image on the clipboard arrives as its own event (text pastes go to the field).
         if focused {
@@ -423,7 +423,7 @@ impl Composer {
         {
             self.tray.remove(&key, engine);
         }
-        if let Some(PlusEvent::Add(files, from)) = self.menu.path_ui(ui) {
+        if let Some(PlusEvent::Add(files, from)) = self.menu.path_ui(ui, ctx) {
             self.add_files(files, from, ctx);
         }
         // A large file is read on its own thread: keep drawing until it lands.
@@ -491,11 +491,10 @@ impl Composer {
         if let Some(cfg) = self.opts.attachments.clone()
             && self.tray.policy().is_some_and(|p| p.enabled)
         {
-            match self.menu.button_ui(ui, &cfg) {
+            match self.menu.button_ui(ui, &cfg, ctx) {
                 Some(PlusEvent::Open(PlusItemId::Knowledge)) => ctx.open(AreaId::KnowledgeFlat),
                 Some(PlusEvent::Open(PlusItemId::Skills)) => ctx.open(AreaId::SkillsPlugins),
                 Some(PlusEvent::Open(PlusItemId::Connectors)) => ctx.open(AreaId::Providers),
-                Some(PlusEvent::Add(files, from)) => self.add_files(files, from, ctx),
                 _ => {}
             }
         }
