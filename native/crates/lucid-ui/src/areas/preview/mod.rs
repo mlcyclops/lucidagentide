@@ -840,6 +840,7 @@ impl PreviewArea {
             }
             Signal::Shot(For::Pick, png) => self.pick.shot(ui, png),
             Signal::TooLarge => self.frames.too_large(tab, ctx),
+            Signal::Copied(text) => ui.ctx().copy_text(text),
             Signal::Answer(id, result) => {
                 // A capture's reply can be tens of megabytes: it is handed on, not copied.
                 let captured = id.starts_with("cap-");
@@ -1284,6 +1285,12 @@ impl PreviewArea {
             })
         {
             self.pan = Pan::Off;
+        }
+        // A press that reaches the window is outside the page: the keyboard comes back from it.
+        if ui.input(|i| i.pointer.any_pressed())
+            && let Some(page) = self.page_of(self.tab)
+        {
+            page.view.blur();
         }
         self.pages(ui, ctx);
         let own = self.engine_port;

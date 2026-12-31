@@ -748,3 +748,12 @@ fn a_frame_too_large_for_the_view_is_said() {
     says(&mut h, id, &json!({"__lucid": "host-too-large"}));
     assert!(toast(&h).1.contains("too large"), "{:?}", toast(&h));
 }
+
+/// On X11 the page keeps the keyboard after a click into it until the window asks for it back.
+#[test]
+fn a_press_outside_the_page_takes_the_keyboard_back() {
+    let mut h = dev("lucid-dark", WIDE);
+    let id = served(&mut h);
+    click(&mut h, "Mute the preview");
+    assert!(commands(&h).contains(&Command::Blur(id)));
+}

@@ -205,6 +205,8 @@ pub(super) enum Signal {
     PickToggle,
     /// The page sent a message larger than the view takes.
     TooLarge,
+    /// The text the view copied, which only the window can put on the clipboard for itself.
+    Copied(String),
 }
 
 /// One page in its web view.
@@ -315,6 +317,7 @@ impl WebPage {
             "host-escape" => Some(Signal::Escape),
             "host-pick" => Some(Signal::PickToggle),
             "host-too-large" => Some(Signal::TooLarge),
+            "copied" => Some(Signal::Copied(m.fields.get("text")?.as_str()?.to_owned())),
             "pick-exit" => Some(Signal::PickExit),
             "pick-select" => {
                 let shown = Shown::of(m.fields.get("shown").unwrap_or(&Value::Null));

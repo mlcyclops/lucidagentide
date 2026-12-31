@@ -2,7 +2,7 @@
 html,body{margin:0;height:100%;overflow:hidden}
 #view{position:absolute;inset:0;overflow:auto;display:flex;align-items:flex-start;overscroll-behavior:contain;outline:none}
 #stage{flex:none;display:flex;position:relative;margin:auto}
-#stage iframe{flex:1;min-width:0;width:100%;height:100%;border:0;background:#fff;display:block}
+#stage iframe{position:absolute;left:0;top:0;border:0;background:#fff;display:block;transform-origin:0 0}
 .device #view{padding:14px}
 .device #stage iframe{border-radius:18px;box-shadow:0 12px 38px -12px rgb(0 0 0/.5),0 0 0 1px rgb(128 128 128/.4)}
 #pan{position:absolute;inset:0;cursor:grab;touch-action:none;user-select:none}
@@ -15,7 +15,12 @@ html,body{margin:0;height:100%;overflow:hidden}
 </style></head><body><div id="view" tabindex="0"><div id="stage"><div id="pickbox" class="pick" hidden></div><div id="picktag" class="pick" hidden></div></div></div><div id="pan" hidden></div><script>
 'use strict';
 (function(){
-  var view=document.getElementById('view'), stage=document.getElementById('stage'), pan=document.getElementById('pan'), page=null, zoom=1;
+  var view=document.getElementById('view'), stage=document.getElementById('stage'), pan=document.getElementById('pan'), page=null, zoom=1, lay=null;
+  // The zoom is a transform of the frame: WebKitGTK does not zoom what a frame shows with CSS `zoom`.
+  function fit(){
+    if(!page||!lay) return;
+    page.style.width=lay.w+'px'; page.style.height=lay.h+'px'; page.style.transform='scale('+lay.zoom+')';
+  }
   var box=document.getElementById('pickbox'), tag=document.getElementById('picktag'), picking=false, muted=false;
   // The host takes only what carries this view's ticket: the page inside cannot read it.
   var ticket='__LUCID_TICKET__';
@@ -23,18 +28,19 @@ html,body{margin:0;height:100%;overflow:hidden}
   function tellMute(){ if(page&&page.contentWindow) page.contentWindow.postMessage({__lucid:'preview-mute',on:muted},'*'); }
   function unpick(){ box.hidden=true; tag.hidden=true; }
   function num(v){ return typeof v==='number'&&isFinite(v)?v:0; }
-  // The element's rect is in the page's own pixels, and the stage is zoomed with the page.
+  // The element's rect is in the page's own pixels; the outline is drawn zoomed, over the frame.
   function place(r){
     var x=num(r&&r.x), y=num(r&&r.y), w=Math.max(0,num(r&&r.w)), h=Math.max(0,num(r&&r.h));
-    box.style.left=x+'px'; box.style.top=y+'px'; box.style.width=w+'px'; box.style.height=h+'px';
+    box.style.left=x*zoom+'px'; box.style.top=y*zoom+'px'; box.style.width=w*zoom+'px'; box.style.height=h*zoom+'px';
     return {x:x,y:y,w:w,h:h};
   }
   function hover(d){
     var r=place(d.rect);
     box.hidden=false; tag.hidden=false;
     tag.textContent=String(d.label||'').slice(0,80)+'  '+Math.round(r.w)+' x '+Math.round(r.h);
-    tag.style.left=Math.max(0,Math.min(r.x,stage.clientWidth-tag.offsetWidth))+'px';
-    tag.style.top=(r.y>=tag.offsetHeight+4?r.y-tag.offsetHeight-2:Math.min(r.y+r.h+2,stage.clientHeight-tag.offsetHeight))+'px';
+    var top=r.y*zoom;
+    tag.style.left=Math.max(0,Math.min(r.x*zoom,stage.clientWidth-tag.offsetWidth))+'px';
+    tag.style.top=(top>=tag.offsetHeight+4?top-tag.offsetHeight-2:Math.min((r.y+r.h)*zoom+2,stage.clientHeight-tag.offsetHeight))+'px';
   }
   // Where the picked element shows in this view, for the photograph: what the page says about that is ignored.
   function shown(rect){
@@ -58,15 +64,17 @@ html,body{margin:0;height:100%;overflow:hidden}
       f.addEventListener('load',function(){ unpick(); tellMute(); say({__lucid:'host-loaded'}); });
       f.src=m.frame.src;
       if(page) page.remove();
-      stage.insertBefore(f,box); page=f; picking=false; unpick();
+      stage.insertBefore(f,box); page=f; picking=false; unpick(); fit();
     }
     if(typeof m.mute==='boolean'){ muted=m.mute; tellMute(); }
     if(typeof m.pick==='boolean'){ picking=m.pick; unpick(); }
     if(m.layout){
       var L=m.layout, cx=(view.scrollLeft+view.clientWidth/2)/zoom, cy=(view.scrollTop+view.clientHeight/2)/zoom;
       document.body.className=L.device?'device':''; document.body.style.background=L.ground;
-      stage.style.width=L.w+'px'; stage.style.height=L.h+'px'; stage.style.zoom=String(L.zoom);
+      lay=L; stage.style.width=L.w*L.zoom+'px'; stage.style.height=L.h*L.zoom+'px';
+      unpick();
       if(L.zoom!==zoom){ zoom=L.zoom; view.scrollLeft=cx*zoom-view.clientWidth/2; view.scrollTop=cy*zoom-view.clientHeight/2; }
+      fit();
     }
     if(typeof m.pan==='boolean') pan.hidden=!m.pan;
     if(m.scroll) view.scrollBy(m.scroll[0],m.scroll[1]);
@@ -76,6 +84,8 @@ html,body{margin:0;height:100%;overflow:hidden}
     var d=e.data;
     if(!page||e.source!==page.contentWindow||!d||typeof d.__lucid!=='string'||d.__lucid.indexOf('host-')===0) return;
     if(d.__lucid==='preview-mute-ready'){ tellMute(); return; }
+    // Only the host says what it copied (the old window's way): a page may not set the clipboard.
+    if(d.__lucid==='copied') return;
     if(d.__lucid==='pick-hover'){ if(picking) hover(d); return; }
     // One pick: no outline follows until the host arms again, so none gets into the photograph.
     if(d.__lucid==='pick-select'){ if(picking){ picking=false; say({__lucid:'pick-select',detail:d.detail,shown:shown(d.detail&&d.detail.rect)}); } return; }

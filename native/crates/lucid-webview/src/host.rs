@@ -625,8 +625,9 @@ mod native {
                 frames.navigate(to) == NavDecision::Allow
             })?;
             Ok(Open {
+                // Without this a click into the page keeps the keyboard there on X11.
                 #[cfg(target_os = "linux")]
-                keyboard: None,
+                keyboard: super::keyboard_x11::Keyboard::new(&web, window),
                 web,
                 gate,
                 old: None,
