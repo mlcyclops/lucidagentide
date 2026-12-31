@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use super::open_turn::{Cut, Head, OpenTurn, calls_so_far};
 use super::turns_log::Said;
 use super::{
-    Ask, ChatEvent, Ended, Inner, Live, MASTER, Say, Turn, epoch_ms, event, left_to_user, locked,
-    notes, recovering, unavailable,
+    Ask, ChatEvent, Ended, Inner, Live, MASTER, Say, Turn, epoch_ms, event, left_to_user, live,
+    locked, notes, recovering, unavailable,
 };
 use crate::agent_turn::{Prompt, TurnEnd, TurnEvent};
 use crate::session_steps::{begin_step_turn, end_step_turn, note_step_event};
@@ -240,12 +240,23 @@ impl Inner {
             state.cut.take_if(|cut| cut.session != session);
             state.cut.clone()
         };
+        let restarted = self.restarted(omp.number, session);
         let notes = self.notes.carry(MASTER);
         let mut before: Vec<_> = cut.iter().map(Cut::note).collect();
         before.extend(notes.iter().cloned());
         let mut carried = notes::carried(&before);
         if !carried.is_empty() {
             carried.push_str("\n\n");
+        }
+        if let Some(line) = &restarted {
+            carried.insert_str(0, &format!("{line}\n\n"));
+            let shown = line.trim_start_matches("[LUCID] ");
+            turn.tell(ChatEvent::App(json!({ "type": "note", "text": shown })));
+        }
+        if self.left_behind() {
+            turn.tell(ChatEvent::App(
+                json!({ "type": "note", "text": live::LEFT }),
+            ));
         }
         let text = format!("{}{carried}{}", prepared.preamble, ask.text);
         let mut blocks = vec![json!({ "type": "text", "text": text })];
@@ -262,6 +273,7 @@ impl Inner {
                 before: cut,
             };
             let mut pulse = locked(&self.pulse);
+            pulse.began = self.now();
             pulse.made.clear();
             pulse.names.clear();
             pulse.steps_done = 0;
@@ -378,7 +390,9 @@ impl Inner {
                 attempt: resumes,
                 max: RESUME_MAX_PER_RUN,
             });
-            let note = format!("{note}{}", calls_so_far(&made));
+            let line = self.restarted(omp.number, &session);
+            let line = line.map(|line| format!("{line}\n\n")).unwrap_or_default();
+            let note = format!("{line}{note}{}", calls_so_far(&made));
             blocks = vec![json!({ "type": "text", "text": note })];
         }
     }
@@ -398,6 +412,7 @@ impl Inner {
             *locked(&turn.in_omp) = None;
             return None;
         }
+        let prompted = self.prompting(omp.number, &prompt.session);
         let before = locked(&turn.live).text.clone();
         let mut round = Round::default();
         let mut apart = !before.is_empty() && !before.ends_with('\n');
@@ -412,6 +427,10 @@ impl Inner {
         });
         *locked(&turn.in_omp) = None;
         let end = end.unwrap_or_else(|_| unreachable!("one thread runs the turns of this omp"));
+        if end.error.is_some() && end.first_output.is_none() && !locked(&self.mark).is_set() {
+            // The prompt may not have got there, so the next one says it again.
+            locked(&self.state).prompted = prompted;
+        }
         if end.error.is_some() && !round.nothing && !round.held.is_empty() {
             // Says that omp is gone. LUCID ended it, so that is news only when the turn ends here.
             round.held.pop();
@@ -495,6 +514,7 @@ impl Inner {
                     state.cut = None;
                 }
             }
+            self.used();
             pulse.forget();
             if state.cut.is_none() {
                 pulse.disk.over();

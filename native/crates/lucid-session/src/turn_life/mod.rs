@@ -20,6 +20,7 @@
 mod beside;
 mod event;
 mod last_session;
+mod live;
 mod notes;
 mod open_turn;
 mod run;
@@ -54,6 +55,7 @@ use serde_json::{Value, json};
 pub use beside::{Say, Standing};
 pub use event::{ChatEvent, to_json};
 pub use last_session::{LastSession, is_session_id, read_last_session, write_last_session};
+pub use live::{Health, Held, Keep, OpenCall, RESTART_MARKER, Resting};
 pub use notes::{CARRIED_MARKER, NoteRefused, Notes};
 pub use window::{Next, Window};
 
@@ -63,6 +65,7 @@ use crate::agent_turn::{
 use crate::chat_gate::ChatGate;
 use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
 use crate::turn_recovery::{LiveTurn, TurnStatus};
+use live::{FirstPrompt, Prompted, Use};
 use open_turn::{Call, Cut, OpenTurn, call_line};
 use turns_log::{Said, TurnsLog};
 
@@ -399,6 +402,17 @@ impl Turn {
     }
 }
 
+/// Whether an omp may start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Starts {
+    #[default]
+    Free,
+    /// Not until a change of the folder is done.
+    Held,
+    /// Never again.
+    Shut,
+}
+
 #[derive(Default)]
 struct State {
     omp: Option<Live>,
@@ -412,7 +426,16 @@ struct State {
     turn: Option<Arc<Turn>>,
     /// What the agent was not told yet.
     cut: Option<Cut>,
-    shut: bool,
+    starts: Starts,
+    /// The session had no prompt yet, so omp has not written it down and cannot open it again.
+    fresh: bool,
+    /// Where the last prompt went: the agent is told when the next goes to another process.
+    prompted: Option<Prompted>,
+    first_prompt: Option<FirstPrompt>,
+    /// Why omp was let go, for the agent.
+    why: &'static str,
+    /// A change ended the conversation, and the window was not told yet.
+    left: bool,
 }
 
 impl State {
@@ -421,13 +444,22 @@ impl State {
     fn forget_turn(&mut self) {
         self.turn.take_if(|t| *locked(&t.over));
     }
+
+    /// A session without a prompt goes with its omp.
+    fn forget_fresh(&mut self) {
+        if std::mem::take(&mut self.fresh) {
+            self.session = None;
+        }
+    }
 }
 
 /// What the thread that reads omp and the turn both know.
 struct Pulse {
     /// The omp and the session that count; None while no turn runs.
     of: Option<(u64, String)>,
-    /// The last sign of life, on the chat's clock.
+    /// When the turn began, on the chat's clock.
+    began: f64,
+    /// The last sign of life.
     active_at: f64,
     /// How often this silence was reported.
     told: f64,
@@ -474,6 +506,7 @@ struct Inner {
     state: Mutex<State>,
     pulse: Arc<Mutex<Pulse>>,
     mark: Mutex<RecoverMarker>,
+    used: Mutex<Use>,
     log: Mutex<TurnsLog>,
 }
 
@@ -675,6 +708,7 @@ impl Inner {
     /// The omp that runs, or a new one with the chat's session in it. One that dies while it opens
     /// the session gets one successor: no prompt was sent. The caller holds `work`.
     fn omp(self: &Arc<Self>) -> Result<Live, String> {
+        self.used();
         let session = locked(&self.state).session.clone();
         let first = self.omp_once();
         if let (Ok(omp), Some(session)) = (&first, session)
@@ -689,8 +723,10 @@ impl Inner {
     fn omp_once(self: &Arc<Self>) -> Result<Live, String> {
         let (dead, leaving, orphan) = {
             let mut state = locked(&self.state);
-            if state.shut {
-                return Err(SHUT.into());
+            match state.starts {
+                Starts::Free => {}
+                Starts::Held => return Err(live::HELD.into()),
+                Starts::Shut => return Err(SHUT.into()),
             }
             match &state.omp {
                 Some(omp) if !omp.client().is_dead() => return Ok(omp.clone()),
@@ -732,7 +768,7 @@ impl Inner {
         };
         let session = {
             let mut state = locked(&self.state);
-            if state.shut {
+            if state.starts == Starts::Shut {
                 drop(state);
                 self.let_go(omp.omp);
                 return Err(SHUT.into());
@@ -798,7 +834,11 @@ impl Inner {
     }
 
     fn opened(&self, omp: &Live, session: &str, reply: &Value, how: Opened) {
-        locked(&self.state).session = Some(session.to_owned());
+        {
+            let mut state = locked(&self.state);
+            state.session = Some(session.to_owned());
+            state.fresh = how == Opened::New;
+        }
         write_last_session(
             &self.files.last_session,
             &LastSession {
@@ -886,6 +926,7 @@ impl Chat {
                 state: Mutex::new(state),
                 pulse: Arc::new(Mutex::new(Pulse {
                     of: None,
+                    began: 1.0,
                     active_at: 1.0,
                     told: 0.0,
                     episode: new_episode(1.0),
@@ -899,6 +940,7 @@ impl Chat {
                     disk: OpenTurn::default(),
                 })),
                 mark: Mutex::new(RecoverMarker::new()),
+                used: Mutex::default(),
                 log: Mutex::new(log),
             }),
         }
@@ -1103,7 +1145,7 @@ impl Chat {
             alive
         };
         // The last turn was of the other session.
-        locked(&inner.state).forget_turn();
+        inner.choose_session();
         if alive {
             self.close_session();
             let omp = inner.omp()?;
@@ -1147,7 +1189,7 @@ impl Chat {
     pub fn new_session(&self) {
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
-        locked(&self.inner.state).forget_turn();
+        self.inner.choose_session();
         self.close_session();
     }
 
@@ -1165,6 +1207,7 @@ impl Chat {
             }
             let reason = "Recovery was requested from the window, so the harness is canceling and respawning the agent process in place.";
             return if inner.interrupt(&turn, &omp, reason) {
+                self.wait_for_next(omp.number);
                 Ok(())
             } else {
                 Err("The turn is being stopped.".into())
@@ -1173,6 +1216,7 @@ impl Chat {
         let _work = locked(&inner.work);
         let (omp, had) = {
             let mut state = locked(&inner.state);
+            state.forget_fresh();
             (state.omp.take(), state.session.clone())
         };
         if let Some(omp) = omp
@@ -1190,7 +1234,7 @@ impl Chat {
 
     /// Stop the turn, end omp, and start neither again. True once omp's end is confirmed.
     pub fn shut_down(&self) -> bool {
-        locked(&self.inner.state).shut = true;
+        locked(&self.inner.state).starts = Starts::Shut;
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
         let old = {

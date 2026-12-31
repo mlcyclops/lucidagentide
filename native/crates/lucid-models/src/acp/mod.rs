@@ -842,6 +842,11 @@ impl AcpClient {
         self.inner.is_dead()
     }
 
+    /// Whether a request waits for its answer.
+    pub fn is_waiting(&self) -> bool {
+        !self.inner.state().pending.is_empty()
+    }
+
     /// The child's pid (the root of the agent's process tree) while it runs.
     pub fn pid(&self) -> Option<u32> {
         let held = {

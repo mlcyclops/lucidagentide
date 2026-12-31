@@ -558,9 +558,10 @@ fn a_turn_whose_omp_died_ends_and_the_next_one_goes_on_in_the_same_session() {
     assert_eq!(bench.prompts().len(), 2, "nothing was sent again");
     let told = &bench.prompts()[1];
     assert!(
-        told.starts_with(&format!("<rules/>\n\n{CARRIED_MARKER}\n")),
+        told.starts_with(&format!("<rules/>\n\n{RESTART_MARKER}. What it held")),
         "{told}"
     );
+    assert!(told.contains(&format!("\n\n{CARRIED_MARKER}\n")), "{told}");
     assert!(told.ends_with("\n\non"), "{told}");
     assert!(
         told.contains("Tool call, result unknown: make all\n"),
@@ -931,6 +932,74 @@ fn a_person_can_have_omp_started_again() {
         Some("session/load")
     );
     assert_eq!(bench.chat.session().as_deref(), Some("s1"));
+}
+
+#[test]
+fn an_omp_nobody_uses_is_ended_and_the_conversation_goes_on_in_the_next() {
+    let bench = Bench::plain(&json!({ "one": [{ "chunk": "a" }], "two": [{ "chunk": "b" }] }));
+    assert!(bench.chat.resting().is_none(), "nothing runs yet");
+    bench.say("one");
+    until("the turn is let go", || {
+        bench.chat.resting().is_some_and(|r| !r.busy)
+    });
+    let at = bench.chat.resting().expect("it runs");
+    assert!(at.pid.is_some() && at.first_prompt.is_some());
+    bench.chat.used();
+    assert!(!bench.chat.rest(at.uses), "it was used since");
+    let before = bench.omp();
+    assert!(bench.chat.rest(bench.chat.resting().expect("it runs").uses));
+    assert!(before.is_dead() && bench.chat.resting().is_none());
+    assert_eq!(bench.chat.session().as_deref(), Some("s1"));
+    let events = bench.say("two");
+    assert_eq!(done(&events), "b");
+    let told = &bench.prompts()[1];
+    let line = format!("<rules/>\n\n{RESTART_MARKER} after an idle time. What it held");
+    assert!(
+        told.starts_with(&line) && told.ends_with("\n\ntwo"),
+        "{told}"
+    );
+    bench.say("one");
+    assert!(
+        !bench.prompts()[2].contains(RESTART_MARKER),
+        "it is said once"
+    );
+}
+
+#[test]
+fn a_change_that_ends_the_conversation_is_told_and_one_that_keeps_it_goes_on() {
+    let bench = Bench::plain(&json!({ "one": [{ "chunk": "a" }], "two": [{ "hang": true }] }));
+    let notes = |events: &[Seen<ChatEvent>]| {
+        let notes = events.iter().filter_map(|e| match e {
+            Seen::Live(ChatEvent::App(note)) => note["text"].as_str().map(str::to_owned),
+            _ => None,
+        });
+        notes.collect::<Vec<_>>()
+    };
+    bench.say("one");
+    assert!(bench.chat.let_go(Keep::Session));
+    assert_eq!(bench.chat.session().as_deref(), Some("s1"));
+    let said = notes(&bench.say("one"));
+    assert!(
+        said[0].contains("because the account in use changed"),
+        "{said:?}"
+    );
+    // It ends a turn that runs, too.
+    let window = bench.start("two");
+    until("omp has it", || bench.prompts().len() == 3);
+    assert!(bench.chat.let_go(Keep::Nothing));
+    rest(&window);
+    assert_eq!(bench.chat.session(), None);
+    bench.chat.hold(Held::Yes);
+    let events = bench.say("one");
+    let held = |e: &Seen<ChatEvent>| matches!(e, Seen::Live(ChatEvent::Nothing { reason: Some(why), .. }) if why.contains("is being changed"));
+    assert!(events.iter().any(held), "{events:?}");
+    bench.chat.hold(Held::No);
+    let said = notes(&bench.say("one"));
+    assert!(
+        said.len() == 1 && said[0].contains("starts a new chat session"),
+        "{said:?}"
+    );
+    assert_eq!(notes(&bench.say("one")), [""; 0]);
 }
 
 /// An engine that ended without a word leaves its files as they are.
