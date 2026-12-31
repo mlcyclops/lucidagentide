@@ -52,8 +52,8 @@ impl Machine {
         // The request of a Windows container holds the session's variables: it is not left on the disk.
         mxc::release_later(&launch.args);
         let ended = match self.watch.borrow_mut().as_mut() {
-            Some(watch) => watch.run(&self.runtime, cmd),
-            None => run_unwatched(&self.runtime, cmd),
+            Some(watch) => watch.run(&self.runtime, cmd, launch.breakaway),
+            None => run_unwatched(&self.runtime, cmd, launch.breakaway),
         };
         mxc::release(&launch.args);
         ended

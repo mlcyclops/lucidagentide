@@ -12,6 +12,7 @@
 // The second word is the container that has to be used; `none` when this machine is not set up for one. The container's
 // loopback exemption (`lucid-appcontainer.exe --register-loopback`) has to be registered before, and SCANNER_PYTHON set.
 // Works in a home folder of its own; exits 1 when a check fails.
+import { dlopen } from "bun:ffi";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -23,6 +24,19 @@ else await prove();
 
 /** What the agent is asked: the folder of the scenario, files it may not write, one it may not read, and how it ends. */
 interface Ask { ws: string; outside: string[]; unread: string; end: "exit" | "wait" | "interrupt" }
+
+/** Starts a program that asks to leave the job it is started in, as omp does for its daemon: its pid, 0 when Windows
+ *  refuses, or why it could not be tried. */
+function startAway(): number | string {
+  try {
+    const kernel = dlopen("kernel32.dll", { CreateProcessW: { args: ["ptr", "ptr", "ptr", "ptr", "i32", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "i32" } });
+    const command = Buffer.from(`"${process.execPath}" -e "setInterval(() => {}, 1000)"\0`, "utf16le");
+    const startup = Buffer.alloc(104), started = Buffer.alloc(24);
+    startup.writeUInt32LE(104);
+    // CREATE_BREAKAWAY_FROM_JOB and CREATE_NO_WINDOW.
+    return kernel.symbols.CreateProcessW(null, command, null, null, 0, 0x0900_0000, null, null, startup, started) ? started.readUInt32LE(16) : 0;
+  } catch (e) { return String((e as Error).message); }
+}
 
 async function agent(ask: Ask) {
   if (process.argv.includes("--version")) { console.log("proof 1.0"); process.exit(0); }
@@ -50,7 +64,7 @@ async function agent(ask: Ask) {
     if (interrupts === 2) process.exit(9);
   });
   const seen = {
-    pids: child ? [process.pid, child] : [process.pid], refusals,
+    pids: child ? [process.pid, child] : [process.pid], refusals, away: ask.end === "interrupt" ? 0 : startAway(),
     tty: !!process.stdout.isTTY, size: [process.stdout.columns ?? 0, process.stdout.rows ?? 0],
     args: process.argv.slice(process.argv.lastIndexOf("--") + 1),
     inside: tryWrite(join(ask.ws, "inside.txt")), outside: ask.outside.map(tryWrite), unread: tryRead(ask.unread),
@@ -116,6 +130,12 @@ async function prove() {
     for (let i = 0; i < 5 && left.length; i++) { await Bun.sleep(1000); left = processes(ws, pids); }
     return left;
   };
+  // What asked to leave lucid's job: from a container it does not outlive lucid, and without one it does.
+  const leaves = async (away: number | string) => {
+    if (kind !== "none") return check("a child that asks to leave the job does not outlive lucid", typeof away === "number" && (away === 0 || (await gone("no folder", [away])).length === 0), away);
+    check("a child that asks to leave the job outlives lucid", typeof away === "number" && away > 0 && processes("no folder", [away]).length === 1, away);
+    spawnSync("taskkill", ["/F", "/PID", `${away}`]);
+  };
   const until = async (path: string, ms = 180_000) => {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(200)) if (existsSync(path)) return true;
     return false;
@@ -167,6 +187,7 @@ async function prove() {
       }
       const left = await gone(s.ws, seen.pids);
       if (contained) check("nothing is left after a normal end", left.length === 0, left);
+      await leaves(seen.away);
     } else check("the agent ran", false);
   }
   {
@@ -195,6 +216,7 @@ async function prove() {
     p.kill("SIGKILL");
     const left = await gone(s.ws, pids);
     check("nothing is left after lucid was killed", left.length === 0, left);
+    if (runs) await leaves(s.seen().away);
   }
   {
     const s = scenario("interrupt", "interrupt");

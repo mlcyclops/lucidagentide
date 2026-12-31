@@ -102,7 +102,8 @@ pub struct Held {
 }
 
 /// Runs `command`, which starts another program and waits for it, with no stdin. On Windows it runs in a job, so what
-/// it started ends with it, also when this process is killed. It shares this program's console.
+/// it started ends with it, also when this process is killed, and nothing leaves that job. It shares this program's
+/// console.
 ///
 /// # Errors
 ///
@@ -135,7 +136,7 @@ fn in_job(mut command: Command, limits: Limits<'_>) -> io::Result<Finished> {
     use std::os::windows::io::AsHandle as _;
     use std::os::windows::process::CommandExt as _;
 
-    use crate::owned_child::{SUSPENDED, hold_until_closed};
+    use crate::owned_child::{Breakaway, SUSPENDED, hold_until_closed};
 
     let deadline = Instant::now()
         .checked_add(limits.timeout)
@@ -146,7 +147,7 @@ fn in_job(mut command: Command, limits: Limits<'_>) -> io::Result<Finished> {
         .stderr(Stdio::piped())
         .creation_flags(SUSPENDED);
     let mut child = command.spawn()?;
-    let held = hold_until_closed(child.as_handle(), child.id());
+    let held = hold_until_closed(child.as_handle(), child.id(), Breakaway::Forbidden);
     let result = match &held {
         Ok(_) => {
             let pipes = (child.stdout.take(), child.stderr.take());

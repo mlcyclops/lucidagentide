@@ -502,6 +502,7 @@ fn the_disclosed_passthrough_starts_the_unchanged_argv_and_says_so() {
     let (launch, args) = rig.call();
     assert_eq!(args[0], "acp");
     assert_eq!(launch.cmd, FAKE_OMP);
+    assert_eq!(launch.breakaway, Breakaway::Allowed);
     let line = sandbox_disclosure(host_platform());
     assert_eq!(err, format!("[lucid acp] {line}\n"));
     assert!(err.contains("NOT runtime-isolated") && err.contains("ADR-0157"));
@@ -521,6 +522,7 @@ fn a_containing_sandbox_wraps_the_argv_and_gets_the_proxy_or_no_network() {
     assert_eq!((code, err.as_str()), (0, ""));
     let launch = rig.calls.borrow()[0].clone();
     assert_eq!(launch.cmd, "/usr/bin/bwrap", "started by its absolute path");
+    assert_eq!(launch.breakaway, Breakaway::Forbidden);
     assert!(launch.cwd.ends_with("/omp-start"), "in the start folder");
     assert!(!launch.args.contains(&"--unshare-net".to_owned()));
     assert_eq!(

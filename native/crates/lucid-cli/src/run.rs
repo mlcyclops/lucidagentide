@@ -16,6 +16,8 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use lucid_base::owned_child::Breakaway;
+
 use crate::argv::{
     AcpArgv, SessionArgv, UNATTENDED_ENV, attended, build_acp_args, build_rpc_args,
     build_session_args, engine_wanted, foreign_extension_flag, foreign_extension_refusal,
@@ -70,6 +72,8 @@ pub struct Launch {
     pub cwd: String,
     /// Its whole environment.
     pub env: Env,
+    /// Whether what it starts may outlive `lucid`: only without a sandbox, where omp's daemon is the user's own.
+    pub breakaway: Breakaway,
 }
 
 /// A session's place at an engine.
@@ -316,7 +320,7 @@ fn daemon_dir(
 }
 
 /// `plan` started in the start folder `cwd` with the start's variables `env`.
-fn launch_of(plan: SandboxPlan, cwd: &str, env: &Env) -> Launch {
+fn launch_of(plan: SandboxPlan, cwd: &str, env: &Env, breakaway: Breakaway) -> Launch {
     let mut env = env.clone();
     env.extend(plan.env);
     Launch {
@@ -324,6 +328,7 @@ fn launch_of(plan: SandboxPlan, cwd: &str, env: &Env) -> Launch {
         args: plan.args,
         cwd: cwd.to_owned(),
         env,
+        breakaway,
     }
 }
 
@@ -459,7 +464,13 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         daemon_dir,
         windows: grants,
     };
-    let launch = |plan| launch_of(plan, &start.cwd, &start.env);
+    // `decide` makes no uncontained start of a contained one, so this holds for what it answers too.
+    let breakaway = if contained {
+        Breakaway::Forbidden
+    } else {
+        Breakaway::Allowed
+    };
+    let launch = |plan| launch_of(plan, &start.cwd, &start.env, breakaway);
     let decision = decide(&argv, &ctx, &mut resolution, &launch, host);
     let not_contained = |reason: &str| {
         // The policy line is for a resolution that is itself a refusal; any other reason speaks for itself.

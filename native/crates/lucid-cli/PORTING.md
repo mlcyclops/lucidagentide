@@ -430,6 +430,11 @@ folder as working folder, then the agent with `--version`. The passthrough is fo
 works. When one works and only the agent does not start in it, `lucid` refuses and names the switch that turns the
 sandbox off.
 
+omp runs in a job that ends with `lucid`. From a container nothing leaves that job: omp starts its daemon with
+`CREATE_BREAKAWAY_FROM_JOB`, Windows refuses, omp starts it in the job, and it ends with the session, whose daemon folder
+is its own. The checks before a start (`run_held`) run in such a job too. Without a container a process may leave, so the
+daemon the user's other sessions share lives on.
+
 What a session is given is judged by name and by real place: no folder may be, hold or lie in LUCID's data folder or the
 folder of MXC's requests, and the folder of temporary files has to lie in `~/.omp`. The `shellPath` of omp's settings
 adds the folder of that shell only when the file is there, by its real place, and not when it lies in the workspace or
