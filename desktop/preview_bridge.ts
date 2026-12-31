@@ -60,8 +60,10 @@ export const PREVIEW_SHIM_JS = `(function(){
     e.preventDefault();
     e.stopImmediatePropagation();
     if (target && target!=='_self' && target!=='_blank') return;
-    // A file beside the page: the preview shows one file, so the host is told and says so.
-    if (url && raw && raw.charAt(0)!=='#' && url.protocol===window.location.protocol && url.host===window.location.host) {
+    // The frame's own server. A file beside the page: the preview shows one file, so the host is told and says so.
+    // A place in this page, or an address written out in full: nothing is told, however the link was opened.
+    if (url && url.protocol===window.location.protocol && url.host===window.location.host) {
+      if (url.href.split('#')[0]===window.location.href.split('#')[0] || /^\\s*(?:[a-z][a-z0-9+.-]*:|[\\/\\\\]{2})/i.test(raw)) return;
       try { window.parent.postMessage({__lucid:'preview-local-link',href:raw.slice(0,200)},'*'); } catch(_) {}
       return;
     }
