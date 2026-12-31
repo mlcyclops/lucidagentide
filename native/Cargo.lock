@@ -3368,6 +3368,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3470,6 +3471,7 @@ dependencies = [
  "gtk",
  "libloading",
  "lucid-base",
+ "objc2 0.6.5",
  "png",
  "raw-window-handle",
  "serde_json",

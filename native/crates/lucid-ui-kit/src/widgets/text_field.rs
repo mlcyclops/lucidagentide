@@ -276,6 +276,11 @@ pub fn clipboard_menu(resp: &Response, value: &mut String) -> bool {
     resp.enabled() && menu(resp, value, Kind::Plain)
 }
 
+/// [`clipboard_menu`] for a field whose text is a secret: Cut and Copy stay off.
+pub fn secret_clipboard_menu(resp: &Response, value: &mut String) -> bool {
+    resp.enabled() && menu(resp, value, Kind::Secret)
+}
+
 /// The menu of `items` at `pos`, for content that is no field, drawn while the popup `id` is open
 /// (`Popup::open_id` opens it, a pick or a dismissal closes it). Returns the picked action.
 pub fn menu_at<A: Copy>(

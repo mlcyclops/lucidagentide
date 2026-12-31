@@ -11,17 +11,24 @@ mod lockdown_off;
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chat_fake::stream_over;
 use egui::accesskit::Role;
 use egui::{Key, PointerButton, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use lucid_api::knowledge::encode_uri_component;
+use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::preview::{Desktop, PathCall};
-use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall};
+use lucid_ui::areas::{
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
+    ShellEvent, StreamCall,
+};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
-use lucid_webview::views::{Command, Source, Views};
+use lucid_webview::message::LucidMessage;
+use lucid_webview::views::{Command, Event, Source, ViewId, Views};
 use serde_json::{Value, json};
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
@@ -41,8 +48,10 @@ struct Fake {
     calls: Arc<Mutex<Vec<(String, String)>>>,
     /// The replies to `/api/chat/file-link`, when the test answers them itself.
     held: Option<Arc<Mutex<Vec<EngineReply>>>>,
-    /// Where `theme.mp3` and `cut.mp4` are.
+    /// Where `theme.mp3`, `cut.mp4` and the file outside are.
     folder: String,
+    /// The answer whose links the tests press.
+    answer: &'static str,
 }
 
 impl fmt::Debug for Fake {
@@ -57,6 +66,7 @@ impl Fake {
             calls: Arc::default(),
             held: None,
             folder: folder.to_owned(),
+            answer: ANSWER,
         }
     }
 
@@ -70,7 +80,7 @@ impl Fake {
                 json!({ "path": at("theme.mp3"), "media": "audio/mpeg", "outside": false })
             }
             "file%3A///exports/city.mp4" => {
-                json!({ "path": format!("/exports/{LONG}"), "media": "video/mp4", "outside": true })
+                json!({ "path": at(LONG), "media": "video/mp4", "outside": true })
             }
             "gone.md" => json!({ "error": "File not found or unreadable in this workspace." }),
             _ => json!({ "error": "Choose a file inside this chat's workspace." }),
@@ -119,7 +129,7 @@ impl Engine for Fake {
         match route {
             "/api/chat" => reply(Ok(format!(
                 "{}\n",
-                json!({ "type": "done", "text": ANSWER })
+                json!({ "type": "done", "text": self.answer })
             ))),
             "/api/chat/file-link" => {
                 if let Some(held) = &self.held {
@@ -174,14 +184,8 @@ enum Player {
     System,
 }
 
-/// The window with the answer and its links on screen.
-fn window(engine: &Fake, theme: &str, size: Vec2, player: Player) -> Window {
-    let mut shell = Shell::new(Box::new(engine.clone()));
-    shell.set_theme(theme);
-    let mut h = Harness::builder()
-        .with_size(size)
-        .with_max_steps(64)
-        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+/// The web views, and the desktop that records what the system is handed, installed for the window behind `ctx`.
+fn desktop(ctx: &egui::Context, player: Player) -> (Views, Arc<Mutex<Vec<String>>>) {
     let views = Views::default();
     let system = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&system);
@@ -194,7 +198,12 @@ fn window(engine: &Fake, theme: &str, size: Vec2, player: Player) -> Window {
         show_in_folder: Arc::new(|_| false),
         open_file: open,
     }
-    .install(&h.ctx);
+    .install(ctx);
+    (views, system)
+}
+
+/// Types a prompt, which the fake engine answers with its links.
+fn ask<S>(h: &mut Harness<'static, S>) {
     h.run();
     h.get_by_role(Role::MultilineTextInput).focus();
     h.run();
@@ -202,6 +211,18 @@ fn window(engine: &Fake, theme: &str, size: Vec2, player: Player) -> Window {
     h.run();
     h.key_press(Key::Enter);
     h.run();
+}
+
+/// The window with the answer and its links on screen.
+fn window(engine: &Fake, theme: &str, size: Vec2, player: Player) -> Window {
+    let mut shell = Shell::new(Box::new(engine.clone()));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_max_steps(64)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    let (views, system) = desktop(&h.ctx, player);
+    ask(&mut h);
     Window { h, views, system }
 }
 
@@ -215,6 +236,40 @@ impl Window {
     /// A fixed number of frames: a toast's countdown keeps the window painting.
     fn settle(&mut self) {
         self.h.run_steps(12);
+    }
+
+    /// Frames until `done`, for what a thread of its own answers.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        for _ in 0..500 {
+            self.h.run_steps(2);
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never {what}");
+    }
+
+    /// The view the player opened.
+    fn page(&self) -> ViewId {
+        self.views
+            .take_commands()
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Load(id, _) => Some(id),
+                _ => None,
+            })
+            .expect("a page")
+    }
+
+    /// The page, or the frame around it, sends `kind`.
+    fn sends(&mut self, view: ViewId, kind: &str) {
+        let message = LucidMessage {
+            kind: kind.to_owned(),
+            fields: serde_json::Map::new(),
+        };
+        self.views.push(view, Event::Message(message));
+        self.settle();
     }
 
     fn says(&self, text: &str) -> bool {
@@ -280,7 +335,13 @@ fn a_workspace_document_opens_in_preview_and_source_in_the_editor() {
 
     let engine = Fake::new("/work");
     let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
+    assert_ne!(w.h.state().nav().main(), AreaId::Preview);
     w.press("notes");
+    assert_eq!(
+        w.h.state().nav().main(),
+        AreaId::Preview,
+        "Preview is in front"
+    );
     assert_eq!(
         engine.bodies("/api/preview/file"),
         ["/api/preview/file?path=%2Fwork%2Fdocs%2Fnotes.md"]
@@ -341,7 +402,8 @@ fn a_refused_link_says_the_engines_reason_and_opens_nothing() {
 
 #[test]
 fn a_file_outside_the_workspace_asks_and_cancel_plays_nothing() {
-    let engine = Fake::new("/work");
+    let folder = media_folder("outside");
+    let engine = Fake::new(&folder);
     let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
     w.press("export");
     assert_eq!(
@@ -361,17 +423,64 @@ fn a_file_outside_the_workspace_asks_and_cancel_plays_nothing() {
     w.press("Play once");
     assert!(w.dialog(LONG));
     let (loaded, _) = w.pages();
+    let path = encode_uri_component(&format!("{folder}/{LONG}"));
     assert_eq!(
         loaded,
         [format!(
             "http://127.0.0.1:1/api/chat/media?href=file%253A%2F%2F%2Fexports%2Fcity.mp4\
-             &path=%2Fexports%2F{LONG}&outside=yes&t=tok"
+             &path={path}&outside=yes&t=tok"
         )]
     );
+    assert!(!w.says("Couldn't play the file"), "the file is there");
     w.h.key_press(Key::Escape);
     w.settle();
     assert!(!w.dialog(LONG));
     assert_eq!(w.pages(), (Vec::new(), 1), "the sound stops with the page");
+    std::fs::remove_dir_all(&folder).expect("cleanup");
+}
+
+#[test]
+fn a_file_outside_that_is_gone_closes_the_player_and_says_so() {
+    let folder = media_folder("gone");
+    std::fs::remove_file(format!("{folder}/{LONG}")).expect("remove");
+    let engine = Fake::new(&folder);
+    let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
+    w.press("export");
+    w.h.get_by_label("Play once").click();
+    w.until("said", |w| w.says("Couldn't play the file"));
+    assert!(!w.dialog(LONG));
+    let (loaded, closed) = w.pages();
+    assert_eq!(
+        (loaded.len(), closed),
+        (1, 1),
+        "the page goes with the dialog"
+    );
+    w.shot("gone-outside");
+    std::fs::remove_dir_all(&folder).expect("cleanup");
+}
+
+#[test]
+fn escape_in_the_page_closes_the_player_and_returns_the_keyboard() {
+    let engine = Fake::new("/work");
+    let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
+    w.h.get_by_label("sound").focus();
+    w.settle();
+    w.h.key_press(Key::Enter);
+    w.settle();
+    let view = w.page();
+    w.sends(view, "preview-size");
+    assert!(w.dialog("theme.mp3"), "no other message closes it");
+    w.views.take_commands();
+    w.sends(view, "host-escape");
+    assert!(!w.dialog("theme.mp3"));
+    let commands = w.views.take_commands();
+    let at = |wanted: &Command| commands.iter().position(|c| c == wanted);
+    let (blur, close) = (at(&Command::Blur(view)), at(&Command::Close(view)));
+    assert!(
+        blur.is_some() && blur < close,
+        "the window gets the keyboard from the page: {commands:?}"
+    );
+    assert!(w.h.get_by_label("sound").accesskit_node().is_focused());
 }
 
 #[test]
@@ -476,17 +585,43 @@ fn a_web_view_that_does_not_start_offers_the_system_player() {
     );
 }
 
-/// A folder with a real `cut.mp4`, as its own path names it.
-#[cfg(unix)]
+/// A folder with a real `cut.mp4`, `theme.mp3` and [`LONG`], as its own path names it.
 fn media_folder(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("lucid-links-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("folder");
-    std::fs::write(dir.join("cut.mp4"), b"x").expect("file");
+    for file in ["cut.mp4", "theme.mp3", LONG] {
+        std::fs::write(dir.join(file), b"x").expect("file");
+    }
     let real = std::fs::canonicalize(&dir).expect("real folder");
     real.to_str()
         .expect("utf-8")
         .trim_start_matches(r"\\?\")
         .replace('\\', "/")
+}
+
+/// The test compares the path as the file system writes it, which on Windows has other separators.
+#[cfg(unix)]
+#[test]
+fn the_system_player_is_offered_under_the_page_too() {
+    let folder = media_folder("under");
+    let engine = Fake::new(&folder);
+    let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
+    w.press("film");
+    assert!(
+        w.h.query_by_role_and_label(Role::Video, "cut.mp4")
+            .is_some()
+    );
+    assert!(!w.says("This window can't play it."));
+    assert!(w.system.lock().expect("log").is_empty(), "not by itself");
+    w.views.take_commands();
+    w.h.get_by_label("Open in system player").click();
+    w.until("closed", |w| !w.dialog("cut.mp4"));
+    assert_eq!(
+        *w.system.lock().expect("log"),
+        [format!("{folder}/cut.mp4")]
+    );
+    assert_eq!(w.pages(), (Vec::new(), 1), "the page stops playing");
+    std::fs::remove_dir_all(&folder).expect("cleanup");
 }
 
 #[cfg(unix)]
@@ -501,19 +636,20 @@ fn without_web_views_the_file_goes_to_the_system_player() {
         w.system.lock().expect("log").is_empty(),
         "not before the press"
     );
-    w.press("Open in system player");
+    w.h.get_by_label("Open in system player").click();
+    w.until("closed", |w| !w.dialog("cut.mp4"));
     assert_eq!(
         *w.system.lock().expect("log"),
         [format!("{folder}/cut.mp4")]
     );
-    assert!(!w.dialog("cut.mp4"));
 
     // What the path leads to is no longer the file that was shown.
     std::fs::remove_file(format!("{folder}/cut.mp4")).expect("remove");
     std::os::unix::fs::symlink("/bin/sh", format!("{folder}/cut.mp4")).expect("link");
     w.press("film");
-    w.press("Open in system player");
-    assert!(w.says("Couldn't play the file"));
+    w.h.get_by_label("Open in system player").click();
+    w.until("said", |w| w.says("Couldn't play the file"));
+    assert!(w.dialog("cut.mp4"), "the dialog stays");
     assert_eq!(
         w.system.lock().expect("log").len(),
         1,
@@ -536,7 +672,8 @@ fn link_states_fit_every_window() {
         .flat_map(|theme| sizes.map(|size| (theme, size)))
     {
         let tag = format!("{name}-{theme}");
-        let engine = Fake::new("/work");
+        let folder = media_folder(&format!("fit-{tag}"));
+        let engine = Fake::new(&folder);
         let mut w = window(&engine, theme, size, Player::WebView);
         w.shot(&format!("{tag}-0-answer"));
         w.press("gone");
@@ -565,12 +702,145 @@ fn link_states_fit_every_window() {
         w.press("Play once");
         w.audit(&format!("{tag} system"));
         w.shot(&format!("{tag}-5-system"));
-        // There is no such file on this machine, so the system is handed nothing.
-        w.press("Open in system player");
-        assert!(w.says("Couldn't play the file"), "{tag}");
+        // The file goes while the dialog is open, so the system is handed nothing.
+        std::fs::remove_file(format!("{folder}/{LONG}")).expect("remove");
+        w.h.get_by_label("Open in system player").click();
+        w.until("said", |w| w.says("Couldn't play the file"));
+        assert!(w.system.lock().expect("log").is_empty(), "{tag}");
         w.audit(&format!("{tag} not played"));
         w.shot(&format!("{tag}-6-not-played"));
         w.press("Close");
         assert!(!w.dialog(LONG), "{tag}");
+        std::fs::remove_dir_all(&folder).expect("cleanup");
     }
+}
+
+/// The conversation alone, so a test can send it the shell's events and read what it asked of the shell.
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: Fake,
+}
+
+impl Direct {
+    fn ctx<'a>(requests: &'a Requests, engine: &'a Fake, time: f64) -> AreaCtx<'a> {
+        AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), requests, engine).with_time(time)
+    }
+
+    fn open(engine: &Fake) -> (Harness<'static, Self>, Views) {
+        let state = Self {
+            area: ChatArea::default(),
+            requests: Requests::default(),
+            engine: engine.clone(),
+        };
+        let mut h = Harness::builder()
+            .with_size(WIDE)
+            .with_max_steps(64)
+            .build_ui_state(
+                |ui, s: &mut Self| {
+                    let ctx = Self::ctx(&s.requests, &s.engine, ui.input(|i| i.time));
+                    s.area.background(&ctx);
+                    s.area.composer_ui(ui, &ctx);
+                    s.area.ui(ui, &ctx);
+                },
+                state,
+            );
+        let (views, _) = desktop(&h.ctx, Player::WebView);
+        ask(&mut h);
+        (h, views)
+    }
+
+    fn press(h: &mut Harness<'static, Self>, label: &str) {
+        h.get_by_label(label).click();
+        h.run_steps(8);
+    }
+
+    fn raise(h: &mut Harness<'static, Self>, event: &ShellEvent) {
+        let s = h.state_mut();
+        let ctx = Self::ctx(&s.requests, &s.engine, 0.0);
+        Area::on_event(&mut s.area, event, &ctx);
+        h.run_steps(4);
+    }
+}
+
+fn loads(views: &Views) -> usize {
+    let loads = views.take_commands();
+    loads
+        .iter()
+        .filter(|c| matches!(c, Command::Load(..)))
+        .count()
+}
+
+#[test]
+fn another_session_or_folder_drops_the_lookup_the_question_and_the_player() {
+    for event in [
+        ShellEvent::SessionOpened { id: "s2".into() },
+        ShellEvent::WorkspaceOpened("/elsewhere".into()),
+    ] {
+        // A link the engine has not answered yet.
+        let mut engine = Fake::new("/work");
+        let held: Arc<Mutex<Vec<EngineReply>>> = Arc::default();
+        engine.held = Some(Arc::clone(&held));
+        let (mut h, views) = Direct::open(&engine);
+        Direct::press(&mut h, "film");
+        Direct::raise(&mut h, &event);
+        let reply = held.lock().expect("held").pop().expect("asked");
+        reply(Ok(
+            json!({ "ok": true, "data": engine.file("cut.mp4") }).to_string()
+        ));
+        h.run_steps(8);
+        assert_eq!(loads(&views), 0, "{event:?}: the answer plays nothing");
+
+        // A question about a file outside.
+        let engine = Fake::new("/work");
+        let (mut h, views) = Direct::open(&engine);
+        Direct::press(&mut h, "export");
+        let asked = h.state().requests.take_toasts();
+        assert!(asked.iter().any(|t| t.title == ASK), "{event:?}");
+        h.state().requests.take_dismissed();
+        Direct::raise(&mut h, &event);
+        assert!(
+            h.state()
+                .requests
+                .take_dismissed()
+                .contains(&"chat-media-ask"),
+            "{event:?}: the question is taken down"
+        );
+        assert_eq!(loads(&views), 0);
+
+        // An open player.
+        let engine = Fake::new("/work");
+        let (mut h, views) = Direct::open(&engine);
+        Direct::press(&mut h, "film");
+        assert_eq!(loads(&views), 1, "{event:?}: playing");
+        Direct::raise(&mut h, &event);
+        assert!(
+            views
+                .take_commands()
+                .iter()
+                .any(|c| matches!(c, Command::Close(_))),
+            "{event:?}: the page is closed"
+        );
+        assert!(
+            h.query_by_role_and_label(Role::Dialog, "cut.mp4").is_none(),
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn a_link_to_the_engines_own_address_opens_nothing() {
+    let mut engine = Fake::new("/work");
+    engine.answer = "[engine](http://127.0.0.1:1/api/status)\n\n[other port](http://127.0.0.1:2/a)\n\n\
+        [site](https://example.com/docs)";
+    let (mut h, _views) = Direct::open(&engine);
+    Direct::press(&mut h, "engine");
+    assert_eq!(h.state().requests.take_external(), Vec::<String>::new());
+    Direct::press(&mut h, "other port");
+    Direct::press(&mut h, "site");
+    assert_eq!(
+        h.state().requests.take_external(),
+        ["http://127.0.0.1:2/a", "https://example.com/docs"]
+    );
+    assert_eq!(engine.bodies("/api/chat/file-link"), Vec::<String>::new());
 }

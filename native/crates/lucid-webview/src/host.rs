@@ -157,6 +157,9 @@ mod frames_windows;
 #[cfg(all(target_os = "linux", web_host))]
 #[path = "host/keyboard_x11.rs"]
 mod keyboard_x11;
+#[cfg(web_host)]
+#[path = "host/no_menu.rs"]
+mod no_menu;
 
 #[cfg(web_host)]
 mod native {
@@ -567,7 +570,7 @@ mod native {
                     (Rc::clone(&gate), Arc::clone(&served), allowed.clone());
                 let (views, wake) = (self.views.clone(), Arc::clone(&self.wake));
                 let (is_ready, loaded) = (Rc::clone(&ready), Rc::clone(&gate));
-                WebViewBuilder::new()
+                super::no_menu::builder(WebViewBuilder::new())
                     .with_url(format!("{SCHEME}://localhost/"))
                     .with_incognito(true)
                     .with_focused(false)
@@ -603,6 +606,7 @@ mod native {
                     .build_as_child(window)
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
+            super::no_menu::view(&web);
             Ok(Open {
                 #[cfg(target_os = "linux")]
                 keyboard: None,
@@ -653,7 +657,7 @@ mod native {
                     window::TRIAL.get().map_or("", |t| t.everywhere),
                     false,
                 );
-                let builder = builder
+                let builder = super::no_menu::builder(builder)
                     .with_url(&address)
                     .with_devtools(false)
                     .with_clipboard(true)
@@ -687,6 +691,7 @@ mod native {
                     .build_as_child(window)
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };
+            super::no_menu::view(&web);
             #[cfg(windows)]
             super::frames_windows::guard(&web, gate)?;
             Ok(Open {

@@ -29,6 +29,10 @@ x11rb = "0.13"
 png.workspace = true
 webkit2gtk = { version = "3", features = ["v2_38"] }
 
+# The right-press menu on macOS (src/host/no_menu.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
 # The event wry does not pass on (src/host/frames_windows.rs).
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

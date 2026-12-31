@@ -29,8 +29,8 @@ pub use controls::{button, icon_button, one_line_label, tooltip};
 pub use palette::CommandPalette;
 pub use popover::Popover;
 pub use text_field::{
-    clipboard_menu, field_id, field_inset, menu_at, secret_field, secret_field_hint, text_field,
-    text_field_hint,
+    clipboard_menu, field_id, field_inset, menu_at, secret_clipboard_menu, secret_field,
+    secret_field_hint, text_field, text_field_hint,
 };
 pub use toast::{ToastAction, ToastOpts, ToastStack, ToastTone};
 

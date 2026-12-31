@@ -445,15 +445,34 @@ fn dock_header(ui: &mut Ui, icon: &str, title: &str, open: &mut bool) -> egui::R
     drag.on_hover_cursor(egui::CursorIcon::Grab)
 }
 
-/// `.modal-actions`: a centered row of dialog buttons. Returns the index of the one pressed.
+/// `.modal-actions`: a centered row of dialog buttons. Returns the index of the one pressed. In a body
+/// taller than its scroll area the row stays at the bottom edge of the view.
 pub fn dialog_actions(
     ui: &mut Ui,
     buttons: impl IntoIterator<Item = Button<'static>>,
 ) -> Option<usize> {
-    let width_id = ui.unique_id().with("lucid-dialog-actions");
-    let used: f32 = ui.data(|d| d.get_temp(width_id)).unwrap_or(0.0);
+    let size_id = ui.unique_id().with("lucid-dialog-actions");
+    let (used, height): (f32, f32) = ui.data(|d| d.get_temp(size_id)).unwrap_or_default();
     ui.add_space(14.0);
-    let row = ui.horizontal(|ui| {
+    let natural = ui.cursor().min;
+    let floor = ui.clip_rect().bottom();
+    let pinned = height > 0.0 && natural.y + height > floor;
+    let top = if pinned { floor - height } else { natural.y };
+    let rect = egui::Rect::from_min_size(
+        pos2(natural.x, top),
+        vec2(ui.available_width(), height.max(1.0)),
+    );
+    if pinned {
+        let l = look(ui.ctx());
+        if let Some(Fill::Solid(ground)) = l.dialog.rest.fills.first() {
+            let above = rect.with_min_y(rect.top() - 8.0);
+            ui.painter()
+                .rect_filled(above, 0.0, crate::look::over(*ground, l.bg_0));
+        }
+    }
+    // One child in both places, so that a button keeps its id and its focus while the body scrolls.
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(size_id).max_rect(rect));
+    let row = child.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 9.0;
         let pad = ((ui.available_width() - used) / 2.0).max(0.0);
         let start = ui.cursor().left() + pad;
@@ -470,9 +489,11 @@ pub fn dialog_actions(
         (pressed, end - start)
     });
     let (pressed, now) = row.inner;
-    if (now - used).abs() > 0.5 {
-        ui.data_mut(|d| d.insert_temp(width_id, now));
-        ui.ctx().request_discard("dialog actions width");
+    let tall = row.response.rect.height();
+    ui.allocate_space(vec2(rect.width(), tall));
+    if (now - used).abs() > 0.5 || (tall - height).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(size_id, (now, tall)));
+        ui.ctx().request_discard("dialog actions size");
     }
     pressed
 }

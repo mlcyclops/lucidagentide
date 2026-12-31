@@ -3,7 +3,7 @@
 
 //! A link pressed in the thread (`openAppLink` and `openChatFile`, app.ts; ADR-0869). A link without a scheme names
 //! a file: the engine says what it is (`POST /api/chat/file-link`) and only its answer is opened, never the link's
-//! own text. Every other link goes the way of the OS browser.
+//! own text. A link to the engine's own address does nothing, and every other link goes the way of the OS browser.
 
 use std::sync::{Arc, OnceLock};
 
@@ -54,6 +54,8 @@ pub(super) struct Part {
     player: Option<Player>,
     /// Who gets the keyboard back once the dialog is gone.
     refocus: Option<Id>,
+    /// The question of a thread that is gone, still to be taken down.
+    stale: bool,
 }
 
 /// `!/^(?:[#?]|[a-z][a-z\d+.-]*:)/i`: a link that is neither the page's own nor has a scheme.
@@ -64,6 +66,13 @@ fn names_a_file(href: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
     });
     !scheme && !href.is_empty() && !href.starts_with(['#', '?'])
+}
+
+/// Whether `href` is at the engine's own origin, which the old app leaves alone (`openAppLink`, app.ts).
+fn on_engine(href: &str, ctx: &AreaCtx<'_>) -> bool {
+    let origin = |address: &str| url::Url::parse(address).ok().map(|u| u.origin());
+    let engine = ctx.engine().src_url("/").and_then(|a| origin(&a));
+    engine.is_some() && origin(href) == engine
 }
 
 fn warn(ctx: &AreaCtx<'_>, why: Option<String>) {
@@ -78,6 +87,17 @@ fn warn(ctx: &AreaCtx<'_>, why: Option<String>) {
 }
 
 impl Part {
+    /// Gives the keyboard back once no dialog is over the thread: egui lets nothing under one keep the focus until
+    /// the frame after it closed. No frames are asked for here. The close asked for two, and another dialog that is
+    /// still up brings its own when it closes.
+    fn give_back(&mut self, ui: &Ui) {
+        if ui.memory(egui::Memory::top_modal_layer).is_none()
+            && let Some(id) = self.refocus.take()
+        {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
+
     fn answered(&mut self, asked: Lookup, ctx: &AreaCtx<'_>) {
         let body = asked.reply.get().and_then(Option::as_deref);
         let answer = body.and_then(|b| serde_json::from_str::<Answer>(b).ok());
@@ -134,6 +154,9 @@ impl ChatPart for Part {
             return;
         }
         if !names_a_file(href) {
+            if on_engine(href, ctx) {
+                return;
+            }
             if let Err(e) = ctx.open_external(href) {
                 ctx.toast(ToastOpts::new("Link not opened", format!("{e}.")));
             }
@@ -158,10 +181,16 @@ impl ChatPart for Part {
     }
 
     fn on_reset(&mut self, _chat: &mut ChatArea) {
-        *self = Self::default();
+        *self = Self {
+            stale: self.outside.is_some(),
+            ..Self::default()
+        };
     }
 
     fn background(&mut self, _chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
+        if std::mem::take(&mut self.stale) {
+            ctx.dismiss_toast(ASK);
+        }
         if let Some((clip, opener, _)) = self.outside.take_if(|(_, _, play)| play.take_press()) {
             self.player = Some(Player::new(clip, opener));
         }
@@ -177,14 +206,8 @@ impl ChatPart for Part {
                 self.player = None;
                 ui.ctx().request_repaint();
             }
-        } else if let Some(id) = self.refocus {
-            // egui lets nothing under a dialog keep the focus until the frame after it closed.
-            if ui.memory(egui::Memory::top_modal_layer).is_none() {
-                self.refocus = None;
-                ui.memory_mut(|m| m.request_focus(id));
-            } else {
-                ui.ctx().request_repaint();
-            }
+        } else {
+            self.give_back(ui);
         }
     }
 }
@@ -192,6 +215,53 @@ impl ChatPart for Part {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Other {
+        Up,
+        Gone,
+    }
+
+    #[test]
+    fn the_keyboard_returns_after_the_last_dialog_without_repainting_meanwhile() {
+        let egui = egui::Context::default();
+        let opener = Id::unique("opener");
+        let mut part = Part::default();
+        let mut time = 0.0;
+        let mut frame = |part: &mut Part, other: Other| {
+            // Long enough apart that a dialog's fade has ended.
+            time += 1.0;
+            let mut focused = None;
+            let input = egui::RawInput {
+                time: Some(time),
+                ..egui::RawInput::default()
+            };
+            let mut out = egui.run_ui(input, |ui| {
+                part.give_back(ui);
+                focused = ui.memory(egui::Memory::focused);
+                if other == Other::Up {
+                    egui::Modal::new(Id::unique("other")).show(ui.ctx(), |ui| ui.label("other"));
+                }
+            });
+            // No one paints them here.
+            out.textures_delta.clear();
+            let wait = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            (focused, wait)
+        };
+        frame(&mut part, Other::Up);
+        part.refocus = Some(opener);
+        let mut wait = std::time::Duration::ZERO;
+        for _ in 0..8 {
+            wait = frame(&mut part, Other::Up).1;
+        }
+        assert_eq!(wait, std::time::Duration::MAX, "no frames are asked for");
+        assert_eq!(part.refocus, Some(opener), "it still waits");
+        // The frame the other dialog closes on, and the one after.
+        frame(&mut part, Other::Gone);
+        let (focused, _) = frame(&mut part, Other::Gone);
+        assert_eq!(focused, Some(opener));
+        assert_eq!(part.refocus, None);
+    }
 
     #[test]
     fn only_a_link_without_a_scheme_names_a_file() {
