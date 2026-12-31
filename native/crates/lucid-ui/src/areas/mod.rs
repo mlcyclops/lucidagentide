@@ -22,8 +22,8 @@ use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
 
 use self::jobs::recovery::machine::Trigger;
-use self::settings::security::net_status::{NetView, Readiness};
 use self::jobs::recovery::{Outcome, RunId, RunOpts};
+use self::settings::security::net_status::{NetView, Readiness};
 
 pub mod ask_lucid;
 pub mod chat;

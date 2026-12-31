@@ -19,7 +19,7 @@ use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
 use crate::areas::providers::ShowModels;
-use crate::areas::{LoginDot, AreaCtx, AreaId, ShellEvent};
+use crate::areas::{AreaCtx, AreaId, LoginDot, ShellEvent};
 
 /// `.titlebar` height.
 pub(super) const HEIGHT: f32 = 40.0;

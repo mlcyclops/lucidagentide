@@ -64,7 +64,10 @@ impl Script {
         for (p, b) in [
             ("/api/config", CONFIG),
             ("/api/auth", AUTH),
-            ("/api/local-providers", r#"{"ok":true,"data":{"providers":[]}}"#),
+            (
+                "/api/local-providers",
+                r#"{"ok":true,"data":{"providers":[]}}"#,
+            ),
             ("/api/accounts/after-limit", r#"{"ok":true,"data":null}"#),
         ] {
             s.answers.lock().expect("lock").push((p, b));
@@ -82,21 +85,32 @@ impl Script {
 
     /// Holds `path` until [`Self::release`].
     fn hold(self, path: &str) -> Self {
-        self.answers.lock().expect("lock").retain(|(p, _)| *p != path);
+        self.answers
+            .lock()
+            .expect("lock")
+            .retain(|(p, _)| *p != path);
         self
     }
 
     fn release(&self, path: &str, body: &str) {
         let reply = {
             let mut held = self.held.lock().expect("lock");
-            let i = held.iter().position(|(p, _)| p == path).expect("a held call");
+            let i = held
+                .iter()
+                .position(|(p, _)| p == path)
+                .expect("a held call");
             held.remove(i).1
         };
         reply(Ok(body.to_owned()));
     }
 
     fn posts(&self, path: &str) -> usize {
-        self.calls.lock().expect("lock").iter().filter(|c| c.path == path).count()
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|c| c.path == path)
+            .count()
     }
 
     /// The prompts that reached the engine.
@@ -109,14 +123,24 @@ impl Engine for Script {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.clone();
         if path == "/api/chat" {
-            let body: serde_json::Value = serde_json::from_str(call.body.as_deref().unwrap_or("{}")).expect("a JSON body");
-            self.sent.lock().expect("lock").push(body["text"].as_str().unwrap_or_default().to_owned());
+            let body: serde_json::Value =
+                serde_json::from_str(call.body.as_deref().unwrap_or("{}")).expect("a JSON body");
+            self.sent
+                .lock()
+                .expect("lock")
+                .push(body["text"].as_str().unwrap_or_default().to_owned());
             if let Some(t) = self.turns.lock().expect("lock").pop_front() {
                 return reply(Ok(t.to_owned()));
             }
         }
         self.calls.lock().expect("lock").push(call);
-        let known = self.answers.lock().expect("lock").iter().find(|(p, _)| *p == path).map(|(_, b)| *b);
+        let known = self
+            .answers
+            .lock()
+            .expect("lock")
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, b)| *b);
         match known {
             Some(b) => reply(Ok(b.to_owned())),
             None => self.held.lock().expect("lock").push((path, reply)),
@@ -223,7 +247,11 @@ fn switch_and_retry_switches_once_and_sends_again_once_confirmed() {
     double_click(&mut h, "Claude Sonnet 5.6 & retry");
     assert_eq!(engine.posts("/api/setConfig"), 1);
     assert!(disabled(&h, "GPT 6 Sol & retry"), "one switch per card");
-    assert_eq!(engine.sent(), ["fix it"], "nothing before the engine confirms");
+    assert_eq!(
+        engine.sent(),
+        ["fix it"],
+        "nothing before the engine confirms"
+    );
     engine.release("/api/setConfig", SWITCHED);
     settle(&mut h);
     assert_eq!(engine.sent(), ["fix it", "fix it"]);
@@ -262,7 +290,10 @@ fn a_usage_limit_offers_the_other_account_and_sends_the_prompt_exactly_once() {
         .hold("/api/accounts/switch");
     let mut h = wide(engine.clone());
     send(&mut h, "long task");
-    assert!(has(&h, "Work reached its usage limit. You can continue on Home; LUCID never switches accounts on its own."));
+    assert!(has(
+        &h,
+        "Work reached its usage limit. You can continue on Home; LUCID never switches accounts on its own."
+    ));
     assert_eq!(engine.sent(), ["long task"], "never on its own");
     double_click(&mut h, "Continue on Home");
     assert_eq!(engine.posts("/api/accounts/switch"), 1);
@@ -283,7 +314,13 @@ fn a_failed_account_switch_sends_nothing_and_can_be_pressed_again() {
     settle(&mut h);
     assert_eq!(engine.sent(), ["p"]);
     assert!(!disabled(&h, "Continue on Home"));
-    assert!(h.state().requests.take_toasts().iter().any(|t| t.title == "The account did not switch"));
+    assert!(
+        h.state()
+            .requests
+            .take_toasts()
+            .iter()
+            .any(|t| t.title == "The account did not switch")
+    );
 }
 
 #[test]
@@ -292,7 +329,10 @@ fn without_another_account_the_card_stays_as_it_was() {
     send(&mut h, "p");
     assert!(has(&h, "No response from Anthropic"));
     assert!(h.query_by_label_contains("Continue on").is_none());
-    assert!(h.query_by_label_contains("reached its usage limit").is_none());
+    assert!(
+        h.query_by_label_contains("reached its usage limit")
+            .is_none()
+    );
 }
 
 #[test]
@@ -312,9 +352,15 @@ fn an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back() {
     link(&mut h, "offline", false);
     send(&mut h, "from the train");
     assert!(engine.sent().is_empty(), "held, not sent");
-    assert!(has(&h, "from the train"), "the prompt shows, on an empty thread too");
+    assert!(
+        has(&h, "from the train"),
+        "the prompt shows, on an empty thread too"
+    );
     assert!(has(&h, "Waiting for a stable connection"));
-    assert!(has(&h, "You are offline, so your message has not been sent yet. It is kept here and goes out as soon as the connection is stable."));
+    assert!(has(
+        &h,
+        "You are offline, so your message has not been sent yet. It is kept here and goes out as soon as the connection is stable."
+    ));
     h.get_by_label("Send now").click();
     settle(&mut h);
     assert!(engine.sent().is_empty(), "still offline");
@@ -323,7 +369,10 @@ fn an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back() {
     link(&mut h, "online", true);
     settle(&mut h);
     assert_eq!(engine.sent(), ["from the train"]);
-    assert!(!has(&h, "Waiting for a stable connection"), "the held card gave way to the turn");
+    assert!(
+        !has(&h, "Waiting for a stable connection"),
+        "the held card gave way to the turn"
+    );
 }
 
 #[test]
@@ -336,7 +385,10 @@ fn stop_waiting_keeps_the_prompt_and_sends_nothing() {
     settle(&mut h);
     link(&mut h, "online", true);
     assert!(engine.sent().is_empty());
-    assert!(has(&h, "Stopped waiting. Nothing more will be sent; your message is above if you want to send it yourself."));
+    assert!(has(
+        &h,
+        "Stopped waiting. Nothing more will be sent; your message is above if you want to send it yourself."
+    ));
     assert!(has(&h, "never mind"));
 }
 
@@ -352,7 +404,10 @@ fn a_new_session_gives_a_held_prompt_back_instead_of_sending_it_there() {
     link(&mut h, "online", true);
     assert!(engine.sent().is_empty());
     assert_eq!(
-        h.get_by_role(Role::MultilineTextInput).accesskit_node().value().as_deref(),
+        h.get_by_role(Role::MultilineTextInput)
+            .accesskit_node()
+            .value()
+            .as_deref(),
         Some("keep me")
     );
 }
@@ -363,7 +418,10 @@ fn a_network_failure_resends_twice_then_offers_another_model() {
     let mut h = wide(engine.clone());
     link(&mut h, "online", false);
     send(&mut h, "p");
-    assert!(has(&h, "Waiting for a stable connection"), "the link's fault, not the model's");
+    assert!(
+        has(&h, "Waiting for a stable connection"),
+        "the link's fault, not the model's"
+    );
     assert!(!has(&h, "No response from Anthropic"));
     assert_eq!(engine.sent().len(), 1);
     link(&mut h, "online", true);
@@ -378,8 +436,16 @@ fn a_network_failure_resends_twice_then_offers_another_model() {
 /// distance, and the button at each place is the one that gets the press.
 #[test]
 fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
-    let sizes = [NARROW, WIDE, Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1440.0)];
-    for (theme_name, palette) in [("dark", theme::lucid_dark()), ("light", theme::lucid_light())] {
+    let sizes = [
+        NARROW,
+        WIDE,
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+    for (theme_name, palette) in [
+        ("dark", theme::lucid_dark()),
+        ("light", theme::lucid_light()),
+    ] {
         for size in sizes {
             for (what, turn, button) in [
                 ("limit", LIMIT, "Continue on Home"),
@@ -397,7 +463,10 @@ fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
                 send(&mut h, "fix the crash in the parser");
                 settle(&mut h);
                 let report = audit_harness(&h);
-                assert!(report.is_clean(), "{what} {theme_name} {size:?}: {report:?}");
+                assert!(
+                    report.is_clean(),
+                    "{what} {theme_name} {size:?}: {report:?}"
+                );
                 h.get_by_label(button).scroll_to_me();
                 settle(&mut h);
                 let at = h.get_by_label(button).rect();
@@ -409,7 +478,8 @@ fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
                     && size == NARROW
                 {
                     let img = h.render().expect("render");
-                    img.save(format!("{dir}/{what}-after-{theme_name}.png")).expect("save");
+                    img.save(format!("{dir}/{what}-after-{theme_name}.png"))
+                        .expect("save");
                 }
             }
         }
@@ -419,7 +489,9 @@ fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
 /// Tab reaches a card's button and Enter presses it, once.
 #[test]
 fn a_card_button_works_from_the_keyboard() {
-    let engine = Script::new(&[LIMIT, DONE]).answer("/api/accounts/after-limit", OFFER).hold("/api/accounts/switch");
+    let engine = Script::new(&[LIMIT, DONE])
+        .answer("/api/accounts/after-limit", OFFER)
+        .hold("/api/accounts/switch");
     let mut h = wide(engine.clone());
     send(&mut h, "p");
     h.get_by_label("Continue on Home").focus();

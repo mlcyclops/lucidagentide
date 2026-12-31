@@ -256,13 +256,15 @@ impl Card {
 
     /// Reads what the "No response" buttons and the account offer need.
     fn read(&self, ctx: &AreaCtx<'_>) {
-        ask(&self.inbox,
+        ask(
+            &self.inbox,
             ctx,
             EngineCall::get("/api/config"),
             Reply::Config,
         );
         ask(&self.inbox, ctx, EngineCall::get("/api/auth"), Reply::Auth);
-        ask(&self.inbox,
+        ask(
+            &self.inbox,
             ctx,
             EngineCall::get("/api/local-providers"),
             Reply::Locals,
@@ -283,7 +285,8 @@ impl Card {
         };
         self.offer_asked = true;
         let body = json!({ "providerId": p.id }).to_string();
-        ask(&self.inbox,
+        ask(
+            &self.inbox,
             ctx,
             EngineCall::post("/api/accounts/after-limit", body),
             |d| Reply::Offer(d.as_ref().and_then(Offer::from_json)),
@@ -386,8 +389,14 @@ impl Card {
             ROW.line(1.5).label(ui, &body, l.txt_2);
             ui.add_space(10.0);
             self.switch_buttons(ui, &mut press);
-            if part_button(ui, &l.button, Some(("sliders", 12.0)), "Pick another model\u{2026}", PartSize::Fit)
-                .clicked()
+            if part_button(
+                ui,
+                &l.button,
+                Some(("sliders", 12.0)),
+                "Pick another model\u{2026}",
+                PartSize::Fit,
+            )
+            .clicked()
             {
                 press = Some(Press::Pick);
             }
@@ -425,7 +434,13 @@ impl Card {
                 ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
                 ui.add_enabled_ui(!self.spent, |ui| {
                     let label = format!("{} & retry", m.name);
-                    let r = part_button(ui, &l.button, Some(("refresh", 12.0)), &label, PartSize::Fit);
+                    let r = part_button(
+                        ui,
+                        &l.button,
+                        Some(("refresh", 12.0)),
+                        &label,
+                        PartSize::Fit,
+                    );
                     let tip = "Switch the model and re-send your last message";
                     if tooltip(r, tip).clicked() {
                         *press = Some(Press::Switch(m.value.clone()));
@@ -466,7 +481,10 @@ enum Sent {
 impl ChatArea {
     /// Sends `prompt` again, only when nothing the user is doing would be overwritten.
     fn resend(&mut self, prompt: &str, ctx: &AreaCtx<'_>, now: f64) -> Sent {
-        if prompt.is_empty() || self.busy() || self.composer.is_paused() || self.composer.has_draft()
+        if prompt.is_empty()
+            || self.busy()
+            || self.composer.is_paused()
+            || self.composer.has_draft()
         {
             return Sent::No;
         }
@@ -476,12 +494,7 @@ impl ChatArea {
 
     /// A `no-response` event of the live turn: the model card, or the stand-by card when the
     /// link failed, not the model.
-    pub(super) fn on_no_response(
-        &mut self,
-        e: &ChatEvent,
-        ctx: &AreaCtx<'_>,
-        now: f64,
-    ) {
+    pub(super) fn on_no_response(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {
         let ChatEvent::NoResponse {
             model,
             stop_reason,
@@ -509,7 +522,12 @@ impl ChatArea {
                 Some((p, n)) if *p == prompt => *n,
                 _ => 0,
             };
-            Kind::Standby(StandbyCard::new(cause, reason.clone(), attempts, now * 1000.0))
+            Kind::Standby(StandbyCard::new(
+                cause,
+                reason.clone(),
+                attempts,
+                now * 1000.0,
+            ))
         };
         let mut card = Card::new(kind, failed, prompt);
         card.limit = *usage_limit;
@@ -576,7 +594,8 @@ impl ChatArea {
                     )
                     .timeout(4000.0),
                 );
-                ask(&card.inbox,
+                ask(
+                    &card.inbox,
                     ctx,
                     EngineCall::post("/api/config/refresh", "{}"),
                     Reply::Refreshed,
@@ -619,8 +638,7 @@ impl ChatArea {
                     return;
                 }
                 card.spent = true;
-                let body =
-                    json!({ "providerId": o.provider_id, "accountId": o.to_id }).to_string();
+                let body = json!({ "providerId": o.provider_id, "accountId": o.to_id }).to_string();
                 ask(
                     &card.inbox,
                     ctx,
@@ -652,9 +670,9 @@ impl ChatArea {
         }
         self.cards.resent = Some((prompt.to_owned(), attempts + 1));
         if let Some(Card {
-                kind: Kind::Standby(s),
-                ..
-            }) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut())
+            kind: Kind::Standby(s),
+            ..
+        }) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut())
         {
             s.sent();
         }
@@ -679,9 +697,8 @@ impl ChatArea {
         let Some(card) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut()) else {
             return;
         };
-        let replies = std::mem::take(
-            &mut *card.inbox.lock().unwrap_or_else(PoisonError::into_inner),
-        );
+        let replies =
+            std::mem::take(&mut *card.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut again = None;
         for r in replies {
             match r {
@@ -771,8 +788,7 @@ impl ChatArea {
 
     /// Holds a prompt that cannot leave because the network is gone; true when it did.
     pub(super) fn hold_offline(&mut self, text: &str, ctx: &AreaCtx<'_>, now: f64) -> bool {
-        let offline =
-            effective_state(ctx.net().view.as_ref(), OS) == NetState::Offline;
+        let offline = effective_state(ctx.net().view.as_ref(), OS) == NetState::Offline;
         if !offline || !ctx.engine().is_running() {
             return false;
         }
@@ -801,8 +817,7 @@ impl ChatArea {
 
     /// Sends held prompt `n` once the composer is free and the link is up.
     fn send_held(&mut self, n: usize, ctx: &AreaCtx<'_>, now: f64) {
-        let offline =
-            effective_state(ctx.net().view.as_ref(), OS) == NetState::Offline;
+        let offline = effective_state(ctx.net().view.as_ref(), OS) == NetState::Offline;
         if offline || self.busy() || self.composer.is_paused() {
             return;
         }

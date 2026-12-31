@@ -852,9 +852,10 @@ fn harness(surface: Surface, palette: &'static Palette, size: Vec2) -> Harness<'
                             models_ready: w.net.readiness(OsNet::Online).models,
                         };
                         let ticked = w.standby.tick(&net, OsNet::Online, 4000.0);
-                        let pressed = w.standby.ui(ui, w.palette, net.view.as_ref(), OsNet::Online);
-                        if let Some(e) = pressed.or(ticked)
-                        {
+                        let pressed = w
+                            .standby
+                            .ui(ui, w.palette, net.view.as_ref(), OsNet::Online);
+                        if let Some(e) = pressed.or(ticked) {
                             w.standby_ev = Some(e);
                         }
                     }
