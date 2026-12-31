@@ -98,8 +98,9 @@ bridge only into files it serves), as in the original.
 
 Ask before the agent opens a local server: for an agent's target nothing is asked or loaded until the
 user presses "Open http://localhost:PORT" on the Agent tab; the answer is kept per origin, for this
-conversation (a new one or another one opened asks again). Other spellings of this computer (`127.1`, `app.localhost`) are not opened for the agent.
-CUI lockdown is read again every five seconds while such a page is open, and closes it.
+conversation (a new one, another one opened or another folder asks again). Other spellings of this computer (`127.1`, `app.localhost`) are not opened for the agent.
+CUI lockdown is read again every five seconds while such a page is open, also behind another tab where it waits to
+be replaced, and closes it.
 
 An address the frame may not go to leaves what it had, or a blank frame after a redirect, and one
 line above it says that it was not loaded.
