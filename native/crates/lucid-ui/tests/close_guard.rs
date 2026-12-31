@@ -185,7 +185,7 @@ fn a_running_turn_and_a_working_agent_are_asked_about() {
 /// its buttons, and Escape closes the question only.
 #[test]
 fn the_question_lies_over_everything_open() {
-    for size in [MIN_SIZE, START_SIZE] {
+    for size in [MIN_SIZE, START_SIZE, [1920.0, 1080.0], [2560.0, 1440.0]] {
         let mut h = open(&Hung::default(), "lucid-light", size);
         h.state_mut().set_working_agents(1);
         let shortcut = |h: &mut Harness<'static, Shell>, area: AreaId| {
@@ -229,7 +229,10 @@ fn unsent_text_in_ask_lucid_is_asked_about() {
             .type_text("how do I");
         h.run_steps(3);
         assert!(close(&mut h));
-        assert!(says(&h, "You have unsent text in Ask Lucid. Closing now loses it."));
+        assert!(says(
+            &h,
+            "You have unsent text in Ask Lucid. Closing now loses it."
+        ));
         let report = audit_harness(&h);
         assert!(report.is_clean(), "{size:?}: {report:?}");
     }
@@ -258,7 +261,10 @@ fn unsent_text_in_a_fleet_agents_box_is_named() {
         .type_text("and then");
     h.run_steps(3);
     assert!(close(&mut h));
-    assert!(says(&h, "You have unsent text in the box of agent \"api-server\"."));
+    assert!(says(
+        &h,
+        "You have unsent text in the box of agent \"api-server\"."
+    ));
 }
 
 #[test]

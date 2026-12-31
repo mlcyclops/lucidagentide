@@ -26,9 +26,12 @@ sha2 = "0.10"
 [target.'cfg(unix)'.dependencies]
 tokio = { workspace = true, features = ["rt", "signal"] }
 
-# macOS: the event loop's default menu is switched off (src/main.rs).
+# macOS: the menu's Quit item asks like any close (src/mac_menu.rs). The versions winit has; no
+# crate of this workspace hands the menu out.
 [target.'cfg(target_os = "macos")'.dependencies]
-winit = "0.30"
+objc2 = "0.5"
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.2", features = ["NSThread"] }
 
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"

@@ -25,8 +25,8 @@ use super::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Reply, Role, Turn,
     bare_model, parse_answer, phase_line, request_body, seen_line, wait_clock,
 };
-use crate::shell::AtRisk;
 use crate::areas::{Area, AreaCtx, AreaId, EngineStream, StreamCall, StreamItem};
+use crate::shell::AtRisk;
 
 /// The header's status line when nothing is happening (`stateLine("idle")`).
 // Screen context is not sent yet, so "your screen" is left out until it is (review #965).

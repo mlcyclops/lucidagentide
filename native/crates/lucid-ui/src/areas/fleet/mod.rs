@@ -44,8 +44,8 @@ use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
-use crate::shell::AtRisk;
 use crate::old_window::Returned;
+use crate::shell::AtRisk;
 
 /// `POLL_MS`: the status poll.
 const POLL: Duration = Duration::from_millis(2500);

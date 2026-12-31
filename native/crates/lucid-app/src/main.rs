@@ -21,6 +21,8 @@ mod dialogs;
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
 mod frameless;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod notify;
 mod old_data;
 mod packaged;
@@ -212,6 +214,8 @@ struct App {
     watch: Arc<notify::Watch>,
     /// The session ends: the window closes without a question.
     session_over: Arc<AtomicBool>,
+    /// The macOS menu's Quit was chosen.
+    quit_asked: Arc<AtomicBool>,
     /// An engine restart under way: the tickets that asked, and where its outcome arrives.
     restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
 }
@@ -256,16 +260,19 @@ impl App {
     }
 
     /// The closes the window system does not send: the end of the session, which is not asked
-    /// about, and Cmd+Q, since macOS has no menu here (`show`).
+    /// about, and the macOS menu's Quit. Cmd+M, which that menu lacks, minimizes.
     fn closes_from_outside(&mut self, ctx: &egui::Context) {
         if self.session_over.load(Ordering::SeqCst) {
             self.shell.allow_close();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if cfg!(target_os = "macos")
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q))
-        {
+        if self.quit_asked.swap(false, Ordering::SeqCst) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if cfg!(target_os = "macos")
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::M))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
     }
 
@@ -640,6 +647,7 @@ fn main() -> eframe::Result {
         prefs_set_aside,
         watch,
         session_over,
+        quit_asked: Arc::default(),
         restarting: None,
     };
     let r = show(app, ctx_cell, offers_old);
@@ -672,12 +680,6 @@ fn show(
             .with_decorations(false)
             .with_inner_size(START_SIZE)
             .with_min_inner_size(MIN_SIZE),
-        // winit's default menu quits on Cmd+Q without asking the window.
-        #[cfg(target_os = "macos")]
-        event_loop_builder: Some(Box::new(|builder| {
-            use winit::platform::macos::EventLoopBuilderExtMacOS as _;
-            builder.with_default_menu(false);
-        })),
         ..Default::default()
     };
     web::run(
@@ -687,6 +689,14 @@ fn show(
             let _ = ctx_cell.set(cc.egui_ctx.clone());
             #[cfg(target_os = "linux")]
             web::keep_errors_apart(cc);
+            #[cfg(target_os = "macos")]
+            {
+                let (asked, ctx) = (Arc::clone(&app.quit_asked), cc.egui_ctx.clone());
+                mac_menu::quit_asks(move || {
+                    asked.store(true, Ordering::SeqCst);
+                    ctx.request_repaint();
+                });
+            }
             Ok(Box::new(web::Window::new(
                 &cc.egui_ctx,
                 offers_old,
