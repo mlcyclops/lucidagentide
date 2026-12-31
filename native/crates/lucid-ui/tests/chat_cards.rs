@@ -1,0 +1,432 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The cards of a failed or held turn: switch and retry, the usage-limit offer, the network
+//! stand-by and the offline hold. Real clicks and keys against a scripted engine; the point of
+//! most tests is that a prompt goes out exactly as often as it should.
+
+mod chat_fake;
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+use chat_fake::stream_over;
+use egui::accesskit::Role;
+use egui::{Key, Pos2, Rect, Vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use lucid_ui::areas::chat::ChatArea;
+use lucid_ui::areas::settings::security::net_status::NetView;
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineReply, EngineStream, Requests, ShellEvent, StreamCall,
+};
+use lucid_ui::shell::MIN_SIZE;
+use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::theme::{self, Palette};
+use serde_json::json;
+
+const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
+const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
+
+const DONE: &str = "{\"type\":\"token\",\"text\":\"ok\"}\n{\"type\":\"done\"}\n";
+const SILENT: &str = "{\"type\":\"no-response\",\"model\":\"anthropic/claude-opus-5-5\",\"reason\":\"overloaded_error\"}\n{\"type\":\"done\"}\n";
+const LIMIT: &str = "{\"type\":\"no-response\",\"model\":\"anthropic/claude-opus-5-5\",\"reason\":\"usage limit\",\"usageLimit\":true}\n{\"type\":\"done\"}\n";
+const LIMIT_MID_RUN: &str = "{\"type\":\"token\",\"text\":\"half\"}\n{\"type\":\"done\",\"model\":\"anthropic/claude-opus-5-5\",\"usageLimit\":true}\n";
+const WIRE: &str = "{\"type\":\"no-response\",\"model\":\"anthropic/claude-opus-5-5\",\"reason\":\"fetch failed: ECONNRESET\"}\n{\"type\":\"done\"}\n";
+
+const CONFIG: &str = r#"{"ok":true,"data":[{"id":"model","currentValue":"anthropic/claude-opus-5-5","options":[{"value":"anthropic/claude-opus-5-5","name":"Claude Opus 5.5"},{"value":"anthropic/claude-sonnet-5-6","name":"Claude Sonnet 5.6"},{"value":"openai-codex/gpt-6-sol","name":"GPT 6 Sol"}]}]}"#;
+const SWITCHED: &str = r#"{"ok":true,"data":[{"id":"model","currentValue":"anthropic/claude-sonnet-5-6","options":[]}]}"#;
+const AUTH: &str = r#"{"ok":true,"data":{"majors":[{"id":"anthropic","name":"Anthropic · Claude","oauthId":"anthropic","canOauth":true,"oauthActive":true}],"others":[],"gateway":[]}}"#;
+const OFFER: &str = r#"{"ok":true,"data":{"providerId":"anthropic","from":"Work","to":{"id":"oauth:b","name":"Home","kind":"oauth"}}}"#;
+
+/// Turns answer from a queue (an empty one holds); every other call answers from its path, or is
+/// held for the test.
+#[derive(Default, Clone)]
+struct Script {
+    turns: Arc<Mutex<VecDeque<&'static str>>>,
+    sent: Arc<Mutex<Vec<String>>>,
+    calls: Arc<Mutex<Vec<EngineCall>>>,
+    answers: Arc<Mutex<Vec<(&'static str, &'static str)>>>,
+    held: Arc<Mutex<Vec<(String, EngineReply)>>>,
+}
+
+impl fmt::Debug for Script {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Script")
+    }
+}
+
+impl Script {
+    fn new(turns: &[&'static str]) -> Self {
+        let s = Self::default();
+        s.turns.lock().expect("lock").extend(turns);
+        for (p, b) in [
+            ("/api/config", CONFIG),
+            ("/api/auth", AUTH),
+            ("/api/local-providers", r#"{"ok":true,"data":{"providers":[]}}"#),
+            ("/api/accounts/after-limit", r#"{"ok":true,"data":null}"#),
+        ] {
+            s.answers.lock().expect("lock").push((p, b));
+        }
+        s
+    }
+
+    fn answer(self, path: &'static str, body: &'static str) -> Self {
+        let mut a = self.answers.lock().expect("lock");
+        a.retain(|(p, _)| *p != path);
+        a.push((path, body));
+        drop(a);
+        self
+    }
+
+    /// Holds `path` until [`Self::release`].
+    fn hold(self, path: &str) -> Self {
+        self.answers.lock().expect("lock").retain(|(p, _)| *p != path);
+        self
+    }
+
+    fn release(&self, path: &str, body: &str) {
+        let reply = {
+            let mut held = self.held.lock().expect("lock");
+            let i = held.iter().position(|(p, _)| p == path).expect("a held call");
+            held.remove(i).1
+        };
+        reply(Ok(body.to_owned()));
+    }
+
+    fn posts(&self, path: &str) -> usize {
+        self.calls.lock().expect("lock").iter().filter(|c| c.path == path).count()
+    }
+
+    /// The prompts that reached the engine.
+    fn sent(&self) -> Vec<String> {
+        self.sent.lock().expect("lock").clone()
+    }
+}
+
+impl Engine for Script {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let path = call.path.clone();
+        if path == "/api/chat" {
+            let body: serde_json::Value = serde_json::from_str(call.body.as_deref().unwrap_or("{}")).expect("a JSON body");
+            self.sent.lock().expect("lock").push(body["text"].as_str().unwrap_or_default().to_owned());
+            if let Some(t) = self.turns.lock().expect("lock").pop_front() {
+                return reply(Ok(t.to_owned()));
+            }
+        }
+        self.calls.lock().expect("lock").push(call);
+        let known = self.answers.lock().expect("lock").iter().find(|(p, _)| *p == path).map(|(_, b)| *b);
+        match known {
+            Some(b) => reply(Ok(b.to_owned())),
+            None => self.held.lock().expect("lock").push((path, reply)),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        stream_over(self, call)
+    }
+}
+
+struct State {
+    area: ChatArea,
+    requests: Requests,
+    engine: Script,
+    palette: &'static Palette,
+}
+
+fn harness(engine: Script, size: Vec2, palette: &'static Palette) -> Harness<'static, State> {
+    let state = State {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine,
+        palette,
+    };
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, s: &mut State| {
+            lucid_ui_kit::theme::apply(ui.ctx(), s.palette);
+            let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
+            // As the shell lays it out: the composer below, the thread above it.
+            egui::Panel::bottom("composer").show(ui, |ui| s.area.composer_ui(ui, &ctx));
+            egui::CentralPanel::default().show(ui, |ui| s.area.ui(ui, &ctx));
+        },
+        state,
+    );
+    h.run();
+    h
+}
+
+fn wide(engine: Script) -> Harness<'static, State> {
+    harness(engine, WIDE, theme::lucid_dark())
+}
+
+fn settle(h: &mut Harness<'static, State>) {
+    for _ in 0..8 {
+        h.step();
+    }
+}
+
+fn send(h: &mut Harness<'static, State>, prompt: &str) {
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.step();
+    h.get_by_role(Role::MultilineTextInput).type_text(prompt);
+    h.step();
+    h.key_press(Key::Enter);
+    settle(h);
+}
+
+/// The link as the shell's monitor would report it.
+fn link(h: &mut Harness<'static, State>, state: &str, stable: bool) {
+    let view = NetView::from_json(&json!({ "state": state, "stable": stable })).expect("a view");
+    h.state().requests.set_net(
+        Some(&view),
+        lucid_ui::areas::settings::security::net_status::Readiness {
+            engine: true,
+            network: stable,
+            models: true,
+            settings: true,
+        },
+    );
+    settle(h);
+}
+
+/// Two presses on `label` inside one frame, as a double click lands.
+fn double_click(h: &mut Harness<'static, State>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    settle(h);
+    h.get_by_label(label).click();
+    h.get_by_label(label).click();
+    settle(h);
+}
+
+fn has(h: &Harness<'static, State>, label: &str) -> bool {
+    h.query_by_label(label).is_some()
+}
+
+fn disabled(h: &Harness<'static, State>, label: &str) -> bool {
+    h.get_by_label(label).accesskit_node().is_disabled()
+}
+
+#[test]
+fn switch_and_retry_switches_once_and_sends_again_once_confirmed() {
+    let engine = Script::new(&[SILENT, DONE]).hold("/api/setConfig");
+    let mut h = wide(engine.clone());
+    send(&mut h, "fix it");
+    assert!(has(&h, "No response from Anthropic"));
+    assert!(has(&h, "Pick another model\u{2026}"));
+    assert!(has(&h, "Refresh providers"));
+    assert!(has(&h, "GPT 6 Sol & retry"), "another provider");
+    double_click(&mut h, "Claude Sonnet 5.6 & retry");
+    assert_eq!(engine.posts("/api/setConfig"), 1);
+    assert!(disabled(&h, "GPT 6 Sol & retry"), "one switch per card");
+    assert_eq!(engine.sent(), ["fix it"], "nothing before the engine confirms");
+    engine.release("/api/setConfig", SWITCHED);
+    settle(&mut h);
+    assert_eq!(engine.sent(), ["fix it", "fix it"]);
+    settle(&mut h);
+    assert_eq!(engine.sent().len(), 2);
+}
+
+#[test]
+fn a_late_switch_answer_sends_nothing_once_another_turn_ran() {
+    let engine = Script::new(&[SILENT, DONE]).hold("/api/setConfig");
+    let mut h = wide(engine.clone());
+    send(&mut h, "first");
+    double_click(&mut h, "Claude Sonnet 5.6 & retry");
+    send(&mut h, "second");
+    engine.release("/api/setConfig", SWITCHED);
+    settle(&mut h);
+    assert_eq!(engine.sent(), ["first", "second"]);
+}
+
+#[test]
+fn a_refused_switch_sends_nothing_and_frees_the_buttons() {
+    let engine = Script::new(&[SILENT]).hold("/api/setConfig");
+    let mut h = wide(engine.clone());
+    send(&mut h, "p");
+    double_click(&mut h, "Claude Sonnet 5.6 & retry");
+    engine.release("/api/setConfig", r#"{"ok":false,"error":"busy"}"#);
+    settle(&mut h);
+    assert_eq!(engine.sent(), ["p"]);
+    assert!(!disabled(&h, "Claude Sonnet 5.6 & retry"));
+}
+
+#[test]
+fn a_usage_limit_offers_the_other_account_and_sends_the_prompt_exactly_once() {
+    let engine = Script::new(&[LIMIT, DONE])
+        .answer("/api/accounts/after-limit", OFFER)
+        .hold("/api/accounts/switch");
+    let mut h = wide(engine.clone());
+    send(&mut h, "long task");
+    assert!(has(&h, "Work reached its usage limit. You can continue on Home; LUCID never switches accounts on its own."));
+    assert_eq!(engine.sent(), ["long task"], "never on its own");
+    double_click(&mut h, "Continue on Home");
+    assert_eq!(engine.posts("/api/accounts/switch"), 1);
+    engine.release("/api/accounts/switch", r#"{"ok":true,"data":{}}"#);
+    settle(&mut h);
+    settle(&mut h);
+    assert_eq!(engine.sent(), ["long task", "long task"]);
+}
+
+#[test]
+fn a_failed_account_switch_sends_nothing_and_can_be_pressed_again() {
+    let engine = Script::new(&[LIMIT])
+        .answer("/api/accounts/after-limit", OFFER)
+        .answer("/api/accounts/switch", r#"{"ok":false,"error":"no"}"#);
+    let mut h = wide(engine.clone());
+    send(&mut h, "p");
+    h.get_by_label("Continue on Home").click();
+    settle(&mut h);
+    assert_eq!(engine.sent(), ["p"]);
+    assert!(!disabled(&h, "Continue on Home"));
+    assert!(h.state().requests.take_toasts().iter().any(|t| t.title == "The account did not switch"));
+}
+
+#[test]
+fn without_another_account_the_card_stays_as_it_was() {
+    let mut h = wide(Script::new(&[LIMIT]));
+    send(&mut h, "p");
+    assert!(has(&h, "No response from Anthropic"));
+    assert!(h.query_by_label_contains("Continue on").is_none());
+    assert!(h.query_by_label_contains("reached its usage limit").is_none());
+}
+
+#[test]
+fn a_usage_limit_after_output_adds_its_own_card() {
+    let engine = Script::new(&[LIMIT_MID_RUN]).answer("/api/accounts/after-limit", OFFER);
+    let mut h = wide(engine);
+    send(&mut h, "p");
+    assert!(has(&h, "half"));
+    assert!(has(&h, "Usage limit reached"));
+    assert!(has(&h, "Continue on Home"));
+}
+
+#[test]
+fn an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back() {
+    let engine = Script::new(&[DONE]);
+    let mut h = wide(engine.clone());
+    link(&mut h, "offline", false);
+    send(&mut h, "from the train");
+    assert!(engine.sent().is_empty(), "held, not sent");
+    assert!(has(&h, "from the train"), "the prompt shows, on an empty thread too");
+    assert!(has(&h, "Waiting for a stable connection"));
+    assert!(has(&h, "You are offline, so your message has not been sent yet. It is kept here and goes out as soon as the connection is stable."));
+    h.get_by_label("Send now").click();
+    settle(&mut h);
+    assert!(engine.sent().is_empty(), "still offline");
+    link(&mut h, "online", false);
+    assert!(engine.sent().is_empty(), "not stable yet");
+    link(&mut h, "online", true);
+    settle(&mut h);
+    assert_eq!(engine.sent(), ["from the train"]);
+    assert!(!has(&h, "Waiting for a stable connection"), "the held card gave way to the turn");
+}
+
+#[test]
+fn stop_waiting_keeps_the_prompt_and_sends_nothing() {
+    let engine = Script::new(&[DONE]);
+    let mut h = wide(engine.clone());
+    link(&mut h, "offline", false);
+    send(&mut h, "never mind");
+    h.get_by_label("Stop waiting").click();
+    settle(&mut h);
+    link(&mut h, "online", true);
+    assert!(engine.sent().is_empty());
+    assert!(has(&h, "Stopped waiting. Nothing more will be sent; your message is above if you want to send it yourself."));
+    assert!(has(&h, "never mind"));
+}
+
+#[test]
+fn a_new_session_gives_a_held_prompt_back_instead_of_sending_it_there() {
+    let engine = Script::new(&[DONE]);
+    let mut h = wide(engine.clone());
+    link(&mut h, "offline", false);
+    send(&mut h, "keep me");
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
+    Area::on_event(&mut s.area, &ShellEvent::SessionReset, &ctx);
+    link(&mut h, "online", true);
+    assert!(engine.sent().is_empty());
+    assert_eq!(
+        h.get_by_role(Role::MultilineTextInput).accesskit_node().value().as_deref(),
+        Some("keep me")
+    );
+}
+
+#[test]
+fn a_network_failure_resends_twice_then_offers_another_model() {
+    let engine = Script::new(&[WIRE, WIRE, WIRE]);
+    let mut h = wide(engine.clone());
+    link(&mut h, "online", false);
+    send(&mut h, "p");
+    assert!(has(&h, "Waiting for a stable connection"), "the link's fault, not the model's");
+    assert!(!has(&h, "No response from Anthropic"));
+    assert_eq!(engine.sent().len(), 1);
+    link(&mut h, "online", true);
+    for _ in 0..6 {
+        settle(&mut h);
+    }
+    assert_eq!(engine.sent(), ["p", "p", "p"], "two automatic resends");
+    assert!(has(&h, "No response from Anthropic"), "then the model card");
+}
+
+/// Every card, at every window size the checklist names and in both themes: boxes keep their
+/// distance, and the button at each place is the one that gets the press.
+#[test]
+fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
+    let sizes = [NARROW, WIDE, Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1440.0)];
+    for (theme_name, palette) in [("dark", theme::lucid_dark()), ("light", theme::lucid_light())] {
+        for size in sizes {
+            for (what, turn, button) in [
+                ("limit", LIMIT, "Continue on Home"),
+                ("silent", SILENT, "Pick another model\u{2026}"),
+                ("standby", WIRE, "Send now"),
+                ("held", DONE, "Stop waiting"),
+            ] {
+                let engine = Script::new(&[turn]).answer("/api/accounts/after-limit", OFFER);
+                let mut h = harness(engine, size, palette);
+                if what == "standby" {
+                    link(&mut h, "online", false);
+                } else if what == "held" {
+                    link(&mut h, "offline", false);
+                }
+                send(&mut h, "fix the crash in the parser");
+                settle(&mut h);
+                let report = audit_harness(&h);
+                assert!(report.is_clean(), "{what} {theme_name} {size:?}: {report:?}");
+                h.get_by_label(button).scroll_to_me();
+                settle(&mut h);
+                let at = h.get_by_label(button).rect();
+                assert!(
+                    Rect::from_min_size(Pos2::ZERO, size).contains_rect(at),
+                    "{what} {size:?}: {button} at {at:?}"
+                );
+                if let Ok(dir) = std::env::var("GAPS_SHOTS")
+                    && size == NARROW
+                {
+                    let img = h.render().expect("render");
+                    img.save(format!("{dir}/{what}-after-{theme_name}.png")).expect("save");
+                }
+            }
+        }
+    }
+}
+
+/// Tab reaches a card's button and Enter presses it, once.
+#[test]
+fn a_card_button_works_from_the_keyboard() {
+    let engine = Script::new(&[LIMIT, DONE]).answer("/api/accounts/after-limit", OFFER).hold("/api/accounts/switch");
+    let mut h = wide(engine.clone());
+    send(&mut h, "p");
+    h.get_by_label("Continue on Home").focus();
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert_eq!(engine.posts("/api/accounts/switch"), 1);
+}

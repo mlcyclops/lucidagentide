@@ -33,7 +33,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/renderer/token_meter.ts` | `13a6ee9d79e2be583339b39d7e9f86c137c9eb2d` | `d60a8d5f15` |
 | `desktop/renderer/usage_meter_seg.ts` | `d5bb2f1c3a954c3ae897d4f206fd499562bd0780` | `d60a8d5f15` |
 | `desktop/settings_store.ts` | not ported: engine side; holds the flag the card calls for | |
-| `desktop/usage_meter.ts` | not ported: the module header says it is not part of this port | |
+| `desktop/usage_meter.ts` | not ported here: `lucid_models::usage_meter` has it, and the meter words itself with it | |
 | `desktop/vault_routes.ts` | not ported: engine side; the card calls its routes | |
 
 ## Look
@@ -514,3 +514,14 @@ Intended differences:
 - Copy has no "Couldn't copy" toast: egui cannot report a refused clipboard (WORKSPACE-033 partial).
 - Status is re-read when Settings is opened again, not on every `hydrateSettings` event.
 - The load error is the warning-colored line without the shield icon.
+
+## Status-bar usage meter (CHAT-167 to 173, CHAT-270 to 274, APPD-646)
+
+`security/usage_meter_seg.rs`, from `desktop/renderer/usage_meter_seg.ts`, drawn by the shell first after the network segment. It reads `GET /api/usage/limits` every 15 s, every 60 s while the window is minimized or covered, and at once when it comes back. Tests: `tests/usage_meter.rs`.
+
+Intended differences:
+
+- The reset time is "Tue 3:00 PM" in the system's zone, US order. The original follows the locale.
+- The popover is redrawn with the window, so its countdown and "seen" age move between reads.
+- "Refresh" drops a read that is still out and asks again.
+- The original hides the cached budget pill once a provider reports; this status bar has no such pill.

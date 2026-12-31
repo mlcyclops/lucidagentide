@@ -472,6 +472,11 @@ impl Transcript {
         name.clone_into(&mut self.asker);
     }
 
+    /// The name that signs the user's messages.
+    pub(super) fn asker(&self) -> &str {
+        &self.asker
+    }
+
     /// Says `note` above the first entry.
     pub fn set_head_note(&mut self, note: String) {
         self.head_note = Some(note);

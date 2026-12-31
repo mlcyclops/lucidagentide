@@ -38,6 +38,9 @@ use super::hub_signin::{
     RiskStage, Usage, Verdict, connect_label, failure_note, flow_ui, is_paste_flow, poll_verdict,
     provider_card_of, show_code_flow, usage, usage_ui,
 };
+use super::picker::Claude;
+use super::relogin::provider_short_name;
+use super::restore::{Landed, Restore};
 use serde_json::{Value, json};
 
 use super::auth::truthy;
@@ -83,6 +86,8 @@ enum OauthKind {
     Accepted,
     ShowCode,
     Copilot,
+    /// Asked by the re-login notice or the picker: no card, so no attempt to match.
+    Outside,
 }
 
 /// An account mutation route.
@@ -94,12 +99,16 @@ enum AcctOp {
     Remove,
 }
 
+/// The toast that asks to finish in the browser; it goes when the last poll ends.
+const FINISH_TOAST: &str = "oauth-finish";
+
 /// A running sign-in poll.
 #[derive(Debug)]
 struct Poll {
     oauth_id: String,
-    /// `HubUi::attempt` when it started: only that attempt's flow box closes on the verdict.
-    attempt: u64,
+    /// `HubUi::attempt` when a card started it: only that attempt's flow box closes on the
+    /// verdict. `None` for a sign-in from outside the cards.
+    attempt: Option<u64>,
     base: Baseline,
     tries: u32,
     next_at: f64,
@@ -160,7 +169,11 @@ enum Msg {
     Tokens(Option<Usage>),
     Warning(Option<(String, bool)>, u64),
     CodeSent(Option<(bool, Option<String>)>, OauthKind, u64),
-    Polled(Option<AuthStatus>, Option<Accounts>),
+    /// The fresh snapshot a sign-in from outside the cards is judged against, with its id and
+    /// start time.
+    Baseline(String, u64, Option<AuthStatus>, Option<Accounts>),
+    /// One poll check of the sign-in with this id.
+    Polled(String, Option<AuthStatus>, Option<Accounts>),
     Budgets(Reports),
 }
 
@@ -222,7 +235,12 @@ pub struct HubUi {
     /// The sign-in id `flow` was started for; its provider's card draws the box.
     flow_oauth: String,
     flow_text: String,
-    poll: Option<Poll>,
+    /// One per sign-in still awaited.
+    polls: Vec<Poll>,
+    /// Sign-ins from outside the cards whose start has not been answered.
+    starting: BTreeSet<String>,
+    /// Models to put back after a lost sign-in landed again.
+    restore: Restore,
     confirm_sign_out: bool,
     /// Typed values of the open cards' key and extra fields, by env; dropped once posted.
     field_text: BTreeMap<String, String>,
@@ -311,7 +329,9 @@ impl HubUi {
             flow: None,
             flow_oauth: String::new(),
             flow_text: String::new(),
-            poll: None,
+            polls: Vec::new(),
+            starting: BTreeSet::new(),
+            restore: Restore::default(),
             confirm_sign_out: false,
             field_text: BTreeMap::new(),
             saving: BTreeMap::new(),
@@ -390,23 +410,28 @@ impl HubUi {
         });
     }
 
-    /// Both halves of a poll check; the second to land sends them together.
-    fn poll_fetch(&self, ctx: &AreaCtx<'_>) {
+    /// Reads the auth status and the accounts; the second to land sends both as `msg`.
+    fn snapshot(
+        &self,
+        ctx: &AreaCtx<'_>,
+        msg: impl Fn(Option<AuthStatus>, Option<Accounts>) -> Msg + Send + Sync + 'static,
+    ) {
         let pair: PollPair = Arc::default();
-        let (p1, s1) = (Arc::clone(&pair), self.sink());
-        let done = |pair: &PollPair, push: &dyn Fn(Msg)| {
+        let msg = Arc::new(msg);
+        let done = |pair: &PollPair, push: &dyn Fn(Msg), msg: &dyn Fn(_, _) -> Msg| {
             let mut g = pair.lock().unwrap_or_else(PoisonError::into_inner);
             if let (Some(_), Some(_)) = (&g.0, &g.1) {
                 let (a, s) = (g.0.take().flatten(), g.1.take().flatten());
-                push(Msg::Polled(a, s));
+                push(msg(a, s));
             }
         };
+        let (p1, s1, m1) = (Arc::clone(&pair), self.sink(), Arc::clone(&msg));
         ctx.engine().call(
             EngineCall::get("/api/auth"),
             Box::new(move |res| {
                 let a = reply_data(res).ok().map(|d| AuthStatus::from_json(&d));
                 p1.lock().unwrap_or_else(PoisonError::into_inner).0 = Some(a);
-                done(&p1, &s1);
+                done(&p1, &s1, m1.as_ref());
             }),
         );
         let (p2, s2) = (pair, self.sink());
@@ -418,20 +443,59 @@ impl HubUi {
                     .filter(|d| !d.is_null())
                     .map(|d| accounts_from_json(&d));
                 p2.lock().unwrap_or_else(PoisonError::into_inner).1 = Some(s);
-                done(&p2, &s2);
+                done(&p2, &s2, msg.as_ref());
             }),
         );
     }
 
+    /// A card's sign-in: judged against the hub's snapshot.
     fn start_poll(&mut self, oauth_id: &str, now: f64) {
         if let Load::Ready(a) = &self.auth {
-            self.poll = Some(Poll {
-                oauth_id: oauth_id.to_owned(),
-                attempt: self.attempt,
-                base: Baseline::of(a, &self.accounts, oauth_id, now_ms()),
-                tries: 0,
-                next_at: now + POLL_EVERY_S,
-            });
+            let base = Baseline::of(a, &self.accounts, oauth_id, now_ms());
+            self.add_poll(oauth_id, Some(self.attempt), base, now);
+        }
+    }
+
+    /// Watches for `oauth_id` to land, in place of an earlier watch of it.
+    fn add_poll(&mut self, oauth_id: &str, attempt: Option<u64>, base: Baseline, now: f64) {
+        self.polls.retain(|p| p.oauth_id != oauth_id);
+        self.polls.push(Poll {
+            oauth_id: oauth_id.to_owned(),
+            attempt,
+            base,
+            tries: 0,
+            next_at: now + POLL_EVERY_S,
+        });
+    }
+
+    /// Gives up watching `oauth_id`.
+    fn drop_poll(&mut self, ctx: &AreaCtx<'_>, oauth_id: &str) {
+        self.polls.retain(|p| p.oauth_id != oauth_id);
+        if self.polls.is_empty() {
+            ctx.dismiss_toast(FINISH_TOAST);
+        }
+    }
+
+    /// Starts a browser sign-in asked from outside the cards (the re-login notice, the picker's
+    /// Login row): a fresh baseline, then the sign-in, then the same poll as a card's. A second
+    /// ask while the first is unanswered does nothing.
+    pub(super) fn sign_in(&mut self, ctx: &AreaCtx<'_>, oauth_id: &str) {
+        if !self.starting.insert(oauth_id.to_owned()) {
+            return;
+        }
+        let (id, at) = (oauth_id.to_owned(), now_ms());
+        self.snapshot(ctx, move |a, s| Msg::Baseline(id.clone(), at, a, s));
+    }
+
+    /// Whether a sign-in is awaited: frames have to keep coming for it.
+    pub(super) fn polling(&self) -> bool {
+        !self.polls.is_empty()
+    }
+
+    /// Checks every awaited sign-in in the next frame: the user came back from the browser.
+    pub(super) fn check_now(&mut self) {
+        for p in &mut self.polls {
+            p.next_at = 0.0;
         }
     }
 
@@ -673,12 +737,13 @@ impl HubUi {
 
     /// Applies landed replies; true when auth should be fetched again.
     #[expect(clippy::too_many_lines, reason = "one match over every engine reply")]
-    fn drain(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    fn drain(&mut self, ctx: &AreaCtx<'_>, now: f64) -> bool {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut refresh = false;
         for m in msgs {
             if let Msg::Warning(_, n) | Msg::CodeSent(_, _, n) | Msg::OauthStarted(_, _, _, n) = &m
                 && *n != self.attempt
+                && !matches!(&m, Msg::OauthStarted(_, OauthKind::Outside, ..))
             {
                 // An older sign-in, or one started on a card that has since closed.
                 continue;
@@ -870,7 +935,13 @@ impl HubUi {
                         .timeout(6000.0),
                     ),
                 },
-                Msg::Polled(a, s) => self.polled(ctx, a, s),
+                Msg::Baseline(id, at, a, s) => {
+                    let base =
+                        Baseline::of(&a.unwrap_or_default(), &s.unwrap_or_default(), &id, at);
+                    self.add_poll(&id, None, base, now);
+                    self.oauth(ctx, &id, OauthKind::Outside, &json!({ "oauthId": id }));
+                }
+                Msg::Polled(id, a, s) => self.polled(ctx, &id, a, s),
                 Msg::Budgets(b) => self.budgets = Some(b),
                 Msg::Auth(Err(_), Started::No) => self.auth = Load::NotRunning,
                 Msg::Auth(Err(why), Started::Yes) => {
@@ -925,10 +996,13 @@ impl HubUi {
                         ),
                     }
                 }
-                Msg::OauthStarted(r, kind, id, _) if kind != OauthKind::Normal => {
+                Msg::OauthStarted(r, kind, id, _)
+                    if !matches!(kind, OauthKind::Normal | OauthKind::Outside) =>
+                {
                     refresh |= self.started(ctx, r, kind, &id);
                 }
                 Msg::OauthStarted(Ok(start), _, id, _) => {
+                    self.starting.remove(&id);
                     refresh = true;
                     if is_paste_flow(&id) {
                         if let Some(u) = &start.url {
@@ -957,15 +1031,19 @@ impl HubUi {
                     } else {
                         start.output
                     };
+                    // With a page open it stays until the poll ends (`dismissFinish`).
+                    let toast =
+                        ToastOpts::new("Finish signing in in your browser", desc).key(FINISH_TOAST);
+                    ctx.toast(if opened { toast } else { toast.timeout(6000.0) });
+                }
+                Msg::OauthStarted(Err(why), _, id, _) => {
+                    self.starting.remove(&id);
                     ctx.toast(
-                        ToastOpts::new("Finish signing in in your browser", desc).timeout(6000.0),
+                        ToastOpts::new("Sign-in did not start", why)
+                            .tone(ToastTone::Danger)
+                            .timeout(6000.0),
                     );
                 }
-                Msg::OauthStarted(Err(why), _, _, _) => ctx.toast(
-                    ToastOpts::new("Sign-in did not start", why)
-                        .tone(ToastTone::Danger)
-                        .timeout(6000.0),
-                ),
                 Msg::LoggedOut(res) => {
                     refresh = true;
                     if let Err(why) = res {
@@ -999,7 +1077,7 @@ impl HubUi {
         };
         match (kind, r) {
             (OauthKind::Accepted, Err(why)) => {
-                self.poll = None;
+                self.drop_poll(ctx, id);
                 self.flow = Some(Flow::Risk(RiskStage::Failed(
                     "Sign-in did not start.".into(),
                     why,
@@ -1007,7 +1085,7 @@ impl HubUi {
             }
             (OauthKind::Accepted, Ok(s)) => match s.url.clone().filter(|_| s.started) {
                 None => {
-                    self.poll = None;
+                    self.drop_poll(ctx, id);
                     let why = fail_why(&s, "the sign-in helper printed no sign-in page");
                     let name = match &self.auth {
                         Load::Ready(a) => provider_card_of(a, id).map(|p| p.name.clone()),
@@ -1038,7 +1116,7 @@ impl HubUi {
                 // The card keeps the account's sign-in page (`deviceUrlAllowed`).
                 s.url = s.url.filter(|u| device_page(u));
                 if !s.started || (s.url.is_none() && s.code.is_none()) {
-                    self.poll = None;
+                    self.drop_poll(ctx, id);
                     let why = fail_why(&s, "the login helper printed no sign-in page");
                     ctx.toast(
                         ToastOpts::new("Couldn't start the device sign-in", why.clone())
@@ -1099,33 +1177,63 @@ impl HubUi {
         false
     }
 
-    /// One poll check landed.
-    fn polled(&mut self, ctx: &AreaCtx<'_>, auth: Option<AuthStatus>, snap: Option<Accounts>) {
-        let (Some(poll), Some(auth)) = (&self.poll, auth) else {
+    /// One poll check of `oauth_id` landed.
+    fn polled(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        oauth_id: &str,
+        auth: Option<AuthStatus>,
+        snap: Option<Accounts>,
+    ) {
+        let (Some(poll), Some(auth)) = (self.polls.iter().find(|p| p.oauth_id == oauth_id), auth)
+        else {
             return;
         };
-        let verdict = poll_verdict(&auth, snap.as_ref(), &poll.oauth_id, &poll.base);
+        let Some(verdict) = poll_verdict(&auth, snap.as_ref(), oauth_id, &poll.base) else {
+            return;
+        };
         let change = if poll.base.was_active {
             ProvidersChanged::Known
         } else {
             ProvidersChanged::FirstSignIn
         };
-        if let Some(verdict) = verdict {
-            if poll.attempt == self.attempt {
-                self.flow = None;
+        if poll.attempt == Some(self.attempt) {
+            self.flow = None;
+        }
+        self.drop_poll(ctx, oauth_id);
+        let claude = Claude::of(&auth);
+        let prov = provider_card_of(&auth, oauth_id);
+        match verdict {
+            Verdict::Failed(title, desc) => {
+                ctx.toast(ToastOpts::new(title, desc).tone(ToastTone::Danger));
             }
-            self.poll = None;
-            self.auth = Load::Ready(auth);
-            if let Some(snap) = snap {
-                self.accounts = snap;
+            Verdict::Landed(title, desc) => {
+                // A lost sign-in displaced a model: it goes back before the lists are read.
+                if let Some((prov, target)) = prov.and_then(|p| {
+                    let target = p.restore_model.as_ref().filter(|m| !m.is_empty())?;
+                    Some((p, target))
+                }) {
+                    self.restore.start(
+                        ctx,
+                        Landed {
+                            oauth_id: prov.oauth_id.clone(),
+                            name: provider_short_name(&prov.name).to_owned(),
+                            target: target.clone(),
+                            change,
+                            toast: (title, desc),
+                            claude,
+                            kept: String::new(),
+                        },
+                    );
+                } else {
+                    ctx.raise(ShellEvent::of(change));
+                    ctx.toast(ToastOpts::new(title, desc).timeout(6000.0));
+                }
             }
-            if matches!(verdict, Verdict::Landed(..)) {
-                ctx.raise(ShellEvent::of(change));
-            }
-            ctx.toast(match verdict {
-                Verdict::Failed(title, desc) => ToastOpts::new(title, desc).tone(ToastTone::Danger),
-                Verdict::Landed(title, desc) => ToastOpts::new(title, desc).timeout(6000.0),
-            });
+        }
+        self.auth = Load::Ready(auth);
+        if let Some(snap) = snap {
+            self.accounts = snap;
         }
     }
 
@@ -1143,7 +1251,7 @@ impl HubUi {
         };
         self.last_pass = Some(pass);
         self.step(ctx, now, back);
-        if self.poll.is_some() {
+        if self.polling() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
         }
@@ -1170,17 +1278,21 @@ impl HubUi {
 
     /// Lands replies, reloads and runs the sign-in poll, drawn or not.
     fn step(&mut self, ctx: &AreaCtx<'_>, now: f64, back: Back) {
-        if self.drain(ctx) || back == Back::Yes {
+        if self.drain(ctx, now) || back == Back::Yes {
             self.load(ctx);
         }
-        let Some(p) = &mut self.poll else { return };
-        if now >= p.next_at {
+        self.restore.step(ctx);
+        let mut due = Vec::new();
+        for p in self.polls.iter_mut().filter(|p| now >= p.next_at) {
             p.tries += 1;
             p.next_at = now + POLL_EVERY_S;
-            if p.tries > POLL_TRIES {
-                self.poll = None;
+            due.push((p.oauth_id.clone(), p.tries));
+        }
+        for (id, tries) in due {
+            if tries > POLL_TRIES {
+                self.drop_poll(ctx, &id);
             } else {
-                self.poll_fetch(ctx);
+                self.snapshot(ctx, move |a, s| Msg::Polled(id.clone(), a, s));
             }
         }
     }
@@ -1193,7 +1305,8 @@ impl HubUi {
     /// Whether a call, a sign-in poll or a sign-in box is still under way. Each call in flight
     /// holds the inbox.
     pub(crate) fn pending(&self) -> bool {
-        self.poll.is_some()
+        self.polling()
+            || self.restore.pending()
             || self.flow.is_some()
             || Arc::strong_count(&self.inbox) > 1
             || !self

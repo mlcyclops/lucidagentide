@@ -22,6 +22,7 @@ use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
 
 use self::jobs::recovery::machine::Trigger;
+use self::settings::security::net_status::{NetView, Readiness};
 use self::jobs::recovery::{Outcome, RunId, RunOpts};
 
 pub mod ask_lucid;
@@ -737,6 +738,24 @@ impl<'a> AreaCtx<'a> {
             .push(RecoveryMsg::Remedy(run, outcome));
     }
 
+    /// The network as the shell's monitor last saw it.
+    pub fn net(&self) -> std::cell::Ref<'a, NetSnapshot> {
+        self.requests.net.borrow()
+    }
+
+    pub(crate) fn set_net(&self, view: Option<&NetView>, ready: Readiness) {
+        self.requests.set_net(view, ready);
+    }
+
+    /// The model chip's place on screen, once the title bar drew it.
+    pub(crate) fn model_chip(&self) -> Option<Rect> {
+        self.requests.model_chip.get()
+    }
+
+    pub(crate) fn set_login_dot(&self, dot: LoginDot) {
+        self.requests.login.set(dot);
+    }
+
     /// The same context over `prefs` (a context from [`AreaCtx::new`] keeps none: reads find
     /// nothing and writes fail with [`PrefsWriteError::NoStore`]).
     #[must_use]
@@ -1049,6 +1068,31 @@ pub struct Requests {
     /// What is not ported opens in the old window ([`crate::old_window`]).
     /// `Some`: with the areas this build does not have.
     old_window: Cell<Option<&'static [AreaId]>>,
+    /// What the shell's network monitor last saw.
+    net: RefCell<NetSnapshot>,
+    /// Where the title bar drew the model chip.
+    model_chip: Cell<Option<Rect>>,
+    /// A sign-in that used to work is gone: the chip's dot warns.
+    login: Cell<LoginDot>,
+}
+
+/// The network as the shell's monitor last saw it, for the chat's stand-by card.
+#[derive(Debug, Clone, Default)]
+pub struct NetSnapshot {
+    /// The engine's last view; `None` while the engine does not answer.
+    pub view: Option<NetView>,
+    /// The live model list landed.
+    pub models_ready: bool,
+}
+
+/// Whether the model chip's dot warns about a lost sign-in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LoginDot {
+    /// Nothing is lost.
+    #[default]
+    Fine,
+    /// A lost sign-in waits for a new one.
+    Lost,
 }
 
 impl Requests {
@@ -1080,6 +1124,24 @@ impl Requests {
     /// Whether a turn runs in the conversation, once it said ([`AreaCtx::turn_runs`]).
     pub(crate) fn turn(&self) -> Option<bool> {
         self.turn.get()
+    }
+
+    /// What the network monitor saw: the shell says so each frame, tests say their own.
+    pub fn set_net(&self, view: Option<&NetView>, ready: Readiness) {
+        let mut net = self.net.borrow_mut();
+        net.models_ready = ready.models;
+        // Called every frame: copy only a view that changed.
+        if net.view.as_ref() != view {
+            net.view = view.cloned();
+        }
+    }
+
+    pub(crate) fn set_model_chip(&self, at: Rect) {
+        self.model_chip.set(Some(at));
+    }
+
+    pub(crate) fn login_dot(&self) -> LoginDot {
+        self.login.get()
     }
 
     /// Takes the toast keys to dismiss.

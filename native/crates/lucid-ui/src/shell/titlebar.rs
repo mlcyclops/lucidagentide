@@ -19,7 +19,7 @@ use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
 use crate::areas::providers::ShowModels;
-use crate::areas::{AreaCtx, AreaId, ShellEvent};
+use crate::areas::{LoginDot, AreaCtx, AreaId, ShellEvent};
 
 /// `.titlebar` height.
 pub(super) const HEIGHT: f32 = 40.0;
@@ -392,6 +392,7 @@ impl Shell {
         }
         let (id, name) = self.frame.model();
         let label = format!("Model: {name}");
+        let lost = self.requests.login_dot() == LoginDot::Lost;
         let model = chip(
             ui,
             p,
@@ -399,7 +400,9 @@ impl Shell {
                 name: &label,
                 text: name,
                 icon: None,
-                dot: Some(if self.engine.is_running() {
+                dot: Some(if lost {
+                    "amber"
+                } else if self.engine.is_running() {
                     "green"
                 } else {
                     "txt-4"
@@ -410,6 +413,7 @@ impl Shell {
             &format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
         );
         self.model_chip = Some(model.rect);
+        self.requests.set_model_chip(model.rect);
         if model.clicked() {
             self.open_area(ui.ctx(), AreaId::Providers);
             AreaCtx::new(p, &self.requests, self.engine.as_ref()).raise(ShellEvent::of(ShowModels));

@@ -4,8 +4,9 @@
 //! The `providers` area: Provider Hub (`app.ts` `openProviderHub`, P-PROV.2), model picker (`app.ts` `openConfigPopover`), Local Providers card (`local_providers_ui.ts`), MCP quick connect and connectors (`mcp_catalog.ts`, `app.ts` `secMcp`), one screen each behind a tab row, with the pure logic behind
 //! them ported from `desktop/renderer/`.
 
-use egui::Ui;
+use egui::{Rect, Ui};
 
+use self::hub_signin::POLL_EVERY_S;
 use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 pub mod auth;
@@ -24,6 +25,8 @@ pub mod model_info;
 pub mod picker;
 pub mod picker_families;
 pub mod relogin;
+mod relogin_notice;
+mod restore;
 pub mod role_icons;
 
 /// The title bar model badge was pressed: show the model picker.
@@ -35,7 +38,7 @@ pub(crate) struct ShowModels;
 pub(crate) struct ModelsRefreshed;
 
 /// A key was saved or a sign-in finished, here or in Settings: the model list is out of date.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProvidersChanged {
     /// The engine restarted the agent for it already: reading the list again is enough.
     Known,
@@ -73,6 +76,7 @@ pub struct ProvidersArea {
     screen: Screen,
     hub: hub_ui::HubUi,
     picker: picker::PickerScreen,
+    notice: relogin_notice::ReloginNotice,
     local: local_ui::LocalScreen,
     mcp: mcp_ui::McpScreen,
 }
@@ -87,6 +91,22 @@ impl ProvidersArea {
     pub fn screen(&self) -> Screen {
         self.screen
     }
+
+    /// One Login press, from the notice or the picker (`app.ts` `loginWithProvider`).
+    fn log_in(&mut self, press: picker::LoginPress, ctx: &AreaCtx<'_>) {
+        match press {
+            picker::LoginPress::Direct(oauth_id) => {
+                self.notice.under_way(ctx, &oauth_id);
+                self.hub.sign_in(ctx, &oauth_id);
+            }
+            picker::LoginPress::Card { oauth_id, provider } => {
+                self.notice.under_way(ctx, &oauth_id);
+                self.hub.open_card(provider);
+                self.screen = Screen::Hub;
+                ctx.open(AreaId::Providers);
+            }
+        }
+    }
 }
 
 impl Area for ProvidersArea {
@@ -99,16 +119,22 @@ impl Area for ProvidersArea {
         // A key save or a sign-in finishes wherever the user has gone meanwhile.
         self.hub.background(ctx);
         self.picker.background(ctx);
+        self.notice.land(ctx);
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get::<ShowModels>().is_some() {
             self.screen = Screen::Models;
         }
-        match event.get() {
-            Some(ProvidersChanged::Known) => self.picker.reread(ctx),
-            Some(ProvidersChanged::FirstSignIn) => self.picker.first_sign_in(ctx),
-            None => {}
+        if event.get::<ModelsRefreshed>().is_some() {
+            self.notice.refresh(ctx);
+        }
+        if let Some(&change) = event.get::<ProvidersChanged>() {
+            match change {
+                ProvidersChanged::Known => self.picker.reread(ctx),
+                ProvidersChanged::FirstSignIn => self.picker.first_sign_in(ctx),
+            }
+            self.notice.read(ctx);
         }
         if *event == ShellEvent::TurnEnded {
             self.picker.turn_ended(ctx);
@@ -143,9 +169,32 @@ impl Area for ProvidersArea {
         if self.picker.take_manage() {
             self.screen = Screen::Hub;
         }
-        if let Some(id) = self.picker.take_focus() {
-            self.hub.open_card(id);
+        if let Some(press) = self.picker.take_login() {
+            self.log_in(press, ctx);
         }
+    }
+
+    fn docks_ui(&mut self, ui: &mut Ui, window: Rect, ctx: &AreaCtx<'_>) -> Vec<Rect> {
+        if self.notice.tick(ui, ctx) == relogin_notice::Window::Returned {
+            // `visibilitychange`: the sign-in page is behind the user now.
+            self.hub.check_now();
+        }
+        if self.hub.polling() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
+        }
+        // The open picker leads with the same Login, so the notice steps aside.
+        let press = if self.picker.on_screen(ui.ctx().cumulative_pass_nr()) {
+            self.notice.hidden();
+            None
+        } else {
+            self.notice.show(ui, window, ctx)
+        };
+        if let Some(press) = press {
+            self.log_in(press, ctx);
+        }
+        // Not a dock of Session Share, which is what the shell names these.
+        Vec::new()
     }
 }
 

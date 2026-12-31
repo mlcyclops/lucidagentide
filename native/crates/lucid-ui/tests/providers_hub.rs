@@ -1523,7 +1523,8 @@ fn providers_older_sign_in_landing_keeps_the_other_cards_flow() {
         }
     }
     engine.set_auth(auth.to_string());
-    for _ in 0..12 {
+    // Gemini displaced a model, so the toast follows the steps that try to put it back.
+    for _ in 0..24 {
         h.step();
     }
     let toasts = h.state().requests.take_toasts();

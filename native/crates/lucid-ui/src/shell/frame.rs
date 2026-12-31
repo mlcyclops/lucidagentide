@@ -22,6 +22,7 @@ use crate::areas::settings::security::net_monitor::{Landed, NetMonitor, Probe, R
 use crate::areas::settings::security::net_status::OsNet;
 use crate::areas::settings::security::perf_tier::Visibility;
 use crate::areas::settings::security::sec_review::split_reviewed;
+use crate::areas::settings::security::usage_meter_seg::UsageMeter;
 use crate::areas::{AreaCtx, ShellEvent, UiPrefs};
 use crate::old_window::Returned;
 
@@ -95,6 +96,7 @@ pub(super) struct Frame {
     chip: (String, String),
     pub(super) awaiting: Awaiting,
     net: NetMonitor,
+    usage: UsageMeter,
     /// When the dashboards were last read; `None` reads them now.
     last_poll: Option<f64>,
     /// Reads that are due: each goes out once none of its kind is under way, so that one asked for
@@ -140,6 +142,7 @@ impl Default for Frame {
             chip: (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned()),
             awaiting: Awaiting::Nothing,
             net: NetMonitor::new(0.0),
+            usage: UsageMeter::default(),
             last_poll: None,
             owed: Owed::default(),
             model_poll: None,
@@ -307,8 +310,22 @@ impl Frame {
         };
         self.net
             .poll(ctx, &self.chip.0, now * 1000.0, vis, OsNet::Online, probe);
+        ctx.set_net(self.net.view(), self.net.readiness(OsNet::Online));
         ui.ctx()
             .request_repaint_after(self.net.next_in(now * 1000.0));
+        // `document.hidden`: a window that is only behind another still shows its bar.
+        let vis = if seen == Seen::Hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        self.usage.poll(ctx, now * 1000.0, vis);
+        ui.ctx()
+            .request_repaint_after(self.usage.next_in(now * 1000.0));
+    }
+
+    pub(super) fn usage(&mut self) -> &mut UsageMeter {
+        &mut self.usage
     }
 
     /// Settings answered: the network segment waits for them (`setNetReady("settings")`).

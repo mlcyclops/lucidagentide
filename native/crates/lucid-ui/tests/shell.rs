@@ -434,16 +434,23 @@ fn a_window_at_rest_asks_only_for_what_can_have_changed() {
             ("/api/memory", 2),
             ("/api/security", 2),
             ("/api/secret/pending", 4),
+            // The usage meter's own 15 s, in front and behind (usage_meter_seg.ts).
+            ("/api/usage/limits", 4),
         ],
         "in front",
     );
     // Not older than in the original either.
     assert!(front["/api/attention"] >= 19, "{front:?}");
     assert!(front["/api/sessions"] >= 3, "{front:?}");
-    let behind = asked(&mut h, &engine, BEHIND, 60);
+    let mut behind = asked(&mut h, &engine, BEHIND, 60);
+    assert!(behind.remove("/api/usage/limits") <= Some(4), "behind");
     assert!(behind.values().sum::<usize>() <= 10, "behind: {behind:?}");
     let hidden = asked(&mut h, &engine, MINIMIZED, 60);
-    expect(&hidden, &[("/api/net-status", 1)], "minimized");
+    expect(
+        &hidden,
+        &[("/api/net-status", 1), ("/api/usage/limits", 1)],
+        "minimized",
+    );
     let back = asked(&mut h, &engine, FRONT, 1);
     for path in [
         "/api/attention",
@@ -453,6 +460,7 @@ fn a_window_at_rest_asks_only_for_what_can_have_changed() {
         "/api/sessions",
         "/api/repo/context",
         "/api/net-status",
+        "/api/usage/limits",
     ] {
         assert_eq!(
             back.get(path),

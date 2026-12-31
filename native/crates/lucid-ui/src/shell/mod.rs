@@ -869,7 +869,7 @@ impl Shell {
             .frame(Frame::NONE)
             .exact_size(statusbar::HEIGHT)
             .resizable(false)
-            .show(ui, |ui| self.status(ui, palette))
+            .show(ui, |ui| self.status(ui, palette, now_ms))
             .response
             .rect;
         let rail = Panel::left("lucid-rail")

@@ -189,27 +189,6 @@ pub fn provider_label(model: &str) -> &'static str {
 /// The head of the card for an agent process that never came up (`renderStartupFailed`).
 pub const STARTUP_HEAD: &str = "The agent engine did not start";
 
-/// app.ts `STARTUP_TIMEOUT`: omp's startup handshake ran out of time.
-fn startup_timeout(reason: &str) -> bool {
-    let r = reason.to_ascii_lowercase();
-    let Some(step) = r.strip_prefix("acp: ") else {
-        return false;
-    };
-    [
-        "initialize",
-        "session/new",
-        "session/load",
-        "session/resume",
-        "session/set_config_option",
-        "session/set_mode",
-    ]
-    .iter()
-    .any(|s| {
-        step.strip_prefix(s)
-            .is_some_and(|t| t.starts_with(" timed out"))
-    })
-}
-
 /// The two calls the user makes on a turn whose agent is in trouble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Remedy {
@@ -319,29 +298,38 @@ impl Remedies {
     }
 }
 
-/// The no-response card: head and body (renderNoResponseNotice, its model-switch buttons not
-/// ported). Quirk kept: the body ends in the colon that introduced those buttons.
+/// The head and body of the card for an agent process that never came up (`renderStartupFailed`).
+#[must_use]
+pub fn startup_failed(reason: Option<&str>) -> (&'static str, String) {
+    let reason = reason.unwrap_or_default();
+    let body = if reason.to_ascii_lowercase().contains("appcontainer") {
+        "LUCID started its agent process inside the Windows sandbox, and it did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below. If it keeps happening, the Security panel shows the sandbox state, and the engine log records each attempt."
+    } else {
+        "LUCID's agent process did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below; the engine log records each attempt."
+    };
+    let body = if reason.is_empty() {
+        body.to_owned()
+    } else {
+        format!("{body}\n\n{reason}")
+    };
+    (STARTUP_HEAD, body)
+}
+
+/// The head and body of the "No response" card; `name` is the model's name in the picker.
 #[must_use]
 pub fn no_response(
     model: &str,
+    name: &str,
     stop_reason: Option<&str>,
     reason: Option<&str>,
 ) -> (String, String) {
-    if let Some(r) = reason.filter(|r| startup_timeout(r)) {
-        let body = if r.to_ascii_lowercase().contains("appcontainer") {
-            "LUCID started its agent process inside the Windows sandbox, and it did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below. If it keeps happening, the Security panel shows the sandbox state, and the engine log records each attempt."
-        } else {
-            "LUCID's agent process did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below; the engine log records each attempt."
-        };
-        return (STARTUP_HEAD.to_owned(), format!("{body}\n\n{r}"));
-    }
     let head = format!("No response from {}", provider_label(model));
     let body = match reason {
         Some(r) => format!(
-            "{model} didn't respond ({r}). The provider may be overloaded, or this model may be unavailable right now. Switch to another model and try again:"
+            "{name} didn't respond ({r}). The provider may be overloaded, or this model may be unavailable right now. Switch to another model and try again:"
         ),
         None => format!(
-            "{model} returned nothing. The provider may be overloaded or oversubscribed right now{}. Switch to another model and try again:",
+            "{name} returned nothing. The provider may be overloaded or oversubscribed right now{}. Switch to another model and try again:",
             stop_reason.map(|s| format!(" ({s})")).unwrap_or_default()
         ),
     };
@@ -372,7 +360,7 @@ pub fn health_note(e: &ChatEvent) -> Option<String> {
     })
 }
 
-/// Draws the no-response card (`.noresp-card`); true when the startup card's Restart agent was
+/// Draws a plain failure card (`.noresp-card`); true when the startup card's Restart agent was
 /// pressed.
 #[expect(
     clippy::fn_params_excessive_bools,
@@ -420,7 +408,7 @@ mod tests {
         assert_eq!(provider_label("openai/o3-mini"), "OpenAI");
         assert_eq!(provider_label("zoo3"), "the provider");
         assert_eq!(
-            no_response("gpt-5", Some("end_turn"), None).0,
+            no_response("gpt-5", "GPT 5", Some("end_turn"), None).0,
             "No response from OpenAI"
         );
         let h = |action: &str, reason: &str, needs_user: bool| {

@@ -1,0 +1,909 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The cards of a turn that failed, or never left (app.ts `renderNoResponseNotice`,
+//! `offerAccountSwitch`, `showNetStandby`, `renderStartupFailed`): "No response" with its
+//! buttons, the usage-limit offer, the network stand-by card and the offline send hold.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::{Ui, vec2};
+use lucid_base::model_families::{ModelOption, recommend_fallbacks};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::markdown::prose::PROSE;
+use lucid_ui_kit::parts::thread::{Speaker, THREAD_GAP, boxed, message};
+use lucid_ui_kit::type_scale::{BODY, ROW, SMALL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
+use serde_json::{Value as Json, json};
+
+use super::composer::Outgoing;
+use super::composer::slash::Prepared;
+use super::events::ChatEvent;
+use super::turn_end;
+use super::views::common::{PartSize, part_button};
+use super::{ChatArea, restage};
+use crate::areas::providers::auth::{AuthStatus, ProviderAuth};
+use crate::areas::providers::hub::{configured_provider_count, provider_configured};
+use crate::areas::providers::picker::ModelConfig;
+use crate::areas::providers::picker_families::{
+    LocalProviderRef, RestartInput, is_auxiliary_model, is_local_model, local_prefix_set,
+    no_response_restart_hint,
+};
+use crate::areas::providers::{ModelsRefreshed, ProvidersChanged, ShowModels};
+use crate::areas::settings::security::budget_gate::{self, AuthGroups, provider_for_model};
+use crate::areas::settings::security::net_monitor::{StandbyCard, StandbyEvent, StandbyPhase};
+use crate::areas::settings::security::net_status::{
+    FailureCause, NetState, OsNet, classify_turn_failure, effective_state,
+};
+use crate::areas::{AreaCtx, AreaId, EngineCall, ShellEvent};
+
+// ponytail: egui does not report the OS connection; the engine's probe notices a dead link.
+const OS: OsNet = OsNet::Online;
+
+/// What the engine answered to one of a card's calls; `None` when it did not.
+#[derive(Debug)]
+enum Reply {
+    Config(Option<Json>),
+    Auth(Option<Json>),
+    Locals(Option<Json>),
+    Offer(Option<Offer>),
+    /// `/api/setConfig` for the model, and the send counter at the press.
+    Switched(Option<Json>, String, u64),
+    /// `/api/accounts/switch`, and the send counter at the press.
+    Account(Option<Json>, u64),
+    Refreshed(Option<Json>),
+}
+
+type Inbox = Arc<Mutex<Vec<Reply>>>;
+
+/// The other account to offer after a usage limit (`SwitchOffer`).
+#[derive(Debug, Clone)]
+struct Offer {
+    provider_id: String,
+    from: Option<String>,
+    to_id: String,
+    to_name: String,
+    /// The other account is an API key, billed per use.
+    key: bool,
+}
+
+impl Offer {
+    fn from_json(d: &Json) -> Option<Self> {
+        let s = |v: &Json| v.as_str().map(str::to_owned);
+        Some(Self {
+            provider_id: s(&d["providerId"])?,
+            from: s(&d["from"]),
+            to_id: s(&d["to"]["id"])?,
+            to_name: s(&d["to"]["name"])?,
+            key: d["to"]["kind"] == "key",
+        })
+    }
+}
+
+/// Why the turn produced no answer.
+#[derive(Debug, Clone, Default)]
+struct Failed {
+    model: String,
+    stop_reason: Option<String>,
+    reason: Option<String>,
+}
+
+#[derive(Debug)]
+enum Kind {
+    /// The model returned nothing.
+    Silent,
+    /// The agent process never came up.
+    Startup,
+    /// The session did not start; `reason` says why.
+    Refused,
+    /// The turn died on the network: waiting for the link.
+    Standby(StandbyCard),
+    /// A usage limit mid-run: only the offer, once there is one.
+    Limit,
+}
+
+/// What a press on a card asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Press {
+    Restart,
+    Switch(String),
+    Pick,
+    Refresh,
+    Account,
+    SendNow,
+}
+
+/// One turn's card.
+#[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent answers and presses"
+)]
+pub(super) struct Card {
+    kind: Kind,
+    failed: Failed,
+    /// The prompt of the turn, which a retry sends again.
+    prompt: String,
+    /// The turn stopped on a usage limit.
+    limit: bool,
+    offer: Option<Offer>,
+    offer_asked: bool,
+    models: Option<ModelConfig>,
+    auth: Option<AuthStatus>,
+    locals: Vec<LocalProviderRef>,
+    /// A switch was pressed: it goes out once.
+    spent: bool,
+    refreshing: bool,
+    inbox: Inbox,
+}
+
+/// The network stand-by and the prompts held while offline.
+#[derive(Debug, Default)]
+pub(super) struct Cards {
+    held: Vec<Held>,
+    /// Automatic resends already spent on one prompt, so a flapping link ends at the model card.
+    resent: Option<(String, u32)>,
+}
+
+impl Cards {
+    /// Whether a held prompt is on screen.
+    pub(super) fn holds(&self) -> bool {
+        !self.held.is_empty()
+    }
+}
+
+/// A prompt that was never sent: the network was gone.
+#[derive(Debug)]
+struct Held {
+    text: String,
+    /// `None` once it went out or was given up.
+    out: Option<Outgoing>,
+    card: StandbyCard,
+}
+
+fn ask(
+    inbox: &Inbox,
+    ctx: &AreaCtx<'_>,
+    call: EngineCall,
+    f: impl FnOnce(Option<Json>) -> Reply + Send + 'static,
+) {
+    let inbox = Arc::clone(inbox);
+    ctx.engine().call(
+        call,
+        Box::new(move |r| {
+            let data = r
+                .ok()
+                .and_then(|b| serde_json::from_str::<Json>(&b).ok())
+                .filter(|v| v["ok"].as_bool() != Some(false))
+                .map(|mut v| v["data"].take())
+                .filter(|d| !d.is_null());
+            inbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(f(data));
+        }),
+    );
+}
+
+fn locals_of(d: &Json) -> Vec<LocalProviderRef> {
+    d["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| LocalProviderRef {
+            omp_provider: p["ompProvider"].as_str().unwrap_or_default().to_owned(),
+            enabled: p["enabled"].as_bool() == Some(true),
+            enclave: p["enclave"].as_bool() == Some(true),
+            models: Vec::new(),
+        })
+        .collect()
+}
+
+/// The provider whose credential governs `model`.
+fn provider_of<'a>(auth: &'a AuthStatus, model: &str) -> Option<&'a ProviderAuth> {
+    let rows = |v: &[ProviderAuth]| {
+        v.iter()
+            .map(|p| budget_gate::ProviderAuth {
+                id: p.id.clone(),
+                key_set: p.key_set,
+            })
+            .collect()
+    };
+    let groups = AuthGroups {
+        gateway: rows(&auth.gateway),
+        majors: rows(&auth.majors),
+        others: rows(&auth.others),
+    };
+    let id = &provider_for_model(Some(&groups), model)?.id;
+    auth.gateway
+        .iter()
+        .chain(&auth.majors)
+        .chain(&auth.others)
+        .find(|p| &p.id == id)
+}
+
+impl Card {
+    fn new(kind: Kind, failed: Failed, prompt: String) -> Self {
+        Self {
+            kind,
+            failed,
+            prompt,
+            limit: false,
+            offer: None,
+            offer_asked: false,
+            models: None,
+            auth: None,
+            locals: Vec::new(),
+            spent: false,
+            refreshing: false,
+            inbox: Inbox::default(),
+        }
+    }
+
+    /// The card of a session that did not start.
+    pub(super) fn refused(why: &str) -> Self {
+        let failed = Failed {
+            reason: Some(why.to_owned()),
+            ..Failed::default()
+        };
+        Self::new(Kind::Refused, failed, String::new())
+    }
+
+    /// The agent process never came up: Restart agent is the way out.
+    pub(super) fn is_startup(&self) -> bool {
+        matches!(self.kind, Kind::Startup)
+    }
+
+    /// Reads what the "No response" buttons and the account offer need.
+    fn read(&self, ctx: &AreaCtx<'_>) {
+        ask(&self.inbox,
+            ctx,
+            EngineCall::get("/api/config"),
+            Reply::Config,
+        );
+        ask(&self.inbox, ctx, EngineCall::get("/api/auth"), Reply::Auth);
+        ask(&self.inbox,
+            ctx,
+            EngineCall::get("/api/local-providers"),
+            Reply::Locals,
+        );
+    }
+
+    /// Asks for the other account, once the provider of the failed model is known.
+    fn ask_offer(&mut self, ctx: &AreaCtx<'_>) {
+        if !self.limit || self.offer_asked {
+            return;
+        }
+        let Some(p) = self
+            .auth
+            .as_ref()
+            .and_then(|a| provider_of(a, &self.failed.model))
+        else {
+            return;
+        };
+        self.offer_asked = true;
+        let body = json!({ "providerId": p.id }).to_string();
+        ask(&self.inbox,
+            ctx,
+            EngineCall::post("/api/accounts/after-limit", body),
+            |d| Reply::Offer(d.as_ref().and_then(Offer::from_json)),
+        );
+    }
+
+    fn options(&self) -> Vec<ModelOption> {
+        self.models
+            .iter()
+            .flat_map(|c| &c.options)
+            .map(|o| ModelOption::new(o.value.clone(), o.name.clone()))
+            .collect()
+    }
+
+    fn name_of(&self, value: &str) -> String {
+        self.models
+            .iter()
+            .flat_map(|c| &c.options)
+            .find(|o| o.value == value)
+            .map_or_else(|| value.to_owned(), |o| o.name.clone())
+    }
+
+    /// Draws the card. `restarting` is the HUD's: a restart is in flight.
+    #[expect(clippy::fn_params_excessive_bools, reason = "the HUD's own answer")]
+    pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, restarting: bool) -> Option<Press> {
+        match &mut self.kind {
+            Kind::Standby(card) => {
+                let net = ctx.net();
+                return match card.ui(ui, ctx.palette(), net.view.as_ref(), OS) {
+                    Some(StandbyEvent::Resend) => Some(Press::SendNow),
+                    _ => None,
+                };
+            }
+            Kind::Refused => {
+                let why = self.failed.reason.as_deref().unwrap_or_default();
+                turn_end::no_response_ui(ui, turn_end::DID_NOT_START, why, restarting);
+                return None;
+            }
+            Kind::Startup => {
+                let (head, body) = turn_end::startup_failed(self.failed.reason.as_deref());
+                return turn_end::no_response_ui(ui, head, &body, restarting)
+                    .then_some(Press::Restart);
+            }
+            Kind::Limit if self.offer.is_none() => return None,
+            Kind::Silent | Kind::Limit => {}
+        }
+        self.silent_ui(ui)
+    }
+
+    fn silent_ui(&self, ui: &mut Ui) -> Option<Press> {
+        let l = look(ui.ctx());
+        let mut press = None;
+        let limit_only = matches!(self.kind, Kind::Limit);
+        boxed(ui, &l.no_response, Some(l.amber), |ui| {
+            ui.set_min_width(ui.available_width());
+            let (head, body) = if limit_only {
+                ("Usage limit reached".to_owned(), String::new())
+            } else {
+                turn_end::no_response(
+                    &self.failed.model,
+                    &self.name_of(&self.failed.model),
+                    self.failed.stop_reason.as_deref(),
+                    self.failed.reason.as_deref(),
+                )
+            };
+            BODY.weight(600.0).label(ui, &head, l.txt);
+            if let Some(o) = &self.offer {
+                ui.add_space(8.0);
+                let billed = if o.key {
+                    ", an API key billed per use"
+                } else {
+                    ""
+                };
+                let from = o.from.as_deref().unwrap_or("This account");
+                ROW.line(1.5).label(
+                    ui,
+                    &format!(
+                        "{from} reached its usage limit. You can continue on {}{billed}; LUCID never switches accounts on its own.",
+                        o.to_name
+                    ),
+                    l.txt_2,
+                );
+                ui.add_space(8.0);
+                ui.add_enabled_ui(!self.spent, |ui| {
+                    let label = format!("Continue on {}", o.to_name);
+                    let r = part_button(ui, &l.button, Some(("refresh", 12.0)), &label, PartSize::Fit);
+                    let tip = format!(
+                        "Switch account and retry|Makes {} the account in use and re-sends your last message. Switch back any time in Settings > Providers.",
+                        o.to_name
+                    );
+                    if tooltip(r, &tip).clicked() {
+                        press = Some(Press::Account);
+                    }
+                });
+            }
+            if limit_only {
+                return;
+            }
+            ui.add_space(8.0);
+            ROW.line(1.5).label(ui, &body, l.txt_2);
+            ui.add_space(10.0);
+            self.switch_buttons(ui, &mut press);
+            if part_button(ui, &l.button, Some(("sliders", 12.0)), "Pick another model\u{2026}", PartSize::Fit)
+                .clicked()
+            {
+                press = Some(Press::Pick);
+            }
+            ui.add_space(8.0);
+            let hint = self.hint();
+            let ink = if hint.strong { l.txt } else { l.txt_3 };
+            SMALL.line(1.5).label(ui, hint.text, ink);
+            ui.add_space(8.0);
+            ui.add_enabled_ui(!self.refreshing, |ui| {
+                let r = part_button(ui, &l.button, Some(("refresh", 12.0)), "Refresh providers", PartSize::Fit);
+                let tip = "Restart the engine so it re-reads your providers and the model list (your chat is kept)";
+                if tooltip(r, tip).clicked() {
+                    press = Some(Press::Refresh);
+                }
+            });
+        });
+        press
+    }
+
+    /// "<model> & retry": a model of the same family and one of another provider.
+    fn switch_buttons(&self, ui: &mut Ui, press: &mut Option<Press>) {
+        let l = look(ui.ctx());
+        let options = self.options();
+        let rec = recommend_fallbacks(&self.failed.model, &options);
+        let other = rec
+            .other_provider
+            .filter(|o| rec.same_family.is_none_or(|s| s.value != o.value));
+        let rows = [
+            (rec.same_family, "lower model, same family"),
+            (other, "another provider"),
+        ];
+        for (m, note) in rows {
+            let Some(m) = m else { continue };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                ui.add_enabled_ui(!self.spent, |ui| {
+                    let label = format!("{} & retry", m.name);
+                    let r = part_button(ui, &l.button, Some(("refresh", 12.0)), &label, PartSize::Fit);
+                    let tip = "Switch the model and re-send your last message";
+                    if tooltip(r, tip).clicked() {
+                        *press = Some(Press::Switch(m.value.clone()));
+                    }
+                });
+                SMALL.label(ui, note, l.txt_3);
+            });
+            ui.add_space(8.0);
+        }
+    }
+
+    fn hint(&self) -> crate::areas::providers::picker_families::RestartHint {
+        let local = local_prefix_set(&self.locals);
+        let listed = self.options().iter().any(|o| {
+            !is_local_model(&o.value, &local)
+                && !is_auxiliary_model(&o.value)
+                && self
+                    .auth
+                    .as_ref()
+                    .and_then(|a| provider_of(a, &o.value))
+                    .is_some_and(provider_configured)
+        });
+        no_response_restart_hint(RestartInput {
+            cloud_connected: configured_provider_count(self.auth.as_ref()) > 0,
+            cloud_models_listed: listed,
+            failed_is_local: is_local_model(&self.failed.model, &local),
+        })
+    }
+}
+
+/// Outcome of a resend attempt.
+#[derive(PartialEq, Eq)]
+enum Sent {
+    Yes,
+    No,
+}
+
+impl ChatArea {
+    /// Sends `prompt` again, only when nothing the user is doing would be overwritten.
+    fn resend(&mut self, prompt: &str, ctx: &AreaCtx<'_>, now: f64) -> Sent {
+        if prompt.is_empty() || self.busy() || self.composer.is_paused() || self.composer.has_draft()
+        {
+            return Sent::No;
+        }
+        self.send(prompt.to_owned(), ctx, now);
+        Sent::Yes
+    }
+
+    /// A `no-response` event of the live turn: the model card, or the stand-by card when the
+    /// link failed, not the model.
+    pub(super) fn on_no_response(
+        &mut self,
+        e: &ChatEvent,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) {
+        let ChatEvent::NoResponse {
+            model,
+            stop_reason,
+            reason,
+            usage_limit,
+        } = e
+        else {
+            return;
+        };
+        let prompt = self.last_prompt.clone();
+        let failed = Failed {
+            model: model.clone(),
+            stop_reason: stop_reason.clone(),
+            reason: reason.clone(),
+        };
+        let cause = classify_turn_failure(
+            reason.as_deref().unwrap_or_default(),
+            ctx.net().view.as_ref(),
+            OS,
+        );
+        let kind = if cause == FailureCause::Model {
+            Kind::Silent
+        } else {
+            let attempts = match &self.cards.resent {
+                Some((p, n)) if *p == prompt => *n,
+                _ => 0,
+            };
+            Kind::Standby(StandbyCard::new(cause, reason.clone(), attempts, now * 1000.0))
+        };
+        let mut card = Card::new(kind, failed, prompt);
+        card.limit = *usage_limit;
+        if matches!(card.kind, Kind::Silent) {
+            card.read(ctx);
+        }
+        if let Some(v) = self.live_view() {
+            v.card = Some(card);
+        }
+    }
+
+    /// The `done` of the turn at entry `i`: a usage limit mid-run gets the offer; an answer ends
+    /// the resend budget.
+    pub(super) fn on_done_card(&mut self, i: usize, e: &ChatEvent, ctx: &AreaCtx<'_>) {
+        let ChatEvent::Done {
+            model, usage_limit, ..
+        } = e
+        else {
+            return;
+        };
+        let prompt = self.last_prompt.clone();
+        let Some(v) = self.turns.get_mut(&i) else {
+            return;
+        };
+        if v.card.is_some() {
+            return;
+        }
+        self.cards.resent = None;
+        // The offer names the provider of the model the turn ran on, not the picker's.
+        if let Some(model) = model.as_ref().filter(|_| *usage_limit) {
+            let failed = Failed {
+                model: model.clone(),
+                ..Failed::default()
+            };
+            let mut card = Card::new(Kind::Limit, failed, prompt);
+            card.limit = true;
+            card.read(ctx);
+            v.card = Some(card);
+        }
+    }
+
+    /// A press on the card of the turn at entry `i`.
+    pub(super) fn card_press(&mut self, i: usize, press: &Press, ctx: &AreaCtx<'_>, now: f64) {
+        let (busy, paused, seq) = (self.busy(), self.composer.is_paused(), self.seq);
+        let Some(card) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut()) else {
+            return;
+        };
+        match press {
+            Press::Restart => {
+                if let Some(v) = self.turns.get_mut(&i) {
+                    v.hud.restart(ctx, now);
+                }
+            }
+            Press::Pick => {
+                ctx.open(AreaId::Providers);
+                ctx.raise(ShellEvent::of(ShowModels));
+            }
+            Press::Refresh => {
+                card.refreshing = true;
+                ctx.toast(
+                    ToastOpts::new(
+                        "Refreshing models\u{2026}",
+                        "Restarting omp to re-read your providers. Your next turn will pick up the new list.",
+                    )
+                    .timeout(4000.0),
+                );
+                ask(&card.inbox,
+                    ctx,
+                    EngineCall::post("/api/config/refresh", "{}"),
+                    Reply::Refreshed,
+                );
+            }
+            Press::Switch(value) => {
+                if card.spent {
+                    return;
+                }
+                if busy || paused {
+                    ctx.toast(still_running("The model was not switched."));
+                    return;
+                }
+                card.spent = true;
+                let body = json!({ "configId": "model", "value": value }).to_string();
+                let value = value.clone();
+                ask(
+                    &card.inbox,
+                    ctx,
+                    EngineCall::post("/api/setConfig", body),
+                    move |d| Reply::Switched(d, value, seq),
+                );
+            }
+            Press::Account => {
+                let Some(o) = card.offer.clone().filter(|_| !card.spent) else {
+                    return;
+                };
+                if busy || paused {
+                    ctx.toast(
+                        ToastOpts::new(
+                            "A turn is still running",
+                            format!(
+                                "Wait for it to finish, or stop it, then continue on {}. The account was not switched.",
+                                o.to_name
+                            ),
+                        )
+                        .tone(ToastTone::Warn)
+                        .timeout(6000.0),
+                    );
+                    return;
+                }
+                card.spent = true;
+                let body =
+                    json!({ "providerId": o.provider_id, "accountId": o.to_id }).to_string();
+                ask(
+                    &card.inbox,
+                    ctx,
+                    EngineCall::post("/api/accounts/switch", body),
+                    move |d| Reply::Account(d, seq),
+                );
+            }
+            Press::SendNow => {
+                let prompt = card.prompt.clone();
+                let attempts = match &card.kind {
+                    Kind::Standby(s) => s.attempts,
+                    _ => return,
+                };
+                self.standby_resend(i, &prompt, attempts, ctx, now);
+            }
+        }
+    }
+
+    fn standby_resend(
+        &mut self,
+        i: usize,
+        prompt: &str,
+        attempts: u32,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) {
+        if self.resend(prompt, ctx, now) == Sent::No {
+            return;
+        }
+        self.cards.resent = Some((prompt.to_owned(), attempts + 1));
+        if let Some(Card {
+                kind: Kind::Standby(s),
+                ..
+            }) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut())
+        {
+            s.sent();
+        }
+    }
+
+    /// Lands the cards' replies and runs the stand-by verdicts; drawn or not.
+    pub(super) fn tick_cards(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        let mut turns: Vec<usize> = self
+            .turns
+            .iter()
+            .filter(|(_, v)| v.card.is_some())
+            .map(|(&i, _)| i)
+            .collect();
+        turns.sort_unstable();
+        for i in turns {
+            self.tick_card(i, ctx, now);
+        }
+        self.tick_held(ctx, now);
+    }
+
+    fn tick_card(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) {
+        let Some(card) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut()) else {
+            return;
+        };
+        let replies = std::mem::take(
+            &mut *card.inbox.lock().unwrap_or_else(PoisonError::into_inner),
+        );
+        let mut again = None;
+        for r in replies {
+            match r {
+                Reply::Config(Some(d)) => card.models = Some(ModelConfig::from_json(&d)),
+                Reply::Auth(Some(d)) => card.auth = Some(AuthStatus::from_json(&d)),
+                Reply::Locals(Some(d)) => card.locals = locals_of(&d),
+                Reply::Config(None) | Reply::Auth(None) | Reply::Locals(None) => {}
+                Reply::Offer(o) => card.offer = o,
+                Reply::Refreshed(d) => {
+                    card.refreshing = false;
+                    if d.is_some() {
+                        ctx.raise(ShellEvent::of(ModelsRefreshed));
+                        card.read(ctx);
+                    }
+                }
+                Reply::Switched(d, value, seq) => {
+                    if d.is_some_and(|d| ModelConfig::from_json(&d).current == value) {
+                        ctx.raise(ShellEvent::of(ModelsRefreshed));
+                        again = Some(seq);
+                    } else {
+                        card.spent = false;
+                        ctx.toast(
+                            ToastOpts::new(
+                                "Couldn't confirm Model",
+                                "The backend didn't acknowledge the change - it may not have applied. Try again if new turns don't use it.",
+                            )
+                            .tone(ToastTone::Warn)
+                            .timeout(4200.0),
+                        );
+                    }
+                }
+                Reply::Account(Some(_), seq) => {
+                    ctx.raise(ShellEvent::of(ProvidersChanged::Known));
+                    ctx.raise(ShellEvent::of(ModelsRefreshed));
+                    again = Some(seq);
+                }
+                Reply::Account(None, _) => {
+                    card.spent = false;
+                    ctx.toast(
+                        ToastOpts::new(
+                            "The account did not switch",
+                            "The engine did not confirm the switch. Try again, or switch in Settings > Providers.",
+                        )
+                        .tone(ToastTone::Warn)
+                        .timeout(6000.0),
+                    );
+                }
+            }
+        }
+        card.ask_offer(ctx);
+        let verdict = match &mut card.kind {
+            Kind::Standby(s) => s
+                .tick(&ctx.net(), OS, now * 1000.0)
+                .map(|e| (e, s.attempts)),
+            _ => None,
+        };
+        let prompt = card.prompt.clone();
+        // A press answered late sends nothing once another turn ran.
+        if again == Some(self.seq) {
+            self.resend(&prompt, ctx, now);
+        }
+        match verdict {
+            Some((StandbyEvent::Resend, attempts)) => {
+                self.standby_resend(i, &prompt, attempts, ctx, now);
+            }
+            Some((StandbyEvent::GiveUp, _)) => self.give_up(i, ctx),
+            None => {}
+        }
+    }
+
+    /// The stand-by budget is spent: the engine card for a start that never happened, else the
+    /// model card.
+    fn give_up(&mut self, i: usize, ctx: &AreaCtx<'_>) {
+        let Some(card) = self.turns.get_mut(&i).and_then(|v| v.card.as_mut()) else {
+            return;
+        };
+        let Kind::Standby(s) = &card.kind else {
+            return;
+        };
+        if s.cause == FailureCause::Starting {
+            card.kind = Kind::Startup;
+        } else {
+            card.kind = Kind::Silent;
+            card.read(ctx);
+        }
+    }
+
+    /// Holds a prompt that cannot leave because the network is gone; true when it did.
+    pub(super) fn hold_offline(&mut self, text: &str, ctx: &AreaCtx<'_>, now: f64) -> bool {
+        let offline =
+            effective_state(ctx.net().view.as_ref(), OS) == NetState::Offline;
+        if !offline || !ctx.engine().is_running() {
+            return false;
+        }
+        let out = self.composer.take_outgoing();
+        self.cards.held.push(Held {
+            text: text.to_owned(),
+            out: Some(out),
+            card: StandbyCard::new(FailureCause::Network, None, 0, now * 1000.0).offline_hold(),
+        });
+        true
+    }
+
+    fn tick_held(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        for n in 0..self.cards.held.len() {
+            let held = &mut self.cards.held[n];
+            let verdict = held.card.tick(&ctx.net(), OS, now * 1000.0);
+            if verdict == Some(StandbyEvent::Resend) {
+                self.send_held(n, ctx, now);
+            }
+        }
+        // A sent prompt is in the thread now.
+        self.cards
+            .held
+            .retain(|h| h.card.phase() != StandbyPhase::Sent);
+    }
+
+    /// Sends held prompt `n` once the composer is free and the link is up.
+    fn send_held(&mut self, n: usize, ctx: &AreaCtx<'_>, now: f64) {
+        let offline =
+            effective_state(ctx.net().view.as_ref(), OS) == NetState::Offline;
+        if offline || self.busy() || self.composer.is_paused() {
+            return;
+        }
+        let Some(held) = self.cards.held.get_mut(n) else {
+            return;
+        };
+        let Some(out) = held.out.take() else {
+            return;
+        };
+        let text = held.text.clone();
+        match self.composer.prepare(&text, ctx) {
+            Prepared::Send(wire) => {
+                self.cards.held[n].card.sent();
+                self.send_out(text, wire, out, None, ctx, now);
+            }
+            _ => self.cards.held[n].out = Some(out),
+        }
+    }
+
+    /// The held prompts and their cards, after the thread.
+    pub(super) fn held_ui(
+        cards: &mut Cards,
+        asker: &str,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+    ) -> Option<HeldPress> {
+        let l = look(ui.ctx());
+        let mut press = None;
+        for (n, h) in cards.held.iter_mut().enumerate() {
+            ui.add_space(THREAD_GAP);
+            ui.push_id(("chat-held", n), |ui| {
+                // As a sent prompt reads, with its card under it.
+                message(ui, Speaker::User, asker, |ui| {
+                    PROSE.label(ui, &h.text, l.txt);
+                });
+                ui.add_space(THREAD_GAP);
+                message(ui, Speaker::Agent, "LucidAgent", |ui| {
+                    let net = ctx.net();
+                    let was = h.card.phase();
+                    let got = h.card.ui(ui, ctx.palette(), net.view.as_ref(), OS);
+                    if got == Some(StandbyEvent::Resend) {
+                        press = Some(HeldPress::Send(n));
+                    }
+                    if was == StandbyPhase::Waiting && h.card.phase() == StandbyPhase::Stopped {
+                        press = Some(HeldPress::Stop(n));
+                    }
+                });
+            });
+        }
+        press
+    }
+
+    pub(super) fn held_press(&mut self, press: HeldPress, ctx: &AreaCtx<'_>, now: f64) {
+        match press {
+            HeldPress::Send(n) => self.send_held(n, ctx, now),
+            // "Stopped waiting": the files and pictures are the user's again.
+            HeldPress::Stop(n) => {
+                if let Some(out) = self.cards.held.get_mut(n).and_then(|h| h.out.take()) {
+                    self.give_up_files(out);
+                }
+            }
+        }
+    }
+
+    fn give_up_files(&mut self, out: Outgoing) {
+        let ids = out.files.into_iter().map(|f| f.id).collect();
+        self.composer.settler().settle(ids, false);
+        self.composer.put_back_images(out.staged);
+    }
+
+    /// The thread starts over: its cards go, and a prompt still held returns to the user rather
+    /// than leaving in another thread.
+    pub(super) fn drop_cards(&mut self) {
+        let cards = std::mem::take(&mut self.cards);
+        for held in cards.held.into_iter().rev() {
+            let Some(out) = held.out else { continue };
+            self.give_up_files(out);
+            if held.card.phase() == StandbyPhase::Stopped {
+                continue;
+            }
+            if self.composer.has_draft() {
+                restage(&mut self.staged, 0, held.text);
+            } else {
+                self.composer.set_text(held.text);
+            }
+        }
+    }
+}
+
+/// A press on a held prompt's card.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum HeldPress {
+    Send(usize),
+    Stop(usize),
+}
+
+fn still_running(tail: &str) -> ToastOpts {
+    ToastOpts::new(
+        "A turn is still running",
+        format!("Wait for it to finish, or stop it. {tail}"),
+    )
+    .tone(ToastTone::Warn)
+    .timeout(6000.0)
+}

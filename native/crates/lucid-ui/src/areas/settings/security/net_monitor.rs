@@ -9,7 +9,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{Color32, RichText, Sense, Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::thread::boxed;
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::type_scale::{BODY, ROW, SMALL};
 use lucid_ui_kit::widgets::{ToastOpts, button, one_line_label};
 
 use super::net_status::{
@@ -18,7 +21,7 @@ use super::net_status::{
 };
 use super::perf_tier::Visibility;
 use super::{Tone, data, js_num, js_round};
-use crate::areas::{AreaCtx, EngineCall};
+use crate::areas::{AreaCtx, EngineCall, NetSnapshot};
 
 /// Poll period while anything is unsettled (ms).
 pub const FAST_POLL_MS: f64 = 3_000.0;
@@ -531,6 +534,8 @@ pub struct StandbyCard {
     pub held: bool,
     started_at: f64,
     phase: StandbyPhase,
+    /// What the last verdict waits for.
+    line: String,
 }
 
 impl StandbyCard {
@@ -543,6 +548,7 @@ impl StandbyCard {
             held: false,
             started_at: now,
             phase: StandbyPhase::Waiting,
+            line: String::new(),
         }
     }
 
@@ -589,38 +595,60 @@ impl StandbyCard {
         }
     }
 
-    /// Draws the card and runs one tick of its verdict.
+    /// Runs the verdict while the card waits; drawn or not. `now` is in ms.
+    pub fn tick(&mut self, net: &NetSnapshot, os: OsNet, now: f64) -> Option<StandbyEvent> {
+        if self.phase != StandbyPhase::Waiting {
+            return None;
+        }
+        let v = standby_verdict(&StandbyInput {
+            cause: self.cause,
+            view: net.view.as_ref(),
+            os,
+            models_ready: net.models_ready,
+            waited_ms: now - self.started_at,
+            attempts: self.attempts,
+        });
+        self.line = format!(
+            "{}\u{2026} (waiting {}s)",
+            v.line,
+            js_num(js_round((now - self.started_at) / 1000.0))
+        );
+        if v.give_up {
+            self.phase = StandbyPhase::GaveUp;
+            return Some(StandbyEvent::GiveUp);
+        }
+        v.resend.then_some(StandbyEvent::Resend)
+    }
+
+    /// Draws the card; `Some` when "Send now" was pressed.
     pub fn ui(
         &mut self,
         ui: &mut Ui,
         p: &Palette,
-        mon: &NetMonitor,
+        view: Option<&NetView>,
         os: OsNet,
-        now: f64,
     ) -> Option<StandbyEvent> {
-        let view = mon.view();
         let lab = net_label(view, os);
         let st = effective_state(view, os);
         let mut ev = None;
         let line = match self.phase {
             StandbyPhase::Waiting => {
-                let v = standby_verdict(&StandbyInput { cause: self.cause, view, os, models_ready: mon.readiness(os).models, waited_ms: now - self.started_at, attempts: self.attempts });
-                if v.give_up {
-                    self.phase = StandbyPhase::GaveUp;
-                    ev = Some(StandbyEvent::GiveUp);
-                } else if v.resend {
-                    ev = Some(StandbyEvent::Resend);
-                }
-                format!("{}\u{2026} (waiting {}s)", v.line, js_num(js_round((now - self.started_at) / 1000.0)))
+                ui.request_repaint_after(std::time::Duration::from_secs(1));
+                self.line.clone()
             }
             StandbyPhase::Sent => "Sent again.".to_owned(),
             StandbyPhase::Stopped => "Stopped waiting. Nothing more will be sent; your message is above if you want to send it yourself.".to_owned(),
             StandbyPhase::GaveUp => String::new(),
         };
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.label(RichText::new(self.title()).strong());
-            ui.label(self.body());
+        let l = look(ui.ctx());
+        boxed(ui, &l.no_response, Some(l.accent), |ui| {
+            ui.set_min_width(ui.available_width());
+            BODY.weight(600.0).label(ui, self.title(), l.txt);
+            ui.add_space(8.0);
+            ROW.line(1.5).label(ui, self.body(), l.txt_2);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 dot(ui, tone_color(lab.tone, p, ui));
                 let readout = if matches!(st, NetState::Offline | NetState::Checking) {
                     lab.title.clone()
@@ -631,15 +659,18 @@ impl StandbyCard {
                         fmt_latency(view.and_then(|v| v.median_ms.or(v.last_ms)))
                     )
                 };
-                one_line_label(ui, &readout);
+                SMALL.label(ui, &readout, l.txt_2);
             });
             if !line.is_empty() {
-                ui.label(line.as_str());
+                ui.add_space(8.0);
+                ROW.label(ui, &line, l.txt_2);
             }
             if let Some(r) = &self.reason {
-                ui.label(RichText::new(format!("Details: {r}")).small().weak());
+                ui.add_space(8.0);
+                SMALL.line(1.5).label(ui, &format!("Details: {r}"), l.txt_3);
             }
             if self.phase == StandbyPhase::Waiting {
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if button(ui, "Send now").clicked() {
@@ -647,7 +678,6 @@ impl StandbyCard {
                     }
                     if button(ui, "Stop waiting").clicked() {
                         self.phase = StandbyPhase::Stopped;
-                        ev = None;
                     }
                 });
             }

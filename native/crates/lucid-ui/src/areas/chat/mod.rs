@@ -6,6 +6,7 @@
 pub mod answer;
 pub mod approvals;
 pub mod composer;
+mod cards;
 mod cull;
 pub mod events;
 pub(crate) mod goal;
@@ -135,7 +136,8 @@ const THREAD_LEFT: f32 = 40.0;
 struct TurnView {
     hud: Hud,
     reasoning: Reasoning,
-    no_response: Option<(String, String)>,
+    /// What replaces or follows a reply that failed.
+    card: Option<cards::Card>,
     notes: Vec<String>,
     /// Replaces the empty answer of a turn that was never sent.
     end_text: Option<String>,
@@ -153,7 +155,7 @@ impl TurnView {
         Self {
             hud,
             reasoning: Reasoning::default(),
-            no_response: None,
+            card: None,
             notes: Vec::new(),
             end_text: None,
             report: Report::default(),
@@ -196,6 +198,7 @@ pub struct ChatArea {
     sent_images: Vec<Attachment>,
     turn_id: Option<String>,
     turns: HashMap<usize, TurnView>,
+    cards: cards::Cards,
     approvals: Approvals,
     /// The turn-reconnect banner (`#turnReconnect`).
     banner: Option<String>,
@@ -286,6 +289,7 @@ impl Default for ChatArea {
             sent_images: Vec::new(),
             turn_id: None,
             turns: HashMap::new(),
+            cards: cards::Cards::default(),
             approvals: Approvals::default(),
             banner: None,
             recovering: false,
@@ -581,6 +585,7 @@ impl ChatArea {
                 }
             }
         }
+        self.tick_cards(ctx, now);
     }
 
     /// The engine moved Main to another folder and restarted it (`adoptWorkspace`,
@@ -591,6 +596,7 @@ impl ChatArea {
         self.stream = None;
         self.settle_files(false);
         self.composer.resume();
+        self.drop_cards();
         self.transcript = Transcript::new();
         self.asked_name = false;
         self.turns.clear();
@@ -700,20 +706,7 @@ impl ChatArea {
                 }
             }
             ChatEvent::Note(text) if !text.is_empty() => self.add_note(text.clone()),
-            ChatEvent::NoResponse {
-                model,
-                stop_reason,
-                reason,
-                ..
-            } => {
-                if let Some(v) = self.live_view() {
-                    v.no_response = Some(turn_end::no_response(
-                        model,
-                        stop_reason.as_deref(),
-                        reason.as_deref(),
-                    ));
-                }
-            }
+            ChatEvent::NoResponse { .. } => self.on_no_response(e, ctx, now),
             ChatEvent::Token(_) => {
                 if let Some(v) = self.live_view() {
                     let ms = v.hud.elapsed_ms(now);
@@ -745,6 +738,7 @@ impl ChatArea {
         if terminal && let Some(i) = live {
             self.turn_done = true;
             self.finish_view(i, ctx, now);
+            self.on_done_card(i, e, ctx);
         }
     }
 
@@ -757,7 +751,7 @@ impl ChatArea {
                 self.turn_done = true;
                 self.finish_turn(ctx, now);
                 if let Some(v) = live.and_then(|i| self.turns.get_mut(&i)) {
-                    v.no_response = Some((turn_end::DID_NOT_START.to_owned(), why.clone()));
+                    v.card = Some(cards::Card::refused(why));
                     v.hud.set_phase("Not started", now);
                 }
                 true
@@ -1043,6 +1037,10 @@ impl ChatArea {
                 return;
             }
         };
+        // With no network a send would only manufacture an error that blames the model.
+        if self.hold_offline(&text, ctx, now) {
+            return;
+        }
         // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
         let out = self.composer.take_outgoing();
@@ -1260,6 +1258,8 @@ impl Area for ChatArea {
         let mut reconnect = false;
         let mut retry = false;
         let download;
+        let mut card_press = None;
+        let mut held_press = None;
         if self.transcript.entries().is_empty() && (self.opened.loading || self.opened.failed) {
             download = None;
             retry = session_state_ui(ui, &self.opened);
@@ -1271,9 +1271,14 @@ impl Area for ChatArea {
                 v.report.land(ctx);
             }
             let serial = self.transcript.serial();
+            let holds = self.cards.holds();
+            let asker = holds
+                .then(|| self.transcript.asker().to_owned())
+                .unwrap_or_default();
             let transcript = &mut self.transcript;
             // Borrowed by the hook for this draw; nothing it calls reaches the area.
             let parts = &mut self.parts;
+            let cards = &mut self.cards;
             let mut hook = |ui: &mut Ui, slot: Slot<'_>| match slot {
                 Slot::BeforeAnswer(i, t) => {
                     if let Some(v) = turns.get_mut(&i)
@@ -1292,10 +1297,11 @@ impl Area for ChatArea {
                     if let Some(text) = &v.end_text {
                         PROSE.label(ui, text, l.txt);
                     }
-                    if let Some((head, body)) = &v.no_response
-                        && turn_end::no_response_ui(ui, head, body, v.hud.restarting())
+                    let restarting = v.hud.restarting();
+                    if let Some(card) = &mut v.card
+                        && let Some(press) = card.ui(ui, ctx, restarting)
                     {
-                        v.hud.restart(ctx, now);
+                        card_press = Some((i, press));
                     }
                 }
                 Slot::AfterAnswer(i, t) => {
@@ -1304,10 +1310,7 @@ impl Area for ChatArea {
                     }
                     let Some(v) = turns.get_mut(&i) else { return };
                     ui.add_space(9.0);
-                    let startup = v
-                        .no_response
-                        .as_ref()
-                        .is_some_and(|(head, _)| head == turn_end::STARTUP_HEAD);
+                    let startup = v.card.as_ref().is_some_and(cards::Card::is_startup);
                     v.hud.poll(
                         ctx,
                         now,
@@ -1344,13 +1347,23 @@ impl Area for ChatArea {
                     });
                 }
                 Slot::Tail => {
+                    held_press = Self::held_ui(cards, &asker, ui, ctx);
                     if let Some(msg) = banner {
                         ui.add_space(THREAD_GAP);
                         reconnect = tail_note(ui, msg);
                     }
                 }
             };
-            if transcript.entries().is_empty() {
+            if transcript.entries().is_empty() && holds {
+                // A first prompt held offline: the empty thread's greeting makes way for it.
+                download = None;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(22.0);
+                        hook(ui, Slot::Tail);
+                    });
+            } else if transcript.entries().is_empty() {
                 download = transcript.ui_with(ui, epoch_ms(), &mut hook);
             } else {
                 // The thread reaches the column's edges (`.chat` has no side padding); the shell keeps
@@ -1367,6 +1380,12 @@ impl Area for ChatArea {
             && let Some(a) = self.approvals.pick(&id, Some(&oid))
         {
             self.approvals.send(ctx, a);
+        }
+        if let Some((i, press)) = card_press {
+            self.card_press(i, &press, ctx, now);
+        }
+        if let Some(press) = held_press {
+            self.held_press(press, ctx, now);
         }
         if ask {
             let body = serde_json::json!({ "target": "master", "text": STATUS_ASK, "live": true })
