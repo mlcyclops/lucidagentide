@@ -54,6 +54,7 @@ use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
+use lucid_engine::system::System;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
 use lucid_engine::settings_link::SettingsLink;
@@ -411,6 +412,7 @@ fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
         )),
         Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
         Arc::new(CodeGraphs::new(&group.home, folder, settings)),
+        Arc::new(System::default()),
     ]
 }
 
