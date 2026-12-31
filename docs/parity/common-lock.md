@@ -8,7 +8,8 @@ stand for during its whole run: `lane-holders` in the data folder (its agents th
 `controller-lanes` in the data folder for its run; an engine that does not get it brings no controller lane back,
 takes none back from a holder and starts none, and asks again every 2 s, so it has them once the other LUCID has closed.
 A change of `controller-pairings.json` or `controller-lanes.json` is made under `locks/<file name>.lock`, held for that
-one change. While both engines run side by side, `lucid-engine-rs` also holds the lock of each group with state files
+one change. So is a change of the settings file, under `locks/settings-file.lock` beside it: the vault's own locks are taken
+inside this one, never the other way round. While both engines run side by side, `lucid-engine-rs` also holds the lock of each group with state files
 it owns, shared for the groups that several of them own together, and `owner-switch` while it takes or gives those
 locks; the TypeScript engine behind it holds `engine-<port>` ([README.md](README.md), "Engine owners"). Code:
 `desktop/common_lock.ts` (Bun, Node, Electron) and
