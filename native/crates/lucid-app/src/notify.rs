@@ -79,7 +79,10 @@ pub(crate) fn run(
         if let Some(n) = ask(engine, "/api/fleet/status").as_ref().and_then(working) {
             watch.working.store(n, Ordering::Relaxed);
         }
-        if let Some(feed) = ask(engine, "/api/attention") {
+        if let Some(mut feed) = ask(engine, "/api/attention") {
+            // `viewing` is the engine's promoted agent, which no view of this window shows:
+            // holding its news back would drop it unseen.
+            feed["viewing"] = Value::Null;
             notify(watch, &mut tracker, &notifier, &feed, ctx);
         }
     }

@@ -320,7 +320,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 - `is_dump` uses the file extension, so a file named exactly `.dmp` is not a dump (TS: it is).
 - `save_text_file` error text is Rust's `io::Error` message, not Node's; both are cut to 200 characters.
 - Single instance: see the module docs. Unix socket `<userData>/lucid-instance.sock` instead of Chromium's `SingletonLock`; a stale socket is replaced, and two launches racing on a stale socket can both win. Only argv is forwarded (no working directory or additional data). When the holder accepts the connection but the handoff write fails, the launch still quits as a second instance, as Electron does. On Windows the loopback port file `<userData>/lucid-instance.port` holds `<port>\n<cookie>` (32 random bytes, hex, from `engine::launch_keys::Token`); a second instance sends the cookie first and the holder drops any connection whose cookie does not match (constant-time compare), so another local user cannot inject a forged `lucid://auth` argv. The Unix socket relies on the userData directory's permissions instead.
-- Notifications: Linux uses `notify-send --wait --action=default=Open` on a thread per notification instead of libnotify through Chromium; a click is the default action.
+- Notifications: Linux uses `notify-send --wait --action=default=Open` on a thread per notification instead of libnotify through Chromium; a click is the default action. With the sound switch on it asks for the sound `message-new-instant`, since a server plays none unasked.
 
 ### Tests
 
@@ -331,7 +331,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 CI runs the tests on Linux, macOS and Windows. These pieces differ by platform:
 
 - `os::opener::SystemOpener` (macOS `open` / `open -R`; Windows `rundll32 url.dll,FileProtocolHandler` and `explorer /select,`).
-- `os::notifier::SystemNotifier` (macOS `osascript`, no click; Windows reports unsupported, so no OS notifications there yet).
+- `os::notifier::SystemNotifier` (macOS `osascript`, no click; Windows a WinRT toast, not tried on Windows: it registers the app id under `HKCU\Software\Classes\AppUserModelId` with `reg add`).
 - `os::single_instance::acquire` on Windows (exclusive lock file plus loopback TCP port file with a cookie; the cookie check itself is tested on Linux). macOS uses the Unix socket path.
 - `os::deep_link::register_protocol_client` on Windows (`reg add` under `HKCU\Software\Classes`; the command string is tested on Linux) and macOS (no-op; the bundle's `Info.plist` declares the scheme).
 - `os::dialogs::RfdDialogs` on all platforms needs a desktop session (XDG portal on Linux); only its option mapping is unit-tested.

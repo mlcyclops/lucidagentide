@@ -35,8 +35,8 @@ Status after SEC-07 (`port/sec-07`): 84 of the 87 rows done, each with a test na
 (`tests/jobs_*.rs`, golden tests in `src/areas/jobs/*/tests.rs`; WORKSPACE-636 in `headlines_match_ts`,
 SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Partial: SECURITY-173 (a row opens
 Fleet, promotes and acks, but the native composer cannot attach to the lane) and SECURITY-179 (the bell can end the
-viewed lane's item, but nothing calls `set_viewing_lane`). Left: SECURITY-197 (clicking an OS notification),
-Electron main process only; the native app has no OS notifier and no engine route carries it.
+viewed lane's item, but nothing calls `set_viewing_lane`). SECURITY-197 (clicking an OS notification) is in `lucid-app/src/notify.rs`, which hands the lane to
+`Shell::open_agent`, and the bell opens it as a press on its row does.
 
 SECURITY-181 to 190 are not among the 87 and are still open: their rules run in the TypeScript engine
 (`attention.ts`, `attention_center.ts`, `attention_routes.ts`), which moves to Rust too, and each row needs that port
