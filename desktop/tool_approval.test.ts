@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { formatApprovalPrompt } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { browserPermission } from "./browser_permission.ts";
 import { isRuled, RULED_TOOLS } from "../harness/omp/web_targets.ts";
-import { ALLOWED_ONCE, AnnouncedTools, cardApproval, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
+import { ALLOWED_ONCE, AnnouncedTools, cardApproval, planApproval, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
 
 type Details = (args: unknown) => string | string[] | undefined;
 const form = (name: string, args: unknown, details?: Details, options = ["Approve", "Deny"]): unknown => ({
@@ -154,6 +154,12 @@ describe("toolApproval", () => {
 });
 
 // The request of omp 19.7 on, as 19.8.7 sends it on a step it announced before.
+test("a question of the gate says what a call without a command does", () => {
+  expect(questionAbout("debug", { action: "attach", pid: 7 }).detail).toBe("debug\naction: attach\npid: 7");
+  expect(questionAbout("bash", { command: "ls", cwd: "/a" }).detail).toBe("ls");
+  expect(questionAbout("memory", {}).detail).toBe("memory");
+});
+
 describe("cardApproval", () => {
   const OPTIONS = [["allow_once", "Allow once"], ["allow_always", "Always allow in this session"], ["reject_once", "Reject"]].map(([kind, name]) => ({ optionId: `id:${kind}`, kind, name }));
   const known = new AnnouncedTools();
