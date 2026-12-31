@@ -1559,7 +1559,7 @@ mod tests {
         // Folded, it leaves the options in view.
         h.get_by_label("Host the relay here").click();
         h.run_steps(5);
-        h.get_by_label("Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.")
+        h.get_by_label("Let a guest drive this session (edit) - their prompts run here, through your security gate. Otherwise guests are view-only.")
             .click();
         h.run_steps(3);
         h.get_by_label("Start sharing").click();

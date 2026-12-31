@@ -794,6 +794,7 @@ fn card(
 
 /// `removeSheetHtml`.
 fn remove_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut RemoveSheet, acts: &mut Vec<Act>) {
+    lucid_ui_kit::parts::ask_question(ui.ctx());
     let resp = Modal::new(Id::NULL.with("lucid-plugins-remove")).show(ui.ctx(), |ui| {
         ui.set_width(SHEET_W.min(ui.ctx().content_rect().width() * 0.92));
         ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);

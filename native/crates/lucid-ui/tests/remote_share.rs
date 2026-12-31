@@ -83,6 +83,8 @@ struct World {
     guests: Vec<(&'static str, &'static str)>,
     /// The status's `relayRefused`, as JSON; a refused relay is not named.
     refused: Option<&'static str>,
+    /// The main chat runs in full auto.
+    full_auto: bool,
     /// The status's `shareEnded`.
     ended: Option<&'static str>,
     /// `error` of a refused start.
@@ -177,7 +179,12 @@ impl Engine for Fake {
         w.calls.push((call.path.clone(), body.clone()));
         let answer = match call.path.as_str() {
             path if w.broken == Some(path) => Err(EngineError::Failed("HTTP 500".into())),
-            "/api/modes" => Ok(envelope(r#"{"ui":"agent","fullAuto":{"guests":true}}"#)),
+            "/api/modes" => {
+                let ui = if w.full_auto { "auto" } else { "agent" };
+                Ok(envelope(&format!(
+                    r#"{{"ui":"{ui}","fullAuto":{{"guests":true}}}}"#
+                )))
+            }
             "/api/collab/guest-auto" => Ok(envelope(r#"{"guests":false}"#)),
             "/api/collab/status" => Ok(envelope(&w.status_json())),
             "/api/collab/start" => Ok(if let Some(why) = w.refuse_start {
@@ -745,7 +752,7 @@ fn stop_stays_in_view_under_the_links_on_a_narrow_window() {
     assert!(h.state().docks[0].contains_rect(stop), "{stop:?}");
 }
 
-const DRIVE_BOX: &str = "Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.";
+const DRIVE_BOX: &str = "Let a guest drive this session (edit) - their prompts run here, through your security gate. Otherwise guests are view-only.";
 
 #[test]
 fn an_edit_share_hands_out_both_links_each_under_its_own_name() {
@@ -1176,7 +1183,7 @@ fn the_guest_full_auto_switch_is_pressable_at_every_size() {
             click(&mut h, DRIVE_BOX);
             h.get_by_label(name).scroll_to_me();
             h.run();
-            let warning = "Anyone with that link can then run commands on this computer.";
+            let warning = "While this chat is in full auto, anyone with that link can run commands on this computer.";
             assert!(h.query_by_label(warning).is_some(), "{at}");
             let report = audit_noted(&h);
             assert!(report.is_clean(), "{at}: {report:?}");
@@ -1327,5 +1334,42 @@ fn ux_share_notes_are_quiet_while_the_status_is_unknown() {
         assert!(h.query_by_label_contains("Sharing stopped").is_none());
         assert!(h.query_by_label_contains("approves").is_none());
         assert!(!has(&h, "Start sharing"));
+    }
+}
+
+/// In full auto, what guests get is said where the box is ticked, above Start, in view as the dock
+/// opens, and nothing claims that their prompts wait for an approval.
+#[test]
+fn the_guest_switch_and_its_warning_are_in_view_above_start() {
+    for size in [egui::vec2(940.0, 600.0), egui::vec2(1320.0, 860.0)] {
+        let engine = Fake::with(|w| {
+            w.relay = Some("wss://192.168.1.5:8790".to_owned());
+            w.full_auto = true;
+        });
+        let mut h = harness_at(engine, "lucid-dark", size);
+        h.get_by_label_contains("Let a guest drive").click();
+        h.run_steps(5);
+        let approvals =
+            |h: &Harness<'static, State>| h.query_all_by_label_contains("your approvals").count();
+        assert_eq!(approvals(&h), 0, "{size:?}");
+        let dock = h.state().docks[0];
+        let start = h.get_by_label("Start sharing").rect();
+        for part in [
+            "Prompts from the edit link follow my full auto",
+            "While this chat is in full auto, anyone with that link can run commands on this computer.",
+        ] {
+            let r = h.get_by_label(part).rect();
+            assert!(
+                r.bottom() <= start.top(),
+                "{size:?} {part}: {r:?} {start:?}"
+            );
+        }
+        assert!(
+            start.bottom() <= dock.bottom() - 43.0,
+            "{size:?} {start:?} {dock:?}"
+        );
+        click(&mut h, "Start sharing");
+        assert!(!said(&h, "approvals"), "{size:?} toast");
+        assert_eq!(approvals(&h), 0, "{size:?} live");
     }
 }

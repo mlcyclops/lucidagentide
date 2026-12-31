@@ -574,6 +574,7 @@ impl Menus {
     fn confirm_import(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, confirm: Box<Confirm>) {
         let mut chosen = None;
         let mut cancel = false;
+        lucid_ui_kit::parts::ask_question(ui.ctx());
         let modal = Modal::new(Id::unique("kg-import-confirm")).show(ui.ctx(), |ui| {
             ui.set_max_width(420.0);
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -613,6 +614,7 @@ impl Menus {
     fn confirm_cui(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let mut go = false;
         let mut cancel = false;
+        lucid_ui_kit::parts::ask_question(ui.ctx());
         let modal = Modal::new(Id::unique("kg-cui-confirm")).show(ui.ctx(), |ui| {
             ui.set_max_width(420.0);
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);

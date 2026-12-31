@@ -35,6 +35,7 @@ use egui::{
     Area as EguiArea, CentralPanel, Frame, Id, Key, KeyboardShortcut, LayerId, Modal, Modifiers,
     Order, Panel, Rect, Ui, UiBuilder, vec2,
 };
+use lucid_ui_kit::parts;
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
 use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
 
@@ -543,6 +544,12 @@ impl Shell {
             }
             let zoom = match s.action {
                 ShortcutAction::ToggleFloat(id) => {
+                    // Nothing opens over a question that must be answered. Closing is no harm.
+                    let asked = parts::question_up(ui.ctx())
+                        || areas::vault::intake::request_open(ui.ctx());
+                    if asked && self.floating != Some(id) {
+                        continue;
+                    }
                     self.floating = (self.floating != Some(id)).then_some(id);
                     floated = Some(id);
                     continue;
@@ -806,7 +813,8 @@ impl Shell {
             || crate::areas::vault::intake::request_open(ui.ctx())
             || ui.memory(|m| m.top_modal_layer().is_some());
         areas::remote::phone::in_front(ui.ctx(), &front, all);
-        if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
+        let covered_bar = bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some());
+        if covered_bar || Self::dialog_up(ui).is_some() {
             titlebar::window_grip(ui, titlebar);
         }
         self.raise_new_dialog(ui);
@@ -893,7 +901,8 @@ impl Shell {
         }
     }
 
-    /// The title bar over the dialog or drawer `over`, so it stays in reach.
+    /// The title bar over the dialog or drawer `over`, so it stays in reach. Not over a dialog on
+    /// top of that: its controls would take the keyboard from the dialog, and open panels over it.
     fn titlebar_over(&mut self, ui: &mut Ui, palette: &'static Palette, whole: Rect, over: AreaId) {
         let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
             .order(Order::Foreground)
@@ -911,7 +920,9 @@ impl Shell {
                     ui.painter().rect_filled(bar, 0, scrim);
                 }
             });
-        ui.ctx().move_to_top(bar.response.layer_id);
+        if Self::dialog_up(ui).is_none() {
+            ui.ctx().move_to_top(bar.response.layer_id);
+        }
     }
 
     /// Everything between the title bar and the bottom edge: the status bar, the rail, the

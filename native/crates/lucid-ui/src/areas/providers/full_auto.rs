@@ -30,9 +30,8 @@ pub(crate) const UNREAD_TIP: &str =
 pub(crate) const ORG_OFF: &str = "Your organization turned full auto off.";
 /// Share's switch: its name, then what it means.
 const GUEST_NAME: &str = "Prompts from the edit link follow my full auto";
-const GUEST_WHAT: &str =
-    "While this chat is in full auto, they run without asking, from your phone too.";
-const GUEST_WARNING: &str = "Anyone with that link can then run commands on this computer.";
+const GUEST_WARNING: &str =
+    "While this chat is in full auto, anyone with that link can run commands on this computer.";
 const GUEST_READING: &str = "Reading the full auto setting\u{2026}";
 const GUEST_UNREAD: &str = "Could not read this setting";
 const GUEST_OFF: &str = "Off, each risky step waits for you at this desk.";
@@ -246,11 +245,7 @@ impl GuestSwitch {
             let body = json!({ "on": on }).to_string();
             self.send(ctx, EngineCall::post("/api/collab/guest-auto", body));
         }
-        for (text, ink) in [
-            (GUEST_WHAT, l.txt_3),
-            (GUEST_WARNING, l.txt),
-            (GUEST_OFF, l.txt_3),
-        ] {
+        for (text, ink) in [(GUEST_WARNING, l.txt), (GUEST_OFF, l.txt_3)] {
             SMALL.label(ui, text, ink);
         }
     }

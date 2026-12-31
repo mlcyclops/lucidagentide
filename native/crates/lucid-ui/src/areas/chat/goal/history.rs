@@ -4,11 +4,11 @@
 //! What earlier runs left, above the form's steps: the loop history, past After-Action Reports
 //! and their viewer, stopped loops to resume, and the saved automations.
 
-use egui::{Align, Context, Id, Layout, RichText, Ui};
+use egui::{Align, Context, Id, Key, Layout, Modifiers, RichText, Ui};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::Dialog;
-use lucid_ui_kit::parts::{Button, IconButton, ListRow};
-use lucid_ui_kit::type_scale::{CAPTION, ROW_TITLE, SMALL};
+use lucid_ui_kit::parts::{Button, ButtonKind, IconButton, ListRow};
+use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW_TITLE, SMALL};
 use lucid_ui_kit::widgets::format::age_str;
 use lucid_ui_kit::widgets::tooltip;
 use serde_json::{Value as Json, json};
@@ -61,6 +61,10 @@ pub(super) struct History {
     pub(super) wants_note: Option<(String, egui::Id)>,
     /// The user's own choice to show the loop history, over the automatic fold.
     stats_open: Option<bool>,
+    /// The automation whose delete is asked about.
+    removing: Option<String>,
+    /// The one whose trash button gets the focus back.
+    back_to: Option<String>,
 }
 
 /// `encodeURIComponent`.
@@ -336,6 +340,10 @@ impl History {
         out
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row per automation, or its question"
+    )]
     fn automations_ui(&mut self, ui: &mut Ui, ask: &Asker, ctx: &AreaCtx<'_>) -> Option<Launch> {
         let saved = match &self.automations {
             Fetch::Ready(s) if !s.list.is_empty() => s,
@@ -359,8 +367,33 @@ impl History {
         let mut out = None;
         let (full, mut wants) = (self.full_auto, None);
         let mode_read = self.mode_read;
+        // Escape closes the question only, not the form under it.
+        if self.removing.is_some()
+            && ui.memory(egui::Memory::top_modal_layer) == Some(ui.layer_id())
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.back_to = self.removing.take();
+        }
         for a in &saved.list {
             ui.push_id(&a.id, |ui| {
+                if self.removing.as_ref() == Some(&a.id) {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(Button::new("Cancel")).clicked() {
+                                self.back_to = self.removing.take();
+                            }
+                            let ok = Button::new("OK").kind(ButtonKind::Danger);
+                            if ui.add(ok).clicked() {
+                                self.removing = None;
+                                write("/api/automations/delete", json!({ "id": a.id }));
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                NOTE.line_label(ui, "Delete this automation?", l.txt);
+                            });
+                        });
+                    });
+                    return;
+                }
                 ui.horizontal(|ui| {
                     let word = if a.enabled { "On" } else { "Off" };
                     let tip = if a.enabled { "Disable" } else { "Enable" };
@@ -371,8 +404,13 @@ impl History {
                         );
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(IconButton::new("trash", "Delete")).clicked() {
-                            write("/api/automations/delete", json!({ "id": a.id }));
+                        let trash = ui.add(IconButton::new("trash", "Delete"));
+                        if self.back_to.as_ref() == Some(&a.id) {
+                            trash.request_focus();
+                            self.back_to = None;
+                        }
+                        if trash.clicked() {
+                            self.removing = Some(a.id.clone());
                         }
                         let now = IconButton::new("bolt", "Run now");
                         if ui.add_enabled(mode_read, now).clicked() {

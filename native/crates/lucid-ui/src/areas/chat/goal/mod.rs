@@ -93,6 +93,8 @@ const LOST_TOAST: &str = "goal-lost";
 #[derive(Debug, Default)]
 pub(super) struct Part {
     form: Option<Box<form::Form>>,
+    /// The goal typed into a form that closed without using it.
+    draft: String,
     /// Whether the chat's last confirmed mode was full auto ([`ChatMode`]).
     confirmed: Option<bool>,
     live: Option<Live>,
@@ -104,18 +106,21 @@ impl Part {
     fn open(&mut self, composer: &Composer, ctx: &AreaCtx<'_>) {
         if self.form.is_none() {
             let (skill, chip) = (composer.active_skill(), composer.skill_chip());
-            self.form = Some(Box::new(form::Form::open(skill, chip, ctx)));
+            let mut form = form::Form::open(skill, chip, ctx);
+            form.goal.clone_from(&self.draft);
+            self.form = Some(Box::new(form));
         }
     }
 
-    fn start(&mut self, chat: &mut ChatArea, launch: &Launch, ctx: &AreaCtx<'_>) {
+    /// Whether the loop started.
+    fn start(&mut self, chat: &mut ChatArea, launch: &Launch, ctx: &AreaCtx<'_>) -> bool {
         if chat.busy() {
             warn(
                 ctx,
                 "A turn is running",
                 "Wait for it to finish before starting a loop.",
             );
-            return;
+            return false;
         }
         if chat.composer.is_paused() {
             warn(
@@ -123,7 +128,7 @@ impl Part {
                 "Loop not started",
                 "Sending is paused until session status is confirmed.",
             );
-            return;
+            return false;
         }
         // As for a sent prompt: the thread is in use, no earlier read may end this turn, and
         // Approve & retry sends this goal (app.ts `runGoalLoop`).
@@ -147,6 +152,7 @@ impl Part {
             stopped: Arc::default(),
             told: false,
         });
+        true
     }
 
     /// Asks the engine to end the loop whose stream is still read, on screen or not: it halts its
@@ -307,10 +313,18 @@ impl ChatPart for Part {
         form.confirmed = self.confirmed;
         match form.show(ui, ctx) {
             form::Outcome::Open => {}
-            form::Outcome::Closed => self.form = None,
-            form::Outcome::Run(launch) => {
+            form::Outcome::Closed => {
+                self.draft = form.draft();
                 self.form = None;
-                self.start(chat, &launch, ctx);
+            }
+            form::Outcome::Run(launch) => {
+                // Resume and Run now start another goal: the typed one stays.
+                let mut draft = form.draft();
+                self.form = None;
+                if self.start(chat, &launch, ctx) && launch.goal == draft.trim() {
+                    draft.clear();
+                }
+                self.draft = draft;
                 ui.ctx().request_repaint();
             }
         }
