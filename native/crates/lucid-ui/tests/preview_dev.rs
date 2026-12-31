@@ -10,6 +10,7 @@ use base64::Engine as _;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use lucid_ui::areas::fleet::MainMoved;
 use lucid_ui::areas::preview::{PickedElement, set_engine_port};
 use lucid_ui::areas::{Area, AreaCtx, ShellEvent};
 use lucid_ui_kit::audit::audit_harness;
@@ -312,16 +313,20 @@ fn the_agents_local_server_waits_for_the_users_press() {
     assert!(has(&h, "Open http://127.0.0.1:8000"));
 }
 
-/// Another folder starts a new conversation, which has to ask again: for a new address of the agent's, and for the page
-/// that was put away and loads again when its tab shows.
+/// Another folder starts a new conversation, and so does a takeover in the Agents rail. It has to ask again: for a new
+/// address of the agent's, and for the page that was put away and loads again when its tab shows.
 #[test]
 fn another_folder_forgets_what_the_agent_may_open() {
+    forgets_after(&ShellEvent::WorkspaceOpened("/other".into()));
+    forgets_after(&ShellEvent::of(MainMoved));
+}
+
+fn forgets_after(event: &ShellEvent) {
     let mut h = dev("lucid-dark", WIDE);
     let moves = |h: &mut Panel| {
         let s = h.state_mut();
         let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
-        s.area
-            .on_event(&ShellEvent::WorkspaceOpened("/other".into()), &ctx);
+        s.area.on_event(event, &ctx);
     };
     agent(&mut h, "http://127.0.0.1:8000/app");
     h.run_steps(5);

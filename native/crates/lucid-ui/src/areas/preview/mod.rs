@@ -51,6 +51,7 @@ use self::tabs::{Strip, StripPress};
 use self::tool::{Glyph, Tool as Button};
 use self::view::{At, Page, Picture, Row, RowPress, Zoom};
 use self::web::{For, Signal, WebPage};
+use super::fleet::MainMoved;
 use super::{
     Area, AreaCtx, AreaId, DialogTicket, EngineCall, FileDialog, FileDialogResult, FileFilter,
     ShellEvent,
@@ -1524,7 +1525,8 @@ impl Area for PreviewArea {
         if matches!(
             event,
             ShellEvent::SessionOpened { .. } | ShellEvent::WorkspaceOpened(_)
-        ) {
+        ) || event.get::<MainMoved>().is_some()
+        {
             self.allowed.clear();
             self.hold_back();
         }
