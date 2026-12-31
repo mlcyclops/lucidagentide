@@ -32,6 +32,10 @@ env:
   CARGO_INCREMENTAL: "0"
   # The Windows machine stays and its runners share one rustup: another job may change the default toolchain.
   RUSTUP_TOOLCHAIN: "1.100"
+  # The release profile (full LTO, one unit) works through the whole app on one core, twice per run: 27 of 46
+  # minutes on Windows. A trial package takes the quick one; package/sign* and package/release* keep the real one.
+  CARGO_PROFILE_RELEASE_LTO: ${{ (startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release')) && 'fat' || 'thin' }}
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ (startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release')) && '1' || '16' }}
   # The last release of the Electron app, which the installers have to replace.
   ELECTRON_RELEASED: "2.8.4"
 
