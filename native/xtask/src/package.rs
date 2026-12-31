@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use lucid_base::version::APP_VERSION;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -920,7 +921,7 @@ impl Build {
                     .map_err(|e| format!("Info.plist: {e}"))?;
                 fs::write(
                     folder.join("Contents/Info.plist"),
-                    plist.replace("@VERSION@", env!("CARGO_PKG_VERSION")),
+                    plist.replace("@VERSION@", APP_VERSION),
                 )
                 .map_err(|e| format!("Info.plist: {e}"))?;
                 run(Command::new("codesign")
@@ -1120,11 +1121,13 @@ fn build(target: Target) -> Result<()> {
         b.needs.insert(target.fill(path), what);
     }
     b.check(&start)?;
-    let version = env!("CARGO_PKG_VERSION");
     let omp = omp_version(&b.resources.join("repo"))?;
-    let record = json!({ "app": version, "omp": omp, "needs": b.record()? });
+    let record = json!({ "app": APP_VERSION, "omp": omp, "needs": b.record()? });
     fs::write(b.resources.join("parts.json"), format!("{record:#}\n"))
         .map_err(|e| format!("parts.json: {e}"))?;
+    // How this app was installed, which the updater reads. A preview never updates itself.
+    fs::write(b.resources.join("install-kind"), "folder\n")
+        .map_err(|e| format!("install-kind: {e}"))?;
     b.check_own_programs(&program)?;
     b.check_workspace(&program)?;
     println!("{}", b.licenses(&list, &b.front(&folder))?);

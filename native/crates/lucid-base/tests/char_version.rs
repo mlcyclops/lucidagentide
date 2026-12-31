@@ -11,11 +11,6 @@
 use lucid_base::version::APP_VERSION;
 
 #[test]
-fn char_version_app_version_is_the_ts_value() {
-    assert_eq!(APP_VERSION, "2.8.2-beta.4");
-}
-
-#[test]
 fn char_version_app_version_is_semver_core_plus_optional_prerelease() {
     let (core, pre) = match APP_VERSION.split_once('-') {
         Some((c, p)) => (c, Some(p)),

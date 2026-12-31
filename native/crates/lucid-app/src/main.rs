@@ -45,6 +45,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use lucid_base::version::APP_VERSION;
 use lucid_shell::engine::supervisor::LatestOutput;
 use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
@@ -634,7 +635,7 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
         {
-            println!("{}", env!("CARGO_PKG_VERSION"));
+            println!("{APP_VERSION}");
         }
         return Ok(());
     }

@@ -39,6 +39,7 @@ use lucid_base::leftover_reaper::{
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
+use lucid_base::version::APP_VERSION;
 use lucid_policy::incident_report::{
     IncidentEvent, IncidentInput, IncidentKind, IncidentLog, IncidentOutcome, IncidentProcess,
     IncidentProcessAction, to_iso_string,
@@ -569,7 +570,7 @@ fn incident(found: &Recovery, l: &Launch, log: String) -> IncidentInput {
         },
         outcome: IncidentOutcome::Pending,
         product: product.to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: APP_VERSION.to_owned(),
         platform: platform().to_owned(),
         // `process.arch`.
         arch: match std::env::consts::ARCH {
@@ -925,7 +926,7 @@ impl EngineRun {
         );
         let notice = left_running_notice(l.flavor.product_name, found.left.iter(), found.unchecked);
         sup.carry(found.earlier, child_records(found.left));
-        let mut ledger = RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION"));
+        let mut ledger = RunLedger::fresh(self_pid, epoch_ms(), port, APP_VERSION);
         ledger.main_start_ticks = own_start_ticks();
         let mut book = Book {
             ledger,
