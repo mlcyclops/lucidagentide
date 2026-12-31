@@ -84,6 +84,7 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 // P-ACCT.2 (ADR-0831): omp's own usage-limit matcher (the one its account rotation uses). Static on purpose: a
 // rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
+import type { EndedTurn } from "./internal_routes.ts";
 import { turnError } from "./provider_error.ts";
 import { sessionFilePath } from "./sessions.ts";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
@@ -834,6 +835,7 @@ class Backend {
   // guidance) — never the frozen prefix (invariant #5/#6). Distinct from the P9.2 recall above.
   private memoryRecall: string | null = null;
   private memoryRecallDelivered = false;
+  private preambleSession = ""; // the session of the Rust engine that preambleFor() spoke to last
   // P-OWN.1: the checkout ownership seams dev.ts wires. `onAuthoredPath` is told every path the master's
   // write/edit tool calls name (path only); `checkoutBriefing` yields the standing "who else writes
   // here" block for each prompt ("" when alone). `lastTask` is what the registry reports as this
@@ -2516,6 +2518,44 @@ class Backend {
   // frozen pane. Cleared by any real activity; paused while a permission is awaiting the user.
   private static readonly SLOW_NOTICE_MS = 120_000;
 
+  /** What stands before the text of a turn. */
+  private async turnPreamble(creator: boolean): Promise<string> {
+    const built = buildUserTurnPreamble({
+      persona: this.persona,
+      skill: this.skill,
+      profile: recallPreamble(), // P9.2: re-read each turn so newly-learned facts show up
+      designInvariants: readDesignInvariants(currentWorkspace()), // P-DESIGN.1: honor DESIGN.md every turn
+      spokenReply: spokenReplyForTurn(), // P-VOICE.5: hands-free? then answer for the EAR, not the screen
+      // CREATOR-0 (ADR-0284): Creator workspace rules, standing while the mode is on and gone the turn
+      // after it is switched off. Agent security semantics are restated inside the block, not relaxed.
+      creatorMode: creatorModePreamble({ creatorBuild: BUILD_INFO.creatorBuild, active: creator }),
+      memoryRecall: this.memoryRecall,
+      memoryRecallDelivered: this.memoryRecallDelivered,
+    });
+    this.memoryRecallDelivered = built.memoryRecallDelivered;
+    // P-OWN.1: standing, rebuilt every turn from the live registry (a spoke may have started since).
+    // Harness-origin like the rest of the preamble; "" when nobody else writes in this checkout.
+    let checkoutBlock = "";
+    if (this.checkoutBriefing) { try { checkoutBlock = await this.checkoutBriefing(); } catch { checkoutBlock = ""; } }
+    return built.preamble + (checkoutBlock ? `${checkoutBlock}\n\n` : "");
+  }
+
+  /** The same for a turn that the Rust engine runs in `session`. A session gets the recall once. */
+  async preambleFor(session: string, creator: boolean): Promise<string> {
+    if (this.preambleSession !== session) { this.preambleSession = session; this.memoryRecallDelivered = false; }
+    return this.turnPreamble(creator);
+  }
+
+  /** What follows a turn that the Rust engine ran, as at the end of prompt(). */
+  turnEnded(t: EndedTurn): void {
+    void learnFromTurn(t.asked, t.answer, (sys, usr) => this.complete(sys, usr)); // best-effort
+    recordTurns({ sessionId: t.session, userText: t.asked, assistantText: t.answer });
+    if (!t.ran) return;
+    const { startedAt, tookMs, firstMs, ok, tokensIn, costUsd } = t.ran;
+    if (ok) this.durations.addTurn(t.model, tookMs, t.session);
+    recordLatency({ model: t.model, sessionId: t.session || undefined, tSent: startedAt, tFirstToken: firstMs === undefined ? null : startedAt + firstMs, tEnd: startedAt + tookMs, ok, tokensIn, costUsd });
+  }
+
   /** Run one turn, streaming events to onEvent; resolves after `done`. Captures the
    *  assistant reply so the personalization distiller can learn from the turn (P9.2).
    *  P-STALL.2 (ADR-0263): the turn waits as long as the work takes - no time cutoff. Stop ends it, and
@@ -2615,25 +2655,8 @@ class Backend {
       // Assemble the user-turn preamble (never the frozen prefix; invariant #5/#6). Issue #54:
       // persona + skill + the live <user-profile> profile are STANDING guidance re-delivered every
       // turn; the cross-session <recalled-memory> is a one-time session-start recall. See preamble.ts.
-      const built = buildUserTurnPreamble({
-        persona: this.persona,
-        skill: this.skill,
-        profile: recallPreamble(), // P9.2: re-read each turn so newly-learned facts show up
-        designInvariants: readDesignInvariants(currentWorkspace()), // P-DESIGN.1: honor DESIGN.md every turn
-        spokenReply: spokenReplyForTurn(), // P-VOICE.5: hands-free? then answer for the EAR, not the screen
-        // CREATOR-0 (ADR-0284): Creator workspace rules, standing while the mode is on and gone the turn
-        // after it is switched off. Agent security semantics are restated inside the block, not relaxed.
-        creatorMode: creatorModePreamble({ creatorBuild: BUILD_INFO.creatorBuild, active: this.uiMode() === "creator" }),
-        memoryRecall: this.memoryRecall,
-        memoryRecallDelivered: this.memoryRecallDelivered,
-      });
-      this.memoryRecallDelivered = built.memoryRecallDelivered;
-      // P-OWN.1: standing, rebuilt every turn from the live registry (a spoke may have started since).
-      // Harness-origin like the rest of the preamble; "" when nobody else writes in this checkout.
-      let checkoutBlock = "";
-      if (this.checkoutBriefing) { try { checkoutBlock = await this.checkoutBriefing(); } catch { checkoutBlock = ""; } }
+      const head = await this.turnPreamble(this.uiMode() === "creator");
       this.lastTask = text.replace(/\s+/g, " ").trim().slice(0, 200);
-      const head = built.preamble + (checkoutBlock ? `${checkoutBlock}\n\n` : "");
       const body = head + text;
       // P-VISION.1 (ADR-0136): user-attached images ride as ACP image content blocks after the text. omp's
       // session/prompt accepts `(text|image)[]` (same shape the preview_screenshot tool returns). Only

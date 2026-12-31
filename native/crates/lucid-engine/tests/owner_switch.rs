@@ -22,7 +22,8 @@ use common::{AGAIN, Conn, Folder, connect_when_up, door, free_port, repo, soon, 
 use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::{
-    Block, CallError, CommandEvent, CommandMode, InternalCalls, ReachoutKind,
+    Block, CallError, CommandEvent, CommandMode, CreatorMode, EndedTurn, InternalCalls, Ran,
+    ReachoutKind,
 };
 use lucid_engine::link::SocketFolder;
 use lucid_engine::old_engine::DataFolder;
@@ -86,8 +87,11 @@ const calls = {
   skillNames: async () => ["one"],
   prepareAgent: async (workspace) => {
     if (workspace.endsWith("broken")) throw new Error("its skills cannot be read");
-    return { skills: workspace + "/skills.json", env: { LUCID_KB_RETRIEVE_URL: "http://127.0.0.1:1/x?t=agent" } };
+    return { skills: workspace + "/skills.json", env: { LUCID_KB_RETRIEVE_URL: "http://127.0.0.1:1/x?t=agent" }, mcpServers: [{ name: "one", key: "sk-1" }] };
   },
+  chatPreamble: async (session, creator) => session + " " + creator,
+  chatEnded: (turn) => note("calls", JSON.stringify(turn)),
+  isUsageLimit: (error) => error.includes("limit"),
   currentSession: () => session,
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
@@ -2126,6 +2130,37 @@ fn engine_args(data: &Path) -> Vec<String> {
     vec!["-e".to_owned(), format!("{env}{script}"), data, desktop]
 }
 
+async fn a_turn_is_told(calls: &InternalCalls, done: &Path) {
+    let before = calls.chat_preamble("s 1", CreatorMode::On).await;
+    assert_eq!(before, Ok("s 1 true".to_owned()), "both are handed on");
+    for (error, limited) in [("a limit", true), ("no route", false)] {
+        assert_eq!(calls.is_usage_limit(error).await, Ok(limited), "{error}");
+    }
+    let turn = EndedTurn {
+        session: "s1".to_owned(),
+        asked: "a question".to_owned(),
+        // More than any other call may hold.
+        answer: "x".repeat(200_000),
+        model: "p/m".to_owned(),
+        ran: Some(Ran {
+            started_at: 5,
+            took_ms: 9,
+            first_ms: None,
+            ok: true,
+            tokens_in: Some(7.0),
+            cost_usd: None,
+        }),
+    };
+    assert_eq!(calls.chat_ended(&turn).await, Ok(()), "taken");
+    let last = lines(done).pop().expect("noted");
+    let noted: Value = serde_json::from_str(&last).expect("JSON");
+    assert_eq!(noted["answer"], turn.answer, "whole");
+    let ran = json!({ "startedAt": 5, "tookMs": 9, "ok": true, "tokensIn": 7 });
+    assert_eq!(noted["ran"], ran, "what is known of it");
+    let shown = format!("{turn:?}");
+    assert!(!shown.contains("a question"), "no text in a log");
+}
+
 async fn an_agent_is_prepared(calls: &InternalCalls, data: &Path) {
     let prepared = calls.prepare_agent(data).await.expect("prepared");
     assert_eq!(prepared.skills, data.join("skills.json"), "its skills");
@@ -2135,8 +2170,13 @@ async fn an_agent_is_prepared(calls: &InternalCalls, data: &Path) {
         [("LUCID_KB_RETRIEVE_URL".to_owned(), link)].into(),
         "the addresses for it"
     );
+    let servers = serde_json::json!([{ "name": "one", "key": "sk-1" }]);
+    assert_eq!(prepared.mcp_servers, servers, "its tool servers");
     let shown = format!("{prepared:?}");
-    assert!(!shown.contains("t=agent"), "names only");
+    assert!(
+        !shown.contains("t=agent") && !shown.contains("sk-1"),
+        "names only"
+    );
     let broken = calls.prepare_agent(&data.join("broken")).await;
     assert_eq!(
         broken.map(|p| p.skills),
@@ -2184,6 +2224,9 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     for path in [
         "/internal/agent/prepare",
         "/internal/agent/restart",
+        "/internal/chat/ended",
+        "/internal/chat/preamble",
+        "/internal/chat/usage-limit",
         "/internal/credentials/reload",
         "/internal/security/block",
         "/internal/session",
@@ -2225,6 +2268,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     events_are_noted(&calls, &done).await;
     skills_are_found(&calls, &data.0).await;
     an_agent_is_prepared(&calls, &data.0).await;
+    a_turn_is_told(&calls, &done).await;
     assert!(!format!("{calls:?}").contains(TOKEN));
     // Whatever the client had there is replaced.
     let mut headers = hyper::HeaderMap::new();
@@ -2247,7 +2291,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         .restart_agent()
         .await;
     assert!(matches!(gone, Err(CallError::NotSent(_))), "{gone:?}");
-    assert_eq!(lines(&done).len(), 6, "nothing was asked twice");
+    assert_eq!(lines(&done).len(), 7, "nothing was asked twice");
 }
 
 /// The engine is not ended for the change while a record is on its way, which would leave nobody knowing what became of

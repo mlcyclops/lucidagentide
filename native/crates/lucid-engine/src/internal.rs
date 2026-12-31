@@ -144,13 +144,76 @@ pub struct DiscoveredSkill {
 }
 
 /// What a main agent that this program starts needs of the TypeScript engine.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct PreparedAgent {
     /// The settings file with the skills of its workspace.
     pub skills: PathBuf,
     /// The addresses for LUCID's extensions, each with the agents' token of that engine.
     pub env: BTreeMap<String, String>,
+    /// `mcpServers` of a session, some with a key.
+    #[serde(rename = "mcpServers")]
+    pub mcp_servers: serde_json::Value,
+}
+
+/// Whether the window is in Creator mode, which has rules of its own for the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a switch")]
+pub enum CreatorMode {
+    /// It is.
+    On,
+    /// It is not.
+    Off,
+}
+
+/// A chat turn of this program that is over, for the profile and the logs of the TypeScript engine.
+#[derive(Clone, Serialize)]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct EndedTurn {
+    /// omp's session.
+    pub session: String,
+    /// What the agent got.
+    pub asked: String,
+    /// The whole answer.
+    pub answer: String,
+    /// Its model.
+    pub model: String,
+    /// How it ran; `None` when omp never got the prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ran: Option<Ran>,
+}
+
+/// Without the texts.
+impl std::fmt::Debug for EndedTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndedTurn")
+            .field("session", &self.session)
+            .field("model", &self.model)
+            .field("ran", &self.ran)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The clocks and counts of a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct Ran {
+    /// When omp got the prompt, in milliseconds since 1970.
+    pub started_at: u64,
+    /// Milliseconds from then to the end.
+    pub took_ms: u64,
+    /// Milliseconds from then to the first text or thinking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_ms: Option<u64>,
+    /// Whether there was output and nothing failed.
+    pub ok: bool,
+    /// What the context held.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens_in: Option<f64>,
+    /// What it cost, in US dollars.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
 }
 
 /// Names only: the addresses carry a token.
@@ -159,7 +222,7 @@ impl std::fmt::Debug for PreparedAgent {
         f.debug_struct("PreparedAgent")
             .field("skills", &self.skills)
             .field("env", &self.env.keys())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -434,10 +497,69 @@ impl InternalCalls {
             .data(
                 "/internal/agent/prepare",
                 &Prepare { workspace },
-                ANSWER_MAX,
+                SKILLS_MAX,
             )
             .await?;
         prepared.ok_or_else(no_data)
+    }
+
+    /// What stands before the text of the next turn in `session`: persona, skill, profile and the rest that engine
+    /// keeps. A session gets the recalled memory once.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_preamble(
+        &self,
+        session: &str,
+        creator: CreatorMode,
+    ) -> Result<String, CallError> {
+        #[derive(Serialize)]
+        struct Turn<'a> {
+            session: &'a str,
+            creator: bool,
+        }
+        #[derive(Deserialize)]
+        struct Built {
+            preamble: String,
+        }
+        let built: Option<Built> = self
+            .data(
+                "/internal/chat/preamble",
+                &Turn {
+                    session,
+                    creator: creator == CreatorMode::On,
+                },
+                SKILLS_MAX,
+            )
+            .await?;
+        Ok(built.ok_or_else(no_data)?.preamble)
+    }
+
+    /// Hands a turn that is over to the profile, the turn log and the latency log.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_ended(&self, turn: &EndedTurn) -> Result<(), CallError> {
+        self.done("/internal/chat/ended", turn).await
+    }
+
+    /// Whether what a provider said means that the account's limit is used up, by omp's own list of texts.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn is_usage_limit(&self, error: &str) -> Result<bool, CallError> {
+        #[derive(Serialize)]
+        struct Said<'a> {
+            error: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Limit {
+            limited: bool,
+        }
+        let limit: Option<Limit> = self
+            .data("/internal/chat/usage-limit", &Said { error }, ANSWER_MAX)
+            .await?;
+        Ok(limit.ok_or_else(no_data)?.limited)
     }
 
     /// The session of the main chat, if it has one.

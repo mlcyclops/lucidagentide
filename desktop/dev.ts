@@ -253,7 +253,7 @@ import { discoveryHeaders, HostConfirmRequired, MAX_DISCOVERY_BYTES, parseDiscov
 import { vaultGet } from "./vault_store.ts"; // Discover reads a saved provider's key by its current vaultRef (ADR-0832)
 import { confirmCovers, modelEndpointFsIo, planModelEndpointAdd, scanModelEndpointDir } from "./model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import { listRemoteAgents, upsertRemoteAgent, removeRemoteAgent, setRemoteAgentEnabled } from "../harness/mcp/registry.ts";
-import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setJobsExternalWake, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type UserRole, type GuiSettings } from "./settings_store.ts";
+import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, mcpServersForAcp, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setJobsExternalWake, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type UserRole, type GuiSettings } from "./settings_store.ts";
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
 // route reports (both flavors resolve it through the same seam).
 import { listCreatorEndpoints, listCreatorTargets, personalBaseDir, removeCreatorEndpoint, removeCreatorTarget, upsertCreatorEndpoint, upsertCreatorTarget, type CreatorRemoteTargetDef } from "./settings_store.ts";
@@ -665,6 +665,7 @@ import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
+import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
@@ -3308,8 +3309,11 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     enforceOneActiveAccounts();
     const links = Object.entries(process.env).filter((e): e is [string, string] => /^LUCID_\w+_URL$/.test(e[0]) && !!e[1]?.includes(AGENT_TOKEN));
     const img = process.env.LUCID_IMG2THREEJS;
-    return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}), ...masterSecretRequestEnv() } };
+    return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}), ...masterSecretRequestEnv() }, mcpServers: mcpServersForAcp() };
   },
+  chatPreamble: (session, creator) => backend.preambleFor(session, creator),
+  chatEnded: (turn) => backend.turnEnded(turn),
+  isUsageLimit: matchesUsageLimitText,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
   busy: () => backend.folderBusy()

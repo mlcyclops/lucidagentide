@@ -22,11 +22,21 @@ export const SECURITY_EVENT = "/internal/security/event";
 export const COMMAND_EVENT = "/internal/command/event";
 export const SKILLS_DISCOVER = "/internal/skills/discover";
 export const AGENT_PREPARE = "/internal/agent/prepare";
+export const CHAT_PREAMBLE = "/internal/chat/preamble";
+export const CHAT_ENDED = "/internal/chat/ended";
+export const CHAT_LIMIT = "/internal/chat/usage-limit";
 const BODY_MAX = 64 * 1024;
+/** A question and its whole answer. */
+const TURN_MAX = 16 * 1024 * 1024;
 const REASON_MAX = 300;
 
 export interface InternalBlock { tool: string; severity: string; findings: string; reason: string; sessionId?: string }
 export interface InternalSkill { name: string; description: string; source: string; filePath: string; baseDir: string; nativeInvocation?: string }
+/** A chat turn of the Rust engine that is over. `ran` is missing when omp never got the prompt. */
+export interface EndedTurn {
+  session: string; asked: string; answer: string; model: string;
+  ran?: { startedAt: number; tookMs: number; firstMs?: number; ok: boolean; tokensIn?: number; costUsd?: number };
+}
 export interface InternalCalls {
   token: string;
   restartAgent(): void;
@@ -44,7 +54,12 @@ export interface InternalCalls {
   /** Every name a skill of the workspace has, hidden ones included. Throws when that cannot be found out. */
   skillNames(workspace: string): Promise<string[]>;
   /** What a main agent that the Rust engine starts for the workspace needs of this one. Throws when it cannot have it. */
-  prepareAgent(workspace: string): Promise<{ skills: string; env: Record<string, string> }>;
+  prepareAgent(workspace: string): Promise<{ skills: string; env: Record<string, string>; mcpServers: Record<string, unknown>[] }>;
+  /** What stands before the text of the next turn in `session`. */
+  chatPreamble(session: string, creator: boolean): Promise<string>;
+  chatEnded(turn: EndedTurn): void;
+  /** Whether a provider's error says that the account's limit is used up. */
+  isUsageLimit(error: string): boolean;
 }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
@@ -88,8 +103,23 @@ async function discover(calls: InternalCalls, { workspace, names }: Record<strin
 
 async function prepare(calls: InternalCalls, { workspace }: Record<string, unknown>): Promise<Response> {
   if (typeof workspace !== "string" || !isAbsolute(workspace)) return bad("no full path");
-  const { skills, env } = await calls.prepareAgent(workspace);
-  return done({ skills, env });
+  const { skills, env, mcpServers } = await calls.prepareAgent(workspace);
+  return done({ skills, env, mcpServers });
+}
+
+async function preamble(calls: InternalCalls, { session, creator }: Record<string, unknown>): Promise<Response> {
+  if (typeof session !== "string" || !session || typeof creator !== "boolean") return bad("not a turn");
+  return done({ preamble: await calls.chatPreamble(session, creator) });
+}
+
+function endedOf({ session, asked, answer, model, ran }: Record<string, unknown>): EndedTurn | null {
+  if (typeof session !== "string" || typeof asked !== "string" || typeof answer !== "string" || typeof model !== "string") return null;
+  if (ran === undefined) return { session, asked, answer, model };
+  if (typeof ran !== "object" || ran === null) return null;
+  const { startedAt, tookMs, firstMs, ok, tokensIn, costUsd } = ran as Record<string, unknown>;
+  const count = (n: unknown): n is number | undefined => n === undefined || typeof n === "number";
+  if (typeof startedAt !== "number" || typeof tookMs !== "number" || typeof ok !== "boolean" || !count(firstMs) || !count(tokensIn) || !count(costUsd)) return null;
+  return { session, asked, answer, model, ran: { startedAt, tookMs, firstMs, ok, tokensIn, costUsd } };
 }
 
 /** The answer to an internal call, or null when `path` is none. `calls` is null in an engine that takes none. */
@@ -107,6 +137,9 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case AGENT_PREPARE: run = (body) => prepare(calls, body); break;
+    case CHAT_PREAMBLE: run = (body) => preamble(calls, body); break;
+    case CHAT_ENDED: run = (body) => { const t = endedOf(body); if (!t) return bad("not a turn"); calls.chatEnded(t); return done(); }; break;
+    case CHAT_LIMIT: run = ({ error }) => typeof error === "string" ? done({ limited: calls.isUsageLimit(error) }) : bad("no error"); break;
     default: return null;
   }
   if (!tokenValid(req.headers.get(INTERNAL_HEADER), calls.token)) return new Response("forbidden", { status: 403 });
@@ -114,7 +147,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > BODY_MAX) return bad("too long");
+    if (text.length > (path === CHAT_ENDED ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");
