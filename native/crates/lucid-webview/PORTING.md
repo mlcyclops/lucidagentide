@@ -18,6 +18,10 @@ around `:11618` and `:12194`), `desktop/renderer/viz_artifact_popup.ts:13`.
 `frame.html` also draws the outline of Pick element and hands the mute to the page; the host mutes the view
 (`preview_mute.ts`). `sandbox::LOCAL_SERVER_SANDBOX` is for a developer's server on this computer only.
 
+On Linux the host destroys the GTK window `wry` put around a child view before the view goes (`Drop for Open` in
+`host.rs`, `wry` 0.58.2): left behind, it ends the process with `BadWindow` when an accessibility client asks where it
+is. `tests/page_window.rs` opens and closes views and asks. Drop it when `wry` destroys that window itself.
+
 `host` is the `wry` host for web pages; the Preview mounts it. On Linux it is built only with `--cfg lucid_webkitgtk` (CI has no WebKitGTK).
 Its content sits in a sandboxed iframe inside `frame.html`, so it has an origin of its own there. `examples/host` is the
 earlier spike, a standalone Cargo project. Rebuild it: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.

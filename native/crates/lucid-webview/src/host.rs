@@ -241,6 +241,32 @@ mod native {
         zoom: f64,
     }
 
+    /// On X11 `wry` puts a child view into a GTK window of its own, around an X window it makes. When the view goes,
+    /// it destroys the X window and only asks GTK's window to close. A window around a foreign one gets no such
+    /// request, so it stays in GTK's list with nothing behind it, and the next question where it is, as the
+    /// accessibility bridge asks for a screen reader, is answered with `BadWindow`, which ends the process. So the
+    /// GTK window goes here, while the X window is still there.
+    ///
+    /// `wry` gave that window its surface without registering it, and GTK aborts when it unregisters what it never
+    /// registered, so that comes first.
+    #[cfg(target_os = "linux")]
+    impl Drop for Open {
+        fn drop(&mut self) {
+            use gtk::prelude::{WidgetExt as _, WidgetExtManual as _};
+            use wry::WebViewExtUnix as _;
+            // It speaks of the view's window.
+            self.keyboard = None;
+            if let Some(window) = self.web.webview().toplevel() {
+                if let Some(surface) = window.window() {
+                    window.register_window(&surface);
+                }
+                // SAFETY: on GTK's thread. The window is `wry`'s own, around this view only; what `wry` does with
+                // it and with the view afterwards is nothing once they are destroyed.
+                unsafe { window.destroy() };
+            }
+        }
+    }
+
     impl Open {
         fn call(&mut self, call: &Value) {
             self.send(None, call);
@@ -610,8 +636,9 @@ mod native {
             let mut open = match old {
                 Some(open) if open.allowed == allowed => open,
                 old => {
-                    let (layout, pan, mute) =
-                        old.map_or((None, None, None), |o| (o.layout, o.pan, o.mute));
+                    let (layout, pan, mute) = old.map_or((None, None, None), |mut o| {
+                        (o.layout.take(), o.pan.take(), o.mute.take())
+                    });
                     match self.start(window, id, allowed) {
                         Ok(mut open) => {
                             for call in [&layout, &pan, &mute].into_iter().flatten() {

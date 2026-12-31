@@ -125,5 +125,11 @@ name = "agent_window"
 path = "tests/agent_window.rs"
 harness = false
 
+# A program of its own: GTK stays on one thread.
+[[test]]
+name = "page_window"
+path = "tests/page_window.rs"
+harness = false
+
 [lints]
 workspace = true
