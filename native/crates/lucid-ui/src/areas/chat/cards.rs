@@ -1145,7 +1145,7 @@ mod tests {
         chat.composer.put_back_images(vec![a]);
     }
 
-    fn link(q: &Requests, state: &str, stable: bool) {
+    fn link(q: &Requests, (state, stable): (&str, bool)) {
         let view = NetView::from_json(&serde_json::json!({ "state": state, "stable": stable }));
         q.set_net(
             view.as_ref(),
@@ -1181,13 +1181,13 @@ mod tests {
         let q = Requests::default();
         let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
         let mut chat = ChatArea::default();
-        link(&q, "offline", false);
+        link(&q, ("offline", false));
         picture(&mut chat);
         chat.send("look at this".into(), &ctx, 0.0);
         assert!(!chat.composer.has_draft(), "held with its picture");
         Area::on_event(&mut chat, &ShellEvent::SessionReset, &ctx);
         assert_eq!(chat.composer.text(), "look at this");
-        assert!(chat.staged().is_empty());
+        assert_eq!(chat.staged().len(), 0);
         assert_eq!(chat.composer.take_outgoing().images.len(), 1);
     }
 }

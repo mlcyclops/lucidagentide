@@ -133,7 +133,6 @@ commit in the last column, the one that brought the port in.
 
 ### Re-login notice, sign-in poll and restore (`relogin_notice.rs`, `restore.rs`): deliberate differences
 
-- "Not now" does not move the focus back to the model chip: the title bar gives areas no way to.
 - The notice reads `/api/auth` again after a key or sign-in change regardless of the 15 s throttle (app.ts takes the
   poll's own snapshot). "Config change" is `ModelsRefreshed`. A failed first read is tried again every 15 s.
 - The first restart for a first sign-in waits for a running turn and happens after it, as the Rust picker already
@@ -355,3 +354,8 @@ commit in the last column, the one that brought the port in.
 - CSS ease-in-out approximated with smoothstep.
 - Reduced motion: rain stays at 0.8 opacity.
 - TS fallback to Developer for unknown role: unrepresentable in the Rust enum.
+
+## Sign-in results: deliberate differences from app.ts
+
+- "Back on" is said, and the engine told to forget the displaced model, only once the agent runs it; app.ts takes an accepted call for a switch.
+- A sign-in does not start when the first read of accounts fails; app.ts counts the failed read as "not signed in before".

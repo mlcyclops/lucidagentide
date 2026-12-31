@@ -282,7 +282,11 @@ fn providers_relogin_notice_shows_and_not_now_hides_it_while_the_dot_stays() {
     focus_away_and_back(&mut h);
     assert!(!noticed(&h), "hidden for this launch");
     assert!(amber_in_chip(&mut h, "lucid-dark") > 8);
-    assert!(fake.posts("/api/auth/oauth").is_empty(), "no sign-in");
+    assert_eq!(
+        fake.posts("/api/auth/oauth"),
+        [Value::Null; 0],
+        "no sign-in"
+    );
 }
 
 #[test]
@@ -338,7 +342,11 @@ fn sign_in(fake: &Fake, h: &mut Harness<'static, Shell>) {
     press(h, "Log in");
     assert!(has(h, FINISH), "the sign-in started");
     pass(h, 2.5);
-    assert!(fake.posts("/api/model/chosen").is_empty(), "not landed yet");
+    assert_eq!(
+        fake.posts("/api/model/chosen"),
+        [Value::Null; 0],
+        "not landed yet"
+    );
     fake.world().landed = true;
     pass(h, 2.5);
     pass(h, 0.5);
@@ -393,8 +401,12 @@ fn providers_relogin_keeps_the_outage_pick_when_the_model_is_not_offered() {
     fake.world().not_offered = true;
     let mut h = shell(&fake);
     sign_in(&fake, &mut h);
-    assert!(fake.posts("/api/auth/relogin-restored").is_empty(), "kept");
-    assert!(fake.posts("/api/setConfig").is_empty(), "no switch");
+    assert_eq!(
+        fake.posts("/api/auth/relogin-restored"),
+        [Value::Null; 0],
+        "kept"
+    );
+    assert_eq!(fake.posts("/api/setConfig"), [Value::Null; 0], "no switch");
     assert_eq!(
         fake.posts("/api/model/chosen"),
         vec![json!({ "value": OPUS }), json!({ "value": SOL })]
@@ -411,8 +423,16 @@ fn providers_relogin_leaves_the_model_alone_for_the_lucid_agent_role() {
     fake.world().landed = true;
     pass(&mut h, 2.5);
     pass(&mut h, 0.5);
-    assert!(fake.posts("/api/model/chosen").is_empty(), "untouched");
-    assert!(fake.posts("/api/auth/relogin-restored").is_empty(), "kept");
+    assert_eq!(
+        fake.posts("/api/model/chosen"),
+        [Value::Null; 0],
+        "untouched"
+    );
+    assert_eq!(
+        fake.posts("/api/auth/relogin-restored"),
+        [Value::Null; 0],
+        "kept"
+    );
     assert!(has(&h, "Connected - models updated"));
 }
 
@@ -495,7 +515,11 @@ fn providers_relogin_refused_model_switch_is_not_reported_as_back() {
     let mut h = shell(&fake);
     sign_in(&fake, &mut h);
     assert_eq!(fake.posts("/api/setConfig").len(), 1);
-    assert!(fake.posts("/api/auth/relogin-restored").is_empty(), "kept");
+    assert_eq!(
+        fake.posts("/api/auth/relogin-restored"),
+        [Value::Null; 0],
+        "kept"
+    );
     assert!(!has(&h, "Back on Claude Opus 5.5"));
     assert!(has(&h, "Couldn't confirm Model"));
     assert_eq!(
@@ -512,8 +536,8 @@ fn providers_relogin_a_failed_first_read_starts_no_sign_in() {
     press(&mut h, "Log in");
     pass(&mut h, 2.5);
     assert!(has(&h, "Sign-in did not start"));
-    assert!(fake.posts("/api/auth/oauth").is_empty());
-    assert!(fake.posts("/api/config/refresh").is_empty());
+    assert_eq!(fake.posts("/api/auth/oauth"), [Value::Null; 0]);
+    assert_eq!(fake.posts("/api/config/refresh"), [Value::Null; 0]);
 }
 
 #[test]

@@ -480,3 +480,7 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 - A held prompt stands after the thread with its card, not inside it, and leaves when it is sent. Its files stay in the tray as sending; "Stop waiting" gives them back.
 - A new or other session gives a held prompt back to the composer; app.ts drops it.
 - The computer's own online/offline report is not read (egui has none); the engine's probe decides.
+- A prompt sent again keeps who wrote it. app.ts keeps `guestPrompts` for the same, and here a guest's text also never expands "/" commands.
+- A turn that carried pictures or files is not sent again without them: the prompt returns to the composer with a note. app.ts resends the text alone.
+- A waiting stand-by card stops when its prompt goes out another way. app.ts can send it twice.
+- "Refresh providers" on a card waits for a running turn (the restart would end it) and says when it failed. app.ts does neither.
