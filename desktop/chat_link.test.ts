@@ -54,7 +54,7 @@ test("an outside document needs a second request for the exact path; no grants, 
 
 test("office files and archives never go to the text editor; scripts and disguised paths are not offered", async () => {
   for (const name of ["handout.docx", "results.xlsx", "slides.pptx", "bundle.zip"]) {
-    const path = join(root, name);
+    const path = join(realpathSync.native(root), name);
     writeFileSync(path, "document");
     expect(await resolveChatLink(root, name)).toEqual({ document: true, path, outside: false, confirmed: false });
     expect(await resolveChatLink(root, name, { confirmedPath: path })).toHaveProperty("confirmed", true);
@@ -72,6 +72,21 @@ test("office files and archives never go to the text editor; scripts and disguis
   const directory = join(other, "not-a-file.pdf");
   mkdirSync(directory);
   expect(await resolveChatLink(root, directory, { confirmedPath: directory })).toHaveProperty("error");
+});
+
+test("a workspace alias expands before approval, but a redirected document still cannot open", async () => {
+  const alias = join(tmp, "workspace-alias");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(root, alias, linkType);
+  const path = join(realpathSync.native(root), "docs", "summary.docx");
+  writeFileSync(path, "report");
+  const href = "docs/summary.docx";
+  expect(await resolveChatLink(alias, href)).toEqual({ document: true, path, outside: false, confirmed: false });
+  expect(await resolveChatLink(alias, href, { confirmedPath: path })).toHaveProperty("confirmed", true);
+  symlinkSync(other, join(root, "moved"), linkType);
+  writeFileSync(join(other, "summary.docx"), "different report");
+  const moved = join(realpathSync.native(root), "moved", "summary.docx");
+  expect(await resolveChatLink(alias, "moved/summary.docx", { confirmedPath: moved })).toHaveProperty("error");
 });
 
 test("a share is not trusted because it has a matching prefix or server", () => {

@@ -70,6 +70,9 @@ export async function resolveChatLink(root: string | undefined, href: string,
     // Office files and archives inside the workspace also need a viewer, not the text editor.
     if (outside || (documents.has(ext) && !previewKindOf(path))) {
       if (options.blockSystemOpen) return { error: "Opening documents in another app is disabled by policy." };
+      // The trusted workspace itself may have a short Windows name (for example RUNNER~1).
+      // Expand only that prefix before displaying it. Never follow a link in the document's suffix.
+      if (!outside) path = resolve(await realpath(root), relative(root, path));
       if (options.confirmedPath === undefined) return { path, document: true, outside, confirmed: false };
       if (options.confirmedPath !== path || relative(path, await realpath(path)) || !(await stat(path)).isFile()) {
         return { error: "The requested file is missing, redirected or has changed." };
