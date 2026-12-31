@@ -61,7 +61,13 @@ carries it, so the Linux library needed no new function.
 - `WebKit` forgets a named script world with its last holder. The window holds it, or nothing in `globalThis` lasts from
   one script to the next.
 - `WebKit` tells no end for a load to a `#place` on the same page, and does not say which page an end is of. `Told` in
-  `host/agent.rs` answers the first at once and asks a second time when another page came between.
+  `host/agent.rs` answers the first at once and asks a second time when another page came between. The same page is
+  the one at the view's present address, which a page can change without a load.
+- Windows: `WebView2` numbers the navigations, and wry passes no number on. So `host/agent_windows.rs` hears of them
+  itself: the end of another navigation is no answer to a load, and a load whose place another took is asked for again.
+- A page's `window.close()` ends the window as its X does. On Linux wry destroys the view then, and that is what is heard.
+- `lucid-app/src/agent_browser.rs` gives no input when the page does not answer first: it would go to the page that
+  comes next. The Electron app sends it.
 - A script sent to a page that is being replaced is never answered.
 - `WebKitGTK` takes a key only after the page has answered the last one. A text of more than 32 characters (200 with line
   breaks in it) goes in as one; the line breaks at its end stay the Enter key.

@@ -56,9 +56,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, HSTRING, Interface as _, PCWSTR, PWSTR, w};
-use wry::{
-    PageLoadEvent, WebView, WebViewBuilder, WebViewBuilderExtWindows as _, WebViewExtWindows as _,
-};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows as _, WebViewExtWindows as _};
 
 use super::agent::{Answer, Told};
 use crate::agent::{AgentWindow, Modifier, Mouse, WINDOW_SIZE, WINDOW_TITLE};
@@ -136,19 +134,15 @@ impl Window {
              --host-resolver-rules=\"MAP *:{} ^NOTFOUND\"",
             a.engine_port
         );
-        let (loads, saves) = (Rc::clone(told), Rc::clone(told));
+        let saves = Rc::clone(told);
         let web = rules
             .with_additional_browser_args(arguments)
             .with_default_context_menus(false)
             .with_browser_accelerator_keys(false)
             // The print preview holds the page's scripts until someone closes it, and no picture shows it.
             .with_initialization_script_for_main_only("window.print = () => {}", false)
-            // In place of `agent::rules`'s: wry says "finished" for a page that failed too, see `ended`.
-            .with_on_page_load_handler(move |event, url| {
-                if let PageLoadEvent::Started = event {
-                    loads.moved(url);
-                }
-            })
+            // In place of `agent::rules`'s: wry does not say which navigation it tells of, see `listen` and `ended`.
+            .with_on_page_load_handler(|_, _| ())
             .with_download_started_handler(move |_, _| {
                 saves.failed("it is a download, and the agent browser saves no files");
                 false
@@ -195,13 +189,19 @@ impl Window {
         let window = self.frame.0;
         // The number of the navigation that started last. A redirect keeps its number.
         let latest = Rc::new(Cell::new(0));
-        let started = Rc::clone(&latest);
+        // The number of the load that was asked for, until its page is there or it has ended.
+        let ours = Rc::new(Cell::new(None));
+        let (started, told, asked) = (Rc::clone(&latest), Rc::clone(&self.told), Rc::clone(&ours));
         let starting = NavigationStartingEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let mut id = 0;
             // SAFETY: `args` is alive for the call.
             unsafe { args.NavigationId(&raw mut id) }?;
             started.set(id);
+            // wry's handler was added first, so the gate has seen the address.
+            if told.started() {
+                asked.set(Some(id));
+            }
             // SAFETY: the window is ours; without such a timer this only fails.
             let _ = unsafe { KillTimer(Some(window), STALLED) };
             Ok(())
@@ -209,9 +209,11 @@ impl Window {
         // SAFETY: called on the thread that made the view, as all of these.
         unsafe { self.core.add_NavigationStarting(&starting, &raw mut token) }?;
 
-        let told = Rc::clone(&self.told);
+        let (told, asked) = (Rc::clone(&self.told), Rc::clone(&ours));
         let completed = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-            args.map_or(Ok(()), |args| ended(&told, &args, latest.get(), window))
+            args.map_or(Ok(()), |args| {
+                ended(&told, &args, latest.get(), &asked, window)
+            })
         }));
         // SAFETY: as above.
         unsafe {
@@ -219,9 +221,20 @@ impl Window {
                 .add_NavigationCompleted(&completed, &raw mut token)
         }?;
 
-        let pages = Rc::clone(&self.pages);
-        let loading = ContentLoadingEventHandler::create(Box::new(move |_, _| {
+        let (told, pages) = (Rc::clone(&self.told), Rc::clone(&self.pages));
+        let loading = ContentLoadingEventHandler::create(Box::new(move |core, args| {
             pages.set(pages.get() + 1);
+            let (Some(core), Some(args)) = (core, args) else {
+                return Ok(());
+            };
+            let mut id = 0;
+            // SAFETY: `args` is alive for the call.
+            unsafe { args.NavigationId(&raw mut id) }?;
+            if ours.get() == Some(id) {
+                ours.set(None);
+                told.came();
+            }
+            told.moved(source(&core)?);
             Ok(())
         }));
         // SAFETY: as above.
@@ -333,6 +346,11 @@ impl Window {
         if let Err(e) = self.web.load_url(url) {
             self.told.failed(&e.to_string());
         }
+    }
+
+    /// The address of the page that is there.
+    pub(super) fn address(&self) -> Option<String> {
+        source(&self.core).ok()
     }
 
     pub(super) fn size(&self) -> (f64, f64) {
@@ -681,28 +699,47 @@ fn probe(core: &ICoreWebView2, frame: &str, port: u16, done: Answer) {
     );
 }
 
-/// The end of one navigation of the window. `latest` is the number of the one that started last.
+/// The address of the page that is there.
+fn source(core: &ICoreWebView2) -> windows::core::Result<String> {
+    let mut url = PWSTR::null();
+    // SAFETY: called on the view's thread, and `url` is a place for one string.
+    unsafe { core.Source(&raw mut url) }?;
+    Ok(take_pwstr(url))
+}
+
+/// The end of one navigation of the window. `latest` is the number of the one that started last, `ours` that of the load
+/// that was asked for while its page is not there.
 ///
-/// `WebView2` ends each navigation once, also one the page left for another, and `Do::Load` is answered once, by the
-/// end of whichever comes last.
+/// `WebView2` ends each navigation once, also one the page left for another, and `Do::Load` is answered once: by the end
+/// of the load that was asked for, or once its page was there, of what that page went on to.
 fn ended(
     told: &Told,
     args: &ICoreWebView2NavigationCompletedEventArgs,
     latest: u64,
+    ours: &Cell<Option<u64>>,
     window: HWND,
 ) -> windows::core::Result<()> {
-    let mut success = BOOL::default();
+    let mut id = 0;
     // SAFETY: `args` is alive for the call, as below.
+    unsafe { args.NavigationId(&raw mut id) }?;
+    if ours.get().is_some_and(|ours| ours != id) {
+        // The page before has loaded, or was left. Ours is on its way, and its end answers.
+        return Ok(());
+    }
+    ours.set(None);
+    let mut success = BOOL::default();
+    // SAFETY: as above.
     unsafe { args.IsSuccess(&raw mut success) }?;
     if success.as_bool() {
         told.loaded();
         return Ok(());
     }
-    let mut id = 0;
-    // SAFETY: as above.
-    unsafe { args.NavigationId(&raw mut id) }?;
     if id != latest {
-        // Another is on its way: its end answers.
+        // Another is on its way: its end answers, or has the load asked for again that it took the place of.
+        if told.awaits() {
+            told.went_on();
+            told.loaded();
+        }
         return Ok(());
     }
     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
