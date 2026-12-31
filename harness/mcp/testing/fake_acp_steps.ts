@@ -32,7 +32,7 @@ export type Step =
   | { form: string; options: string[]; together?: true; session?: string }    // ask by a form with one choice, the other way omp asks
   | { stop: string }                       // end the turn for this reason
   | { exit: number }
-  | { warn: string }                       // this line on stderr
+  | { warn: string; part?: true }          // this line on stderr; `part`: only its begin
   | { error: string }                      // refuse the prompt
   | { deaf: true }                         // from here on Stop is not heard: it only fires `until`
   | { hang: true };                        // never reply, unless canceled
@@ -127,7 +127,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
     } else if ("deaf" in s) { const r = running.get(sid); if (r) r.deaf = true; }
     else if ("update" in s) put(update(sid, s.update));
     else if ("exit" in s) process.exit(s.exit);
-    else if ("warn" in s) process.stderr.write(s.warn + "\n");
+    else if ("warn" in s) process.stderr.write(s.part ? s.warn : s.warn + "\n");
     else if ("error" in s) { const r = running.get(sid); if (r && !r.canceled) put(line({ id: r.id, error: { code: -32603, message: s.error } })); return "end"; }
     else if ("hang" in s) { await next("never"); }
   }
