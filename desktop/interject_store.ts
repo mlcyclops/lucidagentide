@@ -33,6 +33,11 @@ const queues = new Map<string, string[]>();
 /** Why a note was not queued. The renderer maps each to what happened to the user's text. */
 export type InterjectRefusal = "no-target" | "empty" | "too-long" | "cap" | "unknown-target" | "idle";
 
+/** What the person is told whose message a running turn did not take; null for one it took, or an empty one. */
+export function notAddedText(r: ReturnType<typeof addInterject>): string | null {
+  return r.ok || r.code === "empty" ? null : `Your message was not added to the running turn: ${r.reason}.`;
+}
+
 /** Queue one operator note for `target` ("master" or a laneId). Trims; refuses empty, over-long,
  *  and cap-exceeding notes with a typed code and a human-readable reason.
  *  `state` (ADR-0414) is the caller's view of the target: `running: null` means no such session (always

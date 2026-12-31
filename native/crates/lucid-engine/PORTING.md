@@ -482,8 +482,6 @@ On purpose different:
   the same one.
 - A sandbox that is required and missing refuses the start. TypeScript starts and refuses the shell commands.
 - A policy that permits no known model refuses the start. TypeScript starts omp and refuses the turn.
-- A message that a running turn does not take (too long, or too many wait) is said to the person with the reason.
-  TypeScript drops it without a word.
 - "Refresh models" starts a new omp and goes on with the same conversation, model, mode and thinking. TypeScript opens
   a new session.
 - When a new omp does not go back to Plan mode, no message goes to it until the user chooses the mode again.

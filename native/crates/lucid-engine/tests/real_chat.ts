@@ -47,13 +47,14 @@ const trace = join(L.root, "trace");
 function same(events: Event[]): unknown[] {
   const out: Event[] = [];
   for (const raw of events) {
-    if (raw.type === "ping" || raw.type === "progress" || raw.type === "note" || raw.type === "usage") continue;
+    if (raw.type === "ping" || raw.type === "progress" || raw.type === "usage") continue;
     const event: Event = JSON.parse(JSON.stringify(raw, (key, value: unknown) => /^(turnId|sessionId|startedAt|elapsedMs|ts|at)$/.test(key) ? typeof value : value));
     const last = out.at(-1);
     if (last?.type === event.type && (event.type === "token" || event.type === "thinking")) last.text = `${last.text}${event.text}`;
     else out.push(event);
   }
-  return out;
+  // Where a note stands among the others is not the same: each engine says it when it knows.
+  return [...out.filter((e) => e.type === "note"), ...out.filter((e) => e.type !== "note")];
 }
 
 const events = (text: string): Event[] => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -139,6 +140,7 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   const status = await L.ask("GET", "/api/chat/status").then((r) => r.json());
   check(`${owner}: the turn runs without its window`, status.data?.running === true, status);
   const second = L.ask("POST", "/api/chat", { text: "and this" }).then(async (r) => same(events(await r.text())));
+  const long = L.ask("POST", "/api/chat", { text: "x".repeat(5000) }).then(async (r) => same(events(await r.text())));
   // The window takes 45 s of silence for a lost connection. The progress view is not in Rust yet.
   await first(await L.ask("POST", "/api/chat/attach", { requestId: "long" }), owner === "rust" ? "ping" : "progress");
   const attached = await L.ask("POST", "/api/chat/attach", { requestId: "long" });
@@ -147,6 +149,7 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   said.stop = await answer("/api/chat/cancel", { requestId: "long" });
   said["the window that came"] = same(events(await attached.text()));
   said["the message on the way"] = await second;
+  said["a message too long for a running turn"] = await long;
   said["status at the end"] = await answer("/api/chat/status", undefined, "GET");
 
   const anon = await fetch(new URL(attached.url).origin + "/api/chat/status");
