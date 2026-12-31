@@ -40,7 +40,9 @@ use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::boards::FleetBoards;
 use lucid_engine::incidents::Incidents;
+use lucid_engine::local::Local;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
@@ -292,7 +294,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             door = door
                 .with_internal(calls)
                 .with_skills(skills)
-                .with_reports(reports);
+                .with_reports(reports)
+                .with_locals(told.main_token.clone(), local_groups(&group, &command.folder));
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -385,6 +388,12 @@ fn reports_group(
         told.main_token.clone(),
     );
     Arc::new(Reports::new(config).with_engine(calls.clone(), link))
+}
+
+/// The groups that answer on their own, for the engine installed in `folder`.
+fn local_groups(group: &Config, folder: &Path) -> Vec<Arc<dyn Local>> {
+    let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
+    vec![Arc::new(FleetBoards::new(&group.home, folder, data_root))]
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so
