@@ -208,6 +208,7 @@ pub struct ChatArea {
     /// Stop was pressed and the engine has not answered it yet.
     stopping: bool,
     last_prompt: String,
+    guest_texts: parts::guest::GuestTexts,
     /// A prompt the engine refused, held until a status check gives it back.
     refused: Option<String>,
     /// When to ask `/api/chat/status` again for [`Self::refused`].
@@ -294,6 +295,7 @@ impl Default for ChatArea {
             lost: false,
             stopping: false,
             last_prompt: String::new(),
+            guest_texts: parts::guest::GuestTexts::default(),
             refused: None,
             recheck_at: None,
             rechecks: 0,
@@ -1075,7 +1077,7 @@ impl ChatArea {
                     .collect(),
             )
             .with_attachments(ids.clone());
-        prompt.from = from;
+        prompt.from = from.or_else(|| self.guest_texts.of(&text).map(str::to_owned));
         self.seq += 1;
         self.turn_id = None;
         self.banner = None;
@@ -1795,8 +1797,12 @@ impl ChatArea {
 
     /// pushMidTurn: interject `text` into the running turn (dev.ts `/api/interject`).
     fn steer(&mut self, text: String, at: usize, ctx: &AreaCtx<'_>) {
-        let body =
-            serde_json::json!({ "target": "master", "text": text, "live": true }).to_string();
+        let mut body = serde_json::json!({ "target": "master", "text": text, "live": true });
+        // A guest's words stay theirs inside a running turn too: the engine drops full auto for them.
+        if self.guest_texts.of(&text).is_some() {
+            body["guest"] = true.into();
+        }
+        let body = body.to_string();
         let (inbox, seq, moves) = (Arc::clone(&self.inbox), self.seq, self.moves);
         ctx.engine().call(
             EngineCall::post("/api/interject", body),

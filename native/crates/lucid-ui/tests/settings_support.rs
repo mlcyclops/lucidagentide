@@ -129,7 +129,11 @@ impl Engine for FakeEngine {
             .rev()
             .find(|(m, p, _)| *m == call.method && *p == call.path)
             .map_or_else(
-                || Err(EngineError::Failed(format!("no route {}", call.path))),
+                || match call.path.as_str() {
+                    // Unless a test says otherwise, no policy manages this computer.
+                    "/api/managed" => Ok(r#"{"ok":true,"data":{"managed":false}}"#.to_owned()),
+                    path => Err(EngineError::Failed(format!("no route {path}"))),
+                },
                 |(_, _, r)| r.clone(),
             );
         let listed = |list: &[(Method, String)]| {
@@ -285,6 +289,14 @@ pub(crate) fn evidence_card(h: &mut Harness<'_, St>, title: &str, name: &str) {
     audit_card(h, title, name);
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
+}
+
+/// Saves the frame as `<dir>/<name>.png` when `LUCID_SHOTS` names a directory.
+pub(crate) fn shot(h: &mut Harness<'_, St>, name: &str) {
+    if let Ok(dir) = std::env::var("LUCID_SHOTS") {
+        let png = h.render().expect("render");
+        png.save(format!("{dir}/{name}.png")).expect("save");
+    }
 }
 
 /// Audits and snapshots the frame into `docs/parity/evidence/<name>.png`.

@@ -35,6 +35,8 @@ struct Fake {
     sends: Arc<Mutex<usize>>,
     /// The turns the window attached to.
     attached: Arc<Mutex<Vec<StreamSink>>>,
+    /// The engine is gone.
+    down: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl fmt::Debug for Fake {
@@ -112,7 +114,7 @@ impl Engine for Fake {
     }
 
     fn is_running(&self) -> bool {
-        true
+        !self.down.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn stream(&self, call: StreamCall) -> EngineStream {
@@ -1163,4 +1165,228 @@ fn a_reports_charts_are_drawn_as_bars() {
     settle(&mut h);
     assert!(h.query_by_role_and_label(Role::Image, "bash: 2").is_some());
     assert!(!has(&h, "pie showData"));
+}
+
+// Full auto (P-AUTO.FULL2): the engine decides, the window asks and shows.
+
+/// What the engine says of the organization's policy and the risk note.
+#[derive(Clone, Copy)]
+enum FullAutoIs {
+    New,
+    Accepted,
+    Forbidden,
+}
+
+/// `GET /api/modes` and `POST /api/uimode` answers.
+fn mode_answer(ui: &str, full: FullAutoIs) -> String {
+    let allowed = !matches!(full, FullAutoIs::Forbidden);
+    let accepted = !matches!(full, FullAutoIs::New);
+    json!({ "ok": true, "data": {
+        "ui": ui,
+        "fullAuto": { "allowed": allowed, "accepted": accepted, "guests": true },
+    } })
+    .to_string()
+}
+
+fn badge_says_full_auto(h: &Harness<'static, Shell>) -> bool {
+    has(h, ". Full auto is on")
+}
+
+/// Opens the model picker from the title bar and Agent's two kinds.
+fn open_kinds(h: &mut Harness<'static, Shell>) {
+    let badge = h
+        .get_all_by_label_contains("Model: ")
+        .next()
+        .expect("badge");
+    badge.click_accesskit();
+    settle(h);
+    h.get_by_role_and_label(Role::RadioButton, "Agent").click();
+    settle(h);
+}
+
+fn press_full_auto(h: &mut Harness<'static, Shell>) {
+    h.get_by_label_contains("Full auto: ").click();
+    settle(h);
+}
+
+#[test]
+fn full_auto_takes_the_risk_note_first_and_the_badge_shows_only_what_the_engine_took() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+        .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/fleet/auto", r#"{"ok":true}"#);
+    let mut h = harness(&engine);
+    assert!(!badge_says_full_auto(&h));
+    open_kinds(&mut h);
+    press_full_auto(&mut h);
+    assert!(has(&h, "Enable full auto-mode?"), "the note comes first");
+    assert!(has(&h, "Whoever you give an edit link"));
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!has(&h, "Enable full auto-mode?"));
+    assert_eq!(engine.count("/api/uimode"), 0, "Esc sends nothing");
+
+    h.get_by_role_and_label(Role::RadioButton, "Agent").click();
+    settle(&mut h);
+    press_full_auto(&mut h);
+    // From here the engine is in full auto, also for a read.
+    engine.answers.lock().expect("lock").insert(
+        "/api/modes".into(),
+        mode_answer("auto", FullAutoIs::Accepted),
+    );
+    press(&mut h, "Accept risk and enable");
+    let body = engine.body_of("/api/uimode");
+    assert_eq!(body, json!({ "uiMode": "auto", "acceptRisk": true }));
+    assert_eq!(engine.count("/api/fleet/auto"), 0, "the box was not ticked");
+    assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+    assert!(has(&h, "Mode: Full auto"));
+}
+
+#[test]
+fn a_refused_full_auto_is_never_shown_as_on() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer(
+            "/api/uimode",
+            r#"{"ok":false,"error":"your organization turned full auto off"}"#,
+        );
+    let mut h = harness(&engine);
+    open_kinds(&mut h);
+    press_full_auto(&mut h);
+    assert_eq!(engine.count("/api/uimode"), 1, "accepted before: no note");
+    assert!(!badge_says_full_auto(&h));
+    assert!(has(&h, "your organization turned full auto off"));
+}
+
+#[test]
+fn a_policy_that_forbids_full_auto_blocks_the_choice() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("agent", FullAutoIs::Forbidden));
+    let mut h = harness(&engine);
+    open_kinds(&mut h);
+    assert!(has(&h, "Your organization turned full auto off."));
+    press_full_auto(&mut h);
+    assert_eq!(engine.count("/api/uimode"), 0);
+    assert!(!has(&h, "Enable full auto-mode?"));
+}
+
+#[test]
+fn the_badge_drops_full_auto_when_the_engine_is_gone_or_says_something_else() {
+    // Left on at the last run: shown at once, without the picker.
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+
+    engine
+        .down
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    settle(&mut h);
+    assert!(!badge_says_full_auto(&h), "no engine: off");
+
+    // The engine that comes back restored nothing it could read.
+    engine.answers.lock().expect("lock").insert(
+        "/api/modes".into(),
+        mode_answer("turbo", FullAutoIs::Accepted),
+    );
+    engine
+        .down
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    settle(&mut h);
+    assert!(!badge_says_full_auto(&h), "an unknown answer: off");
+}
+
+#[test]
+fn the_mode_is_read_again_when_a_turn_ends() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    engine.answers.lock().expect("lock").insert(
+        "/api/modes".into(),
+        mode_answer("agent", FullAutoIs::Accepted),
+    );
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(!badge_says_full_auto(&h));
+}
+
+fn open_dial(h: &mut Harness<'static, Shell>) {
+    h.get_by_label("Speed vs risk \u{b7} per-command auto-run ceiling")
+        .click_accesskit();
+    settle(h);
+}
+
+#[test]
+fn unmoved_dial_rows_stand_at_their_defaults() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    for (word, rows) in [
+        ("T0 read-only", 1),
+        ("T1 allowed", 1),
+        ("T0 blocked", 1),
+        ("T2 allowed", 3),
+    ] {
+        assert_eq!(h.query_all_by_label(word).count(), rows, "{word}");
+    }
+}
+
+#[test]
+fn in_full_auto_the_dial_is_locked_at_t4_and_a_schedule_is_saved_in_full_auto_after_the_note() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::New))
+        .answer("/api/automations", r#"{"ok":true,"data":{"id":"a1"}}"#);
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert_eq!(h.query_all_by_label("T4 full auto").count(), 6);
+    let row = h.get_by_role_and_label(Role::Slider, "Delete auto-run ceiling");
+    assert!(row.accesskit_node().is_disabled());
+    assert!(has(&h, "every row at T4"));
+
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    assert!(has(&h, "Enable full auto-mode?"));
+    let saved = |e: &Fake| {
+        let calls = e.calls.lock().expect("lock");
+        calls
+            .iter()
+            .filter(|c| c.path == "/api/automations" && c.body.is_some())
+            .count()
+    };
+    assert_eq!(saved(&engine), 0, "nothing before the note");
+    press(&mut h, "Accept risk and enable");
+    let body = engine.body_of("/api/automations");
+    assert_eq!(body["fullAuto"], true);
+    assert_eq!(body["acceptRisk"], true);
+    assert!(has(&h, "Run a goal loop"), "the form stays");
+}
+
+#[test]
+fn a_saved_automations_full_auto_takes_the_note_before_it_is_turned_on() {
+    let list = json!({ "ok": true, "data": [
+        { "id": "a1", "goal": "nightly", "cadence": { "kind": "daily", "hhmm": "02:00" },
+          "enabled": false, "fullAuto": false },
+        { "id": "a2", "goal": "an agent", "kind": "agent",
+          "cadence": { "kind": "daily", "hhmm": "03:00" }, "enabled": false },
+    ] });
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+        .answer("/api/automations", &list.to_string())
+        .answer("/api/automations/full-auto", r#"{"ok":false,"error":"no"}"#);
+    let mut h = harness(&engine);
+    open_form(&mut h);
+    assert_eq!(
+        h.query_all_by_role_and_label(Role::Button, "Full auto")
+            .count(),
+        1,
+        "a built agent has none"
+    );
+    press(&mut h, "Full auto");
+    assert_eq!(engine.count("/api/automations/full-auto"), 0);
+    press(&mut h, "Accept risk and enable");
+    let body = engine.body_of("/api/automations/full-auto");
+    assert_eq!(body, json!({ "id": "a1", "on": true, "acceptRisk": true }));
+    assert!(has(&h, "The schedule keeps its setting."));
 }

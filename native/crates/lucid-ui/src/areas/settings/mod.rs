@@ -23,6 +23,7 @@ use super::{Area, AreaCtx, AreaId, ShellEvent};
 mod card;
 pub use card::{DrawnCard, drawn_cards};
 mod cards;
+pub(crate) use cards::{POLICY_DAMAGED, POLICY_IGNORED};
 pub(crate) mod fetch;
 pub(crate) mod form;
 pub mod nav;

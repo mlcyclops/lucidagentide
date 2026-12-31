@@ -83,6 +83,7 @@ impl Engine for FakeEngine {
             "/api/auth",
             "/api/config",
             "/api/memory",
+            "/api/modes",
             "/api/security",
             "/api/sessions",
             "/api/session/busy",

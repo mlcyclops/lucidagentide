@@ -23,12 +23,13 @@ use serde_json::{Value as Json, json};
 
 use super::super::composer::slash::SkillChip;
 use super::brief::Brief;
-use super::history::{History, open_links};
+use super::history::{FullAuto, History, open_links};
 use super::preflight::Preflight;
 use super::wire::{self, Checker, Choice, Control};
 use super::{Launch, user_line, warn};
 use crate::areas::fleet::policy::PolicyReads;
 use crate::areas::fleet::shots::automations::{Form as Schedule, Sched, Unit};
+use crate::areas::providers::full_auto::{NoteAnswer, RiskNote, Seen};
 use crate::areas::providers::picker_families::is_auxiliary_model;
 use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skills};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -68,14 +69,21 @@ const SKILL_DENY: [&str; 5] = [
     "explain",
     "session-handoff",
 ];
-const DIAL_ROWS: [(&str, &str); 6] = [
-    ("shell", "Shell"),
-    ("edit", "Edit files"),
-    ("delete", "Delete"),
-    ("web-fetch", "Web fetch"),
-    ("web-search", "Web search"),
-    ("subagent", "Subagents"),
+/// Each row: its key, its name, where it stands until the user moves it (`DIAL_DEFAULT`), and the tier of
+/// every call of the row (`ROW_TIER`; a shell command has a tier of its own), as `goal_dial.ts`.
+const DIAL_ROWS: [(&str, &str, usize, Option<usize>); 6] = [
+    ("shell", "Shell", 0, None),
+    ("edit", "Edit files", 1, Some(1)),
+    ("delete", "Delete", 0, Some(3)),
+    ("web-fetch", "Web fetch", 2, Some(2)),
+    ("web-search", "Web search", 2, Some(2)),
+    ("subagent", "Subagents", 2, Some(2)),
 ];
+const FULL_AUTO_FOOT: &str = "Full auto is on, so this goal runs with every row at T4.";
+const DIAL_FOOT: &str = "Until you move a row, the goal may edit files, use the web and delegate, but runs read-only commands only and deletes nothing. Catastrophic commands (rm -rf, sudo, pipe-to-shell) run only at T4, full auto.";
+/// The schedule's own full auto: the box's name and what it means.
+const RUN_AUTO: &str = "Run it in full auto";
+const RUN_AUTO_WHAT: &str = "Each run uses every tool without asking, while nobody is at the desk. Off, it keeps to the limits a /goal has by default.";
 const TIERS: [(&str, &str); 5] = [
     ("T0", "read-only"),
     ("T1", "local"),
@@ -165,6 +173,15 @@ impl Asker {
     }
 }
 
+/// What waits for the risk note.
+#[derive(Debug)]
+enum Noted {
+    /// Save automation, in full auto.
+    Save,
+    /// A saved automation's switch.
+    Schedule(String),
+}
+
 /// What the form asks of its part.
 #[derive(Debug)]
 pub(super) enum Outcome {
@@ -241,6 +258,12 @@ pub(super) struct Form {
     pub(super) max: String,
     pub(super) budget: String,
     dial: BTreeMap<String, String>,
+    /// What the engine says of full auto; off and not offered until it did.
+    auto: Seen,
+    /// The schedule's box, once the user touched it; until then it is on in a chat in full auto.
+    run_auto: Option<bool>,
+    /// The risk note, before the first use of full auto, and what waits for it.
+    note: Option<(RiskNote, Noted)>,
     with: RunWith,
     policy: PolicyReads,
     pub(super) checker: Fetch<Checker>,
@@ -393,6 +416,9 @@ impl Form {
             max: "6".into(),
             budget: String::new(),
             dial,
+            auto: Seen::default(),
+            run_auto: None,
+            note: None,
             with,
             policy: PolicyReads::default(),
             checker: Fetch::Loading,
@@ -410,6 +436,11 @@ impl Form {
         };
         History::load(&f.ask, ctx);
         f.read_config(ctx);
+        f.ask.data(ctx, EngineCall::get("/api/modes"), |f, d, _| {
+            // A failed read leaves it off.
+            f.auto = d.map(|d| Seen::of(&d)).unwrap_or_default();
+            f.history.full_auto = f.auto.state;
+        });
         f.ask
             .data(ctx, EngineCall::get("/api/checker-model"), |f, d, _| {
                 f.checker = Fetch::of(d, wire::checker);
@@ -636,7 +667,29 @@ impl Form {
             }
         }
         self.history.viewer(egui);
-        if !open && self.preflight.is_none() && !self.history.viewing() || self.closing {
+        if let Some(id) = self.history.wants_note.take() {
+            self.note = Some((RiskNote::default(), Noted::Schedule(id)));
+        }
+        if let Some((note, noted)) = &mut self.note {
+            match note.show(egui, ctx) {
+                NoteAnswer::Open => {}
+                NoteAnswer::Cancel => self.note = None,
+                NoteAnswer::Accept => {
+                    self.auto.state.accepted = true;
+                    self.history.full_auto.accepted = true;
+                    match noted {
+                        Noted::Save => self.save(ctx),
+                        Noted::Schedule(id) => {
+                            History::set_full_auto(&self.ask, ctx, id, FullAuto::On);
+                        }
+                    }
+                    self.note = None;
+                }
+            }
+        }
+        if !open && self.preflight.is_none() && self.note.is_none() && !self.history.viewing()
+            || self.closing
+        {
             Outcome::Closed
         } else {
             Outcome::Open
@@ -1012,12 +1065,16 @@ impl Form {
         egui::CollapsingHeader::new("Speed vs risk \u{b7} per-command auto-run ceiling")
             .id_salt("goal-dial")
             .show(ui, |ui| {
-                for (key, name) in DIAL_ROWS {
-                    let mut tier = self
-                        .dial
-                        .get(key)
-                        .and_then(|t| TIERS.iter().position(|(id, _)| id == t))
-                        .unwrap_or(0);
+                let auto = self.auto.on;
+                for (key, name, default, row_tier) in DIAL_ROWS {
+                    let mut tier = if auto {
+                        4
+                    } else {
+                        self.dial
+                            .get(key)
+                            .and_then(|t| TIERS.iter().position(|(id, _)| id == t))
+                            .unwrap_or(default)
+                    };
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(90.0, ui.spacing().interact_size.y),
@@ -1028,19 +1085,25 @@ impl Form {
                             },
                         );
                         ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(80.0);
-                        let r = ui.add(egui::Slider::new(&mut tier, 0..=4).show_value(false));
+                        let slider = egui::Slider::new(&mut tier, 0..=4).show_value(false);
+                        let r = ui.add_enabled(!auto, slider);
                         ui.ctx().accesskit_node_builder(r.id, |n| {
                             n.set_label(format!("{name} auto-run ceiling"));
                         });
                         if r.changed() {
-                            self.dial.insert(key.to_owned(), TIERS[tier.min(4)].0.to_owned());
+                            self.dial
+                                .insert(key.to_owned(), TIERS[tier.min(4)].0.to_owned());
                             let _ = ctx.prefs().set(DIAL_KEY, &json!(self.dial).to_string());
                         }
-                        let (id, word) = TIERS[tier.min(4)];
+                        let (id, mut word) = TIERS[tier.min(4)];
+                        // Only a shell command has a tier of its own: any other row's stop is yes or no.
+                        if let Some(needs) = row_tier.filter(|_| tier < 4) {
+                            word = if tier >= needs { "allowed" } else { "blocked" };
+                        }
                         CAPTION.line_label(ui, &format!("{id} {word}"), l.txt_2);
                     });
                 }
-                note(ui, "Catastrophic commands (rm -rf, sudo, pipe-to-shell\u{2026}) run only at T4, full auto. Default is the safest (T0) posture.");
+                note(ui, if auto { FULL_AUTO_FOOT } else { DIAL_FOOT });
             });
     }
 
@@ -1103,6 +1166,13 @@ impl Form {
                 }
             }
         });
+        if self.scheduled && self.auto.state.allowed {
+            let mut on = self.run_auto.unwrap_or(self.auto.on);
+            if ui.checkbox(&mut on, RUN_AUTO).changed() {
+                self.run_auto = Some(on);
+            }
+            note(ui, RUN_AUTO_WHAT);
+        }
         self.brief.ui(ui, &self.ask, ctx);
     }
 
@@ -1147,7 +1217,11 @@ impl Form {
                         .add_enabled(!self.saving, Button::new("Save automation").icon("clock"))
                         .clicked()
                 {
-                    self.save(ctx);
+                    if self.save_in_full_auto() && !self.auto.state.accepted {
+                        self.note = Some((RiskNote::default(), Noted::Save));
+                    } else {
+                        self.save(ctx);
+                    }
                 }
                 if ui.add(Button::new("Cancel")).clicked() {
                     self.closing = true;
@@ -1342,6 +1416,11 @@ impl Form {
         out
     }
 
+    /// Whether a save asks for the schedule's full auto.
+    fn save_in_full_auto(&self) -> bool {
+        self.auto.state.allowed && self.run_auto.unwrap_or(self.auto.on)
+    }
+
     fn save(&mut self, ctx: &AreaCtx<'_>) {
         let goal = self.goal.trim();
         if goal.is_empty() {
@@ -1359,6 +1438,9 @@ impl Form {
             "maxIters": iterations(&self.max),
             "cadence": self.schedule.cadence(),
         });
+        let auto = self.save_in_full_auto();
+        body["fullAuto"] = auto.into();
+        body["acceptRisk"] = auto.into();
         if !command.is_empty() {
             body["command"] = command.into();
         }

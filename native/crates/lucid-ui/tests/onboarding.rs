@@ -32,6 +32,8 @@ impl std::fmt::Debug for Held {
 struct World {
     role: Option<String>,
     email_decided: bool,
+    /// `/api/managed` `data` for a computer with a policy problem.
+    policy: Option<&'static str>,
     allow_skip: bool,
     managed_only: bool,
     govcon: Option<bool>,
@@ -149,6 +151,9 @@ impl Fake {
                     s["attribution"]["source"] = json!("email");
                 }
                 s
+            }
+            "/api/managed" if w.policy.is_some() => {
+                serde_json::from_str(w.policy.unwrap_or_default()).expect("policy")
             }
             "/api/managed" => {
                 json!({ "managed": w.managed_only, "orgName": "", "attribution": null,
@@ -957,4 +962,33 @@ fn answered_no_gov() -> Fake {
     let fake = answered();
     fake.0.lock().expect("lock").govcon = Some(false);
     fake
+}
+
+#[test]
+fn onboarding_a_damaged_policy_is_said_and_asks_no_email() {
+    let open = |policy| {
+        let fake = Fake::new(|w| {
+            w.policy = policy;
+            w.role = Some("developer".into());
+        });
+        open60(&fake)
+    };
+    let h = open(Some(
+        r#"{"damaged":"/etc/lucid/managed.json","reason":"it is not valid JSON"}"#,
+    ));
+    assert!(has(&h, "The company policy cannot be read"));
+    assert!(has(
+        &h,
+        "/etc/lucid/managed.json (it is not valid JSON). Until it is repaired"
+    ));
+    assert!(!has(&h, "Set your work email"));
+
+    let h = open(Some(r#"{"ignoredVariablePath":"/tmp/mine.json"}"#));
+    assert!(has(&h, "A policy file is not used"));
+    assert!(has(&h, "/tmp/mine.json is not used, because"));
+    assert!(has(&h, "Set your work email"));
+
+    let h = open(None);
+    assert!(!has(&h, "policy"));
+    assert!(has(&h, "Set your work email"));
 }

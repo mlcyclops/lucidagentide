@@ -9,9 +9,14 @@ use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{field_id, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
-use super::super::super::EngineCall;
+use super::super::super::{AreaCtx, EngineCall};
+use super::super::card_models::CardModels;
+use super::super::policy::PolicyReads;
+use super::super::sched::cron::FixedZone;
 use super::Key2;
 use super::schedule::{self, Cron, DAY_NAMES, Job, PROMPT_MAX, REPEATS, Repeat, ScheduleForm};
+use crate::areas::jobs::report::{OWN_MODEL, REPORT_LABEL, Reports, run_state};
+use crate::areas::jobs::view::Running;
 use crate::areas::settings::form::clicked_once;
 
 /// The form and the jobs it lists.
@@ -23,6 +28,16 @@ pub(super) struct Form {
     prompt: String,
     auto: bool,
     jobs: Option<Result<Vec<Job>, String>>,
+    /// Ids of the jobs running now.
+    running: Vec<String>,
+    /// The picked model; `None` sends the session's (`draft.model = models.current()`).
+    model: Option<String>,
+    report: bool,
+    /// The schedule whose runs are unfolded.
+    runs_open: Option<String>,
+    models: CardModels,
+    policy: PolicyReads,
+    reports: Reports,
     msg: Option<(String, bool)>,
     saving: bool,
     /// The (folder, instructions) of the save in flight.
@@ -49,6 +64,16 @@ impl Form {
     pub(super) fn land(&mut self, key: Key2, r: Result<Value, String>, now: i64) {
         match key {
             Key2::Jobs => {
+                self.running = r
+                    .as_ref()
+                    .ok()
+                    .and_then(|d| d.get("running")?.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 self.jobs = Some(r.map(|d| {
                     d.get("jobs")
                         .and_then(Value::as_array)
@@ -89,8 +114,25 @@ impl Form {
         }
     }
 
+    /// The screen was opened: runs start folded and the model list is read again.
+    pub(super) fn opened(&mut self) {
+        self.runs_open = None;
+        self.policy.reset();
+        self.models.reread();
+    }
+
     /// Draws the screen; returns the engine calls to send.
-    pub(super) fn ui(&mut self, ui: &mut Ui, p: &Palette, now: i64) -> Vec<(Key2, EngineCall)> {
+    pub(super) fn ui(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        now: i64,
+    ) -> Vec<(Key2, EngineCall)> {
+        let p = ctx.palette();
+        let time = ui.input(|i| i.time);
+        self.policy.pump(time, ctx);
+        self.models.pump(time, ctx, &self.policy);
+        self.reports.pump(ctx);
         let mut calls = Vec::new();
         self.draft.get_or_insert_with(|| ScheduleForm {
             repeat: Repeat::Daily,
@@ -117,7 +159,17 @@ impl Form {
         for j in &mine {
             // Each row's ids follow its job, not its position: after a delete the next row's
             // button must not inherit the deleted one's focus.
-            ui.push_id(&j.id, |ui| job_row(ui, p, j, now, &mut calls));
+            ui.push_id(&j.id, |ui| {
+                job_row(ui, p, j, now, &mut calls);
+                run_toggle(
+                    ui,
+                    ctx,
+                    j,
+                    &self.running,
+                    &mut self.runs_open,
+                    &self.reports,
+                );
+            });
         }
         let Some(f) = self.draft.as_mut() else {
             return calls;
@@ -142,6 +194,8 @@ impl Form {
         );
         ui.ctx()
             .accesskit_node_builder(r.id, |n| n.set_label("Instructions or goal"));
+        self.model_pick(ui);
+        ui.checkbox(&mut self.report, REPORT_LABEL);
         ui.checkbox(
             &mut self.auto,
             "Approve its tool calls on its own during the run",
@@ -169,6 +223,37 @@ impl Form {
                 .truncate()
                 .show_tooltip_when_elided(true),
         );
+    }
+
+    /// The model the run uses: the session's until another is picked.
+    fn model_pick(&mut self, ui: &mut Ui) {
+        let current = self.models.current();
+        let picked = self.model.as_deref().unwrap_or(current).to_owned();
+        let choices = self.models.choices(&picked);
+        let shown = choices
+            .iter()
+            .find(|o| o.0 == picked)
+            .map_or(OWN_MODEL, |o| o.1.as_str());
+        let mut next = picked.clone();
+        ui.horizontal(|ui| {
+            ui.label("Model");
+            let cb = egui::ComboBox::from_id_salt("sched-model")
+                .selected_text(shown)
+                .truncate()
+                .width(ui.available_width().min(360.0))
+                .show_ui(ui, |ui| {
+                    if current.is_empty() {
+                        ui.selectable_value(&mut next, String::new(), OWN_MODEL);
+                    }
+                    for (id, label) in &choices {
+                        ui.selectable_value(&mut next, id.clone(), label);
+                    }
+                });
+            super::named(ui, &cb.response, "Model");
+        });
+        if next != picked {
+            self.model = Some(next);
+        }
     }
 
     /// "Save schedule" and the message under it.
@@ -201,6 +286,8 @@ impl Form {
                         "name": schedule::job_name(name, &prompt), "prompt": prompt,
                         "target": { "name": name, "cwd": folder }, "cron": cr.cron, "once": cr.once,
                         "armed": true, "autoApprove": self.auto, "missed": "run-once",
+                        "model": self.model.as_deref().unwrap_or(self.models.current()),
+                        "report": self.report,
                     });
                     self.saving = true;
                     self.sent = Some((folder.to_owned(), prompt));
@@ -235,7 +322,12 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
                 ui.allocate_ui(vec2(room.max(60.0), 36.0), |ui| {
                     ui.vertical(|ui| {
                         let d = schedule::describe_schedule(&j.cron, now);
-                        tooltip(one_line_label(ui, &d), &j.prompt);
+                        let tip = if j.model.is_empty() {
+                            j.prompt.clone()
+                        } else {
+                            format!("{}\n\nModel: {}", j.prompt, j.model)
+                        };
+                        tooltip(one_line_label(ui, &d), &tip);
                         let color = c(p, if live { "txt-2" } else { "txt-4" });
                         ui.add(
                             Label::new(RichText::new(j.when()).small().color(color))
@@ -263,6 +355,37 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
                 }
             });
         });
+}
+
+/// "Last run ...: Succeeded", unfolding the runs (`paintSchedList`).
+fn run_toggle(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    j: &Job,
+    running: &[String],
+    open: &mut Option<String>,
+    reports: &Reports,
+) {
+    let Some(last) = j.history.first() else {
+        return;
+    };
+    let running = Running::from(running.contains(&j.id));
+    let shown = open.as_ref() == Some(&j.id);
+    let text = format!(
+        "Last run {}: {}",
+        schedule::fmt_when(last.started_at),
+        run_state(last, running).0
+    );
+    let r = ui.add(Button::new(RichText::new(text).small()).selected(shown));
+    ui.ctx()
+        .accesskit_node_builder(r.id, |n| n.set_expanded(shown));
+    if r.clicked() {
+        *open = (!shown).then(|| j.id.clone());
+    }
+    if shown {
+        // Times read in UTC, as the rest of this form does.
+        reports.runs(ui, ctx, &j.history, running, &FixedZone(0));
+    }
 }
 
 /// The repeat choice and the fields it needs, then the time of day.

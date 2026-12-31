@@ -336,9 +336,22 @@ impl ShareDock<'_> {
             // What is shared is unknown, so there is no Start.
             state_line(ui, "info", l.amber, &format!("{UNREACHABLE} {why}"));
         } else {
+            ended(ui, self.share);
             self.host.draw(ui, sections, ctx);
             idle(ui, sections, ctx, self.share);
         }
+    }
+}
+
+/// Why the relay check ended the last share (`ended` in `composeBody`).
+fn ended(ui: &mut Ui, share: &Share) {
+    let why = share.status.as_ref().and_then(|s| s.share_ended.as_deref());
+    if let Some(why) = why.filter(|w| !w.is_empty()) {
+        let ink = look(ui.ctx()).txt_2;
+        boxed_note(ui, "shield", |ui| {
+            let words = [Part::Plain("Sharing stopped: "), Part::Plain(why)];
+            text(ui, NOTE.line(1.5), ink, &words);
+        });
     }
 }
 
@@ -356,8 +369,21 @@ fn idle(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut
 
 fn setup(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut Share) {
     let configured = share.status.as_ref().is_some_and(|s| s.relay.is_some());
+    // P-COLLAB.22: hosting policy withholds the relay, and says why.
+    let refused = share
+        .status
+        .as_ref()
+        .and_then(|s| s.relay_refused.as_deref())
+        .filter(|why| !why.is_empty());
     sections.show(ui, "sec-relay-setup", "Relay setup", First::Open, |ui| {
-        if !configured {
+        if let Some(why) = refused {
+            let ink = look(ui.ctx()).txt_2;
+            for words in [why, "Enter a relay your organization approves."] {
+                boxed_note(ui, "shield", |ui| {
+                    text(ui, NOTE.line(1.5), ink, &[Part::Plain(words)]);
+                });
+            }
+        } else if !configured {
             let words = [
                 Part::Plain("No relay is configured yet. Use your own "),
                 Part::Strong("self-hosted"),
@@ -370,10 +396,13 @@ fn setup(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mu
                 text(ui, NOTE.line(1.5), ink, &words);
             });
         }
-        label(ui, "Self-hosted relay URL");
-        ui.add(
-            input(&mut share.form.url, "Self-hosted relay URL").hint("wss://relay.your-org.internal"),
-        );
+        let name = if refused.is_some() {
+            "Relay URL"
+        } else {
+            "Self-hosted relay URL"
+        };
+        label(ui, name);
+        ui.add(input(&mut share.form.url, name).hint("wss://relay.your-org.internal"));
         ui.add_space(4.0);
         let words = [Part::Plain(
             "Use the public relay (my.omp.sh) instead - fine for a quick demo, not for sensitive work.",
@@ -466,6 +495,10 @@ fn ready(
         let to = format!("Connecting to {} and minting your invite", relay.label);
         progress(ui, "Opening the room\u{2026}", &to);
     }
+    // Under Start, which stays where it is: it matters only to a share that guests may drive.
+    if share.allow_edit {
+        share.guest_auto.ui(ui, ctx);
+    }
 }
 
 /// `.share-prog`: what a start is doing. Its dot stands still.
@@ -491,7 +524,8 @@ fn progress(ui: &mut Ui, what: &str, how: &str) {
     ui.add_space(8.0);
 }
 
-fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &Share) {
+fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &mut Share) {
+    let edit = share.drives();
     let Some(status) = &share.status else {
         return;
     };
@@ -502,7 +536,6 @@ fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &Sha
         );
         ui.add_space(6.0);
     }
-    let edit = share.drives();
     live_head(ui, status, edit);
     let view = (
         status.browser_view_link.as_deref().unwrap_or_default(),
@@ -536,6 +569,11 @@ fn live(ui: &mut Ui, sections: &mut Sections<'_>, ctx: &AreaCtx<'_>, share: &Sha
             hint: "Send this to someone running LUCID. It carries the room key end-to-end - the relay can never read the session. Anyone with the link can watch; stop + reshare to rotate.",
         };
         invite(ui, sections, ctx, &words, view);
+    }
+    if edit {
+        sections.show(ui, "sec-guest-auto", "Full auto", First::Open, |ui| {
+            share.guest_auto.ui(ui, ctx);
+        });
     }
     sections.show(ui, "sec-participants", "Participants", First::Open, |ui| {
         roster(ui, &status.participants);

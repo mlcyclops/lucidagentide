@@ -12,8 +12,10 @@ use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{field_id, icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
+use super::report::{OWN_MODEL, REPORT_LABEL, Reports};
 use super::view::{self, CadenceKind, Fill, Missed};
 use super::{Action, AreaCtx, JobsArea, Sheet};
+use crate::areas::fleet::sched::cron::FixedZone;
 use crate::areas::settings::form::clicked_once;
 
 /// The sheet's widest size.
@@ -261,7 +263,16 @@ fn sheet(
                 };
                 // The list is read again while the sheet is open: a press stays with its job.
                 keyed(ui, ("job", &j.id), |ui| {
-                    row(ui, ctx, j, &view::job_row(j, now, running, tz), st, out);
+                    let history = st.hist_open.then_some((&sh.reports, running, tz));
+                    row(
+                        ui,
+                        ctx,
+                        j,
+                        &view::job_row(j, now, running, tz),
+                        st,
+                        history,
+                        out,
+                    );
                 });
             }
             sh.focus_edit = None;
@@ -312,6 +323,7 @@ fn row(
     j: &view::Job,
     r: &view::JobRow,
     st: RowState,
+    history: Option<(&Reports, view::Running, i32)>,
     out: &mut Vec<Action>,
 ) {
     let RowState {
@@ -374,10 +386,9 @@ fn row(
                 out.push(Action::Delete(j.id.clone()));
             }
         });
-        if hist_open {
-            for line in &r.history {
-                one_line_label(ui, line);
-            }
+        if let Some((reports, running, tz)) = history {
+            let zone = FixedZone(i64::from(tz));
+            reports.runs(ui, ctx, &j.history, running, &zone);
         }
     });
 }
@@ -403,6 +414,7 @@ fn form(
 ) {
     let opts = view::form_options(&sh.targets, &sh.form, sh.editing_job());
     let editing = sh.editing.is_some();
+    let models = sh.models.choices(&sh.form.model);
     let v = &mut sh.form;
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -459,6 +471,7 @@ fn form(
         {
             v.target_lane_id.clone_from(id);
         }
+        model_row(ui, v, &models);
         field_row(ui, "Prompt", |ui| {
             let r = ui.add(
                 TextEdit::multiline(&mut v.prompt)
@@ -492,6 +505,27 @@ fn form(
                 );
             }
         });
+    });
+}
+
+/// The model the job runs with; the agent's own unless one is picked.
+fn model_row(ui: &mut Ui, v: &mut view::JobFormValues, models: &[(String, String)]) {
+    field_row(ui, "Model", |ui| {
+        let shown = models
+            .iter()
+            .find(|(id, _)| *id == v.model)
+            .map_or(OWN_MODEL, |(_, l)| l.as_str());
+        let r = ComboBox::from_id_salt("jobs_model")
+            .selected_text(shown)
+            .truncate()
+            .width(ui.available_width().min(360.0))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut v.model, String::new(), OWN_MODEL);
+                for (id, label) in models {
+                    ui.selectable_value(&mut v.model, id.clone(), label);
+                }
+            });
+        name_node(ui, &r.response, "Model");
     });
 }
 
@@ -561,6 +595,7 @@ fn options(ui: &mut Ui, v: &mut view::JobFormValues, arm_label: &str) {
                     &mut v.auto_approve,
                     "Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)",
                 );
+                ui.checkbox(&mut v.report, REPORT_LABEL);
                 ui.horizontal(|ui| {
                     let l = ui.label("Cap");
                     ui.add(DragValue::new(&mut v.max_minutes).range(1..=720)).labelled_by(l.id);

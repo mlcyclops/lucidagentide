@@ -17,7 +17,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use serde_json::{Value, json};
-use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, saying, show_card};
+use support::{
+    FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, saying, shot, show_card,
+};
 
 fn engine(list: &str, posture: &str) -> FakeEngine {
     FakeEngine::default()
@@ -334,4 +336,59 @@ fn a_call_budget_that_is_not_a_number_adds_nothing() {
     h.run();
     assert_eq!(body(&h, "/api/whitelist"), Vec::<Value>::new());
     assert!(toasts(&h)[0].starts_with("Call budget is not a number"));
+}
+
+/// The enforced posture with `unreadable` set to `value`.
+fn unread_posture(value: &Value) -> String {
+    let mut p: Value =
+        serde_json::from_str(&fixture("whitelist/posture-enforced.json")).expect("json");
+    p["data"]["unreadable"] = value.clone();
+    p.to_string()
+}
+
+const UNREAD: &str = "Your saved network list could not be read, so every site asks first.";
+const NONE_YET: &str = "No whitelisted sites yet";
+
+#[test]
+fn an_unreadable_store_names_its_files_and_is_not_an_empty_list() {
+    let files = json!(["/home/u/.omp/lucid-whitelist.json", "/w/lucid.json"]);
+    let e =
+        engine("empty", "posture-enforced").get("/api/whitelist/posture", &unread_posture(&files));
+    let mut h = open(lucid_dark(), NARROW, e);
+    h.get_by_label_contains(UNREAD);
+    h.get_by_label_contains("Files: ");
+    h.get_by_label_contains("lucid-whitelist.json");
+    assert!(h.query_by_label_contains(NONE_YET).is_none());
+    shot(&mut h, "whitelist-unreadable-dark-after");
+    let e =
+        engine("empty", "posture-enforced").get("/api/whitelist/posture", &unread_posture(&files));
+    shot(
+        &mut open(lucid_light(), NARROW, e),
+        "whitelist-unreadable-light-after",
+    );
+    shot(
+        &mut open(lucid_dark(), NARROW, engine("empty", "posture-enforced")),
+        "whitelist-unreadable-dark-before",
+    );
+    shot(
+        &mut open(lucid_light(), NARROW, engine("empty", "posture-enforced")),
+        "whitelist-unreadable-light-before",
+    );
+}
+
+#[test]
+fn a_damaged_unreadable_field_or_list_never_reads_as_empty() {
+    let e = engine("empty", "posture-enforced")
+        .get("/api/whitelist/posture", &unread_posture(&json!("yes")));
+    let h = open(lucid_dark(), WIDE, e);
+    h.get_by_label_contains(UNREAD);
+    assert!(h.query_by_label_contains(NONE_YET).is_none());
+
+    let e = engine("empty", "posture-enforced").get("/api/whitelist", r#"{"ok":true,"data":null}"#);
+    let h = open(lucid_dark(), WIDE, e);
+    h.get_by_label_contains("Your saved network list could not be read.");
+    assert!(h.query_by_label_contains(NONE_YET).is_none());
+
+    let h = open(lucid_dark(), WIDE, engine("empty", "posture-enforced"));
+    assert!(h.query_by_label_contains("could not be read").is_none());
 }

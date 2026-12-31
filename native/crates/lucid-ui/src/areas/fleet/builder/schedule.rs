@@ -10,6 +10,8 @@
 
 use serde_json::Value;
 
+use crate::areas::jobs::view::JobRun;
+
 use super::super::sched::cron::{
     FixedZone, civil_from_days, days_from_civil, next_fire, parse_cron, wall,
 };
@@ -245,6 +247,10 @@ pub(crate) struct Job {
     pub created_at: i64,
     /// Target folder.
     pub cwd: String,
+    /// The job's own model, "" for the agent's.
+    pub model: String,
+    /// Runs, newest first.
+    pub history: Vec<JobRun>,
 }
 
 impl Job {
@@ -266,6 +272,12 @@ impl Job {
             last_outcome: s("lastOutcome"),
             created_at: n("createdAt").unwrap_or(0),
             cwd: v.pointer("/target/cwd").and_then(Value::as_str)?.to_owned(),
+            model: s("model").unwrap_or_default(),
+            history: v
+                .get("history")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(JobRun::from_json).collect())
+                .unwrap_or_default(),
         })
     }
 
@@ -535,6 +547,8 @@ mod tests {
             last_outcome: None,
             created_at: created,
             cwd: cwd.into(),
+            model: String::new(),
+            history: Vec::new(),
         }
     }
 

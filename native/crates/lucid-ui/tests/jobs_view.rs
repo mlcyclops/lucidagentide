@@ -122,6 +122,12 @@ impl Engine for FakeEngine {
                     "/api/jobs/update" => update,
                     "/api/jobs/delete" => reply!("api_jobs.delete_ok"),
                     "/api/jobs/external-wake" => reply!("api_jobs.external_wake_ok"),
+                    "/api/config" => {
+                        r#"{"ok":true,"data":[{"id":"model","currentValue":"openai/gpt-x","options":[{"value":"openai/gpt-x","name":"GPT X"},{"value":"google/gem-y","name":"Gem Y"}]}]}"#
+                    }
+                    "/api/asksage" => r#"{"ok":true,"data":{"only":false}}"#,
+                    "/api/managed" => r#"{"ok":true,"data":{"asksageOnly":false}}"#,
+                    "/api/local-providers" | "/api/auth" => r#"{"ok":true,"data":{}}"#,
                     other => panic!("unexpected engine call {method} {other}"),
                 };
                 reply(Ok(body.to_owned()));
@@ -535,6 +541,12 @@ fn fleet_702_save_creates_disarmed_job_and_toasts() {
     open_sheet(&mut h);
     fill_name_and_prompt(&mut h);
     h.run();
+    h.get_by_role_and_label(Role::ComboBox, "Model").click();
+    h.run();
+    h.get_by_label("Gem Y").click();
+    h.run();
+    h.get_by_label_contains("Write an HTML report").click();
+    h.run();
     h.get_by_label("Save job").click();
     h.run();
     let post = h
@@ -547,6 +559,8 @@ fn fleet_702_save_creates_disarmed_job_and_toasts() {
     assert!(body.contains(r#""cron":"0 2 * * *""#), "{body}");
     assert!(body.contains(r#""armed":false"#), "{body}");
     assert!(body.contains(r#""maxMinutes":60"#), "{body}");
+    assert!(body.contains(r#""model":"google/gem-y""#), "{body}");
+    assert!(body.contains(r#""report":true"#), "{body}");
     assert!(
         toast_titles(&h).contains(&(
             "Job saved (disarmed)".into(),

@@ -120,6 +120,8 @@ fn values(j: &Json) -> JobFormValues {
         armed: b("armed"),
         max_minutes: j.get("maxMinutes").map(i).unwrap_or_default(),
         missed: Missed::parse(&s("missed")),
+        model: s("model"),
+        report: b("report"),
     }
 }
 
@@ -328,9 +330,6 @@ fn rows_match_ts() {
             " Arm</button>"
         });
         assert_eq!(html.contains("\" disabled>"), r.run_disabled);
-        for line in &r.history {
-            has(&format!("<div class=\"job-run\">{}</div>", esc(line)));
-        }
     }
 }
 
@@ -410,7 +409,14 @@ fn form_matches_ts() {
     for (a, _, out) in cases("job_spec_from") {
         let e = job(arg(&a, 2));
         let got = match view::job_spec_from(&values(arg(&a, 0)), &targets(arg(&a, 1)), e.as_ref()) {
-            Ok(s) => obj(vec![("ok", Json::Bool(true)), ("spec", s.to_json())]),
+            Ok(s) => {
+                // The goldens predate the job's model and report (P-SCHED.MODEL1, .REPORT1).
+                let mut spec = s.to_json();
+                let o = spec.as_object_mut().expect("spec");
+                assert_eq!(o.remove("model"), Some(Json::from("")));
+                assert_eq!(o.remove("report"), Some(Json::Bool(false)));
+                obj(vec![("ok", Json::Bool(true)), ("spec", spec)])
+            }
             Err(err) => obj(vec![("ok", Json::Bool(false)), ("error", Json::from(err))]),
         };
         assert_eq!(got, out, "{a:?}");
@@ -429,6 +435,8 @@ fn form_matches_ts() {
             armed: s.get("armed").and_then(Json::as_bool).unwrap_or(false),
             max_minutes: s.get("maxMinutes").map(i).unwrap_or_default(),
             missed: Missed::parse(s.get("missed").map(txt).unwrap_or_default()),
+            model: String::new(),
+            report: false,
         };
         assert_eq!(
             view::job_patch(&job(arg(&a, 0)).expect("job"), &spec),

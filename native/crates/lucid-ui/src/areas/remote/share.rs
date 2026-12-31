@@ -11,6 +11,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::providers::full_auto::GuestSwitch;
 use lucid_api::remote::{CollabParticipant, CollabRelay, CollabShareStatus};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
@@ -89,6 +90,8 @@ pub(super) struct Share {
     pub(super) form: RelayForm,
     /// "Let a guest drive this session" for the next share.
     pub(super) allow_edit: bool,
+    /// Whether prompts from an edit link follow the main chat's full auto (P-AUTO.FULL2).
+    pub(super) guest_auto: GuestSwitch,
     /// `status` is the relay of the last run, not an answer: it is painted, never acted on.
     pub(super) cached: bool,
     /// The snapshot last written, so an unchanged relay is not written again.

@@ -294,6 +294,12 @@ pub trait Area: fmt::Debug {
         None
     }
 
+    /// Asked every frame: true marks the model badge of the title bar as running in full auto, as the
+    /// engine said.
+    fn full_auto(&self) -> bool {
+        false
+    }
+
     /// Title bar chip slot: one compact chip right of the LUCID mark (`#tbAskLucid`). The shell
     /// calls it for every area each frame, in [`AreaId::ALL`] order; the default draws nothing.
     fn titlebar_chip_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}

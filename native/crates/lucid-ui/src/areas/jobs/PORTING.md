@@ -56,7 +56,12 @@ Listed per PR as the port finds them.
 
 PR 1 (Scheduled jobs, `jobs_view.ts`):
 
-- `nextThree` and `runLine` format dates with `toLocaleDateString` / `toLocaleString`; the port writes the en-US form (`10/9/2026`, `10/8/2026, 2:00:00 PM`) the goldens were taken in, whatever the user's locale.
+- `nextThree` formats dates with `toLocaleDateString`; the port writes the en-US form (`10/9/2026`) the goldens were taken in, whatever the user's locale. Run history is written the same way (`Thu, Oct 8, 2026, 2:00 PM`).
+
+Run history, model and HTML report (P-SCHED.MODEL1, P-SCHED.REPORT1; `report.rs`, shared with the Fleet's Jobs sheet and "Schedule this Agent"):
+
+- Open and Show in folder need the desktop shell (`preview::Desktop`); they run off the UI thread. A refused clipboard cannot be reported by egui.
+- The model list is the lane cards' (`/api/config` filtered by the lockdown rules), not the composer's curated and starred list.
 - `jobFormRead` turns a non-numeric Cap into `NaN` (sent to the engine as `null`). The port keeps the default 60; the egui field is a 1 to 720 number so it cannot happen from the form.
 - The prompt preview cuts at 180 UTF-16 units in the TS; the port cuts at 180 characters (differs only for astral characters).
 - An unknown `cadenceToCron` kind reads as daily (`CadenceKind::parse`).

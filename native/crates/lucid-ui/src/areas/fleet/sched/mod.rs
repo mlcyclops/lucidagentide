@@ -22,6 +22,9 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::json;
 
 use super::super::{AreaCtx, EngineCall};
+use super::card_models::CardModels;
+use super::policy::PolicyReads;
+use crate::areas::jobs::report::Reports;
 use cron::{FixedZone, describe_cron};
 use model::{FormValues, JobSpec, JobsData, TargetView, os_task_toast, parse_jobs, parse_targets};
 
@@ -109,6 +112,11 @@ pub struct JobsSheet {
     err: String,
     /// Rows whose history is shown.
     hist_open: HashSet<String>,
+    /// The models a job can pick.
+    models: CardModels,
+    policy: PolicyReads,
+    /// What the report buttons answered.
+    reports: Reports,
     inbox: Arc<Mutex<Inbox>>,
 }
 
@@ -141,6 +149,9 @@ impl JobsSheet {
             focus_name: false,
             err: String::new(),
             hist_open: HashSet::new(),
+            models: CardModels::default(),
+            policy: PolicyReads::default(),
+            reports: Reports::default(),
             inbox: Arc::default(),
         }
     }
@@ -159,6 +170,8 @@ impl JobsSheet {
         self.editing = None;
         self.err.clear();
         self.hist_open.clear();
+        self.policy.reset();
+        self.models.reread();
     }
 
     /// Whether the sheet shows.
@@ -384,6 +397,10 @@ impl JobsSheet {
             self.refresh(ctx);
         }
         self.land(ctx);
+        let now = ui.input(|i| i.time);
+        self.policy.pump(now, ctx);
+        self.models.pump(now, ctx, &self.policy);
+        self.reports.pump(ctx);
         if let Some(id) = self.focus_to.take() {
             ui.ctx().memory_mut(|m| m.request_focus(id));
         }

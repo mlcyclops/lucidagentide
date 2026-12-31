@@ -71,3 +71,6 @@ picture; the Preview offers `phone::showing` only for what it draws itself. Send
 page (`phoneAutoSend`) waits for the agent's preview lane.
 - A port outside 1 to 65535 is refused with a message.
 - The QR code sits under the phone link, not at the foot of the invite.
+- A relay refused by hosting policy shows the reason and "Enter a relay your organization approves.". The old app may
+  instead say "Pick an approved relay" beside "Use the LUCID relay"; this app offers no hosted relay (no sign-in), so
+  it does not ask `/api/collab/authorize-host`.

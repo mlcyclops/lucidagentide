@@ -14,6 +14,7 @@ pub mod about;
 pub mod attention;
 pub mod cron;
 pub mod recovery;
+pub(crate) mod report;
 pub mod view;
 
 mod draw;
@@ -25,7 +26,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
+use super::fleet::card_models::CardModels;
+use super::fleet::policy::PolicyReads;
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
+use report::Reports;
 use serde_json::{Value as Json, json};
 use view::{Job, JobFormValues, JobSpec, JobTarget, JobsData};
 
@@ -82,6 +86,10 @@ struct Sheet {
     focus_edit: Option<String>,
     /// A save is in flight.
     saving: bool,
+    /// The models a job can pick, and what the report buttons answered.
+    models: CardModels,
+    policy: PolicyReads,
+    reports: Reports,
 }
 
 impl Sheet {
@@ -96,6 +104,9 @@ impl Sheet {
             focus_name: false,
             focus_edit: None,
             saving: false,
+            models: CardModels::default(),
+            policy: PolicyReads::default(),
+            reports: Reports::default(),
         }
     }
 
@@ -489,6 +500,11 @@ impl Area for JobsArea {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(POLL_SECS));
         let (now, tz, zone) = self.now();
+        if let Some(sh) = self.sheet.as_mut() {
+            sh.policy.pump(time, ctx);
+            sh.models.pump(time, ctx, &sh.policy);
+            sh.reports.pump(ctx);
+        }
         let actions = draw::area(ui, ctx, self, now, tz, zone);
         for a in actions {
             self.apply(ctx, a, time);

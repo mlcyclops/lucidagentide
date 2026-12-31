@@ -10,6 +10,7 @@ use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 pub mod auth;
 pub mod budgets;
+pub(crate) mod full_auto;
 pub mod hub;
 pub mod hub_accounts;
 pub mod hub_signin;
@@ -101,6 +102,10 @@ impl Area for ProvidersArea {
         self.picker.background(ctx);
     }
 
+    fn full_auto(&self) -> bool {
+        self.picker.full_auto()
+    }
+
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get::<ShowModels>().is_some() {
             self.screen = Screen::Models;
@@ -110,6 +115,7 @@ impl Area for ProvidersArea {
             Some(ProvidersChanged::FirstSignIn) => self.picker.first_sign_in(ctx),
             None => {}
         }
+        self.picker.follow_mode(event, ctx);
         if *event == ShellEvent::TurnEnded {
             self.picker.turn_ended(ctx);
         }

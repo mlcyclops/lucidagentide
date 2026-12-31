@@ -79,6 +79,11 @@ impl Engine for FakeEngine {
                 Some(jobs.as_str())
             }
             (Method::Get, "/api/agent/templates") => Some(TEMPLATES),
+            (Method::Get, "/api/config") => Some(
+                r#"{"ok":true,"data":[{"id":"model","currentValue":"openai/gpt-x","options":[{"value":"openai/gpt-x","name":"GPT X"},{"value":"google/gem-y","name":"Gem Y"}]}]}"#,
+            ),
+            (Method::Get, "/api/asksage") => Some(r#"{"ok":true,"data":{"only":false}}"#),
+            (Method::Get, "/api/managed") => Some(r#"{"ok":true,"data":{"asksageOnly":false}}"#),
             (Method::Post, "/api/agent/template-use") => Some(TEMPLATE_USE),
             (Method::Post, "/api/agent/run" | "/api/agent/run/approve") => Some(PAUSED),
             (Method::Post, "/api/agent") => Some(r#"{"ok":true,"data":{"saved":true}}"#),
@@ -95,7 +100,9 @@ impl Engine for FakeEngine {
             (Method::Post, "/api/agent/trust") => {
                 Some(r#"{"ok":true,"data":{"trustLabel":"trusted"}}"#)
             }
-            (Method::Post, _) => Some(r#"{"ok":true,"data":{}}"#),
+            (Method::Post, _) | (Method::Get, "/api/local-providers" | "/api/auth") => {
+                Some(r#"{"ok":true,"data":{}}"#)
+            }
             _ => None,
         };
         let body = body.map(str::to_owned);
@@ -345,6 +352,8 @@ fn schedule_this_agent_posts_one_armed_job() {
     h.run();
     input(&h, "Instructions or goal").set_text_value_accesskit("Run the tests");
     h.run();
+    h.get_by_label_contains("Write an HTML report").click();
+    h.run();
     h.get_by_label("Save schedule").click();
     h.run();
     let jobs = posts(&calls, "/api/jobs");
@@ -353,6 +362,9 @@ fn schedule_this_agent_posts_one_armed_job() {
     assert_eq!(jobs[0]["name"], "Alpha: Run the tests");
     assert_eq!(jobs[0]["target"]["cwd"], "C:\\Work\\Alpha");
     assert_eq!(jobs[0]["armed"], true);
+    // The session's model is picked until another one is.
+    assert_eq!(jobs[0]["model"], "openai/gpt-x");
+    assert_eq!(jobs[0]["report"], true);
 }
 
 #[test]
@@ -662,4 +674,30 @@ fn a_second_enter_takes_no_second_tool() {
     h.run_steps(3);
     double_press::enter_held(&mut h);
     assert_eq!(tools(&h), all - 1, "Enter held");
+}
+
+#[test]
+fn schedule_runs_unfold_under_their_last_line() {
+    let (mut h, _) = harness("lucid-dark", NARROW, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    let last = "Last run Wed, Oct 7, 2:00 AM: Succeeded";
+    assert!(h.query_by_label("Succeeded").is_none(), "folded at first");
+    h.get_by_label(last).click();
+    h.run();
+    for text in ["Succeeded", "Failed", "the engine stopped"] {
+        assert!(h.query_by_label(text).is_some(), "{text}");
+    }
+    assert!(h.query_by_label("Copy this report's path").is_some());
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{report:?}");
+    h.snapshot_options(
+        "FLEET-501-runs-after-lucid-dark-narrow",
+        &egui_kittest::SnapshotOptions::new().output_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../docs/parity/evidence"
+        )),
+    );
+    h.get_by_label(last).click();
+    h.run();
+    assert!(h.query_by_label("Succeeded").is_none());
 }

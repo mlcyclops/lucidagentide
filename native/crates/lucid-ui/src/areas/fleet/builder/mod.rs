@@ -726,6 +726,9 @@ impl Builder {
                 (Tab::AgentSchedule, "Schedule this Agent"),
             ] {
                 if ui.selectable_label(self.tab == t, label).clicked() {
+                    if t == Tab::AgentSchedule && self.tab != t {
+                        self.form.opened();
+                    }
                     self.tab = t;
                 }
             }
@@ -735,7 +738,7 @@ impl Builder {
             let calls = ScrollArea::vertical()
                 .id_salt("ab-schedule")
                 .auto_shrink([false, false])
-                .show(ui, |ui| self.form.ui(ui, p, now_ms()))
+                .show(ui, |ui| self.form.ui(ui, ctx, now_ms()))
                 .inner;
             for (key, call) in calls {
                 self.call(ctx, key, call);

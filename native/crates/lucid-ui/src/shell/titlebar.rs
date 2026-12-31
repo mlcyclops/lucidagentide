@@ -19,6 +19,7 @@ use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
 use crate::areas::providers::ShowModels;
+use crate::areas::providers::full_auto::ON_TIP;
 use crate::areas::{AreaCtx, AreaId, ShellEvent};
 
 /// `.titlebar` height.
@@ -286,7 +287,10 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         x += 13.0;
     }
     if let Some(icon) = chip.icon {
-        let tint = if hot {
+        // The bolt is only ever full auto's, in its amber.
+        let tint = if icon == "bolt" {
+            color(p, "amber-txt")
+        } else if hot {
             color(p, "accent-2")
         } else {
             ink.gamma_multiply(0.85)
@@ -391,14 +395,25 @@ impl Shell {
             self.toggle_sidebar();
         }
         let (id, name) = self.frame.model();
-        let label = format!("Model: {name}");
+        // P-AUTO.FULL2: full auto shows on the badge that opens its switch.
+        let auto = self.areas.iter().any(|a| a.full_auto());
+        let label = if auto {
+            format!("Model: {name}. Full auto is on")
+        } else {
+            format!("Model: {name}")
+        };
+        let tip = if auto {
+            ON_TIP.to_owned()
+        } else {
+            format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose")
+        };
         let model = chip(
             ui,
             p,
             &Chip {
                 name: &label,
                 text: name,
-                icon: None,
+                icon: auto.then_some("bolt"),
                 dot: Some(if self.engine.is_running() {
                     "green"
                 } else {
@@ -407,7 +422,7 @@ impl Shell {
                 chevron: true,
                 max_w: bar_w * 0.24,
             },
-            &format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
+            &tip,
         );
         self.model_chip = Some(model.rect);
         if model.clicked() {

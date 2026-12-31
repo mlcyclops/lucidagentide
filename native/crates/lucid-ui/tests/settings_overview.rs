@@ -14,7 +14,7 @@ mod support;
 use egui_kittest::kittest::Queryable;
 use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{lucid_dark, lucid_light};
-use support::{FakeEngine, NARROW, WIDE, evidence, fixture, harness, panel};
+use support::{FakeEngine, NARROW, WIDE, evidence, fixture, harness, panel, shot};
 
 fn f(name: &str) -> String {
     fixture(&format!("overview/{name}"))
@@ -183,4 +183,50 @@ fn evidence_light_wide() {
 #[test]
 fn evidence_light_narrow() {
     snap(lucid_light(), "light", "narrow");
+}
+
+const DAMAGED: &str = r#"{"ok":true,"data":{"managed":true,"damaged":"/etc/lucid/managed.json","reason":"it is not valid JSON","ignoredVariablePath":"/tmp/mine.json"}}"#;
+
+#[test]
+fn policy_notes_say_damaged_ignored_and_unread() {
+    let open = |palette, size, e: FakeEngine| {
+        let mut h = harness(palette, size, e, |a| {
+            if size == NARROW {
+                panel(a);
+            }
+        });
+        h.run();
+        h
+    };
+    let mut h = open(lucid_dark(), NARROW, full().get("/api/managed", DAMAGED));
+    for part in [
+        "The company policy cannot be read:",
+        "(it is not valid JSON). Until it is repaired",
+        "(LUCID_MANAGED_CONFIG) is not used",
+    ] {
+        assert!(h.query_by_label_contains(part).is_some(), "{part}");
+    }
+    shot(&mut h, "policy-overview-dark-after");
+    shot(
+        &mut open(lucid_light(), NARROW, full().get("/api/managed", DAMAGED)),
+        "policy-overview-light-after",
+    );
+    shot(
+        &mut open(lucid_dark(), NARROW, full()),
+        "policy-overview-dark-before",
+    );
+    shot(
+        &mut open(lucid_light(), NARROW, full()),
+        "policy-overview-light-before",
+    );
+
+    let h = open(lucid_dark(), WIDE, full());
+    assert!(h.query_by_label_contains("policy").is_none());
+    for e in [
+        full().fail(Method::Get, "/api/managed", "down"),
+        full().get("/api/managed", r#"{"ok":true,"data":null}"#),
+    ] {
+        let h = open(lucid_dark(), WIDE, e);
+        h.get_by_label_contains("Whether a company policy applies could not be read.");
+    }
 }

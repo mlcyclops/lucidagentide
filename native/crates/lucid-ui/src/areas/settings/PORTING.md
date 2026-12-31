@@ -514,3 +514,10 @@ Intended differences:
 - Copy has no "Couldn't copy" toast: egui cannot report a refused clipboard (WORKSPACE-033 partial).
 - Status is re-read when Settings is opened again, not on every `hydrateSettings` event.
 - The load error is the warning-colored line without the shield icon.
+
+## Policy and network list notices
+
+`policyNotes` shows on Overview and Profile; the two start toasts and the skipped email gate are in
+`onboarding/first_run.rs`. Deliberate differences: each card reads `/api/managed` itself, and an answer that is missing
+or unreadable says "Whether a company policy applies could not be read." where the old app shows nothing. A whitelist
+reply with no list says "Your saved network list could not be read." instead of the empty state.

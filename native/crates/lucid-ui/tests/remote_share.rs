@@ -71,6 +71,10 @@ struct World {
     /// Overrides the phone link of a live share.
     phone: Option<String>,
     guests: Vec<(&'static str, &'static str)>,
+    /// The status's `relayRefused`, as JSON; a refused relay is not named.
+    refused: Option<&'static str>,
+    /// The status's `shareEnded`.
+    ended: Option<&'static str>,
     /// `error` of a refused start.
     refuse_start: Option<&'static str>,
     /// The path that answers HTTP 500.
@@ -134,6 +138,24 @@ impl World {
     }
 }
 
+impl World {
+    fn status_json(&self) -> String {
+        let relay = if self.refused.is_some() {
+            "null".to_owned()
+        } else {
+            self.relay_json()
+        };
+        let mut out = self.share_json(Some(relay));
+        for (key, value) in [("relayRefused", self.refused), ("shareEnded", self.ended)] {
+            if let Some(v) = value {
+                out.pop();
+                out = format!(r#"{out},"{key}":{v}}}"#);
+            }
+        }
+        out
+    }
+}
+
 fn envelope(data: &str) -> String {
     format!(r#"{{"ok":true,"data":{data}}}"#)
 }
@@ -145,7 +167,7 @@ impl Engine for Fake {
         w.calls.push((call.path.clone(), body.clone()));
         let answer = match call.path.as_str() {
             path if w.broken == Some(path) => Err(EngineError::Failed("HTTP 500".into())),
-            "/api/collab/status" => Ok(envelope(&w.share_json(Some(w.relay_json())))),
+            "/api/collab/status" => Ok(envelope(&w.status_json())),
             "/api/collab/start" => Ok(if let Some(why) = w.refuse_start {
                 format!(r#"{{"ok":false,"error":"{why}"}}"#)
             } else {
@@ -1063,4 +1085,62 @@ fn stills_of_the_pill() {
     stills("COLLAB-047", Fake::live, |h| {
         click(h, "Minimize Session Share");
     });
+}
+
+#[test]
+fn a_refused_relay_and_an_ended_share_say_why() {
+    let why = "your organization allows only approved relays";
+    let refused = || {
+        Fake::with(|w| {
+            w.relay = Some("wss://relay.example".into());
+            w.refused = Some(r#""your organization allows only approved relays""#);
+            w.ended = Some(r#""the relay was taken off the approved list""#);
+        })
+    };
+    let mut h = harness_at(refused(), "lucid-dark", NARROW);
+    assert!(has(&h, why));
+    assert!(has(&h, "Enter a relay your organization approves."));
+    assert!(h.query_all_by_label("Relay URL").next().is_some());
+    assert!(h.query_by_label_contains("Sharing stopped: ").is_some());
+    assert!(
+        h.query_by_label_contains("No relay is configured yet")
+            .is_none()
+    );
+    assert!(!has(&h, "Start sharing"));
+    shot(&mut h, "share-refused-dark-after");
+    shot(
+        &mut harness_at(refused(), "lucid-light", NARROW),
+        "share-refused-light-after",
+    );
+    let before = || Fake::with(|_| {});
+    shot(
+        &mut harness_at(before(), "lucid-dark", NARROW),
+        "share-refused-dark-before",
+    );
+    shot(
+        &mut harness_at(before(), "lucid-light", NARROW),
+        "share-refused-light-before",
+    );
+
+    let h = harness(Fake::configured());
+    assert!(h.query_by_label_contains("Sharing stopped").is_none());
+    assert!(!has(&h, "Enter a relay your organization approves."));
+    // A damaged reason fails the whole status: unknown, so no Start.
+    let h = harness(Fake::with(|w| {
+        w.relay = Some("wss://relay.example".into());
+        w.refused = Some("true");
+    }));
+    assert!(!has(&h, "Start sharing"));
+    assert!(
+        h.query_by_label_contains("No relay is configured yet")
+            .is_none()
+    );
+}
+
+/// Saves the frame as `<dir>/<name>.png` when `LUCID_SHOTS` names a directory.
+fn shot(h: &mut Harness<'static, State>, name: &str) {
+    if let Ok(dir) = std::env::var("LUCID_SHOTS") {
+        let png = h.render().expect("render");
+        png.save(format!("{dir}/{name}.png")).expect("save");
+    }
 }

@@ -255,6 +255,10 @@ pub struct CollabShareStatus {
     pub participants: Vec<CollabParticipant>,
     /// Relay in use.
     pub relay: Option<CollabRelay>,
+    /// Why hosting policy withholds `relay`.
+    pub relay_refused: Option<String>,
+    /// Why the relay check ended the last share (until the next start).
+    pub share_ended: Option<String>,
     /// Whether the share runs over direct WebRTC.
     pub direct: Option<bool>,
 }

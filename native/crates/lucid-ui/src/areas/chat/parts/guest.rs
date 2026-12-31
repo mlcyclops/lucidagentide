@@ -23,6 +23,38 @@ use crate::areas::{AreaCtx, ShellEvent};
 /// How many guest prompts may wait (the cap of the user's own stack).
 const MAX_WAITING: usize = 8;
 
+/// What guests asked for, by its text, and who (P-AUTO.FULL2, `guestPrompts`). A prompt can come back:
+/// given back to the box when the engine was busy, or sent again after a release. It is still the guest's
+/// then, because the user may have full auto off for them. Edited by the user, it is the user's.
+#[derive(Debug, Default)]
+pub(crate) struct GuestTexts(VecDeque<(String, String)>);
+
+impl GuestTexts {
+    /// At most this many; the oldest go first.
+    const MAX: usize = 50;
+
+    fn remember(&mut self, text: &str, from: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        self.0.retain(|(t, _)| t != text);
+        self.0.push_back((text.to_owned(), from.to_owned()));
+        if self.0.len() > Self::MAX {
+            self.0.pop_front();
+        }
+    }
+
+    /// Who wrote `text`, when a guest did.
+    pub(crate) fn of(&self, text: &str) -> Option<&str> {
+        let text = text.trim();
+        self.0
+            .iter()
+            .find(|(t, _)| t == text)
+            .map(|(_, from)| from.as_str())
+    }
+}
+
 /// Send this prompt for a guest. Raised by the share once the engine handed it over.
 #[derive(PartialEq, Eq)]
 pub(crate) struct GuestPrompt {
@@ -137,6 +169,7 @@ impl Part {
         let held = chat.stop_holds;
         // A guest's text goes as written: "/" commands are the user's own.
         let wire = w.text.clone();
+        chat.guest_texts.remember(&w.text, &w.from);
         chat.send_out(w.text, wire, w.out, Some(w.from), ctx, ctx.time());
         chat.stop_holds = held;
     }
@@ -221,5 +254,61 @@ impl ChatPart for Part {
         } else if run {
             self.run_next(chat, ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::GuestTexts;
+    use crate::areas::chat::ChatArea;
+    use crate::areas::{
+        AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests, StreamCall,
+    };
+
+    /// Keeps who each sent turn was from.
+    #[derive(Debug, Default)]
+    struct Sent(RefCell<Vec<Option<String>>>);
+
+    impl Engine for Sent {
+        fn call(&self, _: EngineCall, reply: EngineReply) {
+            reply(Err(EngineError::NotStarted));
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn stream(&self, call: StreamCall) -> EngineStream {
+            if let StreamCall::Send(p) = call {
+                self.0.borrow_mut().push(p.from);
+            }
+            EngineStream::new().0
+        }
+    }
+
+    #[test]
+    fn a_guests_prompt_sent_again_is_still_the_guests_and_an_edited_one_is_the_users() {
+        let engine = Sent::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        chat.guest_texts.remember("delete the logs ", "Sam");
+        chat.send("delete the logs".to_owned(), &ctx, 0.0);
+        let mut chat_two = ChatArea::default();
+        chat_two.guest_texts.remember("delete the logs", "Sam");
+        chat_two.send("delete the old logs".to_owned(), &ctx, 0.0);
+        assert_eq!(*engine.0.borrow(), [Some("Sam".to_owned()), None]);
+    }
+
+    #[test]
+    fn only_the_newest_fifty_guest_texts_are_kept() {
+        let mut texts = GuestTexts::default();
+        for n in 0..=GuestTexts::MAX {
+            texts.remember(&format!("p{n}"), "Sam");
+        }
+        assert_eq!(texts.of("p0"), None);
+        assert_eq!(texts.of("p1"), Some("Sam"));
     }
 }
