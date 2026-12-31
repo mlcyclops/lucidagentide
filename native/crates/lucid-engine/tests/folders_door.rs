@@ -27,7 +27,8 @@ console.log(JSON.stringify(wants.map((want) => ({ ok: true, data: listDir(want, 
 
 /// Answers as the dialog would, with what it was asked in `reason`.
 fn pick(opts: &NativePickOpts) -> NativePickResult {
-    let mut picked = pick_folder_like(opts.title.as_deref() == Some("cancel"));
+    let mut picked =
+        pick_folder_like((opts.title.as_deref() != Some("cancel")).then_some("/picked"));
     if opts.title.as_deref() == Some("none") {
         picked.supported = false;
         picked.path = None;
@@ -36,10 +37,10 @@ fn pick(opts: &NativePickOpts) -> NativePickResult {
     picked
 }
 
-fn pick_folder_like(cancel: bool) -> NativePickResult {
+fn pick_folder_like(folder: Option<&str>) -> NativePickResult {
     NativePickResult {
         supported: true,
-        path: (!cancel).then(|| "/picked".to_owned()),
+        path: folder.map(str::to_owned),
         reason: None,
     }
 }
@@ -83,7 +84,14 @@ fn made(at: &Path) {
 #[tokio::test]
 async fn every_listing_is_that_of_typescript() {
     let home = Folder::new();
-    for dir in ["work/.git", "Zeta", "alpha", ".hidden", "with space", "work/inner"] {
+    for dir in [
+        "work/.git",
+        "Zeta",
+        "alpha",
+        ".hidden",
+        "with space",
+        "work/inner",
+    ] {
         made(&home.0.join(dir));
     }
     std::fs::write(home.0.join("a-file"), "x").expect("written");
@@ -100,7 +108,10 @@ async fn every_listing_is_that_of_typescript() {
         Some(at("/missing")),
         Some("/".to_owned()),
     ];
-    let theirs = bun(TYPESCRIPT, &json!({ "home": home.0, "roots": null, "wants": wants }));
+    let theirs = bun(
+        TYPESCRIPT,
+        &json!({ "home": home.0, "roots": null, "wants": wants }),
+    );
     for (i, want) in wants.iter().enumerate() {
         let query = want.as_ref().map_or_else(String::new, |w| {
             let encoded: String = url::form_urlencoded::byte_serialize(w.as_bytes()).collect();
@@ -122,7 +133,11 @@ async fn a_managed_root_bounds_the_listing_as_in_typescript() {
     let policy = home.0.join("policy.json");
     std::fs::write(&policy, json!({ "workspaceRoots": [allowed] }).to_string()).expect("written");
     let door = front(&home, Some(policy)).await;
-    let wants = [None, Some(home.0.join("other")), Some(allowed.join("inner"))];
+    let wants = [
+        None,
+        Some(home.0.join("other")),
+        Some(allowed.join("inner")),
+    ];
     let theirs = bun(
         TYPESCRIPT,
         &json!({ "home": home.0, "roots": [allowed], "wants": wants }),
@@ -156,7 +171,11 @@ async fn the_dialog_answers_as_the_engine_does() {
     ] {
         let (status, answer) = send(&door, "POST", "/api/fs/pickfolder", TOKEN, body).await;
         let answer: Value = serde_json::from_slice(&answer).expect("JSON");
-        assert_eq!((status, answer), (200, json!({ "ok": true, "data": data })), "{body}");
+        assert_eq!(
+            (status, answer),
+            (200, json!({ "ok": true, "data": data })),
+            "{body}"
+        );
     }
     for body in ["", "null"] {
         let (status, _) = send(&door, "POST", "/api/fs/pickfolder", TOKEN, body).await;

@@ -90,6 +90,17 @@ pub enum ReachoutKind {
     ReportPrList,
 }
 
+/// Whether a commit from the commit panel may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(clippy::exhaustive_enums, reason = "a commit runs or does not")]
+pub enum CommitDecision {
+    /// It runs, and so do the repository's hooks.
+    Allow,
+    /// It is refused.
+    Block,
+}
+
 /// How a `/` command runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -342,19 +353,23 @@ impl InternalCalls {
     ///
     /// # Errors
     /// See [`Self::record_block`].
-    pub async fn record_commit(&self, allowed: bool, reason: &str) -> Result<(), CallError> {
+    pub async fn record_commit(
+        &self,
+        decision: CommitDecision,
+        reason: &str,
+    ) -> Result<(), CallError> {
         #[derive(Serialize)]
         struct Commit<'a> {
             #[serde(rename = "type")]
             kind: &'static str,
             tool: &'static str,
-            decision: &'static str,
+            decision: CommitDecision,
             reason: &'a str,
         }
         let body = Commit {
             kind: "exec_decision",
             tool: "git_ai.commit",
-            decision: if allowed { "allow" } else { "block" },
+            decision,
             reason,
         };
         let what = "a commit decision".into();

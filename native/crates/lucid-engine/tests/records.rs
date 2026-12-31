@@ -13,7 +13,7 @@ use std::time::Duration;
 use common::{AGAIN, Conn, Folder, SmallEngine, prove, soon, who};
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::internal::{
-    Block, CallError, CommandEvent, CommandMode, InternalCalls, ReachoutKind,
+    Block, CallError, CommandEvent, CommandMode, CommitDecision, InternalCalls, ReachoutKind,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -201,8 +201,11 @@ async fn kept_records_arrive_in_their_order_once_an_engine_is_up() {
 async fn a_commit_decision_is_a_security_event() {
     let stand = Stand::new();
     stand.come_up();
-    for (allowed, reason) in [(true, "hooks run: lane"), (false, "required isolation: lane")] {
-        assert_eq!(stand.calls.record_commit(allowed, reason).await, Ok(()));
+    for (decision, reason) in [
+        (CommitDecision::Allow, "hooks run: lane"),
+        (CommitDecision::Block, "required isolation: lane"),
+    ] {
+        assert_eq!(stand.calls.record_commit(decision, reason).await, Ok(()));
     }
     stand.until_arrived(2).await;
     let event = |decision: &str, reason: &str| {

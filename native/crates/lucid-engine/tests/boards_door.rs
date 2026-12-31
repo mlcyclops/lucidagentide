@@ -95,13 +95,22 @@ async fn every_answer_and_the_file_are_those_of_typescript() {
         ("/rename", json!({ "id": "b1", "name": "Ship" })),
         ("/rename", json!({ "id": ["b1"], "name": "Ship it" })),
         ("/rename", json!({ "id": "b9", "name": "Gone" })),
-        ("/agents", json!({ "id": "b1", "add": ["lane-1", "rs:node:task", "lane-1"] })),
-        ("/agents", json!({ "id": "b1", "add": ["lane-2"], "drop": ["lane-1"] })),
+        (
+            "/agents",
+            json!({ "id": "b1", "add": ["lane-1", "rs:node:task", "lane-1"] }),
+        ),
+        (
+            "/agents",
+            json!({ "id": "b1", "add": ["lane-2"], "drop": ["lane-1"] }),
+        ),
         ("/agents", json!({ "id": "b1", "add": ["not a key"] })),
         ("/agents", json!({ "id": "b1", "add": many })),
         ("/agents", json!({ "id": 1 })),
         ("/agents", json!([])),
-        ("/layout", json!({ "id": "b1", "layout": "focus", "focus": "lane-2" })),
+        (
+            "/layout",
+            json!({ "id": "b1", "layout": "focus", "focus": "lane-2" }),
+        ),
         ("/layout", json!({ "id": "all", "layout": "grid4" })),
         ("/layout", json!({ "id": "b1", "layout": "round" })),
         ("/move", json!({ "id": "b2", "to": 0 })),
@@ -120,12 +129,18 @@ async fn every_answer_and_the_file_are_those_of_typescript() {
     let theirs = bun(TYPESCRIPT, &json!({ "dir": typescript.0, "calls": calls }));
     for (i, (path, body)) in calls.iter().enumerate() {
         let method = if path == p { "GET" } else { "POST" };
-        let sent = if path == p { String::new() } else { body.to_string() };
+        let sent = if path == p {
+            String::new()
+        } else {
+            body.to_string()
+        };
         let (status, answer) = ask(&door, method, path, TOKEN, &sent).await;
         let answer: Value = serde_json::from_slice(&answer).expect("JSON");
         assert_eq!(json!([status, answer]), theirs[i], "{path} {body}");
     }
-    let file = |folder: &Folder| std::fs::read_to_string(folder.0.join("fleet-boards.json")).expect("saved");
+    let file = |folder: &Folder| {
+        std::fs::read_to_string(folder.0.join("fleet-boards.json")).expect("saved")
+    };
     assert_eq!(file(&rust), file(&typescript));
 }
 
@@ -134,7 +149,14 @@ async fn a_file_that_is_no_store_stays_as_it_is() {
     let data = Folder::new();
     std::fs::write(data.0.join("fleet-boards.json"), "{ not json").expect("written");
     let door = front(&data).await;
-    let (status, body) = ask(&door, "POST", "/api/fleet/boards/create", TOKEN, r#"{"name":"A"}"#).await;
+    let (status, body) = ask(
+        &door,
+        "POST",
+        "/api/fleet/boards/create",
+        TOKEN,
+        r#"{"name":"A"}"#,
+    )
+    .await;
     let body: Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!((status, &body["ok"]), (200, &json!(false)), "{body}");
     assert_eq!(
@@ -164,10 +186,20 @@ async fn a_change_waits_for_another_writer_of_the_file() {
     let file = data.0.join("fleet-boards.json");
     let release = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(!file.exists(), "nothing is written while another one holds the lock");
+        assert!(
+            !file.exists(),
+            "nothing is written while another one holds the lock"
+        );
         drop(held);
     });
-    let (status, _) = ask(&door, "POST", "/api/fleet/boards/create", TOKEN, r#"{"name":"A"}"#).await;
+    let (status, _) = ask(
+        &door,
+        "POST",
+        "/api/fleet/boards/create",
+        TOKEN,
+        r#"{"name":"A"}"#,
+    )
+    .await;
     release.join().expect("released");
     assert_eq!(status, 200);
 }
@@ -176,7 +208,9 @@ async fn a_change_waits_for_another_writer_of_the_file() {
 async fn every_route_needs_the_ui_token() {
     let data = Folder::new();
     let door = front(&data).await;
-    let routes = ["", "/agents", "/create", "/layout", "/move", "/prune", "/remove", "/rename"];
+    let routes = [
+        "", "/agents", "/create", "/layout", "/move", "/prune", "/remove", "/rename",
+    ];
     for route in routes {
         let method = if route.is_empty() { "GET" } else { "POST" };
         let path = format!("/api/fleet/boards{route}");

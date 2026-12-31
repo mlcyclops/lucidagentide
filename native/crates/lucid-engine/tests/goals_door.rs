@@ -139,7 +139,11 @@ fn workspace(at: &Path) {
             "# Goal loop: {goal}\n\n- condition: tests pass\n{more}- status: running\n\n## Iteration 1\nwork\n\n## Iteration 2\nmore\n"
         )
     };
-    put(&loops, "a1-first.md", &memory("First", "- verify: `make test`\n"));
+    put(
+        &loops,
+        "a1-first.md",
+        &memory("First", "- verify: `make test`\n"),
+    );
     put(&loops, "a2-second.md", &memory("Second \u{e9}", ""));
     put(
         &loops,
@@ -162,7 +166,7 @@ fn workspace(at: &Path) {
         json!({ "ts": 1_790_000_000_000_u64 + u64::from(n), "id": format!("r{n}"), "goal": "g", "outcome": outcome,
             "outcomeReason": reason, "iterations": n, "maxIters": 9, "durationMs": 1000 * n + 1, "tools": 3,
             "toolsByType": { "read": 2, "bash": 1 }, "added": n, "removed": 1, "hasLoc": true, "errors": 0,
-            "websites": 0, "spendUsd": 0.125, "hasSpend": n % 2 == 0 })
+            "websites": 0, "spendUsd": 0.125, "hasSpend": n.is_multiple_of(2) })
         .to_string()
     };
     let mut log: Vec<String> = (1..=12)
@@ -174,7 +178,7 @@ fn workspace(at: &Path) {
         .collect();
     log.push("not json".to_owned());
     log.push(json!({ "id": 3, "goal": "g", "outcome": "met" }).to_string());
-    put(&loops, "run-log.jsonl", &(log.join("\n") + "\n"));
+    put(&loops, "run-log.jsonl", &format!("{}\n", log.join("\n")));
 }
 
 #[tokio::test]
@@ -204,7 +208,10 @@ async fn every_read_is_that_of_typescript() {
     assert_eq!(theirs[0]["data"].as_array().map(Vec::len), Some(2));
     assert_eq!(theirs[1]["data"].as_array().map(Vec::len), Some(2));
     assert_eq!(theirs[7]["data"]["stats"]["runs"], 12);
-    assert_eq!(theirs[8]["data"]["branches"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        theirs[8]["data"]["branches"].as_array().map(Vec::len),
+        Some(2)
+    );
 }
 
 #[tokio::test]

@@ -116,8 +116,14 @@ impl GoalReads {
                 .map_err(|e| e.to_string())
         });
         let git = HostGit {
-            git: git_exe::find(&self.env).map(PathBuf::from).unwrap_or_default(),
-            env: self.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<BTreeMap<_, _>>(),
+            git: git_exe::find(&self.env)
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            env: self
+                .env
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect::<BTreeMap<_, _>>(),
             provider_names: names,
             data_root: engine_data_root(
                 self.env.get("LUCID_DATA_ROOT").map(String::as_str),

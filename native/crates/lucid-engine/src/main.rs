@@ -37,31 +37,31 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
+use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
-use lucid_engine::boards::FleetBoards;
-use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::incidents::Incidents;
-use lucid_engine::local::Local;
-use lucid_engine::market::Market;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::link::SocketFolder;
+use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
+use lucid_engine::market::Market;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::proof::random_hex;
-use lucid_engine::system::System;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
+use lucid_engine::system::System;
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::settings_file;
@@ -304,7 +304,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_internal(calls.clone())
                 .with_skills(skills)
                 .with_reports(reports)
-                .with_locals(told.main_token.clone(), local_groups(&group, &command.folder, calls));
+                .with_locals(
+                    told.main_token.clone(),
+                    local_groups(&group, &command.folder, calls),
+                );
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -401,8 +404,8 @@ fn reports_group(
 
 /// The commit panel's decisions go to the audit of the TypeScript engine, in the order they were made.
 fn commit_audit(calls: InternalCalls) -> git_ai::Audit {
-    Box::new(move |allowed, reason| {
-        if let Err(e) = Handle::current().block_on(calls.record_commit(allowed, reason)) {
+    Box::new(move |decision, reason| {
+        if let Err(e) = Handle::current().block_on(calls.record_commit(decision, reason)) {
             log(format_args!("a commit decision is not in the audit: {e}"));
         }
     })

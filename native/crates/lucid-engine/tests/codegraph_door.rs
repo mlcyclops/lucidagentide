@@ -44,11 +44,23 @@ fn put(at: &Path, text: &str) {
 }
 
 fn workspace(root: &Path) {
-    put(&root.join("src/a.ts"), "import { b } from \"./b\";\nexport function a() { return b(); }\n");
-    put(&root.join("src/b.ts"), "export function b() { return 1; }\n");
-    put(&root.join("lib/c.js"), "const a = require('../src/a');\nexport const c = () => a;\n");
+    put(
+        &root.join("src/a.ts"),
+        "import { b } from \"./b\";\nexport function a() { return b(); }\n",
+    );
+    put(
+        &root.join("src/b.ts"),
+        "export function b() { return 1; }\n",
+    );
+    put(
+        &root.join("lib/c.js"),
+        "const a = require('../src/a');\nexport const c = () => a;\n",
+    );
     put(&root.join("lib/index.ts"), "export * from \"./c\";\n");
-    put(&root.join("node_modules/x/index.js"), "export const x = 1;\n");
+    put(
+        &root.join("node_modules/x/index.js"),
+        "export const x = 1;\n",
+    );
 }
 
 struct Front {
@@ -76,7 +88,8 @@ async fn front(home: &Folder, root: &Path) -> Front {
                 seen.lock()
                     .expect("lock poisoned")
                     .push(format!("{line} {}", String::from_utf8_lossy(&body)));
-                c.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nthem").await;
+                c.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nthem")
+                    .await;
             }
         }
     })
@@ -92,7 +105,13 @@ async fn front(home: &Folder, root: &Path) -> Front {
     }
 }
 
-async fn send(front: &Front, method: &str, target: &str, token: &str, body: &str) -> (u16, Vec<u8>) {
+async fn send(
+    front: &Front,
+    method: &str,
+    target: &str,
+    token: &str,
+    body: &str,
+) -> (u16, Vec<u8>) {
     let addr = front.door.addr;
     let (status, _, body) = Conn::open(addr)
         .await
@@ -109,7 +128,11 @@ async fn send(front: &Front, method: &str, target: &str, token: &str, body: &str
 fn timeless(mut answer: Value) -> Value {
     if let Some(data) = answer["data"].as_object_mut() {
         let at = data.remove("updatedAt").expect("a time");
-        assert_eq!(at.as_u64() > Some(0), data["ingested"] == true);
+        assert_eq!(
+            at.as_u64() > Some(0),
+            data["ingested"] == true,
+            "a time only for a graph that was built"
+        );
         for key in ["nodes", "edges"] {
             data[key]
                 .as_array_mut()
@@ -138,19 +161,31 @@ async fn every_answer_is_that_of_typescript() {
     for (i, (method, level)) in steps.into_iter().enumerate() {
         if (method, level) == ("POST", "symbol") {
             // Lent: the request goes on as it came; its effect is the one bun made.
-            let (status, body) =
-                send(&front, method, "/api/codegraph", TOKEN, r#"{"level":"symbol"}"#).await;
+            let (status, body) = send(
+                &front,
+                method,
+                "/api/codegraph",
+                TOKEN,
+                r#"{"level":"symbol"}"#,
+            )
+            .await;
             assert_eq!((status, &body[..]), (200, &b"them"[..]));
             let symbols = ".omp/codegraph-symbol.json";
             let built = std::fs::read_to_string(typescript.0.join(symbols)).expect("built");
             let root = |f: &Folder| f.0.to_str().expect("text").to_owned();
-            put(&rust.0.join(symbols), &built.replace(&root(&typescript), &root(&rust)));
+            put(
+                &rust.0.join(symbols),
+                &built.replace(&root(&typescript), &root(&rust)),
+            );
             continue;
         }
         let (target, sent) = if method == "GET" {
             (format!("/api/codegraph?level={level}"), String::new())
         } else {
-            ("/api/codegraph".to_owned(), json!({ "level": level }).to_string())
+            (
+                "/api/codegraph".to_owned(),
+                json!({ "level": level }).to_string(),
+            )
         };
         let (status, body) = send(&front, method, &target, TOKEN, &sent).await;
         let ours: Value = serde_json::from_slice(&body).expect("JSON");

@@ -43,10 +43,7 @@ impl FleetBoards {
     }
 
     /// The reply to a change: the whole boards, or the refusal in plain words.
-    fn update(
-        &self,
-        change: impl FnOnce(&Boards) -> Result<Boards, BoardsError>,
-    ) -> Outcome {
+    fn update(&self, change: impl FnOnce(&Boards) -> Result<Boards, BoardsError>) -> Outcome {
         let _lock = match group_lock(&self.dir, WRITE_LOCK, LOCK_WAIT) {
             Ok(Some(lock)) => lock,
             Ok(None) => return Outcome::failed(&"another program is changing the boards"),

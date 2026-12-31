@@ -33,12 +33,12 @@ pub mod bundled;
 pub mod codegraph;
 pub mod compare;
 pub mod engine;
-pub mod folders;
-pub mod git_ai;
-pub mod goals;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
+pub mod folders;
+pub mod git_ai;
+pub mod goals;
 mod health;
 pub mod incidents;
 pub mod internal;
@@ -56,8 +56,8 @@ pub mod proxy;
 pub mod reports;
 pub mod settings_link;
 pub mod skills;
-pub mod system;
 pub mod start_line;
+pub mod system;
 pub mod usage;
 pub mod voice;
 pub mod workspace;

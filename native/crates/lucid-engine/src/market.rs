@@ -39,7 +39,10 @@ fn done(data: &Value) -> Outcome {
 
 /// `fail(status, error)`: the words are fixed, and no reply names a value.
 fn fail(status: StatusCode, error: &str) -> Outcome {
-    Outcome::Unstored(status, json!({ "ok": false, "error": error }).to_string().into())
+    Outcome::Unstored(
+        status,
+        json!({ "ok": false, "error": error }).to_string().into(),
+    )
 }
 
 fn view(view: &AuthView) -> Value {

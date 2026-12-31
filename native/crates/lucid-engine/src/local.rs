@@ -57,7 +57,11 @@ impl Asker {
 
 /// A number as `JSON.stringify` writes it: a whole one without a fraction, and what is not finite as `null`.
 #[must_use]
-#[expect(clippy::cast_possible_truncation, reason = "a whole number in range")]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::as_conversions,
+    reason = "a whole number in range"
+)]
 pub fn number(x: f64) -> Value {
     if x.fract() == 0.0 && x.abs() < 9e15 {
         Value::from(x as i64)

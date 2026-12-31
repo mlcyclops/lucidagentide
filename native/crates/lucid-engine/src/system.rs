@@ -13,9 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lucid_base::child::run_bounded;
-use lucid_base::system_profile::{
-    CpuInfo, ProfileIo, assess_system, sample_system, top_processes,
-};
+use lucid_base::system_profile::{CpuInfo, ProfileIo, assess_system, sample_system, top_processes};
 use serde_json::{Value, json};
 
 use crate::local::{Asked, Local, Outcome};
@@ -50,8 +48,14 @@ fn processors(stat: &str, cpuinfo: &str, clock_khz: impl Fn(&str) -> Option<u64>
             let ticks: Vec<f64> = fields.map(|f| f.parse().unwrap_or(0.0)).collect();
             let time = |at: usize| ticks.get(at).copied().unwrap_or(0.0) * TICK_MS;
             // user, nice, system, idle, iowait (not counted), irq.
-            let times = [("user", 0), ("nice", 1), ("sys", 2), ("idle", 3), ("irq", 5)]
-                .map(|(state, at)| (state.to_owned(), time(at)));
+            let times = [
+                ("user", 0),
+                ("nice", 1),
+                ("sys", 2),
+                ("idle", 3),
+                ("irq", 5),
+            ]
+            .map(|(state, at)| (state.to_owned(), time(at)));
             Some(CpuInfo {
                 model: models.next().unwrap_or("unknown").to_owned(),
                 speed: clock_khz(name)
@@ -96,9 +100,9 @@ impl ProfileIo for Proc {
 
 /// One `ps` listing. The program and its arguments are fixed.
 fn listing(argv: &[String]) -> io::Result<String> {
-    let (program, args) = argv.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    let (program, rest) = argv.split_first().ok_or(io::ErrorKind::InvalidInput)?;
     let mut command = Command::new(program);
-    command.args(args);
+    command.args(rest);
     let ran = run_bounded(command, LISTING_WAIT, LISTING_MOST)?;
     if ran.code != Some(0) {
         return Err(io::Error::other("ps failed"));
@@ -113,7 +117,9 @@ fn read() -> Value {
     let env: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let procs: Vec<Value> = top_processes("linux", &env, listing, MOST_PROCESSES)
         .into_iter()
-        .map(|p| json!({ "name": p.name, "count": p.count, "memMB": p.mem_mb, "cpuSec": p.cpu_sec }))
+        .map(
+            |p| json!({ "name": p.name, "count": p.count, "memMB": p.mem_mb, "cpuSec": p.cpu_sec }),
+        )
         .collect();
     json!({
         "snap": {
@@ -185,7 +191,10 @@ mod tests {
                 ("irq", 395_240.0),
             ]
         );
-        assert_eq!(memory("MemTotal: 2 kB\nMemAvailable:  3 kB\n", "MemAvailable"), 3072);
+        assert_eq!(
+            memory("MemTotal: 2 kB\nMemAvailable:  3 kB\n", "MemAvailable"),
+            3072
+        );
         assert_eq!(memory("", "MemTotal"), 0);
     }
 }

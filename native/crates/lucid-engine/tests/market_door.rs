@@ -94,7 +94,8 @@ async fn front(dir: &Path) -> Front {
                 let _ = c.body(&head).await;
                 let line = head.split(" HTTP/").next().expect("a line").to_owned();
                 seen.lock().expect("lock poisoned").push(line);
-                c.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nthem").await;
+                c.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nthem")
+                    .await;
             }
         }
     })
@@ -111,7 +112,13 @@ async fn front(dir: &Path) -> Front {
     }
 }
 
-async fn send(front: &Front, method: &str, path: &str, token: &str, body: &str) -> (u16, String, Vec<u8>) {
+async fn send(
+    front: &Front,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: &str,
+) -> (u16, String, Vec<u8>) {
     let addr = front.door.addr;
     Conn::open(addr)
         .await
@@ -127,10 +134,15 @@ async fn answer(front: &Front, call: &(&str, &str, String)) -> Value {
     let (method, path, body) = call;
     let (status, head, body) = send(front, method, path, TOKEN, body).await;
     let body: Value = serde_json::from_slice(&body).expect("JSON");
-    json!([status, body, header(&head, "content-type"), header(&head, "cache-control")])
+    json!([
+        status,
+        body,
+        header(&head, "content-type"),
+        header(&head, "cache-control")
+    ])
 }
 
-fn record(more: Value) -> String {
+fn record(more: &Value) -> String {
     let mut record = json!({ "idToken": "made-up-id", "expiresAt": 1_790_000_000_000_u64,
         "refreshToken": "made-up-refresh" });
     for (k, v) in more.as_object().expect("an object") {
@@ -149,22 +161,49 @@ async fn every_answer_is_that_of_typescript() {
     let calls: Vec<(&str, &str, String)> = vec![
         ("GET", auth, String::new()),
         ("GET", receipts, String::new()),
-        ("POST", auth, record(json!({ "email": "a@example.com" }))),
+        ("POST", auth, record(&json!({ "email": "a@example.com" }))),
         ("GET", auth, String::new()),
-        ("POST", auth, record(json!({ "driveToken": "made-up-drive", "driveExpiresAt": 1_790_000_100_000_u64 }))),
+        (
+            "POST",
+            auth,
+            record(
+                &json!({ "driveToken": "made-up-drive", "driveExpiresAt": 1_790_000_100_000_u64 }),
+            ),
+        ),
         ("GET", auth, String::new()),
-        ("POST", auth, record(json!({ "expiresAt": 0 }))),
+        ("POST", auth, record(&json!({ "expiresAt": 0 }))),
         ("POST", auth, "{}".to_owned()),
         ("POST", auth, "[1]".to_owned()),
         ("POST", auth, "not json".to_owned()),
         ("POST", auth, String::new()),
-        ("POST", auth, format!("{{\"record\":\"{}\"}}", "x".repeat(70_000))),
-        ("POST", receipts, json!({ "set": { "b-world": 2, "a.world_1": 1, "Bad": 3, "c": "4", "d": -1 } }).to_string()),
+        (
+            "POST",
+            auth,
+            format!("{{\"record\":\"{}\"}}", "x".repeat(70_000)),
+        ),
+        (
+            "POST",
+            receipts,
+            json!({ "set": { "b-world": 2, "a.world_1": 1, "Bad": 3, "c": "4", "d": -1 } })
+                .to_string(),
+        ),
         ("GET", receipts, String::new()),
-        ("POST", receipts, json!({ "set": { "b-world": 1, "a.world_1": 9 }, "drop": ["b-world", 7] }).to_string()),
+        (
+            "POST",
+            receipts,
+            json!({ "set": { "b-world": 1, "a.world_1": 9 }, "drop": ["b-world", 7] }).to_string(),
+        ),
         ("GET", receipts, String::new()),
-        ("POST", receipts, json!({ "set": [], "drop": "x" }).to_string()),
-        ("POST", receipts, json!({ "drop": ["a.world_1"] }).to_string()),
+        (
+            "POST",
+            receipts,
+            json!({ "set": [], "drop": "x" }).to_string(),
+        ),
+        (
+            "POST",
+            receipts,
+            json!({ "drop": ["a.world_1"] }).to_string(),
+        ),
         ("GET", receipts, String::new()),
         ("GET", clear, String::new()),
         ("PUT", auth, "{}".to_owned()),
@@ -187,7 +226,11 @@ async fn each_side_reads_the_vault_the_other_wrote() {
     let front = front(&dir.0).await;
     let (auth, receipts) = ("/api/market/auth", "/api/market/receipts");
     let written: Vec<(&str, &str, String)> = vec![
-        ("POST", auth, record(json!({ "email": "rust@example.com" }))),
+        (
+            "POST",
+            auth,
+            record(&json!({ "email": "rust@example.com" })),
+        ),
         ("POST", receipts, r#"{"set":{"w1":5}}"#.to_owned()),
     ];
     for call in &written {
@@ -213,7 +256,12 @@ async fn renewing_is_left_to_typescript_and_the_token_is_needed() {
     let renew = "/api/market/auth/renew";
     let (status, _, body) = send(&front, "POST", renew, TOKEN, "{}").await;
     assert_eq!((status, &body[..]), (200, &b"them"[..]));
-    for path in ["/api/market/auth", "/api/market/auth/clear", renew, "/api/market/receipts"] {
+    for path in [
+        "/api/market/auth",
+        "/api/market/auth/clear",
+        renew,
+        "/api/market/receipts",
+    ] {
         let (status, _, _) = send(&front, "POST", path, "no", "{}").await;
         assert_eq!(status, 403, "{path}");
     }
@@ -221,5 +269,8 @@ async fn renewing_is_left_to_typescript_and_the_token_is_needed() {
         *front.passed.lock().expect("lock poisoned"),
         ["POST /api/market/auth/renew"]
     );
-    assert!(!dir.0.join("lucid-engine-vault").exists(), "nothing opened a vault");
+    assert!(
+        !dir.0.join("lucid-engine-vault").exists(),
+        "nothing opened a vault"
+    );
 }

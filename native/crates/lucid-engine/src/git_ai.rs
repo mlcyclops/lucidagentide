@@ -15,12 +15,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
 use lucid_policy::incident_store::engine_data_root;
-use lucid_policy::managed_config::{
-    Policy, PolicySources, load_policy, managed_require_isolation,
-};
+use lucid_policy::managed_config::{Policy, PolicySources, load_policy, managed_require_isolation};
 use lucid_workspace::host_git::{Hooks, HostGit, HostGitOptions, HostGitResult};
 use serde_json::{Value, json};
 
+use crate::internal::CommitDecision;
 use crate::local::{Asked, Asker, Local, Outcome};
 use crate::usage::git_exe;
 use crate::workspace::Workspace;
@@ -50,7 +49,7 @@ const UNKNOWN_LANE: &str = "That agent is gone. Refresh the fleet and try again.
 const NOT_A_REPO: &str = "This agent's folder is not a git repository.";
 
 /// Puts a decision about a commit into the audit: whether it may run, and why.
-pub type Audit = Box<dyn Fn(bool, &str) + Send + Sync>;
+pub type Audit = Box<dyn Fn(CommitDecision, &str) + Send + Sync>;
 
 /// The commit panel.
 pub struct GitAi {
@@ -230,8 +229,7 @@ fn refused_commit(kind: &str, text: &str, failure: &Value) -> Outcome {
 }
 
 fn hook_runs(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|m| m.is_file() && executable(&m))
+    path.metadata().is_ok_and(|m| m.is_file() && executable(&m))
 }
 
 #[cfg(unix)]
@@ -407,8 +405,8 @@ impl GitAi {
         })
     }
 
-    fn record(&self, allowed: bool, reason: &str) {
-        (self.audit)(allowed, head(reason, REASON_MAX));
+    fn record(&self, decision: CommitDecision, reason: &str) {
+        (self.audit)(decision, head(reason, REASON_MAX));
     }
 
     fn status(&self, lane: &str) -> Outcome {
@@ -424,8 +422,10 @@ impl GitAi {
             String::new()
         };
         let failure = self.failures().get(lane).cloned();
-        done(&json!({ "branch": branch, "files": files, "filesMore": more, "hooks": repo.hooks(),
-            "failure": failure, "commitBlocked": self.commit_blocked(&repo) }))
+        done(
+            &json!({ "branch": branch, "files": files, "filesMore": more, "hooks": repo.hooks(),
+            "failure": failure, "commitBlocked": self.commit_blocked(&repo) }),
+        )
     }
 
     fn failures(&self) -> std::sync::MutexGuard<'_, HashMap<String, Value>> {
@@ -434,7 +434,7 @@ impl GitAi {
 
     fn commit(&self, lane: &str, message: Option<&str>) -> Outcome {
         if let Some((reason, why)) = self.policy_blocks() {
-            self.record(false, &format!("{why}: {lane}"));
+            self.record(CommitDecision::Block, &format!("{why}: {lane}"));
             return refuse(&reason);
         }
         let message = message.unwrap_or_default().replace("\r\n", "\n");
@@ -455,7 +455,7 @@ impl GitAi {
             return refused_commit(kind, failure_text(kind), &Value::Null);
         }
         if let Some(why) = self.commit_blocked(&repo) {
-            self.record(false, &format!("repository config: {lane}"));
+            self.record(CommitDecision::Block, &format!("repository config: {lane}"));
             return refuse(&why);
         }
         let hooks = repo.hooks();
@@ -465,12 +465,12 @@ impl GitAi {
             hooks.join(", ")
         };
         self.record(
-            true,
+            CommitDecision::Allow,
             &format!("Commit runs the repository's own hooks on the host ({listed}): {lane}"),
         );
         let ran = repo.run(&["commit", "-m", message], COMMIT_WAIT, Hooks::Repository);
         if let Some(why) = &ran.refused {
-            self.record(false, &format!("repository config: {lane}"));
+            self.record(CommitDecision::Block, &format!("repository config: {lane}"));
             return refuse(why);
         }
         if ran.code == 0 {
@@ -554,7 +554,10 @@ impl Local for GitAi {
         let Ok(Value::Object(body)) = serde_json::from_str::<Value>(&text) else {
             return Outcome::error(StatusCode::BAD_REQUEST, "a JSON body is required");
         };
-        let lane = body.get("laneId").and_then(Value::as_str).unwrap_or_default();
+        let lane = body
+            .get("laneId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if lane.is_empty() {
             return Outcome::Status(
                 StatusCode::OK,
@@ -563,9 +566,7 @@ impl Local for GitAi {
         }
         match asked.path {
             "/api/git-ai/status" => self.status(lane),
-            "/api/git-ai/commit" => {
-                self.commit(lane, body.get("message").and_then(Value::as_str))
-            }
+            "/api/git-ai/commit" => self.commit(lane, body.get("message").and_then(Value::as_str)),
             _ => Outcome::error(StatusCode::NOT_FOUND, "unknown route"),
         }
     }

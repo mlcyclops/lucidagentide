@@ -49,7 +49,12 @@ async fn get(door: &Door, target: &str, token: &str) -> (u16, Vec<u8>) {
 }
 
 fn keys(value: &Value) -> Vec<&str> {
-    let mut keys: Vec<&str> = value.as_object().expect("an object").keys().map(String::as_str).collect();
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
     keys.sort_unstable();
     keys
 }
@@ -62,14 +67,26 @@ async fn the_reading_has_the_shape_and_the_fixed_values_of_typescript() {
     let ours: Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!((status, &ours["ok"]), (200, &json!(true)));
     for part in ["snap", "verdict"] {
-        assert_eq!(keys(&ours["data"][part]), keys(&theirs["data"][part]), "{part}");
+        assert_eq!(
+            keys(&ours["data"][part]),
+            keys(&theirs["data"][part]),
+            "{part}"
+        );
     }
     for fixed in ["cpuModel", "cores", "memTotalMB"] {
-        assert_eq!(ours["data"]["snap"][fixed], theirs["data"]["snap"][fixed], "{fixed}");
+        assert_eq!(
+            ours["data"]["snap"][fixed], theirs["data"]["snap"][fixed],
+            "{fixed}"
+        );
     }
-    let busy = ours["data"]["snap"]["cpuBusyPct"].as_u64().expect("sampled");
+    let busy = ours["data"]["snap"]["cpuBusyPct"]
+        .as_u64()
+        .expect("sampled");
     assert!(busy <= 100);
-    assert_eq!(keys(&ours["data"]["procs"][0]), keys(&theirs["data"]["procs"][0]));
+    assert_eq!(
+        keys(&ours["data"]["procs"][0]),
+        keys(&theirs["data"]["procs"][0])
+    );
 
     // A second request within five seconds gets the same reading.
     let (_, again) = get(&door, "/api/system", TOKEN).await;

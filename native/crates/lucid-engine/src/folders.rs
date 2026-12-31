@@ -57,9 +57,9 @@ impl Folders {
     }
 
     fn list(&self, asked: &Asked<'_>) -> Outcome {
-        let roots = self.roots.get_or_init(|| {
-            managed_workspace_roots(load_policy(&self.policy).policy.config())
-        });
+        let roots = self
+            .roots
+            .get_or_init(|| managed_workspace_roots(load_policy(&self.policy).policy.config()));
         let listing = list_dir(
             asked.param("path").as_deref(),
             &FsDeps {

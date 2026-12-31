@@ -495,16 +495,7 @@ impl FrontDoor {
         if owner == Some(Owner::Rust)
             && let Some(own) = own
         {
-            let own = Arc::clone(own);
-            if !token_valid(ui_token(request.headers()), &self.ui_token) {
-                return Err(Refusal::Unauthorized);
-            }
-            let asked = local::Asked::new(request.method().as_str(), &path, request.uri().query());
-            return if own.takes(&asked) {
-                self.start_local(own, request, path, label).map(Started::Own)
-            } else {
-                self.pass_on(request, &path, label, talk)
-            };
+            return self.start_group(Arc::clone(own), request, path, label, talk);
         }
         if owner == Some(Owner::Rust) && name == Some("incidents") {
             return self.start_incidents(request, &path);
@@ -843,6 +834,28 @@ impl FrontDoor {
     }
 
     /// A request of a group that answers on its own.
+    /// A request of a group that answers on its own: checked for the UI token, then answered here, or passed on when
+    /// it is a lent route.
+    fn start_group(
+        &self,
+        group: Arc<dyn Local>,
+        request: Request<Incoming>,
+        path: String,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Started, Refusal> {
+        if !token_valid(ui_token(request.headers()), &self.ui_token) {
+            return Err(Refusal::Unauthorized);
+        }
+        let asked = local::Asked::new(request.method().as_str(), &path, request.uri().query());
+        if group.takes(&asked) {
+            self.start_local(group, request, path, label)
+                .map(Started::Own)
+        } else {
+            self.pass_on(request, &path, label, talk)
+        }
+    }
+
     fn start_local(
         &self,
         group: Arc<dyn Local>,

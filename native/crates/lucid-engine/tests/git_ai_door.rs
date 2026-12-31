@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use common::{Conn, Door, Folder, SmallEngine, bun, door_with, header, up};
 use lucid_engine::git_ai::GitAi;
+use lucid_engine::internal::CommitDecision;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
@@ -180,7 +181,8 @@ async fn front(side: &Side, policy: Option<PathBuf>) -> Front {
             variable: policy,
             registry: GroupPolicy::Absent,
         },
-        Box::new(move |allowed, reason| {
+        Box::new(move |decision, reason| {
+            let allowed = decision == CommitDecision::Allow;
             records
                 .lock()
                 .expect("lock poisoned")
@@ -202,7 +204,13 @@ async fn front(side: &Side, policy: Option<PathBuf>) -> Front {
     }
 }
 
-async fn send(front: &Front, method: &str, path: &str, token: &str, body: &str) -> (u16, String, Vec<u8>) {
+async fn send(
+    front: &Front,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: &str,
+) -> (u16, String, Vec<u8>) {
     let addr = front.door.addr;
     Conn::open(addr)
         .await
@@ -284,19 +292,30 @@ async fn compare(steps: &[Step], policy: Option<PathBuf>) -> Vec<Value> {
     {
         assert_eq!(*ours, alike(theirs.clone(), &typescript), "answer {i}");
     }
-    assert_eq!(ours.len(), theirs["out"].as_array().expect("answers").len());
+    assert_eq!(
+        ours.len(),
+        theirs["out"].as_array().expect("answers").len(),
+        "as many answers"
+    );
     let audit = json!(*front.audit.lock().expect("lock poisoned"));
     assert_eq!(
         alike(audit, &rust),
         alike(theirs["audit"].clone(), &typescript),
         "the audit"
     );
-    assert!(front.passed.lock().expect("lock poisoned").is_empty());
+    assert!(
+        front.passed.lock().expect("lock poisoned").is_empty(),
+        "nothing went on"
+    );
     ours
 }
 
 fn status(lane: &str) -> Step {
-    Step::Ask("POST", "/api/git-ai/status", json!({ "laneId": lane }).to_string())
+    Step::Ask(
+        "POST",
+        "/api/git-ai/status",
+        json!({ "laneId": lane }).to_string(),
+    )
 }
 
 fn commit(message: &str) -> Step {
@@ -338,7 +357,10 @@ async fn status_and_commit_are_those_of_typescript() {
             Step::Write(pre, "#!/bin/sh\nexit 1\n".to_owned()),
             commit("a silent hook"),
             Step::Remove(pre),
-            Step::Write(message, "#!/bin/sh\necho 'commit-msg: bad subject' >&2\nexit 1\n".to_owned()),
+            Step::Write(
+                message,
+                "#!/bin/sh\necho 'commit-msg: bad subject' >&2\nexit 1\n".to_owned(),
+            ),
             Step::Run(message),
             commit("a bad subject"),
             Step::Remove(message),
@@ -369,7 +391,11 @@ async fn status_and_commit_are_those_of_typescript() {
 async fn the_organization_policy_turns_commits_off() {
     let folder = Folder::new();
     let isolation = folder.0.join("isolation.json");
-    std::fs::write(&isolation, r#"{"security":{"exec":{"requireIsolation":true}}}"#).expect("writes");
+    std::fs::write(
+        &isolation,
+        r#"{"security":{"exec":{"requireIsolation":true}}}"#,
+    )
+    .expect("writes");
     let damaged = folder.0.join("damaged.json");
     std::fs::write(&damaged, "{").expect("writes");
     for policy in [isolation, damaged] {
@@ -391,7 +417,11 @@ async fn the_draft_is_left_to_typescript_and_the_token_is_needed() {
     let body = r#"{"laneId":"repo"}"#;
     let (status, _, answer) = send(&front, "POST", "/api/git-ai/draft", TOKEN, body).await;
     assert_eq!((status, &answer[..]), (200, &b"them"[..]));
-    for path in ["/api/git-ai/status", "/api/git-ai/commit", "/api/git-ai/draft"] {
+    for path in [
+        "/api/git-ai/status",
+        "/api/git-ai/commit",
+        "/api/git-ai/draft",
+    ] {
         let (status, _, _) = send(&front, "POST", path, "no", body).await;
         assert_eq!(status, 403, "{path}");
     }
