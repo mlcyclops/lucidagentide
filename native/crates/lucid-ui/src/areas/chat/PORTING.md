@@ -493,8 +493,9 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 
 - A retry never overwrites or sends along a draft in the composer; "<model> & retry" sends only once the engine confirmed the switch, and only when no other turn ran meanwhile. app.ts sends even after a refused switch.
 - Each switch button works once per card; a double click sends one switch and one prompt.
-- A held prompt stands after the thread with its card, not inside it, and leaves when it is sent. Its files stay in the tray as sending; "Stop waiting" gives them back.
-- A new or other session gives a held prompt back to the composer; app.ts drops it.
+- A held prompt stands after the thread with its card, not inside it, and leaves when it is sent. Its pictures and files leave the message box with it, show under its words and go out with it only. "Stop waiting" leaves plain words in the thread; a prompt with pictures or files returns whole to the message box, or to the staged prompts behind a newer draft, where only Send now runs it.
+- A new or other session gives a held prompt back to the composer; app.ts drops it. A prompt the engine did not take also returns with its pictures and files, behind a newer draft too.
+- When a share ends, no guest's prompt goes out by itself any more: a wait for the link ends, a pressed model or account switch still happens but sends nothing after it, and a guest's staged prompt waits for Send now. While the share is being stopped they rest. The user can still send one by a press.
 - The computer's own online/offline report is not read (egui has none); the engine's probe decides.
 - A prompt sent again keeps who wrote it. app.ts keeps `guestPrompts` for the same, and here a guest's text also never expands "/" commands.
 - A turn that carried pictures or files is not sent again without them: the prompt returns to the composer with a note. app.ts resends the text alone.

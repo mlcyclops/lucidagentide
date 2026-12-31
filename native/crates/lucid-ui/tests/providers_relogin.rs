@@ -164,6 +164,7 @@ impl Engine for Fake {
                 json!({ "ui": if on { "auto" } else { "agent" },
                     "fullAuto": { "allowed": true, "accepted": true, "guests": true } })
             }),
+            "/api/session/busy" => Some(json!({ "busy": null, "sessionId": null })),
             "/api/asksage" => Some(json!({ "configured": false, "only": false })),
             "/api/managed" => Some(json!({ "asksageOnly": false })),
             _ => None,

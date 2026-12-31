@@ -98,6 +98,45 @@ fn nothing_to_lose_closes_at_once() {
 }
 
 #[test]
+fn what_was_typed_under_the_splash_is_asked_about() {
+    let mut shell = Shell::new(Box::new(Hung::default()));
+    shell.type_ahead(vec![egui::Event::Text("fix the login test".to_owned())]);
+    // As the splash does it: the shell is asked and shows its question, and is not drawn.
+    let mut h = Harness::builder()
+        .with_size(Vec2::from(START_SIZE))
+        .build_ui_state(
+            |ui, shell: &mut Shell| {
+                shell.logic(ui.ctx());
+                shell.close_question(ui);
+            },
+            shell,
+        );
+    h.run_steps(2);
+    assert!(close(&mut h), "held back");
+    assert!(h.query_by_label_contains(DRAFT).is_some());
+}
+
+#[test]
+fn keys_that_write_nothing_do_not_hold_the_splash() {
+    let mut shell = Shell::new(Box::new(Hung::default()));
+    shell.type_ahead(vec![
+        egui::Event::Text("  ".to_owned()),
+        egui::Event::Key {
+            key: Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    let mut h = Harness::builder()
+        .with_size(Vec2::from(START_SIZE))
+        .build_ui_state(|ui, shell: &mut Shell| shell.logic(ui.ctx()), shell);
+    h.run_steps(2);
+    assert!(!close(&mut h));
+}
+
+#[test]
 fn a_draft_is_asked_about_once_and_stay_keeps_it() {
     for theme in ["lucid-dark", "lucid-light"] {
         for size in [MIN_SIZE, START_SIZE, [1920.0, 1080.0], [2560.0, 1440.0]] {

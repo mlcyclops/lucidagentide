@@ -531,11 +531,12 @@ impl Form {
                     if n != f.mode_reads {
                         return;
                     }
-                    let in_doubt = d.is_ok_and(|d| loop_owns(&d)) && f.confirmed != Some(seen.on);
-                    let read = if in_doubt {
-                        Fetch::Failed(LOOP_ANSWERED.into())
-                    } else {
-                        Fetch::Ready(seen)
+                    // Without an answer it is not known whose mode was read.
+                    let read = match d {
+                        _ if f.confirmed == Some(seen.on) => Fetch::Ready(seen),
+                        Ok(d) if loop_owns(&d) => Fetch::Failed(LOOP_ANSWERED.into()),
+                        Ok(_) => Fetch::Ready(seen),
+                        Err(why) => Fetch::Failed(why),
                     };
                     f.mode_read(read, ctx);
                 });
@@ -851,8 +852,10 @@ impl Form {
                 let run = self
                     .history
                     .ui(ui, &self.ask, ctx, folded, &mut self.closing);
-                // The run takes what stood at the press, so the fields rest while its choices are applied.
-                ui.add_enabled_ui(self.apply.is_none(), |ui| {
+                // The run takes what stood at the press, so the fields rest while the mode is read again and
+                // its choices are applied.
+                let rests = self.run_checked || self.go || self.apply.is_some();
+                ui.add_enabled_ui(!rests, |ui| {
                     for step in 1..=STEPS {
                         if self.guided && step != self.step {
                             continue;

@@ -67,8 +67,6 @@ struct Waiting {
 #[derive(Debug, Default)]
 pub(super) struct Part {
     waiting: VecDeque<Waiting>,
-    /// The share is stopping: nothing waiting runs.
-    held: bool,
     /// Numbers the images.
     images: u64,
 }
@@ -165,10 +163,11 @@ impl ChatPart for Part {
                 );
             }
         } else if let Some(GuestsHold(held)) = event.get::<GuestsHold>() {
-            self.held = *held;
+            chat.guests_held = *held;
         } else if event.get::<GuestsGone>().is_some() {
-            self.held = false;
-            if self.waiting.is_empty() {
+            chat.guests_held = false;
+            let resend = chat.end_guests();
+            if self.waiting.is_empty() && !resend {
                 return;
             }
             self.waiting.clear();
@@ -180,7 +179,7 @@ impl ChatPart for Part {
     }
 
     fn background(&mut self, chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
-        let Some(next) = self.waiting.front().filter(|_| !self.held) else {
+        let Some(next) = self.waiting.front().filter(|_| !chat.guests_held) else {
             return;
         };
         // The user's own staged prompt goes first when this turn's end releases it.
@@ -195,7 +194,7 @@ impl ChatPart for Part {
 
     fn composer_ui(&mut self, chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let l = look(ui.ctx());
-        let free = is_free(chat, ctx) && !self.held;
+        let free = is_free(chat, ctx) && !chat.guests_held;
         let mut drop = None;
         let mut run = false;
         for (i, w) in self.waiting.iter().enumerate() {

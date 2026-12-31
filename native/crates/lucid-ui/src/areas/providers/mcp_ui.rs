@@ -152,7 +152,8 @@ struct TileFacts {
 #[derive(Debug)]
 pub struct McpScreen {
     servers: Load,
-    started: bool,
+    /// The pass it was last drawn in: a gap means another screen showed, and it reads again.
+    seen: Option<u64>,
     managed: Managed,
     community: Vec<McpCatalogEntry>,
     category: Option<McpCategory>,
@@ -189,11 +190,11 @@ fn reply_data(res: Result<String, EngineError>) -> Result<Value, String> {
 }
 
 impl McpScreen {
-    /// A screen that loads `/api/mcp` and `/api/managed` on its first frame.
+    /// A screen that loads `/api/mcp` and `/api/managed` each time it opens.
     pub fn new() -> Self {
         let mut s = Self {
             servers: Load::Loading,
-            started: false,
+            seen: None,
             managed: Managed::default(),
             community: community_catalog(),
             category: None,
@@ -352,8 +353,8 @@ impl McpScreen {
 
     /// Draws Quick connect and MCP connectors.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        if !self.started {
-            self.started = true;
+        let pass = ui.ctx().cumulative_pass_nr();
+        if self.seen.replace(pass).is_none_or(|p| pass > p + 1) {
             self.load(ctx);
             self.load_managed(ctx);
         }
