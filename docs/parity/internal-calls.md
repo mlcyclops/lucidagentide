@@ -9,6 +9,7 @@ While both engines run side by side, a group in Rust sometimes needs something f
 | Path | Body | Answer |
 |---|---|---|
 | `/internal/agent/restart` | `{}` | `{"ok": true, "data": null}`. The agent program ends; the next message starts a new one with what is stored then |
+| `/internal/agent/prepare` | `workspace`, a full path | `{"ok": true, "data": {"skills": "...", "env": {...}}}`. For a main agent that the Rust engine starts there: each provider keeps one active sign-in, `skills` is the settings file with the workspace's skills, `env` the addresses this engine gives its own main agent, with the agents' token. Status 500 when one of them cannot be had, and then no agent is started |
 | `/internal/credentials/reload` | `{}` | `{"ok": true, "data": null}`. The stored keys are read again; ones that are gone are removed. Running agents keep theirs until a restart |
 | `/internal/security/block` | `tool`, `severity`, `findings`, `reason`, optional `sessionId`, all text | `{"ok": true, "data": {"id": "..."}}`. The block is in the Security panel and in the audit. Never the blocked content |
 | `/internal/session` | `{}` | `{"ok": true, "data": {"sessionId": "..."}}`, `null` without a session |

@@ -690,6 +690,7 @@
         "POST /api/worlds/import",
         "POST /api/worlds/uninstall",
         "ANY /api/worlds/update-notices",
+        "ANY /internal/agent/prepare",
         "ANY /internal/agent/restart",
         "ANY /internal/busy",
         "ANY /internal/command/event",

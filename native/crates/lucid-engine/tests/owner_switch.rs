@@ -84,6 +84,10 @@ const calls = {
     return [{ ...one, nativeInvocation: "/skill:one", hide: false }, one];
   },
   skillNames: async () => ["one"],
+  prepareAgent: async (workspace) => {
+    if (workspace.endsWith("broken")) throw new Error("its skills cannot be read");
+    return { skills: workspace + "/skills.json", env: { LUCID_KB_RETRIEVE_URL: "http://127.0.0.1:1/x?t=agent" } };
+  },
   currentSession: () => session,
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
@@ -2122,6 +2126,25 @@ fn engine_args(data: &Path) -> Vec<String> {
     vec!["-e".to_owned(), format!("{env}{script}"), data, desktop]
 }
 
+async fn an_agent_is_prepared(calls: &InternalCalls, data: &Path) {
+    let prepared = calls.prepare_agent(data).await.expect("prepared");
+    assert_eq!(prepared.skills, data.join("skills.json"), "its skills");
+    let link = "http://127.0.0.1:1/x?t=agent".to_owned();
+    assert_eq!(
+        prepared.env,
+        [("LUCID_KB_RETRIEVE_URL".to_owned(), link)].into(),
+        "the addresses for it"
+    );
+    let shown = format!("{prepared:?}");
+    assert!(!shown.contains("t=agent"), "names only");
+    let broken = calls.prepare_agent(&data.join("broken")).await;
+    assert_eq!(
+        broken.map(|p| p.skills),
+        Err(CallError::Refused("internal error".to_owned())),
+        "no start without its skills"
+    );
+}
+
 #[tokio::test]
 async fn each_internal_call_does_its_work_and_only_with_its_token() {
     let data = Folder::new();
@@ -2159,6 +2182,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     // Neither does the public port pass them on, whatever the token.
     let mut client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
     for path in [
+        "/internal/agent/prepare",
         "/internal/agent/restart",
         "/internal/credentials/reload",
         "/internal/security/block",
@@ -2200,6 +2224,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
 
     events_are_noted(&calls, &done).await;
     skills_are_found(&calls, &data.0).await;
+    an_agent_is_prepared(&calls, &data.0).await;
     assert!(!format!("{calls:?}").contains(TOKEN));
     // Whatever the client had there is replaced.
     let mut headers = hyper::HeaderMap::new();

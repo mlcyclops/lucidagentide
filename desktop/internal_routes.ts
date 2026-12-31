@@ -21,6 +21,7 @@ export const REPO_CLONE = "/internal/workspace/clone";
 export const SECURITY_EVENT = "/internal/security/event";
 export const COMMAND_EVENT = "/internal/command/event";
 export const SKILLS_DISCOVER = "/internal/skills/discover";
+export const AGENT_PREPARE = "/internal/agent/prepare";
 const BODY_MAX = 64 * 1024;
 const REASON_MAX = 300;
 
@@ -42,6 +43,8 @@ export interface InternalCalls {
   discoverSkills(workspace: string): Promise<InternalSkill[]>;
   /** Every name a skill of the workspace has, hidden ones included. Throws when that cannot be found out. */
   skillNames(workspace: string): Promise<string[]>;
+  /** What a main agent that the Rust engine starts for the workspace needs of this one. Throws when it cannot have it. */
+  prepareAgent(workspace: string): Promise<{ skills: string; env: Record<string, string> }>;
 }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
@@ -83,6 +86,12 @@ async function discover(calls: InternalCalls, { workspace, names }: Record<strin
   return done({ skills });
 }
 
+async function prepare(calls: InternalCalls, { workspace }: Record<string, unknown>): Promise<Response> {
+  if (typeof workspace !== "string" || !isAbsolute(workspace)) return bad("no full path");
+  const { skills, env } = await calls.prepareAgent(workspace);
+  return done({ skills, env });
+}
+
 /** The answer to an internal call, or null when `path` is none. `calls` is null in an engine that takes none. */
 export async function handleInternal(req: Request, path: string, calls: InternalCalls | null): Promise<Response | null> {
   if (!calls) return null;
@@ -97,6 +106,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
+    case AGENT_PREPARE: run = (body) => prepare(calls, body); break;
     default: return null;
   }
   if (!tokenValid(req.headers.get(INTERNAL_HEADER), calls.token)) return new Response("forbidden", { status: 403 });

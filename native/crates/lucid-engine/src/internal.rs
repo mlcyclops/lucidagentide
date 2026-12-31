@@ -10,7 +10,7 @@
 //! engine did not get waits there, and is sent once an engine is up.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -141,6 +141,26 @@ pub struct DiscoveredSkill {
     pub base_dir: PathBuf,
     /// `/skill:<name>` as the running session knows it.
     pub native_invocation: Option<String>,
+}
+
+/// What a main agent that this program starts needs of the TypeScript engine.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct PreparedAgent {
+    /// The settings file with the skills of its workspace.
+    pub skills: PathBuf,
+    /// The addresses for LUCID's extensions, each with the agents' token of that engine.
+    pub env: BTreeMap<String, String>,
+}
+
+/// Names only: the addresses carry a token.
+impl std::fmt::Debug for PreparedAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedAgent")
+            .field("skills", &self.skills)
+            .field("env", &self.env.keys())
+            .finish()
+    }
 }
 
 /// What stands in the way of an end of the engine.
@@ -399,6 +419,25 @@ impl InternalCalls {
             .data("/internal/skills/discover", &ask, SKILLS_MAX)
             .await?;
         Ok(found.ok_or_else(no_data)?.names)
+    }
+
+    /// Has the engine prepare the start of a main agent in the workspace, which is a full path.
+    ///
+    /// # Errors
+    /// See [`CallError`]. Then nothing may be started.
+    pub async fn prepare_agent(&self, workspace: &Path) -> Result<PreparedAgent, CallError> {
+        #[derive(Serialize)]
+        struct Prepare<'a> {
+            workspace: &'a Path,
+        }
+        let prepared = self
+            .data(
+                "/internal/agent/prepare",
+                &Prepare { workspace },
+                ANSWER_MAX,
+            )
+            .await?;
+        prepared.ok_or_else(no_data)
     }
 
     /// The session of the main chat, if it has one.
