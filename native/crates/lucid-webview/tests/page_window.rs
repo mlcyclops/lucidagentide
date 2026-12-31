@@ -17,14 +17,12 @@ fn main() {
     let list = std::env::args().any(|a| a == "--list");
     if list {
         println!("page_views_close_cleanly: test");
-        return;
-    }
-    if !run {
+    } else if !run {
         println!("test page_views_close_cleanly ... ignored, needs WebKitGTK and an X display");
-        return;
+    } else {
+        #[cfg(all(target_os = "linux", lucid_webkitgtk))]
+        x11::page_views_close_cleanly();
     }
-    #[cfg(all(target_os = "linux", lucid_webkitgtk))]
-    x11::page_views_close_cleanly();
 }
 
 #[cfg(all(target_os = "linux", lucid_webkitgtk))]
