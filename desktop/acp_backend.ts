@@ -765,7 +765,7 @@ export type ChatEvent =
   // docs/parity/lean-start.md: one line the transcript keeps as a small note (the agent process was replaced, or the
   // conversation could not be opened again). The Rust app shows it (lucid-ui, ChatEvent::Note); the Electron renderer
   // has no case for it.
-  | { type: "note"; text: string }
+  | { type: "note"; text: string; returned?: boolean }
   | { type: "extension-left-out"; name: string } // P-GATE.2 (ADR-0853): a tool or meter of LUCID did not load; the session goes on
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean; providerStatus?: number }; // providerStatus = the provider refused the request; text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 

@@ -1416,6 +1416,22 @@ mod tests {
     }
 
     #[test]
+    fn a_message_a_running_turn_did_not_take_is_in_the_box_again() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        picture(&mut chat);
+        chat.send("look at this".into(), &ctx, 0.0);
+        assert!(!chat.composer.has_draft());
+        let returned = r#"{"type":"note","text":"text only","returned":true}"#;
+        let returned = crate::areas::chat::ChatEvent::parse(returned).expect("an event");
+        ChatArea::on_event(&mut chat, &returned, &ctx, 1.0);
+        assert_eq!(chat.composer.text(), "look at this");
+        assert_eq!(chat.composer.take_outgoing().images.len(), 1);
+    }
+
+    #[test]
     fn a_turn_of_pictures_only_says_why_it_is_not_sent_again() {
         let engine = Turns::default();
         let q = Requests::default();

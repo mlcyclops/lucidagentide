@@ -238,6 +238,8 @@ pub enum ChatEvent {
     },
     /// `note`: one line the transcript keeps as a note chip.
     Note(String),
+    /// The engine took nothing of the message just sent, and says why: it goes back into the box.
+    Returned(String),
     /// `extension-left-out`: a part of LUCID that protects nothing did not load; its name for the user.
     ExtensionLeftOut(String),
     /// `health`: the harness probed or recovered the session by itself.
@@ -472,6 +474,7 @@ impl ChatEvent {
                 reason: s(v, "reason"),
                 needs_user: flag(v, "needsUser"),
             },
+            "note" if v.get("returned") == Some(&Json::Bool(true)) => Self::Returned(s(v, "text")),
             "note" => Self::Note(s(v, "text")),
             "extension-left-out" => Self::ExtensionLeftOut(s(v, "name")),
             "error" => Self::Error(s(v, "message")),

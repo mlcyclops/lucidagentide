@@ -913,6 +913,9 @@ impl Chat {
             let mut live = locked(&turn.live);
             if live.running() {
                 let window = Turn::attach_to(&mut live);
+                if !ask.blocks.is_empty() {
+                    return Sent::NotAdded(window, NoteRefused::Images);
+                }
                 let text = ask.note.as_ref().or(ask.shown.as_ref());
                 let text = text.unwrap_or(&ask.text);
                 return match inner.notes.add(MASTER, text) {

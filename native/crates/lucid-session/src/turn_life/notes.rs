@@ -35,6 +35,8 @@ pub enum NoteRefused {
     Full,
     /// No turn runs that could read it.
     Idle,
+    /// It came with images, which omp takes only with a new prompt.
+    Images,
 }
 
 impl NoteRefused {
@@ -46,6 +48,7 @@ impl NoteRefused {
             Self::TooLong(_) => "too-long",
             Self::Full => "cap",
             Self::Idle => "idle",
+            Self::Images => "images",
         }
     }
 }
@@ -61,6 +64,7 @@ impl fmt::Display for NoteRefused {
                 "{MAX_NOTES} earlier notes are still waiting for the agent's next tool step"
             ),
             Self::Idle => f.write_str("the turn had already ended"),
+            Self::Images => f.write_str("it takes text only"),
         }
     }
 }

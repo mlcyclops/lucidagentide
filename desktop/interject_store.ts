@@ -38,6 +38,10 @@ export function notAddedText(r: ReturnType<typeof addInterject>): string | null 
   return r.ok || r.code === "empty" ? null : `Your message was not added to the running turn: ${r.reason}.`;
 }
 
+/** What the person is told whose message has images while a turn runs. omp takes them only with a new prompt, so
+ *  nothing of the message is added and the window puts it back into the message box (`returned` on the `note`). */
+export const IMAGES_NOT_ADDED = "Your message was not added to the running turn: it takes text only. The message is back in the box with its images; send it when the turn is over.";
+
 /** Queue one operator note for `target` ("master" or a laneId). Trims; refuses empty, over-long,
  *  and cap-exceeding notes with a typed code and a human-readable reason.
  *  `state` (ADR-0414) is the caller's view of the target: `running: null` means no such session (always

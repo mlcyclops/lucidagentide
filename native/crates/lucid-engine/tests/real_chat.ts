@@ -43,7 +43,7 @@ const L = await lucid((root) => {
       "with drafts": [start("d1", "Opens the builder", "other", { specJson: JSON.stringify(spec) }), rest, end("d1"),
         rest, start("d2", "Makes a command", "other", { commandJson: JSON.stringify({ name: "standup", description: "Today", body: "Say what changed", mode: "send" }) }), rest, end("d2"),
         rest, start("d3", "Makes another", "other", { commandJson: "{" }), rest, end("d3"), { chunk: "drafted" }],
-      "with a block": [{ warn: "[BLOCKED tool_call:bash] severity=high findings=zero-width" }, { warn: '[LUCID_EXTENSION_LEFT_OUT] {"name":"viz_extension","reason":"no file"}' }, { pause: 700 }, { chunk: "blocked" }],
+      "with a block": [{ warn: "[BLOCKED tool_call:bash] sever", part: true }, { pause: 300 }, { warn: "ity=high findings=zero-width" }, { warn: '[LUCID_EXTENSION_LEFT_OUT] {"name":"viz_extension","reason":"no file"}' }, { pause: 700 }, { chunk: "blocked" }],
       "with reports": [start("m1", "Looks at it", "other", { q: 1 }), { pause: 3000 }, end("m1"), { chunk: "seen" }],
       "a long one": [{ chunk: "it begins" }, { hang: true }],
       "a session that did not start": [{ error: "omp: LUCID did not start this session: a part is missing. Reinstall LUCID to repair it: your settings and sessions stay. (1)" }],
@@ -290,6 +290,7 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   check(`${owner}: the turn runs without its window`, status.data?.running === true, status);
   const second = L.ask("POST", "/api/chat", { text: "and this" }).then(async (r) => same(events(await r.text())));
   const long = L.ask("POST", "/api/chat", { text: "x".repeat(5000) }).then(async (r) => same(events(await r.text())));
+  const picture = await L.ask("POST", "/api/chat", { text: "look at this", images: [PIXEL] });
   // The window takes 45 s of silence for a lost connection.
   await first(await L.ask("POST", "/api/chat/attach", { requestId: "long" }), "progress");
   const attached = await L.ask("POST", "/api/chat/attach", { requestId: "long" });
@@ -299,6 +300,8 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   said["the window that came"] = same(events(await attached.text()));
   said["the message on the way"] = await second;
   said["a message too long for a running turn"] = await long;
+  const returned = events(await picture.text());
+  said["a picture for a running turn comes back"] = [returned[0]?.type, returned[0]?.returned, same(returned)];
   said["status at the end"] = await answer("/api/chat/status", undefined, "GET");
 
   const anon = await fetch(new URL(attached.url).origin + "/api/chat/status");

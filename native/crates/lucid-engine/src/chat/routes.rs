@@ -257,6 +257,11 @@ impl ChatGroup {
             Sent::Started(window)
             | Sent::Added(window)
             | Sent::NotAdded(window, NoteRefused::Empty) => Answer::watch(window, &[]),
+            // The window puts the message back into the box.
+            Sent::NotAdded(window, NoteRefused::Images) => Answer::watch(
+                window,
+                &[json!({ "type": "note", "text": IMAGES_NOT_ADDED, "returned": true })],
+            ),
             Sent::NotAdded(window, why) => {
                 let text = format!("Your message was not added to the running turn: {why}.");
                 Answer::watch(window, &[json!({ "type": "note", "text": text })])
@@ -325,6 +330,9 @@ fn named(body: &Map<String, Value>) -> Result<(Option<&str>, Option<&str>), Answ
         )),
     }
 }
+
+/// What the person is told whose message has images while a turn runs (`interject_store.ts`).
+const IMAGES_NOT_ADDED: &str = "Your message was not added to the running turn: it takes text only. The message is back in the box with its images; send it when the turn is over.";
 
 /// The images of a message as blocks of `session/prompt`.
 fn images(sent: Option<Value>) -> Vec<Value> {
