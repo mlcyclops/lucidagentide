@@ -65,6 +65,9 @@ fn only_the_damaged_file_can_be_removed() {
         click(&mut h, "Delete session");
         // Asked first, as for every session.
         assert!(has(&h, "Delete session?"));
-        assert!(h.state().engine.sent("/api/session/delete").is_empty());
+        assert_eq!(
+            h.state().engine.sent("/api/session/delete"),
+            Vec::<String>::new()
+        );
     }
 }

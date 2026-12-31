@@ -107,6 +107,15 @@ pub(super) fn omp_session_dir_name(cwd: &Path, home: &Path, temp: &Path) -> Stri
     format!("--{}--", text.replace(['/', '\\', ':'], "-"))
 }
 
+/// Why a row's file cannot be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Closed {
+    /// It was read and holds no session.
+    Damaged,
+    /// The last read of it failed.
+    Unreadable,
+}
+
 /// One row of a list.
 #[derive(Debug, Clone)]
 pub(super) struct Row<'a> {
@@ -116,8 +125,7 @@ pub(super) struct Row<'a> {
     turns: u64,
     pub(super) kind: Kind,
     imported: bool,
-    pub(super) damaged: bool,
-    pub(super) unreadable: bool,
+    pub(super) closed: Option<Closed>,
     updated_at: f64,
     archived: bool,
     /// What search reads.
@@ -140,8 +148,8 @@ impl<'a> Row<'a> {
         for (name, set) in [
             ("imported", self.imported),
             ("archived", self.archived),
-            ("damaged", self.damaged),
-            ("unreadable", self.unreadable),
+            ("damaged", self.closed == Some(Closed::Damaged)),
+            ("unreadable", self.closed == Some(Closed::Unreadable)),
         ] {
             if set {
                 row.insert(name.to_owned(), Value::Bool(true));
@@ -165,8 +173,7 @@ impl<'a> Row<'a> {
                 turns: meta.turns,
                 kind: meta.kind,
                 imported: meta.imported,
-                damaged: false,
-                unreadable: file.unreadable,
+                closed: file.unreadable.then_some(Closed::Unreadable),
                 updated_at,
                 archived,
                 text: &parsed.text,
@@ -189,8 +196,11 @@ impl<'a> Row<'a> {
             turns: 0,
             kind: Kind::Chat,
             imported: false,
-            damaged: !file.unreadable,
-            unreadable: file.unreadable,
+            closed: Some(if file.unreadable {
+                Closed::Unreadable
+            } else {
+                Closed::Damaged
+            }),
             updated_at,
             archived,
             text: "",

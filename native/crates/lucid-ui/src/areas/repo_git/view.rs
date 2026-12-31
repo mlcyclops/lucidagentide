@@ -24,7 +24,7 @@ use super::archive::Unread;
 use super::glyph::{self, Glyph};
 
 use super::search::{Found, mark_spans};
-use super::sessions::{Listing, SessionRow};
+use super::sessions::{Closed, Listing, SessionRow};
 use crate::areas::settings::form::clicked_once;
 use crate::session_switch::{BadgeTone, LiveBadge};
 use crate::shell::signals;
@@ -916,7 +916,7 @@ fn row_body(
 /// The row's buttons, right to left: Delete, then Archive or Restore.
 fn row_actions(row: &SessionRow) -> [Option<RowIcon>; 2] {
     // A file that cannot be read may be whole: no button removes or moves it.
-    if row.unreadable {
+    if row.closed == Some(Closed::Unreadable) {
         return [None, None];
     }
     // A live session cannot move.

@@ -117,7 +117,7 @@ pub(super) fn chat_ids(index: &Index, root: &Path, folder: &Folder, which: Chats
         .iter()
         .chain(&list::rows(&archive, folder, Place::Archive))
         .filter(|r| r.kind == Kind::Chat)
-        .filter(|r| which == Chats::All || !(r.damaged || r.unreadable))
+        .filter(|r| which == Chats::All || r.closed.is_none())
         .filter(|r| seen.insert(r.id))
         .map(|r| r.id.to_owned())
         .collect()

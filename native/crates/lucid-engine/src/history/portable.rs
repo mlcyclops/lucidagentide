@@ -664,7 +664,7 @@ pub(super) fn texts(session: &Value) -> Vec<Cow<'_, str>> {
 }
 
 /// Every key and string of `value`, in the order JavaScript reads them.
-fn decoded<'a>(value: &Value, out: &mut Vec<Cow<'a, str>>) {
+fn decoded(value: &Value, out: &mut Vec<Cow<'_, str>>) {
     match value {
         Value::String(s) => out.push(s.clone().into()),
         Value::Array(items) => items.iter().for_each(|v| decoded(v, out)),
