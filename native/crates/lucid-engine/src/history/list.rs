@@ -114,7 +114,7 @@ pub(super) struct Row<'a> {
     turns: u64,
     pub(super) kind: Kind,
     imported: bool,
-    damaged: bool,
+    pub(super) damaged: bool,
     updated_at: f64,
     archived: bool,
     /// What search reads.
@@ -409,6 +409,25 @@ pub(super) fn search(
         },
     );
     found(view.rows, view.total, view.hidden)
+}
+
+/// [`file_of`] for many ids, with one look at each folder.
+pub(super) fn files_of(index: &Index, root: &Path, ids: &[String]) -> Vec<Option<PathBuf>> {
+    let mut known: HashMap<String, PathBuf> = HashMap::new();
+    for folder in [root.to_path_buf(), archive_root(root)] {
+        for file in index.scan(&folder) {
+            let meta = file.parsed.meta.as_ref().map(|m| m.id.as_str());
+            for id in meta
+                .into_iter()
+                .chain([&*file.name, &*file.parsed.record_id])
+            {
+                if !known.contains_key(id) {
+                    known.insert(id.to_owned(), file.path.clone());
+                }
+            }
+        }
+    }
+    ids.iter().map(|id| known.get(id).cloned()).collect()
 }
 
 /// The file of session `id`: the sessions folder first, then the archive (`sessionFilePath`).

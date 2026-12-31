@@ -66,7 +66,7 @@ process.exit(0);
 "#;
 
 /// A folder for one test, removed afterwards.
-struct Home(PathBuf);
+pub(super) struct Home(pub(super) PathBuf);
 
 impl Drop for Home {
     fn drop(&mut self) {
@@ -473,6 +473,7 @@ fn answers_and_files_match_the_typescript_engine() {
         status: status.to_owned(),
     };
     let live = Live {
+        app_version: "0.0.0".to_owned(),
         session_id: Some("s-0003".to_owned()),
         busy: true,
         driven: Some("s-0007".to_owned()),
@@ -564,6 +565,7 @@ fn answers_and_files_match_the_typescript_engine() {
     let (_engine, state) = watch::channel(EngineState::Down("none".to_owned()));
     let history = History::new(
         Config {
+            env: std::collections::HashMap::new(),
             home: at.clone(),
             folder: at.clone(),
             settings,

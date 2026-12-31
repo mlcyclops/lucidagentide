@@ -3307,6 +3307,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
   liveSessions: () => ({
+    appVersion: APP_VERSION,
     sessionId: backend.currentSessionId() ?? null,
     busy: backend.switchBlocker() !== null,
     driven: fleet.promotedLane()?.sessionId ?? null,

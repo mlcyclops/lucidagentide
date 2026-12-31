@@ -24,7 +24,10 @@ const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
 const INTERNAL: &str = "internal-token-of-this-start-0123";
 
 /// Every route of the group.
-const ROUTES: [(&str, &str); 8] = [
+const ROUTES: [(&str, &str); 11] = [
+    ("GET", "/api/sessions/transfer"),
+    ("POST", "/api/sessions/export"),
+    ("POST", "/api/sessions/import"),
     ("GET", "/api/sessions"),
     ("GET", "/api/sessions/search?q=hello"),
     ("GET", "/api/sessions/archived"),
@@ -51,7 +54,7 @@ async fn serve(mut c: Conn, who: Identity, seen: Seen) {
             .push((request.clone(), body));
         let data = match request.split(' ').nth(1) {
             Some("/internal/history/live") => json!({
-                "sessionId": "s1", "busy": true, "driven": null,
+                "appVersion": "9.9.9", "sessionId": "s1", "busy": true, "driven": null,
                 "lanes": [{ "id": "l1", "name": "Scout", "sessionId": "s2", "status": "working" }],
             }),
             Some("/internal/history/steps") => json!({ "steps": [{ "turn": 1 }] }),
@@ -122,6 +125,7 @@ impl Front {
             folder: folder.0.clone(),
             settings,
             ui_token: TOKEN.to_owned(),
+            env: std::collections::HashMap::new(),
         };
         let history = History::new(
             config,
@@ -231,6 +235,68 @@ async fn the_list_and_search_say_where_a_session_is_live() {
         front.asked()[0],
         ("POST /internal/history/live".to_owned(), json!({}))
     );
+}
+
+#[tokio::test]
+async fn without_a_scanner_nothing_is_exported_and_the_block_is_recorded() {
+    let front = Front::start().await;
+    let can = front.data("GET", "/api/sessions/transfer", "").await;
+    assert_eq!(
+        (&can["project"], &can["sessions"]),
+        (&json!("ws"), &json!(2))
+    );
+    assert_eq!(
+        can["lanes"],
+        json!([{ "id": "l1", "name": "Scout", "sessions": 1 }])
+    );
+    let done = front
+        .data(
+            "POST",
+            "/api/sessions/export",
+            r#"{"scope":{"kind":"project"}}"#,
+        )
+        .await;
+    assert_eq!(
+        (&done["ok"], &done["stage"], done.get("file")),
+        (&json!(false), &json!("scanner"), None)
+    );
+    let block = front
+        .asked()
+        .into_iter()
+        .find(|(request, _)| request == "POST /internal/security/block")
+        .expect("recorded");
+    assert_eq!(block.1["tool"], "session_export");
+    assert_eq!(block.1["findings"], "scanner-unavailable");
+
+    for (method, target, body, code, error) in [
+        (
+            "POST",
+            "/api/sessions/transfer",
+            "{}",
+            405,
+            "method not allowed",
+        ),
+        ("GET", "/api/sessions/export", "", 405, "method not allowed"),
+        (
+            "POST",
+            "/api/sessions/export",
+            "[]",
+            400,
+            "a JSON body is required",
+        ),
+        (
+            "POST",
+            "/api/sessions/import",
+            "{}",
+            400,
+            "a history file is required",
+        ),
+    ] {
+        let (got, _, answer) = front.send(method, target, TOKEN, body).await;
+        let want = json!({ "ok": false, "error": error });
+        let answer: Value = serde_json::from_slice(&answer).expect("JSON");
+        assert_eq!((got, answer), (code, want), "{method} {target}");
+    }
 }
 
 #[tokio::test]

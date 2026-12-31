@@ -49,7 +49,7 @@ export interface InternalCalls {
   /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
   sessionSteps(sessionId: string, userTotal: number): unknown[];
 }
-export interface InternalLive { sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
+export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
 const done = (data: unknown = null): Response => Response.json({ ok: true, data });

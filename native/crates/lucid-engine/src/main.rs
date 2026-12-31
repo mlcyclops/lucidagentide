@@ -532,6 +532,7 @@ fn history_group(
     calls: InternalCalls,
 ) -> Arc<History> {
     let config = history::Config {
+        env: group.env.clone(),
         home: group.home.clone(),
         folder: folder.to_path_buf(),
         settings: settings_file(&group.home, folder, |name| std::env::var_os(name)),

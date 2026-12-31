@@ -283,11 +283,13 @@ pub struct LiveLane {
     pub status: String,
 }
 
-/// Which sessions the running chats hold.
+/// Which sessions the running chats hold, and which engine holds them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Live {
+    /// The version of that engine, which an export names.
+    pub app_version: String,
     /// The main chat's session.
     pub session_id: Option<String>,
     /// Whether the main chat is at work, so that opening another session would stop something.

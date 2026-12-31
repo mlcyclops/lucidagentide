@@ -69,7 +69,7 @@ fn refusal(e: &io::Error) -> String {
 }
 
 /// Makes the folder `dir`, a direct child of `root`, unless it is there, and says whether it lies inside `root`.
-fn folder_inside(root: &Path, dir: &Path) -> io::Result<bool> {
+pub(super) fn folder_inside(root: &Path, dir: &Path) -> io::Result<bool> {
     fs::create_dir_all(dir)?;
     Ok(fs::canonicalize(root).is_ok_and(|root| within(&root, dir)))
 }

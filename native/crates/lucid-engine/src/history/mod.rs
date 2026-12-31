@@ -9,28 +9,37 @@
 
 mod index;
 mod list;
+mod portable;
 mod restore;
 mod text;
 mod timeline;
+mod transfer;
 
 #[cfg(test)]
 mod differential;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transfer_differential;
 
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
+use lucid_base::scanner_sidecar::{GatePolicy, Limits, Scanner, scan_and_decide};
 use lucid_session::util::{js_number, js_string, slice_utf16};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
 use self::index::Index;
 use self::list::{Folder, SpokeFilter};
+use self::portable::{MAX_HISTORY_BYTES, Sanitizer};
 use self::restore::Restored;
-use crate::internal::{CallError, InternalCalls, Live};
+use self::transfer::{Blocked, Export, Gate, Import, Verdict};
+use crate::internal::{self, CallError, InternalCalls, Live};
 use crate::log::log;
 use crate::skills::Answer;
 use crate::usage::js;
@@ -51,6 +60,8 @@ pub struct Config {
     pub settings: PathBuf,
     /// The UI token of this start.
     pub ui_token: String,
+    /// The environment of the TypeScript engine, which decides which scanner is started.
+    pub env: HashMap<String, String>,
 }
 
 /// Without the token, which is a secret.
@@ -76,7 +87,18 @@ pub struct History {
     ui_token: String,
     /// The TypeScript engine has come up once in this run.
     engine_came_up: AtomicBool,
+    /// Started at the first export or import.
+    scanner: Scanner,
 }
+
+/// How long the Security panel may take to have a block.
+const RECORD_WAIT: Duration = Duration::from_secs(30);
+/// The longest `reason` of a block, in UTF-16 units.
+const BLOCK_TEXT_MAX: usize = 4000;
+/// The file travels JSON-escaped inside the request body: at most twice its size, plus the envelope.
+const MAX_BODY: usize = 2 * MAX_HISTORY_BYTES + 4096;
+/// The most ids one export takes.
+const MAX_IDS: usize = 5000;
 
 impl std::fmt::Debug for History {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -96,6 +118,12 @@ pub(crate) enum Plan {
     Archived,
     Timeline,
     TimelineSession,
+    /// What an export could take.
+    Transfer,
+    Export,
+    Import,
+    /// A transfer route with the wrong method.
+    NotAllowed,
     /// A method or a query the engine has no route for.
     Missing,
 }
@@ -105,7 +133,13 @@ impl Plan {
     pub(crate) fn needs_workspace(self) -> bool {
         matches!(
             self,
-            Self::List | Self::Search | Self::ClearIngest | Self::Archived
+            Self::List
+                | Self::Search
+                | Self::ClearIngest
+                | Self::Archived
+                | Self::Transfer
+                | Self::Export
+                | Self::Import
         )
     }
 }
@@ -131,6 +165,27 @@ fn number(value: Option<Value>, other: f64) -> f64 {
 )]
 fn count_of(x: f64) -> usize {
     x.max(0.0) as usize
+}
+
+/// The scopes of an export: the ids it takes and how the manifest records it.
+struct Scope {
+    ids: Vec<String>,
+    kind: &'static str,
+    lane: Option<String>,
+}
+
+/// A refusal of a transfer route.
+fn fail(status: StatusCode, error: &str) -> Answer {
+    Answer::Status(status, json!({ "ok": false, "error": error }).to_string())
+}
+
+/// The name of the project folder.
+fn project_of(folder: &Path) -> String {
+    folder
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// `json({ ok: true, data })`.
@@ -191,9 +246,12 @@ impl History {
             folder,
             settings,
             ui_token,
+            env,
         } = config;
         let omp = home.join(".omp");
+        let scanner = Scanner::new(env, folder.to_string_lossy(), Limits::default());
         Self {
+            scanner,
             sessions: omp.join("agent").join("sessions"),
             ledger: omp.join("lucid-fleet-lanes.jsonl"),
             index: Index::default(),
@@ -219,6 +277,12 @@ impl History {
             "/api/sessions/archived" => Plan::Archived,
             "/api/timeline" => Plan::Timeline,
             "/api/timeline/session" => posted(Plan::TimelineSession),
+            "/api/sessions/transfer" if method == "GET" => Plan::Transfer,
+            "/api/sessions/export" if post => Plan::Export,
+            "/api/sessions/import" if post => Plan::Import,
+            "/api/sessions/transfer" | "/api/sessions/export" | "/api/sessions/import" => {
+                Plan::NotAllowed
+            }
             _ => return None,
         })
     }
@@ -240,9 +304,12 @@ impl History {
 
     /// The answer to `plan`, with the request's query and body. Blocks: call it on a thread of the runtime that may.
     pub(crate) fn answer(&self, plan: Plan, query: Option<&str>, body: &[u8]) -> Answer {
-        let folder = if plan.needs_workspace() {
+        if plan == Plan::NotAllowed {
+            return fail(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+        }
+        let cwd = if plan.needs_workspace() {
             match self.workspace.current() {
-                Ok(now) => Some(Folder::new(&now, &self.home)),
+                Ok(now) => Some(now),
                 Err(e) => {
                     log(format_args!("history: the settings cannot be read: {e}"));
                     return Answer::internal_error();
@@ -251,6 +318,12 @@ impl History {
         } else {
             None
         };
+        let folder = cwd.as_deref().map(|cwd| Folder::new(cwd, &self.home));
+        if let (Plan::Transfer | Plan::Export | Plan::Import, Some(cwd), Some(folder)) =
+            (plan, &cwd, &folder)
+        {
+            return self.transfer(plan, body, cwd, folder);
+        }
         match (plan, folder) {
             (Plan::List | Plan::Search, Some(folder)) => {
                 match Handle::current().block_on(self.calls.live_sessions()) {
@@ -324,6 +397,174 @@ impl History {
             "hiddenSpokes": listed.hidden_spokes,
             "archived": listed.archived,
         }))
+    }
+
+    /// Which sessions the running chats hold, and the engine's version.
+    fn live(&self) -> Result<Live, Answer> {
+        Handle::current()
+            .block_on(self.calls.live_sessions())
+            .map_err(|e| Answer::Unasked(e.to_string()))
+    }
+
+    /// Every session a lane ran: the ledger's, plus the one it holds now.
+    fn lane_sessions(&self, lane: &str, live: &Live) -> Vec<String> {
+        let held = live
+            .lanes
+            .iter()
+            .find(|l| l.id == lane)
+            .and_then(|l| l.session_id.clone())
+            .filter(|id| !id.is_empty());
+        let mut seen = HashSet::new();
+        timeline::ledger(&self.ledger)
+            .into_iter()
+            .filter(|r| r.lane_id == lane)
+            .map(|r| r.session_id)
+            .chain(held)
+            .filter(|id| seen.insert(id.clone()))
+            .collect()
+    }
+
+    /// The ids `scope` names. `None`: it names none of the three kinds.
+    fn scope(&self, scope: &Value, folder: &Folder, live: &Live) -> Option<Scope> {
+        let of = |ids, kind, lane| Some(Scope { ids, kind, lane });
+        match scope["kind"].as_str()? {
+            "project" => of(
+                transfer::chat_ids(&self.index, &self.sessions, folder),
+                "project",
+                None,
+            ),
+            "lane" => {
+                let lane = scope["laneId"].as_str().filter(|id| !id.is_empty())?;
+                let name = live.lanes.iter().find(|l| l.id == lane);
+                let name = name.map_or(lane, |l| &l.name).to_owned();
+                of(self.lane_sessions(lane, live), "lane", Some(name))
+            }
+            "sessions" => {
+                let ids = scope["ids"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|id| portable::is_session_id(id))
+                    .take(MAX_IDS)
+                    .map(str::to_owned)
+                    .collect();
+                of(ids, "sessions", None)
+            }
+            _ => None,
+        }
+    }
+
+    fn scan(&self, text: &str) -> Verdict {
+        let decision = scan_and_decide(&self.scanner, text, &GatePolicy::default());
+        let reason = decision.reason().to_owned();
+        if decision.fail_closed() {
+            Verdict::Unavailable { reason }
+        } else if decision.block() || !decision.findings().is_empty() {
+            let count = decision.findings().len();
+            Verdict::Findings { reason, count }
+        } else {
+            Verdict::Clean
+        }
+    }
+
+    /// Records a block; the request goes on if the panel cannot be told.
+    fn record(&self, block: &Blocked) {
+        let told = internal::Block {
+            tool: block.tool,
+            severity: block.severity,
+            findings: &block.findings,
+            reason: slice_utf16(&block.reason, BLOCK_TEXT_MAX),
+            session_id: block.session_id.as_deref(),
+        };
+        let sent = Handle::current().block_on(async {
+            tokio::time::timeout(RECORD_WAIT, self.calls.record_block(&told)).await
+        });
+        if !matches!(sent, Ok(Ok(()))) {
+            log(format_args!(
+                "history: a block of {} may not be recorded",
+                block.tool
+            ));
+        }
+    }
+
+    /// `/api/sessions/transfer`, `/export` and `/import`.
+    fn transfer(&self, plan: Plan, body: &[u8], cwd: &Path, folder: &Folder) -> Answer {
+        if plan == Plan::Transfer {
+            let live = match self.live() {
+                Ok(live) => live,
+                Err(refusal) => return refusal,
+            };
+            let lanes: Vec<Value> = live
+                .lanes
+                .iter()
+                .map(|l| {
+                    let sessions = self.lane_sessions(&l.id, &live).len();
+                    json!({ "id": l.id, "name": l.name, "sessions": sessions })
+                })
+                .collect();
+            let sessions = transfer::chat_ids(&self.index, &self.sessions, folder).len();
+            return data(
+                json!({ "project": project_of(cwd), "sessions": sessions, "lanes": lanes }),
+            );
+        }
+        let asked = (body.len() <= MAX_BODY)
+            .then(|| lucid_base::json::from_slice::<Value>(body).ok())
+            .flatten()
+            .filter(Value::is_object);
+        let Some(asked) = asked else {
+            return fail(StatusCode::BAD_REQUEST, "a JSON body is required");
+        };
+        let sanitizer = Sanitizer {
+            home: self.home.to_string_lossy().into_owned(),
+        };
+        let gate = Gate {
+            scan: &|text| self.scan(text),
+            record: &|block| self.record(block),
+        };
+        let now = js::iso(js::now_ms());
+        if plan == Plan::Import {
+            let Some(file) = asked["file"].as_str().filter(|f| !f.is_empty()) else {
+                return fail(StatusCode::BAD_REQUEST, "a history file is required");
+            };
+            let dir_name = list::omp_session_dir_name(cwd, &self.home, &std::env::temp_dir());
+            let cwd = cwd.to_string_lossy();
+            let to = Import {
+                cwd: &cwd,
+                dir_name: &dir_name,
+                imported_at: &now,
+            };
+            let done = transfer::import(&self.index, &self.sessions, file, &to, &sanitizer, &gate);
+            return data(done);
+        }
+        let live = match self.live() {
+            Ok(live) => live,
+            Err(refusal) => return refusal,
+        };
+        let Some(scope) = self.scope(&asked["scope"], folder, &live) else {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                r#"scope must be { kind: "project" }, { kind: "lane", laneId } or { kind: "sessions", ids }"#,
+            );
+        };
+        let project = project_of(cwd);
+        let ask = Export {
+            ids: &scope.ids,
+            kind: scope.kind,
+            lane: scope.lane.as_deref(),
+            marking: asked["marking"].as_str().unwrap_or_default(),
+            include_images: asked["includeImages"] == true,
+            skip_throwaways: scope.kind == "project",
+            created_at: &now,
+            app_version: &live.app_version,
+            project: &project,
+        };
+        data(transfer::export(
+            &self.index,
+            &self.sessions,
+            &ask,
+            &sanitizer,
+            &gate,
+        ))
     }
 
     /// A page of a transcript with the activity recorded beside it.

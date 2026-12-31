@@ -17,6 +17,7 @@ import { discoveryDir, discoveryPath, readDiscovery } from "./engine_discovery.t
 import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
+import { APP_VERSION } from "./version.ts";
 import { AGENT_RESTART, BLOCK_RECORD, BUSY, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, HISTORY_LIVE, HISTORY_STEPS, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
@@ -619,7 +620,7 @@ describe("internal calls", () => {
     expect((await call(SKILLS_DISCOVER, { workspace: broken, names: true })).status).toBe(500);
 
     // Which sessions are held, and the activity recorded beside one.
-    expect((await call(HISTORY_LIVE)).json).toEqual({ ok: true, data: { sessionId: session, busy: false, driven: null, lanes: [] } });
+    expect((await call(HISTORY_LIVE)).json).toEqual({ ok: true, data: { appVersion: APP_VERSION, sessionId: session, busy: false, driven: null, lanes: [] } });
     for (const bad of [{}, { sessionId: 1, userTotal: 0 }, { sessionId: session }]) expect((await call(HISTORY_STEPS, bad)).status).toBe(400);
     expect((await call(HISTORY_STEPS, { sessionId: session, userTotal: 1 })).json).toEqual({ ok: true, data: { steps: expect.any(Array) } });
 
