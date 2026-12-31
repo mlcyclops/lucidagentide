@@ -15,7 +15,8 @@ mod signature;
 pub use download::{Asset, Downloaded, Release, Updates, kept_file, remove_others};
 pub use feed::{REPOSITORY, Source};
 pub use install::{
-    InstallKind, Note, Plan, StagedAppImage, Step, nsis_command, plan, running_appimage,
+    InstallKind, Note, Plan, StagedAppImage, Step, msi_installed, nsis_command, plan,
+    running_appimage,
 };
 
 use std::io;

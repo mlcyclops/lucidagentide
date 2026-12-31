@@ -72,8 +72,45 @@ pub fn running_appimage(exe: &Path, file: Option<PathBuf>, dir: Option<&Path>) -
     file.filter(|_| exe.canonicalize().is_ok_and(|exe| exe.starts_with(dir)))
 }
 
-/// What the app of `kind` at `exe` may do. `appimage` is the [`running_appimage`].
-pub fn plan(kind: InstallKind, exe: &Path, appimage: Option<&Path>) -> Plan {
+/// Why a Setup is not run over a computer that also has the MSI.
+const MSI_BESIDE: &str = "This computer also has an MSI install of Lucid Agent, for all users, which the Setup would remove. So LUCID installs no update by itself: download the new .msi, or remove the MSI install in Windows Settings first.";
+
+/// Where Windows lists the programs installed for all users.
+const MACHINE_PROGRAMS: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+
+/// Whether an MSI of Lucid Agent (this one or the old app's) is installed for all users. The Setup removes it
+/// (`installer.nsi`, `RemoveMsiIn`), so an update must not run it then. Always `false` off Windows.
+// ponytail: a computer whose policy forbids reg.exe counts as having none; removing one still asks for an
+// administrator.
+pub fn msi_installed() -> bool {
+    cfg!(windows) && listed(MACHINE_PROGRAMS)
+}
+
+/// Whether a program under the registry key `key` has exactly the MSI's display name.
+fn listed(key: &str) -> bool {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let mut reg = Command::new(Path::new(&root).join(r"System32\reg.exe"));
+    reg.args(["query", key, "/s", "/f", "LucidAgentIDE", "/d", "/e"]);
+    lucid_base::child::run_bounded(reg, Duration::from_secs(10), 1 << 20)
+        .is_ok_and(|done| names_msi(&String::from_utf8_lossy(&done.stdout)))
+}
+
+/// Whether `reg query`'s listing has the MSI's entry. The Setup's names its version too.
+fn names_msi(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        line.split_whitespace()
+            .eq(["DisplayName", "REG_SZ", "LucidAgentIDE"])
+    })
+}
+
+/// What the app of `kind` at `exe` may do. `appimage` is the [`running_appimage`]; `msi` is asked for a Setup
+/// install and is [`msi_installed`].
+pub fn plan(
+    kind: InstallKind,
+    exe: &Path,
+    appimage: Option<&Path>,
+    msi: impl FnOnce() -> bool,
+) -> Plan {
     let by_hand = |how: &str| Plan::ByHand(how.to_owned());
     let unwritable = |folder: &Path| {
         Plan::ByHand(format!(
@@ -83,6 +120,9 @@ pub fn plan(kind: InstallKind, exe: &Path, appimage: Option<&Path>) -> Plan {
     };
     match kind {
         InstallKind::Nsis => {
+            if msi() {
+                return by_hand(MSI_BESIDE);
+            }
             let folder = exe.parent().unwrap_or(exe);
             if !may_write(folder) {
                 return unwritable(folder);
@@ -580,7 +620,7 @@ mod tests {
         std::fs::write(&file, "old").expect("write");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
         let exe = Path::new("/tmp/.mount_x/lucid-app");
-        let got = plan(InstallKind::Appimage, exe, Some(&file));
+        let got = plan(InstallKind::Appimage, exe, Some(&file), || false);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         // Root writes anywhere.
         if is_root() {
@@ -599,6 +639,54 @@ mod tests {
             use std::os::unix::fs::MetadataExt as _;
             m.uid() == 0
         })
+    }
+
+    /// `reg query`'s answer for the MSI's entry, and for the Setup's beside it.
+    #[test]
+    fn only_the_msis_entry_counts_as_an_msi() {
+        let listing = |name: &str| {
+            format!(
+                "\r\n{MACHINE_PROGRAMS}\\{{0A1B}}\r\n    DisplayName    REG_SZ    {name}\r\n\r\nEnd of search: 1 match(es) found.\r\n"
+            )
+        };
+        assert!(names_msi(&listing("LucidAgentIDE")));
+        assert!(!names_msi(&listing("LucidAgentIDE 2.8.4")));
+        assert!(!names_msi("End of search: 0 match(es) found.\r\n"));
+    }
+
+    /// The real `reg.exe`, on a key of this test's own.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_is_found_in_the_registry_by_the_msis_name() {
+        let key = format!(r"HKCU\Software\lucid-updater-test-{}", std::process::id());
+        let entry = format!(r"{key}\entry");
+        let reg = |args: &[&str]| Command::new("reg").args(args).output().expect("reg");
+        let named = |name: &str| {
+            reg(&["add", &entry, "/v", "DisplayName", "/d", name, "/f"]);
+            listed(&key)
+        };
+        let (none, setup, msi) = (
+            listed(&key),
+            named("LucidAgentIDE 2.8.4"),
+            named("LucidAgentIDE"),
+        );
+        reg(&["delete", &key, "/f"]);
+        assert_eq!((none, setup, msi), (false, false, true));
+    }
+
+    #[test]
+    fn a_setup_install_beside_an_msi_does_not_update_itself() {
+        let exe = temp("msi-beside").join("lucid.exe");
+        let got = plan(InstallKind::Nsis, &exe, None, || true);
+        assert!(
+            matches!(&got, Plan::ByHand(how) if how == MSI_BESIDE),
+            "{got:?}"
+        );
+        // No other kind asks: a Setup replaces nothing for them.
+        for kind in [InstallKind::Msi, InstallKind::Deb, InstallKind::Appimage] {
+            plan(kind, &exe, None, || panic!("{kind:?} asked for the MSI"));
+        }
+        std::fs::remove_dir_all(exe.parent().expect("folder")).expect("cleanup");
     }
 
     /// A signed and an unsigned program that are there on GitHub's Windows runners.
@@ -629,14 +717,14 @@ mod tests {
         let dir = temp("unsigned");
         let exe = dir.join("lucid.exe");
         std::fs::copy(&unsigned, &exe).expect("copy");
-        let by_hand = plan(InstallKind::Nsis, &exe, None);
+        let by_hand = plan(InstallKind::Nsis, &exe, None, || false);
         assert!(
             matches!(&by_hand, Plan::ByHand(how) if how.contains("without a signature")),
             "{by_hand:?}"
         );
         std::fs::copy(signed, &exe).expect("copy");
         assert_eq!(
-            plan(InstallKind::Nsis, &exe, None),
+            plan(InstallKind::Nsis, &exe, None, || false),
             Plan::Nsis { publisher }
         );
         std::fs::remove_dir_all(dir).expect("cleanup");

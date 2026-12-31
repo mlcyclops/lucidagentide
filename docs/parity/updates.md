@@ -11,11 +11,22 @@ How the Rust app updates itself, and where it differs from the Electron app (`de
 | `nsis` | downloads, runs the Setup with `--updated /S --force-run`, comes back |
 | `appimage` | downloads, replaces the file with one rename, starts it; the old file stays as `<name>.previous` until the new one reached its engine |
 | `msi`, `mac-zip`, `deb`, `rpm`, `folder` or no file | a card names the version and how to get it, with "Open download page" |
+| `nsis` on a computer that also has an MSI install | the same card: the Setup would remove the MSI install, so it is not run |
 | a folder LUCID may not write | the same card |
 | Windows build without a signature | the same card, saying so |
 
-A source checkout, a preview (identity port 5329) and `updateChannel: managed` start no update loop at all, so
-they make no request and About has no button.
+A source checkout, a preview (the channel `parts.json` names, on whatever port `LUCID_PORT` gives it) and
+`updateChannel: managed` start no update loop at all, so they make no request and About has no button.
+
+`cargo xtask package --release` writes the word into each package: `LucidAgent-Setup.exe` (`nsis`),
+`LucidAgent-win-x64.msi` (`msi`), `LucidAgent-mac-arm64.zip` (`mac-zip`), `LucidAgent-x86_64.AppImage`
+(`appimage`), the `.deb` and the `.rpm`. The test
+`every_package_updates_itself_or_says_where_to_get_the_new_version` runs each of them against the feed that
+command's own writer makes.
+
+An MSI counts as installed when the machine's list of programs has one named exactly `LucidAgentIDE`
+(`reg query`, as `installer.nsi` finds it). It is looked for at the start and again before an install. A computer
+whose policy forbids `reg.exe` counts as having none; the Setup's removal of an MSI asks for an administrator.
 
 The feed is `latest.yml`, `latest-linux.yml` or `latest-mac.yml` from the GitHub release, or from
 `updateFeedUrl` with `updateChannel: feed`. A prerelease build reads `releases.atom` and takes its own channel

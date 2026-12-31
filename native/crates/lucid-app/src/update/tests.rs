@@ -71,39 +71,21 @@ struct Feed {
 
 impl Feed {
     fn start(version: &str, file: &[u8]) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let url = format!("http://{}/", listener.local_addr().expect("address"));
         let release = Arc::new(Mutex::new((version.to_owned(), file.to_vec())));
         let served = Arc::clone(&release);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.expect("connection");
-                let mut lines = BufReader::new(stream.try_clone().expect("clone")).lines();
-                let first = lines.next().and_then(Result::ok).unwrap_or_default();
-                for line in lines {
-                    if line.map_or(true, |l| l.is_empty()) {
-                        break;
-                    }
-                }
-                let (version, file) = lock(&served).clone();
-                let body = if first.contains(".yml") {
-                    format!(
-                        "version: {version}\nfiles:\n  - url: L-x86_64.AppImage\n    sha512: {}\n    size: {}\n  - url: LucidAgent-Setup.exe\n    sha512: {}\n    size: {}\n",
-                        STANDARD.encode(Sha512::digest(&file)),
-                        file.len(),
-                        STANDARD.encode(Sha512::digest(&file)),
-                        file.len()
-                    )
-                    .into_bytes()
-                } else {
-                    file
-                };
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(&body);
+        let url = server(move |name| {
+            let (version, file) = lock(&served).clone();
+            if Path::new(name).extension().is_some_and(|e| e == "yml") {
+                format!(
+                    "version: {version}\nfiles:\n  - url: L-x86_64.AppImage\n    sha512: {}\n    size: {}\n  - url: LucidAgent-Setup.exe\n    sha512: {}\n    size: {}\n",
+                    STANDARD.encode(Sha512::digest(&file)),
+                    file.len(),
+                    STANDARD.encode(Sha512::digest(&file)),
+                    file.len()
+                )
+                .into_bytes()
+            } else {
+                file
             }
         });
         Self { url, release }
@@ -112,6 +94,33 @@ impl Feed {
     fn publish(&self, version: &str, file: &[u8]) {
         *lock(&self.release) = (version.to_owned(), file.to_vec());
     }
+}
+
+/// A server on this computer that answers each `GET` with what `answer` has for the file's name.
+fn server(answer: impl Fn(&str) -> Vec<u8> + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/", listener.local_addr().expect("address"));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("connection");
+            let mut lines = BufReader::new(stream.try_clone().expect("clone")).lines();
+            let first = lines.next().and_then(Result::ok).unwrap_or_default();
+            for line in lines {
+                if line.map_or(true, |l| l.is_empty()) {
+                    break;
+                }
+            }
+            let path = first.split_whitespace().nth(1).unwrap_or_default();
+            let body = answer(path.trim_start_matches('/'));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body);
+        }
+    });
+    url
 }
 
 /// The new `AppImage`: a script that leaves a mark beside itself.
@@ -250,6 +259,94 @@ fn installing(told: Vec<Told>) -> Option<Installing> {
         Told::Install(i) => Some(i),
         _ => None,
     })
+}
+
+/// What an install of each package does with version 1.1.0 of a release, over the feed the package run writes for
+/// the files it makes: the two that replace themselves fetch their own file, every other says how to get it.
+#[test]
+fn every_package_updates_itself_or_says_where_to_get_the_new_version() {
+    let release = std::env::temp_dir().join(format!("lucid-release-{}", std::process::id()));
+    std::fs::create_dir_all(&release).expect("dir");
+    let files = [
+        "LucidAgent-Setup.exe",
+        "LucidAgent-win-x64.msi",
+        "LucidAgent-mac-arm64.zip",
+        "LucidAgent-x86_64.AppImage",
+        "lucidagentide-desktop_1.1.0_amd64.deb",
+        "lucidagentide-desktop-1.1.0.x86_64.rpm",
+    ]
+    .map(|name| {
+        let file = release.join(name);
+        std::fs::write(&file, name).expect("file");
+        file
+    });
+    super::package_run::write_feeds(&release, &files, "1.1.0").expect("feeds");
+    let requested = Arc::<Mutex<Vec<String>>>::default();
+    let (folder, log) = (release.clone(), Arc::clone(&requested));
+    let url = server(move |name| {
+        lock(&log).push(name.to_owned());
+        std::fs::read(folder.join(name)).unwrap_or_default()
+    });
+
+    // The kind, its system, the file it fetches, and what its card says when it fetches none.
+    for (kind, platform, fetched, how) in [
+        (InstallKind::Nsis, "win32", Some("LucidAgent-Setup.exe"), ""),
+        (InstallKind::Msi, "win32", None, "download the new .msi"),
+        (InstallKind::MacZip, "darwin", None, "brew upgrade --cask"),
+        (
+            InstallKind::Appimage,
+            "linux",
+            Some("LucidAgent-x86_64.AppImage"),
+            "",
+        ),
+        (InstallKind::Deb, "linux", None, "sudo apt install"),
+        (InstallKind::Rpm, "linux", None, "sudo dnf install"),
+    ] {
+        let mut r = rig(&format!("package-{kind:?}"), Feed::start("1.1.0", NEW));
+        r.run.site.source = Source::mirror(&url).expect("mirror");
+        (r.run.site.kind, r.run.site.platform) = (kind, platform);
+        r.run.plan = match kind {
+            // A test has no signed program to ask; `lucid-updater` tests the signature.
+            InstallKind::Nsis => Plan::Nsis {
+                publisher: "CN=a test".to_owned(),
+            },
+            _ => r.run.site.plan(),
+        };
+        lock(&requested).clear();
+        let told = r.say(Msg::EngineUp);
+        let feed = match platform {
+            "win32" => "latest.yml",
+            "darwin" => "latest-mac.yml",
+            _ => "latest-linux.yml",
+        };
+        let wanted: Vec<_> = [Some(feed), fetched].into_iter().flatten().collect();
+        assert_eq!(*lock(&requested), wanted, "{kind:?}");
+        match (kind, fetched) {
+            // The made-up Setup carries no signature, so it is not opened; the download is what counts here.
+            (InstallKind::Nsis, _) => assert!(installing(told).is_none()),
+            (_, Some(_)) => {
+                assert_eq!(asked(&told).phase, UpdatePhase::Ready, "{kind:?}");
+                assert_eq!(asked(&told).choices[0], "Restart now", "{kind:?}");
+            }
+            (_, None) => {
+                let card = asked(&told);
+                assert_eq!(
+                    (card.phase, card.version.as_str()),
+                    (UpdatePhase::Available, "1.1.0"),
+                    "{kind:?}"
+                );
+                let said = card.detail.clone().unwrap_or_default();
+                assert!(said.contains(how), "{kind:?}: {said}");
+                let told = r.choose(0);
+                assert!(
+                    told.iter()
+                        .any(|t| matches!(t, Told::Open(page) if *page == url)),
+                    "{kind:?} opens no download page"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(release).expect("cleanup");
 }
 
 #[test]
@@ -503,9 +600,23 @@ fn previews_checkouts_and_managed_installs_check_nothing() {
     launch.identity_port = f64::from(launch.flavor.default_port);
     assert!(!checks(&launch, UpdatePolicy::Github), "a source checkout");
     let exe = packaged::tests::package("update-site");
-    launch.package = Some(packaged::tests::found(&exe));
+    let mut package = packaged::tests::found(&exe);
     launch.host_exe.clone_from(&exe);
-    assert!(checks(&launch, UpdatePolicy::Github));
+    // A preview, on its own port or on the one `LUCID_PORT` names.
+    for port in [5329.0, 6000.0] {
+        (launch.identity_port, launch.package) = (port, Some(package.clone()));
+        assert!(
+            !checks(&launch, UpdatePolicy::Github),
+            "a preview on {port}"
+        );
+    }
+    package.channel = packaged::Channel::Release;
+    launch.package = Some(package);
+    assert!(
+        checks(&launch, UpdatePolicy::Github),
+        "a release with LUCID_PORT=5329 is a release"
+    );
+    launch.identity_port = f64::from(launch.flavor.default_port);
     assert!(!checks(&launch, UpdatePolicy::Managed));
     let feed = |url: &str| UpdatePolicy::Feed {
         feed_url: url.to_owned(),
@@ -527,9 +638,6 @@ fn previews_checkouts_and_managed_installs_check_nothing() {
     };
     assert_eq!(appimage(folder), Some("/apps/Some.AppImage".into()));
     assert_eq!(appimage(&folder.join("resources")), None);
-
-    launch.identity_port = 5329.0;
-    assert!(!checks(&launch, UpdatePolicy::Github), "a preview");
     std::fs::remove_dir_all(folder).expect("cleanup");
 }
 

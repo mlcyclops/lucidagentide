@@ -25,7 +25,7 @@ use lucid_ui::areas::jobs::about::{UpdatePhase, UpdateState};
 use lucid_ui::engine::ApiEngine;
 use lucid_updater::{
     Downloaded, Error, InstallKind, Note, Plan, Release, Source, StagedAppImage, Step, Updates,
-    kept_file, nsis_command, plan, remove_others, running_appimage,
+    kept_file, msi_installed, nsis_command, plan, remove_others, running_appimage,
 };
 use lucid_workspace::update_progress::{self, UpdateProgress, Weights};
 use lucid_workspace::update_schedule::{
@@ -155,10 +155,15 @@ struct Site {
 }
 
 impl Site {
-    /// What this install does with a new version. On Windows it checks the app's signature, which may ask the
-    /// network: not for the window's thread.
+    /// What this install does with a new version. On Windows it reads the registry and checks the app's signature,
+    /// which may ask the network: not for the window's thread.
     fn plan(&self) -> Plan {
-        plan(self.kind, &self.exe, self.appimage.as_deref())
+        plan(
+            self.kind,
+            &self.exe,
+            self.appimage.as_deref(),
+            msi_installed,
+        )
     }
 }
 
@@ -176,15 +181,15 @@ fn updates_dir(user_data: &Path) -> PathBuf {
     user_data.join("updates")
 }
 
-/// The site of `launch`, whose environment is `var`: `None` for a source checkout, a preview and a managed
-/// install, which check nothing.
+/// The site of `launch`, whose environment is `var`: `None` for a source checkout, a preview (on whatever port)
+/// and a managed install, which check nothing.
 fn site(
     launch: &Launch,
     var: impl Fn(&str) -> Option<OsString>,
     policy: impl FnOnce() -> UpdatePolicy,
 ) -> Option<Site> {
-    let resources = &launch.package.as_ref()?.resources;
-    if launch.identity_port.to_string() == packaged::PORT {
+    let package = launch.package.as_ref()?;
+    if package.channel == packaged::Channel::Preview {
         return None;
     }
     let path = |name| var(name).map(PathBuf::from);
@@ -192,7 +197,7 @@ fn site(
         source: source(policy())?,
         running: APP_VERSION.to_owned(),
         platform: platform(),
-        kind: InstallKind::read(resources),
+        kind: InstallKind::read(&package.resources),
         exe: launch.host_exe.clone(),
         appimage: running_appimage(
             &launch.host_exe,
@@ -874,6 +879,10 @@ impl<L: Lanes> Loop<L> {
 
     /// Everything of an install that can fail while the window is still there to say so.
     fn prepare(&self, version: &str, file: &Downloaded) -> Result<Installing, String> {
+        // Asked again: an MSI may have been installed, or the folder closed, since the app started.
+        if let Plan::ByHand(why) = self.site.plan() {
+            return Err(why);
+        }
         let (how, kept) = match &self.plan {
             Plan::Nsis { publisher } => {
                 let held = file.open_checked().map_err(|e| e.to_string())?;
@@ -922,5 +931,7 @@ pub(crate) fn take(pending: &Pending) -> Option<Installing> {
     lock(pending).take()
 }
 
+#[cfg(test)]
+mod package_run;
 #[cfg(test)]
 mod tests;
