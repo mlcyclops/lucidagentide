@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
+import { AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_HANDOFF, CHAT_LIMIT, CHAT_PREAMBLE, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -529,7 +529,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_HANDOFF]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -569,7 +569,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_HANDOFF, { title: "t", args: {} }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -653,6 +653,27 @@ describe("internal calls", () => {
     expect((await call(CHAT_LIMIT, {})).status).toBe(400);
     expect((await call(CHAT_LIMIT, { error: "You have hit your usage limit" })).json.data).toEqual({ limited: true });
     expect((await call(CHAT_LIMIT, { error: "no route to host" })).json.data).toEqual({ limited: false });
+    // What the agent's tools tell this engine goes to the turn there, in its order, and to nobody when none runs.
+    for (const bad of [{}, { session: "" }]) expect((await call(CHAT_EVENTS, bad)).status).toBe(400);
+    const named = (id: string): Promise<{ status: number }> => ui(e, "POST", "/api/tool/meta", { id, name: "own" });
+    const turn = call(CHAT_EVENTS, { session: "rust-1" });
+    await Bun.sleep(100);
+    const over = call(CHAT_EVENTS, { session: "rust-1" }); // the next question ends the one before
+    expect((await turn).json.data.events).toEqual([]);
+    await named("c1");
+    await ui(e, "POST", "/api/agent/beat", { session: "rust-1" });
+    await ui(e, "POST", "/api/agent/beat", { session: "another" });
+    const came = [...(await over).json.data.events, ...(await call(CHAT_EVENTS, { session: "rust-1" })).json.data.events];
+    expect(came).toEqual([{ type: "tool-meta", id: "c1", name: "own" }, { type: "beat" }]);
+    await named("c2");
+    const other = call(CHAT_EVENTS, { session: "rust-2" });
+    await Bun.sleep(100);
+    await named("c3");
+    expect((await other).json.data.events).toEqual([{ type: "tool-meta", id: "c3", name: "own" }]);
+    for (const bad of [{}, { title: 1 }]) expect((await call(CHAT_HANDOFF, bad)).status).toBe(400);
+    const draft = { name: "standup", description: "Today", body: "Say what changed", mode: "send" };
+    expect((await call(CHAT_HANDOFF, { title: "x", args: { commandJson: JSON.stringify(draft) } })).json.data.events).toEqual([{ type: "slash-command-created", command: expect.objectContaining(draft) }]);
+    expect((await call(CHAT_HANDOFF, { title: "x", args: { commandJson: "{", specJson: "{}" } })).json.data.events).toEqual([]);
     // Which sessions are held, and the activity recorded beside one.
     expect((await call(HISTORY_LIVE)).json).toEqual({ ok: true, data: { appVersion: APP_VERSION, sessionId: session, busy: false, driven: null, lanes: [] } });
     for (const bad of [{}, { sessionId: 1, userTotal: 0 }, { sessionId: session }]) expect((await call(HISTORY_STEPS, bad)).status).toBe(400);

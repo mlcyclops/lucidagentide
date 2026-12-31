@@ -3350,6 +3350,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   chatAsk: askOfChat,
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
   chatEnded: (turn) => backend.turnEnded(turn),
+  chatEvents: (session) => backend.outside.next(session),
   isUsageLimit: matchesUsageLimitText,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),

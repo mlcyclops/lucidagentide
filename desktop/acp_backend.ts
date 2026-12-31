@@ -85,6 +85,7 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 // rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import type { EndedTurn } from "./internal_routes.ts";
+import { OutsideTurn } from "./outside_turn.ts";
 import { turnError } from "./provider_error.ts";
 import { sessionFilePath } from "./sessions.ts";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
@@ -1161,7 +1162,9 @@ class Backend {
    *  to the window directly, never through the sink, so a wait never counts as activity. A bounded wait
    *  (under omp's 30 s hook limit), far below the health watch's quiet threshold, so it needs no flag. */
   noteWriteWait(w: WaitView | null): void {
-    if (w) { try { this.recoveryTurn?.emit({ type: "waiting", wait: w }); } catch { /* stream gone */ } }
+    if (!w) return;
+    if (!this.listener && this.outside.push({ type: "waiting", wait: w })) return;
+    try { this.recoveryTurn?.emit({ type: "waiting", wait: w }); } catch { /* stream gone */ }
   }
 
   /** P-PROGRESS.1: where the master turn stands right now: elapsed, last sign of life, steps, the liveness
@@ -1232,6 +1235,11 @@ class Backend {
   // hot token chunks (noteStepEvent returns immediately on any other type) and never throws.
   private emit(e: ChatEvent): void { if (this.replaying) return; noteStepEvent(this.sessionId, e); this.listener?.(e); }
 
+  /** The turn of the chat while the Rust engine runs it. */
+  readonly outside = new OutsideTurn<ChatEvent>();
+  /** Show what the agent's tools and extensions told this engine, in the turn that runs, here or there. */
+  private show(e: ChatEvent): void { if (this.listener) this.emit(e); else this.outside.push(e); }
+
   /** P-PREVIEW.11 (ADR-0308): open the Preview panel on `path`, driven by the `preview_open` tool's OWN
    *  HTTP call (dev.ts /api/preview/open) instead of pattern-matching omp's ACP call title.
    *
@@ -1247,8 +1255,8 @@ class Backend {
   openPreview(path: string): boolean {
     const p = normalizePreviewPath(path ?? "");
     if (!p) return false;
-    this.emit({ type: "preview-available", path: absWorkspacePath(p) });
-    this.emit({ type: "preview-activity", label: PREVIEW_ACTIVITY.open });
+    this.show({ type: "preview-available", path: absWorkspacePath(p) });
+    this.show({ type: "preview-activity", label: PREVIEW_ACTIVITY.open });
     return true;
   }
 
@@ -1257,7 +1265,7 @@ class Backend {
    *  model's intent prose once intent tracing is on. Visual only - never a gate - so it stays a
    *  fire-and-forget emit with no return value to check. */
   notePreviewActivity(kind: PreviewActivityKind): void {
-    this.emit({ type: "preview-activity", label: PREVIEW_ACTIVITY[kind] });
+    this.show({ type: "preview-activity", label: PREVIEW_ACTIVITY[kind] });
   }
 
   /** P-SECRET-INTAKE.1 (ADR-0476): show the secret dialog for a parked `request_secret` call (dev.ts
@@ -1265,7 +1273,7 @@ class Backend {
    *  the view names what is asked and why, never a value. A renderer that missed it re-syncs from
    *  /api/secret/pending. */
   requestSecretDialog(request: SecretRequestView): void {
-    this.emit({ type: "secret-request", request });
+    this.show({ type: "secret-request", request });
   }
 
   /** P-EVAL.4 (ADR-0318): relay a self-reported tool name (and, on the result report, its pass/fail) into
@@ -1286,7 +1294,7 @@ class Backend {
     const id = (report.id ?? "").trim(), name = (report.name ?? "").trim();
     if (!id || !name) return false;
     this.toolNames.set(id, name); // P-PROGRESS.1: the settle report and the estimate key on the real name
-    this.emit({ type: "tool-meta", id, name, ...(report.ok === undefined ? {} : { ok: report.ok }) });
+    this.show({ type: "tool-meta", id, name, ...(report.ok === undefined ? {} : { ok: report.ok }) });
     return true;
   }
 
@@ -1294,6 +1302,7 @@ class Backend {
    *  `sessionId`. Credited only to THIS session's running turn (a lane's beat must never hide a master
    *  stall), through the same `arm` every ACP update uses, so the slow notice and the watchdog agree. */
   noteStreaming(sessionId: string): boolean {
+    if (sessionId && !this.listener && sessionId === this.outside.running) return this.outside.push({ type: "beat" });
     if (!sessionId || sessionId !== this.sessionId || !this.streamArm) return false;
     this.streamArm();
     return true;
@@ -1304,8 +1313,8 @@ class Backend {
    *  dropped here rather than drawn under the wrong reply. Returns false when it was not delivered so the
    *  route can say so; nothing acts on it, a dropped trace costs one table row and nothing else. */
   noteJudgment(report: JudgmentReport): boolean {
-    if (report.target !== "master" || !this.listener) return false;
-    this.emit({ type: "judgment", report });
+    if (report.target !== "master" || (!this.listener && this.outside.running === null)) return false;
+    this.show({ type: "judgment", report });
     return true;
   }
 
