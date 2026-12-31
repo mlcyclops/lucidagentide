@@ -1,0 +1,689 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The agent-browser pill in the shell, pressed with real pointer and key events: what each button
+//! calls, the row it takes above the thread, how long page text is shown, and pictures in both
+//! themes.
+
+mod chat_fake;
+mod lockdown_off;
+
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chat_fake::stream_over;
+use egui::accesskit::Role;
+use egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, Vec2, ViewportId,
+    vec2,
+};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use lucid_ui::areas::chat::ChatArea;
+use lucid_ui::areas::chat::agent_browser::{AgentBrowser, set_agent_browser};
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
+    StreamCall,
+};
+use lucid_ui::shell::Shell;
+use lucid_ui_kit::audit::audit_harness;
+
+const SIZES: [Vec2; 4] = [
+    vec2(940.0, 600.0),
+    vec2(1320.0, 860.0),
+    vec2(1920.0, 1080.0),
+    vec2(2560.0, 1440.0),
+];
+const THEMES: [&str; 2] = ["lucid-dark", "lucid-light"];
+const CLOSE: &str = "/api/browser/close";
+const CANCEL: &str = "/api/chat/cancel";
+/// The pill's height, around the middle of its buttons.
+const PILL_HALF: f32 = 18.0;
+
+/// How the engine answers the close call.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum OnClose {
+    #[default]
+    Done,
+    Fail,
+    Hold,
+}
+
+/// A turn with reply text that still runs: no terminal event.
+const RUNNING: &str =
+    r#"{"type":"token","text":"Version 4.2 adds **offline mode** and a new export."}"#;
+
+/// Records every POST. A turn's `/api/chat` reply is held, so the turn runs until Stop, or it is
+/// `stream`, NDJSON that leaves the turn running unless it ends with a terminal event.
+#[derive(Clone, Default)]
+struct FakeEngine {
+    posts: Arc<Mutex<Vec<(String, String)>>>,
+    on_close: OnClose,
+    stream: Option<Arc<str>>,
+    held: Arc<Mutex<Vec<(String, EngineReply)>>>,
+}
+
+impl fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FakeEngine")
+            .field("on_close", &self.on_close)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FakeEngine {
+    fn closing(on_close: OnClose) -> Self {
+        Self {
+            on_close,
+            ..Self::default()
+        }
+    }
+
+    fn streaming(ndjson: impl Into<Arc<str>>) -> Self {
+        Self {
+            stream: Some(ndjson.into()),
+            ..Self::default()
+        }
+    }
+
+    fn posted(&self) -> usize {
+        self.posts.lock().expect("posts").len()
+    }
+
+    /// The paths posted to since `mark`.
+    fn since(&self, mark: usize) -> Vec<String> {
+        let posts = self.posts.lock().expect("posts");
+        posts[mark..].iter().map(|(p, _)| p.clone()).collect()
+    }
+
+    fn release(&self, path: &str, result: &Result<(), &str>) {
+        let taken = std::mem::take(&mut *self.held.lock().expect("held"));
+        for (p, reply) in taken {
+            if p == path {
+                reply(match result {
+                    Ok(()) => Ok(r#"{"ok":true}"#.to_owned()),
+                    Err(why) => Err(EngineError::Failed((*why).to_owned())),
+                });
+            } else {
+                self.held.lock().expect("held").push((p, reply));
+            }
+        }
+    }
+}
+
+impl Engine for FakeEngine {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
+        // What the window reads on its own gets no answer.
+        if call.method != Method::Post {
+            return;
+        }
+        let body = call.body.unwrap_or_default();
+        self.posts
+            .lock()
+            .expect("posts")
+            .push((call.path.clone(), body));
+        match (call.path.as_str(), self.on_close) {
+            ("/api/chat", _) => match &self.stream {
+                Some(stream) => reply(Ok(stream.to_string())),
+                None => self.held.lock().expect("held").push((call.path, reply)),
+            },
+            (CLOSE, OnClose::Fail) => reply(Err(EngineError::Failed("no".into()))),
+            (CLOSE, OnClose::Hold) => self.held.lock().expect("held").push((call.path, reply)),
+            _ => reply(Ok(r#"{"ok":true}"#.to_owned())),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        stream_over(self, call)
+    }
+}
+
+fn shell(engine: &FakeEngine, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(engine.clone()));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        // Real frame times: at kittest's 250 ms step the 50 ms breathing repaint never settles.
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(120)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    h
+}
+
+fn page(title: &str, shots: u32) -> AgentBrowser {
+    AgentBrowser {
+        title: title.to_owned(),
+        url: "https://example.com/docs".to_owned(),
+        shots,
+        stopped: None,
+    }
+}
+
+fn show<S>(h: &mut Harness<'static, S>, browser: Option<AgentBrowser>) {
+    set_agent_browser(&h.ctx, browser);
+    h.run();
+}
+
+fn rect<S>(h: &Harness<'static, S>, label: &str) -> Rect {
+    h.get_by_label(label).rect()
+}
+
+/// A real press at the middle of what is labelled `label`: it reaches the topmost widget there.
+fn click<S>(h: &mut Harness<'static, S>, label: &str) {
+    let at = rect(h, label).center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run();
+}
+
+/// Tabs to what is labelled `label` and presses Enter.
+fn tab_enter<S>(h: &mut Harness<'static, S>, label: &str) {
+    for _ in 0..200 {
+        h.key_press(Key::Tab);
+        h.run();
+        let found = h.query_by_label(label);
+        if found.is_some_and(|n| n.accesskit_node().is_focused()) {
+            h.key_press(Key::Enter);
+            h.run();
+            return;
+        }
+    }
+    panic!("Tab never reached {label:?}");
+}
+
+fn start_turn<S>(h: &mut Harness<'static, S>, text: &str) {
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).type_text(text);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+}
+
+/// The composer offers its Stop only while a turn runs.
+fn turn_runs<S>(h: &Harness<'static, S>) -> bool {
+    h.query_by_label("Stop").is_some()
+}
+
+/// The label of the pill and where it is.
+fn pill_label<S>(h: &Harness<'static, S>) -> (String, Rect) {
+    let node = h.get_by_label_contains("Agent browser - ");
+    let label = node
+        .accesskit_node()
+        .label()
+        .or(node.accesskit_node().value());
+    (label.expect("label text"), node.rect())
+}
+
+/// The bottom edge of the pill, from its buttons.
+fn pill_bottom<S>(h: &Harness<'static, S>) -> f32 {
+    rect(h, "Close tab").center().y + PILL_HALF
+}
+
+/// Every Copy and Save of the messages in the thread starts under the pill's row.
+fn actions_are_under_the_row<S>(h: &Harness<'static, S>, at: &str) {
+    let row = pill_bottom(h) + 10.0;
+    for label in ["Copy markdown", "Save as .md"] {
+        let tops: Vec<f32> = h
+            .query_all_by_label(label)
+            .map(|n| n.rect().top())
+            .collect();
+        assert!(!tops.is_empty(), "{at}: no {label}");
+        assert!(
+            tops.iter().all(|t| *t >= row),
+            "{at}: {label} {tops:?} above {row}"
+        );
+    }
+}
+
+/// Every labelled node outside the pill, with its place.
+fn thread<S>(h: &Harness<'static, S>) -> Vec<String> {
+    h.root()
+        .children_recursive()
+        .filter_map(|n| {
+            let a = n.accesskit_node();
+            let text = a.label().or_else(|| a.value())?;
+            let pill =
+                text.starts_with("Agent browser") || text == "Close tab" || text == "Stop agent";
+            (!pill).then(|| format!("{text} {:?}", n.rect()))
+        })
+        .collect()
+}
+
+#[test]
+fn each_button_is_on_top_and_makes_its_calls_in_every_layout() {
+    for size in SIZES {
+        for theme in THEMES {
+            let at = format!("{theme} {}x{}", size.x, size.y);
+            let engine = FakeEngine::streaming(RUNNING);
+            let mut h = shell(&engine, theme, size);
+            show(&mut h, Some(page("Example docs", 0)));
+
+            // No turn runs: "Stop agent" only closes the window.
+            let mark = engine.posted();
+            click(&mut h, "Stop agent");
+            assert_eq!(engine.since(mark), [CLOSE], "{at}");
+
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+
+            start_turn(&mut h, "Read the docs page");
+            assert!(turn_runs(&h), "{at}");
+            let mark = engine.posted();
+            click(&mut h, "Close tab");
+            assert_eq!(engine.since(mark), [CLOSE], "{at}");
+            assert_eq!(engine.posts.lock().expect("posts")[mark].1, "{}", "{at}");
+            assert!(turn_runs(&h), "{at}: Close tab leaves the turn");
+            actions_are_under_the_row(&h, &at);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+
+            let mark = engine.posted();
+            click(&mut h, "Stop agent");
+            assert_eq!(engine.since(mark), [CLOSE, CANCEL], "{at}");
+            assert!(!turn_runs(&h), "{at}: Stop agent stops the turn");
+        }
+    }
+}
+
+#[test]
+fn both_buttons_work_by_tab_and_enter() {
+    for size in [SIZES[0], SIZES[1]] {
+        let engine = FakeEngine::default();
+        let mut h = shell(&engine, "lucid-dark", size);
+        show(&mut h, Some(page("Example docs", 0)));
+        start_turn(&mut h, "Read the docs page");
+
+        let mark = engine.posted();
+        tab_enter(&mut h, "Close tab");
+        assert_eq!(engine.since(mark), [CLOSE]);
+        assert!(turn_runs(&h));
+
+        let mark = engine.posted();
+        tab_enter(&mut h, "Stop agent");
+        assert_eq!(engine.since(mark), [CLOSE, CANCEL]);
+        assert!(!turn_runs(&h));
+    }
+}
+
+/// The composer's own path: a Stop holds what was staged, so it does not send by itself.
+#[test]
+fn stop_agent_holds_the_staged_prompts() {
+    let engine = FakeEngine::default();
+    let mut h = shell(&engine, "lucid-dark", SIZES[1]);
+    show(&mut h, Some(page("Example docs", 0)));
+    start_turn(&mut h, "Read the docs page");
+    start_turn(&mut h, "then summarize it");
+    h.get_by_label("Queue for next turn").click();
+    h.run();
+    let mark = engine.posted();
+    click(&mut h, "Stop agent");
+    h.run_steps(5);
+    assert_eq!(engine.since(mark), [CLOSE, CANCEL], "no second /api/chat");
+    assert!(
+        h.query_by_label("Queued prompt: then summarize it")
+            .is_some()
+    );
+}
+
+/// The press that did not reach the button while the pill lay over the thread.
+#[test]
+fn save_as_md_is_pressed_with_the_pill_up() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pill-save");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let stream = include_str!("../../../fixtures/lucid-ui/chat/stream_basic.ndjson");
+    let mut area = ChatArea::default();
+    area.set_downloads_dir(dir.clone());
+    let mut h = direct(area, FakeEngine::streaming(stream), SIZES[0]);
+    show(&mut h, Some(page("Example docs", 0)));
+    start_turn(&mut h, "What is 2 + 2?");
+    actions_are_under_the_row(&h, "direct 940x600");
+    let at = h
+        .query_all_by_label("Save as .md")
+        .map(|n| n.rect())
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("a Save button")
+        .center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run();
+    assert_eq!(
+        std::fs::read_dir(&dir).expect("dir").count(),
+        1,
+        "one file saved"
+    );
+}
+
+/// A settled reply of `lines` paragraphs `line 000` and on.
+fn long_reply(lines: usize) -> String {
+    let text: Vec<String> = (0..lines).map(|i| format!("line {i:03}")).collect();
+    let token = serde_json::json!({"type": "token", "text": text.join("\n\n")});
+    let done = serde_json::json!({"type": "done", "model": "m"});
+    format!("{token}\n{done}\n")
+}
+
+/// Where the line `label` is.
+fn line_top(h: &Harness<'static, Shell>, label: &str) -> f32 {
+    h.get_by_label(label).rect().top()
+}
+
+#[test]
+fn a_thread_at_its_end_stays_there_when_the_row_comes_and_goes() {
+    for size in [SIZES[0], SIZES[1]] {
+        let engine = FakeEngine::streaming(long_reply(80));
+        let mut h = shell(&engine, "lucid-dark", size);
+        start_turn(&mut h, "Count");
+        h.run_steps(3);
+        let end = line_top(&h, "line 079");
+        assert!(end > 0.0 && end < size.y, "stuck to the end: {end}");
+        show(&mut h, Some(page("Example docs", 0)));
+        h.run_steps(3);
+        assert!(
+            (line_top(&h, "line 079") - end).abs() <= 1.0,
+            "{size:?} with the row"
+        );
+        show(&mut h, None);
+        h.run_steps(3);
+        assert!(
+            (line_top(&h, "line 079") - end).abs() <= 1.0,
+            "{size:?} without it"
+        );
+    }
+}
+
+#[test]
+fn a_thread_scrolled_up_keeps_its_line_within_the_rows_height() {
+    for size in [SIZES[0], SIZES[1]] {
+        let engine = FakeEngine::streaming(long_reply(80));
+        let mut h = shell(&engine, "lucid-dark", size);
+        start_turn(&mut h, "Count");
+        let pointer = h.get_by_label("line 079").rect().center() - vec2(0.0, 150.0);
+        h.hover_at(pointer);
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, 600.0),
+            modifiers: Modifiers::NONE,
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+        });
+        h.run();
+        h.run_steps(3);
+        // The line nearest the pointer.
+        let (label, top) = (0..80)
+            .map(|i| format!("line {i:03}"))
+            .filter_map(|l| {
+                let found = h.query_by_label(&l).map(|n| n.rect());
+                found.map(|r| (l, r))
+            })
+            .min_by(|a, b| {
+                let off = |r: &Rect| (r.center().y - pointer.y).abs();
+                off(&a.1).total_cmp(&off(&b.1))
+            })
+            .map(|(l, r)| (l, r.top()))
+            .expect("a line at the pointer");
+        assert!(
+            (top - pointer.y).abs() < 40.0,
+            "{label} at {top}, {pointer:?}"
+        );
+        assert!(label != "line 079", "scrolled away from the end");
+        show(&mut h, Some(page("Example docs", 0)));
+        h.run_steps(3);
+        let moved = line_top(&h, &label) - top;
+        assert!(moved.abs() <= 56.5, "{size:?}: {label} moved {moved}");
+        show(&mut h, None);
+        h.run_steps(3);
+        let moved = line_top(&h, &label) - top;
+        assert!(moved.abs() <= 1.0, "{size:?}: {label} moved {moved}");
+    }
+}
+
+#[test]
+fn none_hides_it_and_the_thread_is_as_before() {
+    for size in SIZES {
+        let engine = FakeEngine::default();
+        let mut h = shell(&engine, "lucid-dark", size);
+        let before = thread(&h);
+        let field = h.get_by_role(Role::MultilineTextInput).rect();
+        assert!(h.query_by_label("Close tab").is_none());
+        set_agent_browser(&h.ctx, None);
+        show(&mut h, Some(page("Example docs", 0)));
+        assert!(h.query_by_label("Close tab").is_some());
+        assert_eq!(h.get_by_role(Role::MultilineTextInput).rect(), field);
+        show(&mut h, None);
+        assert!(h.query_by_label("Close tab").is_none());
+        assert!(h.query_by_label("Stop agent").is_none());
+        assert!(h.query_by_label_contains("Agent browser").is_none());
+        assert_eq!(thread(&h), before);
+    }
+}
+
+#[test]
+fn long_page_text_stays_on_one_line_inside_the_pill() {
+    let title = "word\n\u{202e}\t".repeat(750);
+    assert!(title.chars().count() >= 5_000);
+    for size in SIZES {
+        for theme in THEMES {
+            let at = format!("{theme} {}x{}", size.x, size.y);
+            let engine = FakeEngine::default();
+            let mut h = shell(&engine, theme, size);
+            show(&mut h, Some(page(&title, 0)));
+            let (text, label) = pill_label(&h);
+            assert!(!text.contains(['\n', '\t', '\u{202e}']), "{at}: {text:?}");
+            assert!(
+                text.starts_with("Agent browser - word word ")
+                    && text.chars().count() <= "Agent browser - ".len() + 200,
+                "{at}: {text:?}"
+            );
+            assert!(label.height() < 20.0, "{at}: one line, {label:?}");
+            let (close, stop) = (rect(&h, "Close tab"), rect(&h, "Stop agent"));
+            let pill = Rect::from_x_y_ranges(
+                label.left() - 35.0..=stop.right() + 9.0,
+                close.center().y - PILL_HALF..=close.center().y + PILL_HALF,
+            );
+            assert!(pill.width() <= 560.5, "{at}: {pill:?}");
+            assert!(
+                Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(pill),
+                "{at}"
+            );
+            assert!(
+                label.right() < close.left() && close.right() < stop.left(),
+                "{at}"
+            );
+            assert!(
+                pill.contains_rect(close) && pill.contains_rect(stop),
+                "{at}"
+            );
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stopped_host_is_named_with_what_to_do() {
+    let engine = FakeEngine::default();
+    let mut h = shell(&engine, "lucid-dark", SIZES[1]);
+    let stopped = AgentBrowser {
+        stopped: Some("evil.example".to_owned()),
+        ..page("Example docs", 0)
+    };
+    show(&mut h, Some(stopped));
+    let (text, label) = pill_label(&h);
+    assert_eq!(text, "Agent browser - stopped at evil.example");
+    h.hover_at(label.center());
+    h.run_steps(90);
+    let tip = "LUCID did not open evil.example: the agent has to ask for it with browser_open.";
+    assert!(h.query_by_label_contains(tip).is_some());
+}
+
+#[test]
+fn the_pressed_button_waits_for_its_call() {
+    let engine = FakeEngine::closing(OnClose::Hold);
+    let mut h = shell(&engine, "lucid-dark", SIZES[1]);
+    show(&mut h, Some(page("Example docs", 0)));
+    let disabled =
+        |h: &Harness<'static, Shell>, label| h.get_by_label(label).accesskit_node().is_disabled();
+    let mark = engine.posted();
+    click(&mut h, "Close tab");
+    assert!(disabled(&h, "Close tab"));
+    assert!(!disabled(&h, "Stop agent"));
+    click(&mut h, "Close tab");
+    assert_eq!(
+        engine.since(mark),
+        [CLOSE],
+        "one call while it is under way"
+    );
+    engine.release(CLOSE, &Ok(()));
+    h.run();
+    assert!(!disabled(&h, "Close tab"));
+    assert!(h.query_by_label_contains("did not close").is_none());
+}
+
+#[test]
+fn a_failed_close_says_so() {
+    for button in ["Close tab", "Stop agent"] {
+        let engine = FakeEngine::closing(OnClose::Fail);
+        let mut h = shell(&engine, "lucid-dark", SIZES[0]);
+        show(&mut h, Some(page("Example docs", 0)));
+        click(&mut h, button);
+        h.run();
+        for words in [
+            "The browser window did not close",
+            "Close it with its own X.",
+        ] {
+            assert!(
+                h.query_by_label_contains(words).is_some(),
+                "{button}: {words}"
+            );
+        }
+    }
+}
+
+/// With the approvals card as tall as it gets, the pill ends above it and the message box.
+#[test]
+fn it_covers_neither_an_approval_card_nor_the_composer() {
+    let command = "echo a long command line\n".repeat(60);
+    let ask = serde_json::json!({"type": "permission", "id": "p1", "tool": "bash",
+        "detail": command, "exec": true, "program": "sh", "reason": "not on the list",
+        "options": [{"optionId": "exec:allow-once", "name": "Allow once (this command)",
+            "kind": "allow"}, {"optionId": "exec:deny", "name": "Deny", "kind": "reject"}]});
+    let engine = FakeEngine::streaming(ask.to_string());
+    let mut h = shell(&engine, "lucid-dark", SIZES[0]);
+    show(&mut h, Some(page("Example docs", 0)));
+    start_turn(&mut h, "clean the build");
+    h.run_steps(5);
+    let pill_bottom = pill_bottom(&h);
+    for below in [
+        rect(&h, "Allow once (this command)"),
+        rect(&h, "Deny"),
+        h.get_by_role(Role::MultilineTextInput).rect(),
+    ] {
+        assert!(pill_bottom <= below.top(), "{pill_bottom} over {below:?}");
+    }
+    // The command block is the top of the card.
+    let card = h.get_by_label_contains("echo a long command line").rect();
+    assert!(pill_bottom <= card.top(), "{pill_bottom} over {card:?}");
+    let mark = engine.posted();
+    click(&mut h, "Close tab");
+    assert_eq!(engine.since(mark), [CLOSE]);
+}
+
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: FakeEngine,
+}
+
+/// The chat area alone, without the shell around it.
+fn direct(area: ChatArea, engine: FakeEngine, size: Vec2) -> Harness<'static, Direct> {
+    let state = Direct {
+        area,
+        requests: Requests::default(),
+        engine,
+    };
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(120)
+        .build_ui_state(
+            |ui, s: &mut Direct| {
+                let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+                s.area.composer_ui(ui, &ctx);
+                s.area.ui(ui, &ctx);
+            },
+            state,
+        );
+    h.run();
+    h
+}
+
+/// How long until the chat alone asks for its next frame.
+fn delay(h: &Harness<'static, Direct>) -> Duration {
+    h.output().viewport_output[&ViewportId::ROOT].repaint_delay
+}
+
+#[test]
+fn it_breathes_slowly_rings_on_a_new_shot_and_holds_still_with_reduced_motion() {
+    let mut h = direct(ChatArea::default(), FakeEngine::default(), SIZES[0]);
+    // 50 ms less the frame it was asked in.
+    let slow = Duration::from_millis(30);
+    // kittest runs with reduced motion unless told otherwise.
+    h.ctx.all_styles_mut(|s| s.animation_time = 0.1);
+    h.run();
+    // First sight, with shots already taken: no ring.
+    show(&mut h, Some(page("Example docs", 3)));
+    h.run_steps(3);
+    assert!(
+        delay(&h) >= slow && delay(&h) <= Duration::from_millis(50),
+        "{:?}",
+        delay(&h)
+    );
+
+    set_agent_browser(&h.ctx, Some(page("Example docs", 4)));
+    h.run_steps(5);
+    assert_eq!(delay(&h), Duration::ZERO, "the ring runs at full rate");
+    h.run_steps(40);
+    assert!(delay(&h) >= slow, "and ends after 0.6 s: {:?}", delay(&h));
+
+    h.ctx.all_styles_mut(|s| s.animation_time = 0.0);
+    set_agent_browser(&h.ctx, Some(page("Example docs", 5)));
+    h.run_steps(5);
+    assert!(delay(&h) > Duration::from_secs(1), "{:?}", delay(&h));
+}
+
+#[test]
+#[ignore = "writes pictures to look at: PILL_PICS=<dir> ... -- --ignored"]
+fn pictures() {
+    let dir = std::path::PathBuf::from(std::env::var_os("PILL_PICS").expect("PILL_PICS"));
+    for (theme, size, name) in [
+        ("lucid-dark", SIZES[1], "pill-dark-1320x860"),
+        ("lucid-dark", SIZES[0], "pill-dark-940x600"),
+        ("lucid-light", SIZES[1], "pill-light-1320x860"),
+    ] {
+        let engine = FakeEngine::streaming(RUNNING);
+        let mut h = shell(&engine, theme, size);
+        show(
+            &mut h,
+            Some(page(
+                "Release notes for version 4.2 - Example project documentation",
+                0,
+            )),
+        );
+        start_turn(&mut h, "Read the release notes and list what changed");
+        h.run();
+        let picture = h.render().expect("render");
+        picture.save(dir.join(format!("{name}.png"))).expect("save");
+    }
+}

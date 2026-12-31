@@ -3,6 +3,7 @@
 
 //! The `chat` area: transcript and main composer. Porting notes: `PORTING.md` here.
 
+pub mod agent_browser;
 pub mod answer;
 pub mod approvals;
 pub mod composer;
@@ -1101,6 +1102,16 @@ impl ChatArea {
         self.stream = Some(ctx.engine().stream(StreamCall::Send(prompt)));
     }
 
+    /// The composer's Stop, and the browser pill's: holds what waits to be sent and stops the turn.
+    fn press_stop(&mut self, ctx: &AreaCtx<'_>) {
+        self.stop_holds = true;
+        // Stop holds what waited for the engine too.
+        self.waits_for_engine.clear();
+        if !self.stop_part(ctx) {
+            self.stop();
+        }
+    }
+
     /// Asks the engine to stop the turn (`cancelChat`); [`Self::on_stopped`] gets its answer.
     fn stop(&mut self) {
         if let Some(s) = &self.stream {
@@ -1251,6 +1262,7 @@ impl Area for ChatArea {
         self.tick(ui, ctx, now);
         self.ask_name(ctx);
         self.composer.set_drop_zone(ui.max_rect());
+        agent_browser::ui(self, ui, ctx);
         // Areas never open links themselves. Take the `OpenUrl` commands the transcript emitted this
         // draw and hand each to the shell's checked opener instead.
         self.poll_runs(ui, ctx);
@@ -1355,7 +1367,7 @@ impl Area for ChatArea {
             } else {
                 // The thread reaches the column's edges (`.chat` has no side padding); the shell keeps
                 // 26 by 8 free around every area.
-                let all = ui.max_rect().expand2(vec2(26.0, 8.0));
+                let all = ui.available_rect_before_wrap().expand2(vec2(26.0, 8.0));
                 download = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(all), |ui| {
                         transcript.ui_with(ui, epoch_ms(), &mut hook)
@@ -1415,13 +1427,15 @@ impl Area for ChatArea {
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         // What must stay in the window under the approvals: the queue, the message box and Stop.
         let bottom = ui.max_rect().bottom();
+        // What stays free over a full dock or stack: the thread, and the browser pill's row.
+        let thread_left = THREAD_LEFT + agent_browser::row_height(ui.ctx());
         let under_dock = self.under_dock;
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
         if self.approvals.has_dock() {
             self.approvals.explain(ctx);
             let mut radar = false;
-            let room = bottom - ui.cursor().top() - under_dock - THREAD_LEFT;
+            let room = bottom - ui.cursor().top() - under_dock - thread_left;
             let picked = self.approvals.dock_ui(ui, room, &mut |_| radar = true);
             if radar {
                 match ctx.open_external(RADAR_URL) {
@@ -1451,7 +1465,7 @@ impl Area for ChatArea {
             self.stop_shown_at = now_ms;
         }
         self.send_due(ui, ctx, now);
-        let room = bottom - ui.cursor().top() - self.under_queue - THREAD_LEFT;
+        let room = bottom - ui.cursor().top() - self.under_queue - thread_left;
         if let Some(act) = self.queue_ui(ui, room) {
             self.queue_act(act, ui, ctx);
         }
@@ -1489,14 +1503,7 @@ impl Area for ChatArea {
                     now: now_ms,
                 });
                 match intent {
-                    StopIntent::Stop => {
-                        self.stop_holds = true;
-                        // Stop holds what waited for the engine too.
-                        self.waits_for_engine.clear();
-                        if !self.stop_part(ctx) {
-                            self.stop();
-                        }
-                    }
+                    StopIntent::Stop => self.press_stop(ctx),
                     StopIntent::Send => self.open_chooser(ctx),
                 }
             }
