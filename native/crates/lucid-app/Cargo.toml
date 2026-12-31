@@ -11,7 +11,10 @@ build = "../lucid-ui-kit/build.rs"
 
 [dependencies]
 lucid-base.workspace = true
+# The scripts and the key names of the agent's browser (src/agent_browser.rs).
+lucid-features.workspace = true
 lucid-policy.workspace = true
+lucid-relay-client.workspace = true
 lucid-ui.workspace = true
 lucid-webview.workspace = true
 lucid-api.workspace = true

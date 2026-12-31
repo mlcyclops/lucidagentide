@@ -484,3 +484,15 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 - A turn that carried pictures or files is not sent again without them: the prompt returns to the composer with a note. app.ts resends the text alone.
 - A waiting stand-by card stops when its prompt goes out another way. app.ts can send it twice.
 - "Refresh providers" on a card waits for a running turn (the restart would end it) and says when it failed. app.ts does neither.
+
+## The pill of the agent's browser (`agent_browser.rs`)
+
+`ensureBrowserPill` and `browserPillTick` of `app.ts`, `.browser-pill` of `styles.css`.
+
+- It has a row of its own at the top of the conversation (ADR-R016). The old one floats there and covers the first message's
+  buttons in a small window.
+- No poll of `/api/browser/status`: the app knows its own window and says what the pill shows (`set_agent_browser`).
+- It names what the page wanted to open and did not. A failed "Close tab" says so; the old app is silent.
+- Both buttons also tell the app itself (`ask_to_close`), which closes the window whatever the engine is busy with.
+- It breathes while a turn runs and is still otherwise. The row comes and goes without moving what the reader looks at.
+- Sending the pictures on to the guests of a shared session (`browserAutoSendShot`) is not ported.

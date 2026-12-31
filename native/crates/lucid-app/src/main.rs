@@ -14,6 +14,7 @@
 // An installed app opens no console window beside its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_browser;
 mod boot;
 mod calls;
 mod dialogs;
@@ -53,6 +54,7 @@ use lucid_ui::areas::{
 use lucid_ui::engine::ApiEngine;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
 use lucid_updater as _;
+use lucid_webview::agent::AgentWindow;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
 use screens::FailureChoice;
@@ -525,14 +527,30 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
 }
 
 /// Looks after the engine and wakes the window when there is something to see, so that a window at
-/// rest is not drawn for it.
+/// rest is not drawn for it. It also marks an engine that is gone and one the front door brought back: a
+/// hidden window draws no frame that would do it.
 fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
+    let mut marked = false;
     while !ending.load(Ordering::SeqCst) {
         std::thread::sleep(LIVENESS_EVERY);
         let news = run.try_lock().is_ok_and(|mut r| {
-            let up = engine.is_running();
+            let (up, down) = (engine.is_running(), r.is_down());
+            // What a restart from the window marks stays its own.
+            let turn = if up && down {
+                engine.mark_down();
+                marked = true;
+                true
+            } else if marked && !down {
+                marked = false;
+                if !up {
+                    engine.mark_up();
+                }
+                !up
+            } else {
+                down == up
+            };
             // Only the running shell takes what there is to tell: any other screen stays at rest.
-            r.is_down() == up || up && r.has_news()
+            turn || up && r.has_news()
         });
         if news {
             engine.wake();
@@ -545,6 +563,7 @@ fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
 fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
+    seat: Arc<agent_browser::Seat>,
     end: Ending,
     seen: Arc<notify::Watch>,
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
@@ -559,6 +578,12 @@ fn start_engine(
             let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
             let engine = w.engine.clone();
             std::thread::spawn(move || watch(&run, &engine, &ending));
+            let window = AgentWindow {
+                engine_port: lock(&w.run).port(),
+                store: launch.user_data.join("agent-browser"),
+            };
+            let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
+            std::thread::spawn(move || agent_browser::serve(engine, &seat, window, &ending));
             let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
             let window = Arc::clone(&ctx);
             std::thread::spawn(move || notify::run(&seen, &engine, &window, &ending, product));
@@ -604,6 +629,7 @@ fn shells(
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "one start-up, top to bottom")]
 fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
@@ -651,10 +677,16 @@ fn main() -> eframe::Result {
     let system_end = ending.clone();
     let watch = Arc::<notify::Watch>::default();
     let session_over = heed_session_end(&ctx_cell);
+    let seat = Arc::<agent_browser::Seat>::default();
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
-            let (thread, rx) =
-                start_engine(l, Arc::clone(&ctx_cell), ending.clone(), Arc::clone(&watch));
+            let (thread, rx) = start_engine(
+                l,
+                Arc::clone(&ctx_cell),
+                Arc::clone(&seat),
+                ending.clone(),
+                Arc::clone(&watch),
+            );
             (Some(thread), Some(rx), None)
         }
         Err(why) => (None, None, Some(why)),
@@ -686,7 +718,7 @@ fn main() -> eframe::Result {
         quit_asked: Arc::default(),
         restarting: None,
     };
-    let r = show(app, ctx_cell, offers_old, &system_end);
+    let r = show(app, ctx_cell, offers_old, &system_end, seat);
     let second = std::env::current_exe().ok().and_then(|exe| {
         let args = std::env::args_os().skip(1);
         software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
@@ -714,6 +746,7 @@ fn show(
         expect(unused_variables, reason = "Windows and macOS end it from the window")
     )]
     ending: &Ending,
+    seat: Arc<agent_browser::Seat>,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -750,7 +783,12 @@ fn show(
                     boot::session_ends(&ending.run, &ending.flag);
                 });
             }
-            Ok(Box::new(web::Window::new(&cc.egui_ctx, offers_old, app)))
+            Ok(Box::new(web::Window::new(
+                &cc.egui_ctx,
+                offers_old,
+                &seat,
+                app,
+            )))
         }),
     )
 }

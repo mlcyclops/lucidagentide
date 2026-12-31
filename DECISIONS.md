@@ -31010,6 +31010,26 @@ Relates to ADR-0419, ADR-0483, ADR-0503, ADR-0827, ADR-R012, ADR-R013.
 **Consequences.** Going back to the old app always works, with the data it had. After the copy the two apps go their own ways, and nothing is merged back. The window's own settings (Chromium's Local Storage) need an export from the old app. The `lucid` command for terminals still looks in the old folder and must learn the new one before the Rust app is released.
 
 Relates to ADR-0837, ADR-R012, ADR-R014.
+
+## ADR-R016 -- The agent's browser in the Rust app is a window of its own, with its pill in a row of its own, and waits on Windows and macOS for a test by hand (2026-12-30)
+
+**Status:** Accepted for `staging/rust-integration` (head of the port, 2026-12-30), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** The `browser_*` tools drive a window the user can watch and close. The Electron app opens it as a second window of the desktop and shows a pill over the conversation meanwhile ("Close tab", "Stop agent"). ADR-R002 item 1 has web content as child views inside the app's window. The Rust window was built and run on Linux; its Windows and macOS parts compile and have been read by a second person, but nobody has used them.
+
+**Decision.**
+1. The agent's browser is a top-level window, not a child view. ADR-R002 item 1 stays as it is for panels: its reasons (the order of layers, the place inside a panel) are about views in LUCID's window.
+2. The pill stands in a row of its own at the top of the conversation, in the place and with the words of the Electron app. The conversation starts under it.
+3. On Windows and macOS `browser_open` answers "the agent's browser is not available on Windows yet" (or macOS), until somebody has gone through the list in `native/crates/lucid-webview/PORTING.md`. A tester switches it on with `LUCID_AGENT_BROWSER=1`. The change that records a passed list takes that system out of `not_yet` in `native/crates/lucid-app/src/agent_browser.rs`.
+
+**Not adopted.**
+- The pill over the conversation: in the smallest window it lies on "Save as .md" of the first message, and points 11 and 12 of `docs/UX-PR-CHECKLIST.md` do not allow that.
+- The browser as a panel of the app: the agent works on while the user looks at something else, and closing the window has to stay the plain way to stop it.
+- Shipping the two untried systems switched on: a click that lands beside its target or a key that goes to the wrong window is worse than a clear no.
+
+**Consequences.** The conversation is one row shorter while a browser is open. The tools stay registered on Windows and macOS, so the agent hears the refusal and can say it. The window test (`native/crates/lucid-webview/tests/agent_window.rs`) runs on all three systems; the Linux job of `package-rust.yml` runs it.
+
+Relates to ADR-R001, ADR-R002.
 ## ADR-0869: P-CHATLINK.1, a link to a workspace file in an answer opens that file in the app (2026-12-27)
 
 **Status:** accepted. Uses ADR-0036 (the editor) and ADR-0621 (Preview) as they are.

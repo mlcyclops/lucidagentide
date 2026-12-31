@@ -1660,6 +1660,32 @@ mod tests {
         std::fs::remove_dir_all(&root).expect("it is ours");
     }
 
+    /// No frame is drawn here, as with a hidden window.
+    #[test]
+    fn an_engine_that_is_gone_is_marked_down_without_a_frame() {
+        let root = std::env::temp_dir().join(format!("lucid-app-gone-{}", std::process::id()));
+        let l = no_engine(&root);
+        let ending = Arc::<AtomicBool>::default();
+        let (run, client) = EngineRun::start(&l, &ending).expect("start");
+        let engine = lucid_ui::engine::ApiEngine::new(client, Arc::new(|| ())).expect("a client");
+        engine.mark_up();
+        let run = Arc::new(Mutex::new(run));
+        let watched = {
+            let (run, engine, ending) = (Arc::clone(&run), engine.clone(), Arc::clone(&ending));
+            std::thread::spawn(move || crate::watch(&run, &engine, &ending))
+        };
+        let asked = || lucid_ui::areas::Engine::is_running(&engine);
+        let from = Instant::now();
+        while asked() && from.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let still = asked();
+        ending.store(true, Ordering::SeqCst);
+        watched.join().expect("the watcher ends");
+        assert!(!still, "nothing may go to its port any more");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A process that does nothing for a minute, stopped on drop. It is not a child of the test,
     /// because the startup recovery never touches its own process tree.
     struct Idle(u32);

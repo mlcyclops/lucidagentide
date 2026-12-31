@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
 
+use crate::agent::is_answer;
+use crate::agent::{AgentWindow, Do};
 use crate::message::LucidMessage;
 use crate::window::OldWindow;
 
@@ -59,6 +61,8 @@ pub enum Source {
     },
     /// The whole old window. It has the engine's token, so it is no page's frame: see [`crate::window`].
     Window(Box<OldWindow>),
+    /// The agent's browser, a window of its own: see [`crate::agent`]. It takes only [`View::ask`].
+    Agent(AgentWindow),
 }
 
 /// Without the document or the address: either can carry a credential.
@@ -72,6 +76,7 @@ impl fmt::Debug for Source {
                 .finish_non_exhaustive(),
             Self::Remote { .. } => f.debug_struct("Remote").finish_non_exhaustive(),
             Self::Window(w) => w.fmt(f),
+            Self::Agent(a) => a.fmt(f),
         }
     }
 }
@@ -99,6 +104,8 @@ pub enum Command {
     Load(ViewId, Source),
     /// Hand this to the frame around the page.
     Call(ViewId, Value),
+    /// Ask the agent's window for this, under this number.
+    Ask(ViewId, u64, Do),
     /// Photograph what the view shows; answered with [`Event::Shot`].
     Shot(ViewId),
     /// The user pressed outside the page: the keyboard is the window's again.
@@ -172,8 +179,14 @@ impl Views {
     pub fn push(&self, view: ViewId, event: Event) {
         if let Some(events) = self.lock().events.get_mut(&view) {
             if events.len() >= EVENTS_MAX {
-                // A page that floods does not push out what the host has to say.
-                let oldest = events.iter().position(|e| matches!(e, Event::Message(_)));
+                // A page that floods does not push out what the host has to say, nor an
+                // answer of the agent's window. A page that sends answers' names gains only
+                // that its own messages go after its others.
+                let message = |e: &Event| matches!(e, Event::Message(_));
+                let oldest = events
+                    .iter()
+                    .position(|e| matches!(e, Event::Message(m) if !is_answer(m)))
+                    .or_else(|| events.iter().position(message));
                 events.remove(oldest.unwrap_or(0));
             }
             events.push(event);
@@ -291,6 +304,14 @@ impl View {
         self.call(Value::Object(fields));
     }
 
+    /// Asks the agent's window for `what`. [`crate::agent::Said::Done`] answers with the same `n`.
+    pub fn ask(&self, n: u64, what: Do) {
+        self.views
+            .lock()
+            .commands
+            .push(Command::Ask(self.id, n, what));
+    }
+
     /// Gives the keyboard back to the window, for a press outside the page.
     pub fn blur(&self) {
         self.views.lock().commands.push(Command::Blur(self.id));
@@ -395,6 +416,21 @@ mod tests {
             views.push(view.id(), Event::Message(message.clone()));
         }
         assert_eq!(view.events()[0], Event::Shot(Ok(vec![1])));
+    }
+
+    #[test]
+    fn a_page_that_keeps_changing_never_pushes_out_an_answer() {
+        let views = Views::default();
+        let view = views.open(page());
+        let message = |kind: &str| {
+            let body = format!(r#"{{"__lucid":"{kind}"}}"#);
+            Event::Message(crate::message::parse(&body).expect("message"))
+        };
+        views.push(view.id(), message("agent-done"));
+        for _ in 0..EVENTS_MAX + 5 {
+            views.push(view.id(), message("agent-page"));
+        }
+        assert_eq!(view.events()[0], message("agent-done"));
     }
 
     #[test]

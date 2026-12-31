@@ -6,7 +6,6 @@
 //! thread, so a minimized window hears of both, and it does not wake a window at rest.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -16,9 +15,6 @@ use lucid_shell::os::notifier::{Notifier, OnClick, SystemNotifier};
 use lucid_ui::areas::{Engine as _, EngineCall};
 use lucid_ui::engine::ApiEngine;
 use serde_json::Value;
-
-/// `AbortSignal.timeout(5000)`, `main.ts`.
-const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What the watch and the window tell each other.
 #[derive(Debug, Default)]
@@ -82,13 +78,7 @@ pub(crate) fn run(
 /// The `data` of the reply to a GET of `path` (`engineData`); `None` for anything else, late
 /// answers included.
 fn ask(engine: &ApiEngine, path: &str) -> Option<Value> {
-    let (tx, rx) = mpsc::channel();
-    engine.call_quiet(
-        EngineCall::get(path),
-        // Nobody listens once the wait is over.
-        Box::new(move |r| drop(tx.send(r))),
-    );
-    data(&rx.recv_timeout(PATIENCE).ok()?.ok()?)
+    data(&engine.ask(EngineCall::get(path)).ok()?)
 }
 
 fn data(body: &str) -> Option<Value> {
