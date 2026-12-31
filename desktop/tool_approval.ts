@@ -216,7 +216,7 @@ export function questionAbout(tool: string, input: unknown): { tool: string; det
   const args = input && typeof input === "object" ? input as Record<string, unknown> : {};
   const shown = [args.command, args.code, args.query, args.url].find((v): v is string => typeof v === "string" && v.trim() !== "");
   return {
-    tool, detail: shown ?? tool, toolCall: { kind: tool, rawInput: args },
+    tool, detail: shown ?? ([tool, ...Object.entries(args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)].join("\n")), toolCall: { kind: tool, rawInput: args },
     options: [{ optionId: ALLOW, kind: "allow_once", name: "Allow once" }, { optionId: REJECT, kind: "reject_once", name: "Reject" }],
   };
 }

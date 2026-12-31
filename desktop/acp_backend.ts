@@ -2104,7 +2104,7 @@ class Backend {
       });
       // Shown last, so an answer given while the listener runs finds the ask it answers.
       this.emit({
-        type: "permission", id, tool: "exec", detail: String(params?.detail ?? command), exec: true,
+        type: "permission", id, tool: "exec", detail: command, exec: true,
         program: cls.key ?? undefined, reason: cls.reason, danger: cls.alwaysPrompt,
         options: limited ? EXEC_OPTIONS_LIMITED : EXEC_OPTIONS_FULL,
       });
