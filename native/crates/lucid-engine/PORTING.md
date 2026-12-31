@@ -280,6 +280,11 @@ The built-in table gives it to this program. It answers `/api/codegraph` on the 
 Differences: this program lists a folder by name, the TypeScript engine under bun as the system gives it, so nodes and
 edges can come in another order.
 
+## The group `system`
+
+The built-in table gives it to this program. On Linux it answers `/api/system` from `/proc` and `ps`; on other systems
+the request is lent to the TypeScript engine. It has no state files.
+
 ## The group `incidents`
 
 The built-in table gives it to this program. It answers `/api/incidents`, `/api/incidents/report`,
