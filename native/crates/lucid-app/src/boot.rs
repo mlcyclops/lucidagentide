@@ -57,6 +57,7 @@ use lucid_shell::engine::supervisor::{
     START_BUDGET, ServerWait, StdSpawner, Supervisor, append_log, pick_free_loopback_port,
     port_accepting,
 };
+use lucid_shell::os::deep_link;
 use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
 };
@@ -198,8 +199,11 @@ impl Launch {
         ));
         let lucid_port = get("LUCID_PORT").filter(|v| package.is_none() || !v.trim().is_empty());
         let named = lucid_port.as_deref();
+        let preview = package
+            .as_ref()
+            .filter(|p| p.channel == packaged::Channel::Preview);
         let identity = identity_port(
-            named.or(package.as_ref().map(|_| packaged::PORT)),
+            named.or(preview.map(|_| packaged::PORT)),
             flavor.default_port,
         );
         // Number -> port without a cast: "5319" parses, NaN, fractions and 0 do not.
@@ -263,6 +267,14 @@ impl Launch {
         })
     }
 
+    /// Whether this app registers `lucid://` as its own: a release on the released app's port (`claimsProtocol`).
+    pub(crate) fn claims_links(&self) -> bool {
+        self.package
+            .as_ref()
+            .is_some_and(|p| p.channel == packaged::Channel::Release)
+            && deep_link::claims_protocol(self.identity_port, self.flavor.default_port)
+    }
+
     /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
     pub(crate) fn runtime_env(&self) -> Vec<(String, String)> {
         let mut env = self.programs_env();
@@ -278,7 +290,7 @@ impl Launch {
         let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
         if let Some(package) = &self.package {
             let mut env = package.env(inherited_path.as_deref(), p);
-            env.extend(packaged::beside_env(&self.user_data));
+            env.extend(packaged::own_env(&self.user_data, package.channel));
             return env;
         }
         let omp_global = self.user_data.join("runtimes").join("bun-global");

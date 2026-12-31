@@ -418,6 +418,14 @@ impl Shell {
             .push(ToastOpts::new(title, text).tone(ToastTone::Warn));
     }
 
+    /// Says that a `lucid://auth` link signed the user in (`handleAuthCallback` in `desktop/renderer/app.ts`).
+    pub fn show_signed_in(&mut self) {
+        self.toasts.push(ToastOpts::new(
+            "Signed in",
+            "You're signed in - click a pack to install it.",
+        ));
+    }
+
     /// Reports how a relaunch ended: every ticket gets `outcome`, and anything but
     /// [`RelaunchOutcome::Healthy`] also shows a toast, so a failure is never silent.
     pub fn deliver_relaunch(&mut self, tickets: &[RelaunchTicket], outcome: &RelaunchOutcome) {
