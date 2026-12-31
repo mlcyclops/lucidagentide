@@ -369,8 +369,12 @@ folder change, turn end and picker open; a failed read is retried 3 times.
 Differences from the Electron app:
 
 - Agent opens its two kinds on click and keyboard, not on hover.
-- Share shows the guest switch before a share only with "Let a guest drive this session" ticked, under Start,
-  so that Start stays on screen.
+- Share shows the guest switch before a share only with "Let a guest drive this session" ticked, above Start.
+  Such a share starts only once the engine has said how the switch stands and its warning shows. A read or a
+  change without an answer in 10 s says that the setting could not be read, with "Retry". A view-only share
+  does not wait. The Electron app draws the box from what it last knew and starts at once.
+- "Off, each risky step in this chat waits for you": the Electron app leaves out "in this chat", but an edit
+  link steers Fleet's cards too, and those follow Fleet's own setting.
 
 While a goal loop or schedule drives the chat (`switchBlocker`), a mode answer counts only if it equals
 the last confirmed one; else the badge, picker and goal form say it could not be read until the run ends.
