@@ -11,7 +11,10 @@
 //! [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one data folder and
 //! port, and [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, [`voice`] the
 //! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, [`reports`]
-//! the group `reports`, [`settings`] the group `settings`, and [`compare`] runs a group beside its owner before it changes hands.
+//! the group `reports`, [`settings`] the group `settings`, and [`compare`] runs a group beside its owner before it
+//! changes hands. A group whose answers need nothing the front door holds is a [`local::Local`]: [`boards`] is the group
+//! `fleet-boards`, [`folders`] the group `folders`, [`goals`] the group `goal-reads`, [`codegraph`] the group `code-graph` and
+//! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -25,19 +28,26 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod boards;
 pub mod bundled;
+pub mod codegraph;
 pub mod compare;
 pub mod engine;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
+pub mod folders;
+pub mod git_ai;
+pub mod goals;
 mod health;
 pub mod history;
 pub mod incidents;
 pub mod internal;
 mod line;
 pub mod link;
+pub mod local;
 pub mod log;
+pub mod market;
 pub mod old_engine;
 pub mod owner_switch;
 pub mod owners;
@@ -49,6 +59,7 @@ pub mod settings;
 pub mod settings_link;
 pub mod skills;
 pub mod start_line;
+pub mod system;
 pub mod usage;
 pub mod voice;
 pub mod workspace;

@@ -28,6 +28,7 @@ mod rules;
 pub use group_policy::{GPO_KEY, GroupPolicy, parse_registry_policy, registry_json_damaged};
 #[cfg(unix)]
 pub use machine_file::{FileFacts, owner_problem};
+pub use machine_file::{WhoCanChange, who_can_change};
 pub(crate) use rules::EVERY_PROGRAM;
 use rules::{Members, close_lists, conform, member, set, strictest};
 

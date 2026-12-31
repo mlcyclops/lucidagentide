@@ -3162,6 +3162,7 @@ name = "lucid-cli"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "getrandom 0.3.4",
  "libc",
  "lucid-base",
  "lucid-features",
@@ -3169,6 +3170,7 @@ dependencies = [
  "lucid-policy",
  "rustix 1.1.6",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
 ]
 
@@ -3197,6 +3199,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "libc",
+ "lucid-attach",
  "lucid-base",
  "lucid-cli",
  "lucid-features",

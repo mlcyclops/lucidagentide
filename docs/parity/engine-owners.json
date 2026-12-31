@@ -290,10 +290,6 @@
       "owner": "typescript",
       "routes": [
         "POST /api/explain",
-        "ANY /api/git-ai/**",
-        "ANY /api/git-ai/commit",
-        "ANY /api/git-ai/draft",
-        "ANY /api/git-ai/status",
         "POST /api/skill-studio/analyze",
         "POST /api/voice/digest"
       ],
@@ -392,6 +388,94 @@
         { "file": "omp:lucid-agents.json", "by": ["harness/mcp/registry.ts"] },
         { "file": "omp:lucid-chatbg.json", "by": ["desktop/chat_bg.ts"] }
       ]
+    },
+    {
+      "name": "fleet-boards",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "GET /api/fleet/boards",
+        "POST /api/fleet/boards/agents",
+        "POST /api/fleet/boards/create",
+        "POST /api/fleet/boards/layout",
+        "POST /api/fleet/boards/move",
+        "POST /api/fleet/boards/prune",
+        "POST /api/fleet/boards/remove",
+        "POST /api/fleet/boards/rename"
+      ],
+      "files": [
+        { "file": "data:fleet-boards.json", "by": ["desktop/fleet_boards.ts"] }
+      ]
+    },
+    {
+      "name": "folders",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/fs/list",
+        "POST /api/fs/pickfolder"
+      ],
+      "files": []
+    },
+    {
+      "name": "goal-reads",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/goal/reports",
+        "ANY /api/goal/resumable",
+        "ANY /api/goal/scopes",
+        "ANY /api/goal/stats"
+      ],
+      "files": []
+    },
+    {
+      "name": "code-graph",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/codegraph"
+      ],
+      "lent": ["POST /api/codegraph"],
+      "files": [
+        { "file": "workspace:.omp/codegraph.json", "by": ["desktop/code_graph.ts"] }
+      ]
+    },
+    {
+      "name": "system",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/system"
+      ],
+      "lent": ["GET /api/system"],
+      "files": []
+    },
+    {
+      "name": "market",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/market/auth",
+        "ANY /api/market/auth/clear",
+        "ANY /api/market/auth/renew",
+        "ANY /api/market/receipts"
+      ],
+      "lent": ["POST /api/market/auth/renew"],
+      "files": []
+    },
+    {
+      "name": "git-ai",
+      "step": 2,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/git-ai/**",
+        "ANY /api/git-ai/commit",
+        "ANY /api/git-ai/draft",
+        "ANY /api/git-ai/status"
+      ],
+      "lent": ["POST /api/git-ai/draft"],
+      "files": []
     },
     {
       "name": "history",
@@ -508,7 +592,6 @@
         "POST /api/checkout/gate",
         "GET /api/checkout/peers",
         "GET /api/checkout/write",
-        "ANY /api/codegraph",
         "ANY /api/commands",
         "ANY /api/config",
         "POST /api/config/refresh",
@@ -532,14 +615,6 @@
         "POST /api/engine/shutdown",
         "POST /api/fleet/answer",
         "POST /api/fleet/auto",
-        "GET /api/fleet/boards",
-        "POST /api/fleet/boards/agents",
-        "POST /api/fleet/boards/create",
-        "POST /api/fleet/boards/layout",
-        "POST /api/fleet/boards/move",
-        "POST /api/fleet/boards/prune",
-        "POST /api/fleet/boards/remove",
-        "POST /api/fleet/boards/rename",
         "POST /api/fleet/cancel",
         "POST /api/fleet/commit-install",
         "POST /api/fleet/demote",
@@ -572,17 +647,11 @@
         "ANY /api/fleet/transcript",
         "GET /api/fleet/update-check",
         "POST /api/fleet/watch",
-        "ANY /api/fs/list",
-        "POST /api/fs/pickfolder",
         "POST /api/frame-ticket",
         "POST /api/git/exec",
         "POST /api/goal",
         "POST /api/goal/cancel",
         "POST /api/goal/preflight",
-        "ANY /api/goal/reports",
-        "ANY /api/goal/resumable",
-        "ANY /api/goal/scopes",
-        "ANY /api/goal/stats",
         "ANY /api/health",
         "POST /api/image/edit",
         "GET /api/image/edited",
@@ -600,10 +669,6 @@
         "POST /api/judgment/trace",
         "ANY /api/left-out",
         "POST /api/liveness/stop-call",
-        "ANY /api/market/auth",
-        "ANY /api/market/auth/clear",
-        "ANY /api/market/auth/renew",
-        "ANY /api/market/receipts",
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "ANY /api/modes",
@@ -679,7 +744,6 @@
         "POST /api/skill",
         "POST /api/skill/activated",
         "ANY /api/subagents",
-        "ANY /api/system",
         "POST /api/tool/meta",
         "POST /api/uimode",
         "POST /api/viz/artifact",
@@ -741,7 +805,6 @@
         { "file": "workspace:.omp/loops/**", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/loops/*/run-log.jsonl", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/automations.json", "by": ["desktop/automations.ts"] },
-        { "file": "workspace:.omp/codegraph.json", "by": ["desktop/code_graph.ts"] },
         { "file": "workspace:.omp/codegraph-symbol.json", "by": ["desktop/symbol_graph.ts"] },
         { "file": "workspace:.omp/images/**", "by": ["desktop/dev.ts"] },
         { "file": "workspace:.omp/agents/**", "by": ["harness/agent/file_store.ts"] },
@@ -761,7 +824,6 @@
         { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] },
         { "file": "data:controller-pairings.json", "by": ["desktop/controller/store.ts"] },
         { "file": "data:controller-lanes.json", "by": ["desktop/controller/lane_store.ts"] },
-        { "file": "data:fleet-boards.json", "by": ["desktop/fleet_boards.ts"] },
         { "file": "omp:lucid-fleet-goal.json", "by": ["desktop/fleet_goal.ts"] },
         { "file": "omp:lucid-fleet-lanes.jsonl", "by": ["desktop/timeline.ts"] },
         { "file": "data:lane-holders/**", "by": ["desktop/lane_holder.ts", "harness/omp/engine_endpoint.ts"] },

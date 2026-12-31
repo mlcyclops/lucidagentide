@@ -47,6 +47,9 @@ build, and so does a new version of Bun or Python until its licence file is ther
   110 MB more memory for as long as it runs, and 44 MB on disk beside the sources, which agents need anyway.
 - **The Windows sandbox helper has no Bun of its own.** `bin/lucid-appcontainer.exe` is a small program that starts
   `tools/appcontainer/lucid_appcontainer.ts` on the Bun of the package.
+  `lucid` in a terminal starts it and the MXC executor from the package only, never from PATH or `~/.omp`, and only when
+  nobody but the package's owner and administrators can have changed them
+  (`native/crates/lucid-cli/PORTING.md`, "Windows containers").
 - **An instance of its own**, with identity port 5329 and the data folder `LucidAgentIDE-5329`, so that it runs beside the
   released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the folder `LucidAgentIDE`.
   The Rust app keeps a folder of its own when it becomes the released one (owner, 2026-12-30): then neither app can damage
