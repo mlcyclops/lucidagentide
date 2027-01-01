@@ -98,7 +98,7 @@ pub fn resolve(cwd: &str, parts: &[&str]) -> String {
 }
 
 /// [`resolve`] by the rules of `platform`.
-pub(crate) fn resolve_for(platform: &str, cwd: &str, parts: &[&str]) -> String {
+pub fn resolve_for(platform: &str, cwd: &str, parts: &[&str]) -> String {
     if platform == "win32" {
         resolve_win32(cwd, parts)
     } else {

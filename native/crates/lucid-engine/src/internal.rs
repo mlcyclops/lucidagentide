@@ -33,6 +33,8 @@ use crate::engine::{Engine, EngineState, Identity, NOT_IT};
 use crate::health;
 use crate::link::{self, Stream};
 use crate::log::log;
+use crate::security_review::Reviewed;
+use crate::settings::{SignInPlan, SignInSeen};
 
 const HEADER: &str = "x-lucid-internal";
 /// Longer than [`BUSY_WAIT`], so that one that takes no connection counts as silent there.
@@ -195,6 +197,20 @@ pub enum CommandEvent<'a> {
         /// Why, 1 to 300 characters (UTF-16 units). Anything else is refused.
         reason: &'a str,
     },
+}
+
+/// What only the TypeScript engine knows of the browser relay host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the fields of the call")]
+pub struct RelayHost {
+    /// LUCID's gated launcher as an argv, on that engine's Bun.
+    pub host_command: Option<Vec<String>>,
+    /// The omp that engine resolved, when it was asked for.
+    pub omp_bin: Option<String>,
+    /// Why that engine cannot start an omp.
+    #[serde(default)]
+    pub failed: Option<String>,
 }
 
 /// One skill omp would load for a workspace, without the hidden and the nameless ones.
@@ -848,6 +864,42 @@ impl InternalCalls {
         self.record("/internal/security/event", what, &body).await
     }
 
+    /// Puts what the user did with rows of the Security panel into the audit: the acts of one request as one record,
+    /// so that they take one place among those kept. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn record_review(&self, acts: &[Reviewed]) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Reviews<'a> {
+            r#type: &'static str,
+            acts: &'a [Reviewed],
+        }
+        let what = "a review of the Security panel".into();
+        let body = Reviews {
+            r#type: "reviews",
+            acts,
+        };
+        self.record("/internal/security/event", what, &body).await
+    }
+
+    /// The omp and the launcher command the group `browser-relay` goes by. `omp` asks for the omp too, which the
+    /// engine may have to probe first.
+    ///
+    /// # Errors
+    /// [`CallError`] when the engine was not asked or did not answer.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the one field of the call"
+    )]
+    pub async fn relay_host(&self, omp: bool) -> Result<RelayHost, CallError> {
+        let body = serde_json::json!({ "omp": omp });
+        let answer = self.ask(
+            "/internal/browser-relay/host",
+            &body,
+            Some(FILES_WAIT),
+            ANSWER_MAX,
+        );
+        taken(answer.await?)?.ok_or_else(no_data)
+    }
+
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].
     ///
     /// # Errors
@@ -1203,6 +1255,43 @@ impl InternalCalls {
     pub(crate) async fn open_chat(&self) -> Result<OpenChat, CallError> {
         let open = self.data("/internal/session", &Nothing {}, ANSWER_MAX);
         open.await?.ok_or_else(no_data)
+    }
+
+    /// Whether the sign-in or sign-out (`verb`) of `body` may start, and how its program is started.
+    ///
+    /// # Errors
+    /// See [`CallError`]. Then nothing may be started.
+    pub(crate) async fn auth_broker(
+        &self,
+        verb: &str,
+        body: &serde_json::Value,
+    ) -> Result<SignInPlan, CallError> {
+        #[derive(Serialize)]
+        struct Broker<'a> {
+            verb: &'a str,
+            body: &'a serde_json::Value,
+        }
+        let sign_in = Broker { verb, body };
+        let plan = self.data("/internal/auth/broker", &sign_in, SKILLS_MAX);
+        plan.await?.ok_or_else(no_data)
+    }
+
+    /// Tells the TypeScript engine why a sign-in it never saw was ended, for its own card of that provider. `Ok` as
+    /// for [`Self::record_block`].
+    pub(crate) async fn sign_in_ended(&self, oauth_id: &str, why: &str) -> Result<(), CallError> {
+        let ended =
+            serde_json::json!({ "verb": "ended", "body": { "oauthId": oauth_id, "why": why } });
+        let what = "the end of a sign-in".into();
+        self.record("/internal/auth/broker", what, &ended).await
+    }
+
+    /// The models the user is on and the version that ran before, which `GET /api/auth` needs.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub(crate) async fn auth_seen(&self) -> Result<SignInSeen, CallError> {
+        let seen = self.data("/internal/auth/seen", &Nothing {}, ANSWER_MAX);
+        seen.await?.ok_or_else(no_data)
     }
 
     /// Which sessions the main chat and the lanes hold.

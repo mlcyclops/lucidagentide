@@ -22,6 +22,7 @@ pub mod mcp_catalog;
 pub mod model_families;
 pub mod native_dialog;
 pub mod net_status;
+pub mod node_path;
 pub mod number;
 pub mod omp_helper;
 pub mod origin_guard;

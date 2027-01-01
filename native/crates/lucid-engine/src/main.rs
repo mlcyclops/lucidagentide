@@ -41,9 +41,11 @@ use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::repo_root::resolved_repo;
 use lucid_engine::agent_sender::Senders;
 use lucid_engine::agents::AgentBuilder;
+use lucid_engine::app_facts::{BuildInfo, ReleaseNotice};
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::browser::{Browser, Holds};
+use lucid_engine::browser_relay::BrowserRelay;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{self, Launcher};
@@ -65,6 +67,7 @@ use lucid_engine::image_edit::ImageEdit;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::kgw_reads::KgwReads;
+use lucid_engine::left_out::LeftOut;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
@@ -83,7 +86,8 @@ use lucid_engine::preview_relay::{self, PreviewRelay};
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
-use lucid_engine::settings::{self, ModelChoice, SettingsGroup, SignIn};
+use lucid_engine::security_review::SecurityReview;
+use lucid_engine::settings::{self, ModelChoice, ProviderSignIns, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::side::{self, Ask, Assist, Side};
 use lucid_engine::skills::{self, Skills};
@@ -302,6 +306,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
+    // Ended when this function ends.
+    let mut _sign_ins = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -378,6 +384,19 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let launcher = chat.launcher();
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
+            let provider_sign_ins = Arc::new(ProviderSignIns::new(
+                Arc::clone(&own),
+                served.clone(),
+                calls.clone(),
+            ));
+            _sign_ins = Some(StopSignIns(Arc::clone(&provider_sign_ins)));
+            tokio::spawn(Arc::clone(&provider_sign_ins).end_when_given_away());
+            let relay = relay_group(&group, calls.clone());
+            tokio::spawn(Arc::clone(&relay).register_when_up(
+                state.subscribe(),
+                served.clone(),
+                switch.guards(),
+            ));
             let task =
                 Arc::clone(&reports).clean_when_owned(served.clone(), switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
@@ -428,6 +447,14 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 None,
                 calls.clone(),
             )));
+            locals.push(provider_sign_ins);
+            locals.push(Arc::new(SecurityReview::new(&group.home, calls.clone())));
+            locals.push(relay);
+            locals.push(Arc::new(BuildInfo::new(&group, port, |name| {
+                std::env::var_os(name)
+            })));
+            locals.push(Arc::new(ReleaseNotice::new(&group)));
+            locals.push(left_out_group(&group));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door
@@ -620,6 +647,20 @@ fn reports_group(
         told.main_token.clone(),
     );
     Arc::new(Reports::new(config).with_engine(calls.clone(), link))
+}
+
+/// The group `browser-relay`, which asks the TypeScript engine for its omp and launcher command.
+fn relay_group(group: &Config, calls: InternalCalls) -> Arc<BrowserRelay> {
+    let ask = Box::new(move |omp| Handle::current().block_on(calls.relay_host(omp)));
+    // Its omp is started with this program's variables, which hold no token any more.
+    let env = group.env.clone().into_iter().collect();
+    Arc::new(BrowserRelay::new(
+        &group.home,
+        &group.folder,
+        env,
+        PolicySources::from_process(),
+        ask,
+    ))
 }
 
 /// The commit panel's decisions go to the audit of the TypeScript engine, in the order they were made.
@@ -866,6 +907,15 @@ fn side_process(
     Side::new(config, vault_of(group), settings, calls, Handle::current())
 }
 
+/// Ends the sign-in programs of the group `provider-sign-in` when dropped.
+struct StopSignIns(Arc<ProviderSignIns>);
+
+impl Drop for StopSignIns {
+    fn drop(&mut self) {
+        self.0.shut_down();
+    }
+}
+
 /// Ends the agent of the group `chat` when dropped.
 struct StopChat(Arc<ChatGroup>);
 
@@ -933,6 +983,14 @@ fn chat_group(
         files,
         told.main_token.clone(),
     ))
+}
+
+/// The group `left-out`.
+fn left_out_group(group: &Config) -> Arc<LeftOut> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let workspace = Workspace::new(group.home.clone(), group.folder.clone(), file);
+    Arc::new(LeftOut::new(group, workspace, var))
 }
 
 /// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine

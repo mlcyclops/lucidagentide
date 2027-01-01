@@ -33,6 +33,8 @@ lucid-relay-client.workspace = true
 lucid-session.workspace = true
 # The group `history` (`src/history/`): search and the rules that tell a throwaway session.
 regex = "1"
+# The group `left-out` (`src/left_out.rs`): omp's `config.yml`, read as events.
+yaml-rust2 = { version = "0.13", default-features = false }
 # The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
 lucid-media.workspace = true
 # The group `usage` starts omp and git as the TypeScript engine does: the start folder is ported in lucid-cli, host
@@ -57,7 +59,7 @@ url.workspace = true
 [target.'cfg(unix)'.dependencies]
 # `getpgid` of the group `plugins`: a process may be in group 0, which rustix does not take.
 libc = "0.2"
-rustix = { version = "1", features = ["event", "process", "system"] }
+rustix = { version = "1", features = ["event", "fs", "process", "system"] }
 
 [target.'cfg(windows)'.dependencies]
 socket2 = "0.6"

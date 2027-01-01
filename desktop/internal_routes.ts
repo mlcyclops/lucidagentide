@@ -60,6 +60,9 @@ export const BROWSER_SAID = "/internal/browser";
 /** What the routes of the Rust engine that ask a model beside the chat read from this one. */
 export const SIDE_VIEWS = ["session", "models", "status", "goal", "knowledge", "sessions", "tail", "buddy-tail", "transcript", "work", "attached"] as const;
 export type SideView = (typeof SIDE_VIEWS)[number];
+export const AUTH_BROKER = "/internal/auth/broker";
+export const AUTH_SEEN = "/internal/auth/seen";
+export const RELAY_HOST = "/internal/browser-relay/host";
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
@@ -101,6 +104,9 @@ export interface InternalCalls {
   currentSession(): { sessionId: string | null; stored: boolean; ui: string; notes: { text: string; guest: boolean }[] };
   /** A note that waited in the Rust chat when this engine took the chat over. */
   chatNote(note: { text: string; guest: boolean }): void;
+  /** LUCID's gated launcher and, when `omp`, the omp this engine resolved, for the browser relay host the Rust engine
+   *  writes. `failed`: why this engine cannot start an omp. */
+  relayHost(omp: boolean): { hostCommand: string[] | null; ompBin: string | null; failed?: string };
   /** What would be cut off if this engine ended now, for the log, or null. */
   busy(): string | null;
   cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
@@ -155,9 +161,31 @@ export interface InternalCalls {
   sideView(view: SideView, arg: string): Promise<unknown>;
   /** One thing the Rust engine's browser and preview groups say or ask (`browserAndPreview` of dev.ts). */
   browserAndPreview(said: Record<string, unknown>): Promise<unknown>;
+  /** Whether a sign-in or sign-out at a provider may start, and how its program is started. */
+  authBroker(verb: "login" | "logout", body: Record<string, unknown>): Promise<BrokerPlan>;
+  /** The Rust engine ended a sign-in it ran: why, for the provider's card here. */
+  signInEnded(oauthId: string, why: string): void;
+  /** What `GET /api/auth` of the Rust engine cannot know: the models the user is on (chosen, then last used) and the
+   *  version that ran before this one. */
+  authSeen(): { current: string[]; upgradedFrom?: string };
 }
 export interface InternalHeld { holder: string | null; own: string[]; elsewhere: string[]; spokes: string[] }
 export interface PluginState { mcp: PluginMcpServer[] }
+/** A refusal, why the program could not be made ready, or the program: its argv, folder and environment. */
+export type BrokerPlan = { oauthId: string } & (
+  | { refused: string }
+  | { failed: string }
+  | { argv: string[]; cwd: string; env: Record<string, string | undefined>; answer: string | null; riskGated: boolean; urlHost: string | null; developerMode: boolean }
+);
+function authBroker(calls: InternalCalls, { verb, body }: Record<string, unknown>): Promise<Response> | Response {
+  if ((verb !== "login" && verb !== "logout" && verb !== "ended") || typeof body !== "object" || body === null) return bad("not a sign-in");
+  if (verb !== "ended") return calls.authBroker(verb, body as Record<string, unknown>).then(done);
+  const { oauthId, why } = body as Record<string, unknown>;
+  if (typeof oauthId !== "string" || !oauthId || typeof why !== "string" || !why || why.length > 300) return bad("not the end of a sign-in");
+  calls.signInEnded(oauthId, why);
+  return done();
+}
+
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
@@ -215,6 +243,25 @@ function scanRefusalOf(b: Record<string, unknown>, sessionId: string | null): Se
   const { type, tool, reason } = b;
   if (type !== "scanner_block" || (tool !== "attachment" && tool !== "ask-lucid-image-edit") || !isReason(reason)) return null;
   return { category: "scanner", type, decision: "block", severity: "high", tool, reason, sessionId: sessionId ?? undefined };
+}
+
+/** What the user did with a row of the Security panel in the Rust engine. What was decided and by whom follows from the
+ *  kind, so nothing else can be claimed. */
+function reviewOf(b: Record<string, unknown>): SecurityEventInput | null {
+  const { type, tool, severity, sessionId } = b;
+  if (type !== "block_approved" && type !== "block_dismissed" && type !== "artifact_reviewed") return null;
+  if (severity !== "critical" && severity !== "high" && severity !== "medium" && severity !== "low" && severity !== "info") return null;
+  if ((tool !== undefined && typeof tool !== "string") || (sessionId !== undefined && typeof sessionId !== "string")) return null;
+  const release = type === "block_approved";
+  const reason = release ? "override by user" : "acknowledged by user";
+  return { category: "approval", type, decision: release ? "allow" : "block", severity, tool, reason, sessionId, ...(type === "artifact_reviewed" ? {} : { identity: "user" }) };
+}
+
+/** The acts of one request of the Rust engine's Security panel, or null when one of them is none. */
+function reviewsOf({ type, acts }: Record<string, unknown>): SecurityEventInput[] | null {
+  if (type !== "reviews" || !Array.isArray(acts)) return null;
+  const events = acts.map((a) => (typeof a === "object" && a !== null ? reviewOf(a as Record<string, unknown>) : null));
+  return events.every((e) => e !== null) ? events : null;
 }
 
 /** Only the fields that are metadata of a command, never its text. A rejected draft may have no name. */
@@ -303,7 +350,15 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case LANE_CHANNEL: run = ({ laneId, key, drop }) => typeof laneId === "string" && typeof key === "string" && typeof drop === "boolean"
       ? calls.laneChannel(laneId, key, drop) ? done({}) : bad("not a lane key") : bad("not a lane key"); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => {
+      const stopped = body.type === "loop_block" ? goalBlockOf(body) : null;
+      if (stopped) { calls.goalBlocked(stopped); return done(); }
+      const one = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId);
+      const events = one ? [one] : reviewsOf(body);
+      if (!events) return bad("not a security event");
+      for (const e of events) calls.securityEvent(e);
+      return done();
+    }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
     case SIDE_VIEW: run = async ({ view, arg }) => (SIDE_VIEWS.includes(view as SideView) && typeof arg === "string" ? done({ view: await calls.sideView(view as SideView, arg) }) : bad("not a view")); break;
@@ -327,6 +382,9 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_FOLDERS: run = ({ rx, rw }) => isTexts(rx) && isTexts(rw) ? done(calls.chatFolders({ rx, rw })) : bad("no folders"); break;
     case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;
+    case AUTH_BROKER: run = (body) => authBroker(calls, body); break;
+    case AUTH_SEEN: run = () => done(calls.authSeen()); break;
+    case RELAY_HOST: run = ({ omp }) => (typeof omp === "boolean" ? done(calls.relayHost(omp)) : bad("no question")); break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_HELD: run = async ({ id, release }) => (typeof id === "string" ? done(await calls.heldSessions(id, release === true)) : bad("no session")); break;
     case PLUGIN_STATE: run = async ({ mcp }) => (Array.isArray(mcp) ? done(await calls.pluginState({ mcp: mcp as PluginMcpServer[] })) : bad("no servers")); break;
@@ -338,7 +396,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE ? TURN_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE || path === SECURITY_EVENT ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

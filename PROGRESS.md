@@ -7419,3 +7419,9 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.8): the standing fleet goal as the Rust group `fleet-goal`, off in the owner table; the TypeScript goal stops beating and writing when another program owns it.
 - Stubbed: jobs, automations and checkout routes are not ported; the orbit view still reads the TypeScript goal.
 - Next: checkout routes (they go with `fleet`), then the scheduler for jobs and automations.
+shipped: Rust engine answers 15 more paths: provider sign-in, Security panel row acts, browser relay, build info, release notice, left-out files, the other-manager question.
+stubbed: secret question routes, sandbox switch and grant, accounts remove and switch, git exec and the in-memory views stay in TypeScript; Windows type-checked only, not run.
+next: move those once the Rust chat holds the waiting questions and the lanes; a Windows run of these groups.
+shipped: review fixes for the account and security routes: one record per review request, install and sign-in programs end with all they started, sign-ins end when their group changes hands, faster left-out reading, limits on codes and launcher files.
+stubbed: Windows type-checked only, not run; once the Fleet is Rust's, left-out needs its folders without /api/fleet/status.
+next: a Windows run of these groups; then the routes that wait for the Rust chat.

@@ -144,6 +144,7 @@ fn run_bun(
         hold: true,
         stderr: true,
         group: false,
+        term: None,
     };
     let done = child::run(command, limits).map_err(|e| match e.kind() {
         ErrorKind::FileTooLarge => {

@@ -95,6 +95,22 @@ impl OwnedChild {
         self.child.kill()
     }
 
+    /// Ends the child and all in its group or job: what it started, and what that started.
+    ///
+    /// # Errors
+    ///
+    /// The system refused to end the child.
+    pub fn kill_all(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        // The child is not reaped before this value is dropped, so the group of this id is its own.
+        signal_group(self.child.id(), libc::SIGKILL);
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+        self.child.kill()
+    }
+
     /// Whether it has ended, without giving its pid back to the system.
     ///
     /// # Errors
@@ -128,6 +144,17 @@ impl OwnedChild {
                     .collect(),
             )
         }
+    }
+}
+
+/// Sends `signal` to the group that the child `leader` leads. Only for a child that is not reaped yet: after that
+/// its id can be another's.
+#[cfg(unix)]
+pub(crate) fn signal_group(leader: u32, signal: libc::c_int) {
+    // 0 and 1 would name this process's own group and every process.
+    if let Some(leader) = i32::try_from(leader).ok().filter(|&p| p > 1) {
+        // SAFETY: kill takes no pointers; a negative pid names a group.
+        unsafe { libc::kill(-leader, signal) };
     }
 }
 
@@ -199,7 +226,7 @@ mod windows {
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
-        SetInformationJobObject,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
@@ -244,6 +271,12 @@ mod windows {
                 return Err(io::Error::last_os_error());
             }
             Ok(Self(job))
+        }
+
+        /// Ends every process in the job. One that has left it stays.
+        pub fn terminate(&self) {
+            // SAFETY: the handle is open. Fails only without the right, which its creator has.
+            unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) };
         }
 
         /// The pids in the job, or `None` when the list is refused or longer than the room for it.

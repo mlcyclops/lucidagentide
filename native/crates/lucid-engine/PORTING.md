@@ -18,6 +18,7 @@ commit in the last column.
 
 | TypeScript source | blob | as of |
 |---|---|---|
+| `desktop/browser_relay_host.ts` | `ed3296bcac41cd7f06816ed6155f6a3b2d52a5a7` | `023c1bb41` with the change of this port |
 | `harness/memory/obs_mirror.ts` (`readHarnessMirror`) | `55ae3bba4896c959ff1985cbc2fdedc81b026951` | `e9cd8d82` |
 | `harness/memory/obs_path.ts` (`obsDbPath`) | `371a5b83d47c49847ba8f7d2a966c68a1316bcb0` | `e9cd8d82` |
 | `desktop/workspace.ts` (`currentWorkspace`, `defaultWorkspace`) | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `c7fbd4fe` |
@@ -489,15 +490,71 @@ own lock holds them apart, and both wait 2 s for it. `src/settings/sign_in_provi
 `auth_status.ts`; the differential tests compare every row.
 
 Staying with the TypeScript engine (group `center`): `/api/accounts/remove` and `switch`, which must ask the running
-agent whether it is busy and change the credential in the same step, then restart it in its session; `/api/auth`, which
-tells what that engine holds in memory about failed sign-ins and updates; `/api/auth/oauth`, `oauth-code` and
-`login-warning`, which run omp or read its modules; `/api/auth/logout`, which runs `omp auth-broker logout`.
+agent whether it is busy and change the credential in the same step, then restart it in its session;
+`/api/auth/login-warning`, whose words come from omp's modules.
 
 Differences: clearing a key whose variable the engine was started with is passed to the engine, which also removes the
 variable from itself; a later answer of this program still shows that variable until the next start. A new key under a
 name no provider has and the engine reserves is stored but not put into the environment. A new account's key is named
 in the vault `account:<id>@<random>` and the file says so (`keyRef`), where the TypeScript owner keeps the implied name;
 both engines read both. A save that fails says "Nothing was saved: ..." as in the group `settings`.
+
+## The group `provider-sign-in`
+
+The built-in table gives it to this program (`src/settings/sign_in/provider.rs`, `broker.rs`). It answers
+`GET /api/auth`, `/api/auth/oauth`, `oauth-code` and `logout`. It writes the settings, so all its routes are lent as
+those of `sign-in`. It runs `omp auth-broker login <id>` itself and keeps in memory the programs that run and why the
+last sign-in of a provider failed. When the owner table gives this group or `settings` to the TypeScript engine, the
+sign-ins that run are ended, since no code could reach them any more, and the card of each provider says why, in both
+engines (`/internal/auth/broker`, `ended`). The programs end with this one too: their input is closed, and after 500 ms
+each is killed with all it started (its process group, on Windows its job). A sign-in ended so is no landing: the
+accounts of its provider stay as they are. A code over 8 KiB is refused, in both.
+
+Two things come from the TypeScript engine, which is asked per request. `/internal/auth/broker` says whether a sign-in
+may start (CUI lockdown, which it audits, and the acceptance of a risk-gated login) and gives the program, its folder
+and its environment as that engine would start it. `/internal/auth/seen` gives the model chosen, the model used last
+and the version that ran before; without an answer `GET /api/auth` notes no lost sign-in this time.
+
+Differences: a program that ended is noticed by looking every 20 ms while the request waits, then every 500 ms; the output of a program that it started and that
+holds its pipes open is waited for 500 ms. Of each stream the last 256 KiB are kept, where the TypeScript engine keeps
+all. A logout whose omp cannot be started still removes the credential, in both. `GET /api/auth` looks once for the
+sign-ins when asked; the look at the start of the program stays with the TypeScript engine, which makes it too.
+
+## The group `security-review`
+
+The built-in table gives it to this program (`src/security_review.rs`): `/api/security/approve`, `dismiss`,
+`dismiss-all` and `ack`, what the user does with a row of the Security panel. The block ledger
+(`~/.omp/lucid-blocks.jsonl`) and the ledger of reviewed rows (`lucid-sec-acks.jsonl`) are only ever added to, by both
+programs: the TypeScript engine writes each block and reads a ledger again when its size changed. The audit is that
+engine's, so the acts of one request are told to it through `/internal/security/event` as one record (`reviews`), which
+takes one place among the records kept for an engine that is down. That route takes the kind of each act, the tool, the
+severity and the session, derives the decision itself and audits one entry per act. `ack` with `findings: true` needs the provenance database and
+goes to the TypeScript engine as a whole (it is lent).
+
+Differences: both ledgers are read anew for each request. A last line that was cut off is closed before a mark is added,
+so the mark is not lost with it. In both engines a line of the block ledger that cannot be read is now passed over;
+before, everything after it was hidden.
+
+## The group `browser-relay`
+
+The built-in table gives it to this program (`src/browser_relay.rs`). It answers `/api/browser-relay/status` and
+`POST /api/browser-relay/install`, as `desktop/dev.ts` over `browser_relay_host.ts`: it runs `omp browser-relay install`,
+writes LUCID's launcher in `~/.omp/browser-relay/lucid` and the browsers' `sh.omp.browser.json` manifests (on Windows
+also the registry value), and at each start of the TypeScript engine registers or repairs the host as that engine does
+when it owns the group. The browser relay policy and `LUCID_JOB_TASK_OWNER` it reads itself.
+`/internal/browser-relay/host` gives what only the TypeScript engine knows: the omp it resolved and the gated launcher's
+command, which names its Bun. It is asked before the first write.
+
+In both engines: an install that fails is checked like one that worked, so that a launcher omp registered before it
+failed is pointed at the gated one; one that is out of time is ended with all it started (asked first on unix, killed
+after 1 s); a launcher, a manifest or the install registry is read only when it is a plain file of at most 1 MiB; and
+the TypeScript engine does not restart to update while it installs.
+
+Differences: omp gets this program's environment, without what the TypeScript engine has added to its own (vault
+credentials among it). An omp that writes more than 4 MiB on a stream has failed, and its streams are read at most as
+long as it may run. Installs run one at a time, and every front door on a data folder may own the group at once. The file staged beside each written file, and the probe of the extension folder, are
+new files: a link waiting at such a name is removed, where the TypeScript engine writes through it. A failed system call
+is worded nearly as Bun words it. A manifest that only Node's JSON reader takes (a lone surrogate) counts as damaged.
 
 ## The group `workspace`
 
@@ -987,3 +1044,31 @@ until the user closes it or an agent opens a page.
 The glow of the panel belongs to the chat of the TypeScript engine, which is told (`activity`). `preview/open` stays
 there, since it speaks into that chat and reads the file with `preview_inline.ts`; `preview/serve` stays until the frame
 rules (CSP, shim, inlining) are ported. Checked by `tests/real_preview_relay.ts`.
+
+## The groups `build-info` and `release-notice`
+
+The built-in table gives both to this program (`src/app_facts.rs`). `/api/build-info` is said from this program's own
+build and environment; the port is the front door's. `/api/release-cleanup` reads the report that the TypeScript engine
+writes at a start after a move from a development build to a release, and `ack` marks it. Both programs replace the file
+whole.
+
+Differences: a `LUCID_IDENTITY_PORT` that is not a plain port number counts as none.
+
+## The group `left-out`
+
+The built-in table gives it to this program (`src/left_out.rs`): `/api/left-out`, the files made for omp that a LUCID
+session does not load. The agents' folders it asks the TypeScript engine for (`GET /api/fleet/status`). Once the Fleet
+is this program's, that route has to be lent to the TypeScript engine or the folders asked within this program. What the user was
+told is kept in `lucid-left-out.json` with the same keys (`Bun.hash` of the paths), so a note read once stays read
+whichever program owns the group.
+
+Differences: `config.yml` is read as a stream of events, so an alias is never unfolded; of its types only the string
+matters, and the two YAML readers differ on some files that are broken. The folders are searched one after another, each with its own 3 s. A file that is no plain file is not opened.
+
+## `/api/secret/manager`, in the group `settings`
+
+The dialog's question about another secrets manager (`src/settings/manager_question.rs`). It is of the group `settings`
+because a manager named with the enterprise add-on becomes a vault destination in the settings file. The other
+`/api/secret/*` routes stay with the TypeScript engine: a question that waits is held in its memory, the chat's turn
+shows the dialog, and the agent's request token is made by that engine when it starts the agent.
+
