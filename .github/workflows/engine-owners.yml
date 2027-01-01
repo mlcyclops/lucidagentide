@@ -43,9 +43,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # What `cargo xtask needed` builds from: xtask, and the version lucid-base takes from desktop/.
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github
-            native
+            /.github/
+            /native/
+            /desktop/version.ts
       - uses: ./.github/actions/needed
         id: need
 
