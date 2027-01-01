@@ -46,6 +46,17 @@ Port of the store core of `harness/personal/{store,protectors,crypto}.ts`: same 
 - A new store written here has `"exports":[]`; TypeScript writes that member from the first save after an open.
 - The protector check token is Fernet (AES-128-CBC and HMAC-SHA-256); its one block uses `aes_gcm::aes`, so there is no new crate.
 
+## The personal import and export (`personal::{unzip,adapters,importer,export}`)
+
+Port of `harness/personal/{unzip,import_adapters,importer}.ts`, `harness/export/vault_export.ts`, the CUI archive and audit line of `desktop/personal.ts` and its import estimate: bytes or a graph in, a result out. Cases in `tests/personal_port.rs`, the same input through the TypeScript in `tests/personal_port_bun.rs`.
+
+- An import is two calls, `gather` (scanner and model, no lock) and `ImportRun::remember` (graph). The caller runs `ops::check_scope` before `gather`.
+- The routes keep what touches the user's folders: confinement to the home folder, writing the files, appending the audit line.
+- `localeCompare` is `export::locale_compare`, a hand port of ICU's root order (no collator crate in the lock). It orders the files inside the payload hash and the manifest inventory.
+- `Date.parse` is ISO 8601 only, other formats are 0, and a date-time without an offset is UTC (TS: local time). It only orders Grok messages.
+- The texts of zip errors differ from Node's.
+- `vault_export.ts` joins the files for the payload hash with a NUL written as a raw byte in the source; the port does the same.
+
 ## API deltas from TS
 
 - `DEVICE_LOGIN_ALIASES` is `device_login_alias(id)`. `DeviceCodeScanner::code()` returns `Option<String>`.

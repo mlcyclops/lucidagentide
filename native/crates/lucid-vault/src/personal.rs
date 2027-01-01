@@ -12,6 +12,14 @@
 //! file whole, changes what it read and replaces the file in one step. A file that cannot be read whole is never
 //! written.
 
+pub mod adapters;
+pub mod export;
+pub mod importer;
+pub mod unzip;
+pub mod agent_kg;
+pub mod distiller;
+pub mod ops;
+pub mod recall;
 mod envelope;
 pub mod graph;
 pub mod json;
