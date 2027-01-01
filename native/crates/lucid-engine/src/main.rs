@@ -75,8 +75,9 @@ use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
-use lucid_engine::settings::{self, SettingsGroup, SignIn};
+use lucid_engine::settings::{self, ModelChoice, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
+use lucid_engine::side::{self, Assist, Side};
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::system::System;
@@ -284,6 +285,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut whisper = None;
     // And so does the agent of the chat.
     let mut agent = None;
+    // And the one that answers beside it.
+    let mut _side = None;
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
@@ -346,11 +349,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
-            let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
+            let task =
+                Arc::clone(&reports).clean_when_owned(served.clone(), switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
             let workspaces =
                 workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
+            let choice = Arc::new(ModelChoice::new(Arc::clone(&own), served.clone()));
+            let beside = side_process(&group, &told, Arc::clone(&own), calls.clone());
+            _side = Some(StopSide(Arc::clone(&beside)));
             let mut locals = local_groups(
                 &group,
                 &command.folder,
@@ -361,6 +368,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             );
             locals.push(workspaces);
             locals.push(sign_in);
+            locals.push(choice);
+            locals.push(Arc::new(Assist::new(beside)));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door
@@ -749,6 +758,37 @@ impl Drop for StopWhisper {
     fn drop(&mut self) {
         self.0.stop_whisper();
     }
+}
+
+/// Ends the process of the short answers when dropped.
+struct StopSide(Arc<Side>);
+
+impl Drop for StopSide {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// The process that answers beside the chat. Its settings are those of `settings`.
+fn side_process(
+    group: &Config,
+    told: &Told,
+    settings: Arc<SettingsGroup>,
+    calls: InternalCalls,
+) -> Arc<Side> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = side::Config {
+        home: group.home.clone(),
+        repo: resolved_repo().clone(),
+        env,
+        workspace: Workspace::new(group.home.clone(), group.folder.clone(), file),
+        policy: PolicySources::from_process(),
+        idle: launch::idle_time(told.omp_idle_ms),
+    };
+    Side::new(config, vault_of(group), settings, calls, Handle::current())
 }
 
 /// Ends the agent of the group `chat` when dropped.

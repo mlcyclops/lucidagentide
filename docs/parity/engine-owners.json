@@ -277,12 +277,23 @@
     {
       "name": "assist",
       "step": 2,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/explain",
         "POST /api/skill-studio/analyze",
         "POST /api/voice/digest"
       ],
+      "files": []
+    },
+    {
+      "name": "model-choice",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/model/chosen",
+        "ANY /api/model/last"
+      ],
+      "lent": ["GET /api/model/chosen", "POST /api/model/chosen", "GET /api/model/last"],
       "files": []
     },
     {
@@ -827,8 +838,6 @@
         "POST /api/jobs/update",
         "POST /api/judgment/trace",
         "ANY /api/left-out",
-        "ANY /api/model/chosen",
-        "ANY /api/model/last",
         "POST /api/agent/open-work",
         "GET /api/plugins",
         "GET /api/plugins/health",

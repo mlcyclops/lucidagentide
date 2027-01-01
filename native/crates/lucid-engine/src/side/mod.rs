@@ -5,6 +5,7 @@
 //! that asks a model. It has no tools. What only the TypeScript engine holds, the models it offers and what its agents
 //! did, comes from it one view at a time ([`InternalCalls::side_view`]).
 
+mod assist;
 mod host;
 
 use std::collections::hash_map::DefaultHasher;
@@ -19,6 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::runtime::Handle;
 
+pub use assist::{Assist, Post, Transport};
 pub use host::Config;
 use host::Shared;
 
