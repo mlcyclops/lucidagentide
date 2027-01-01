@@ -5,7 +5,7 @@
 // that is not there, a save after lock and a write that fails half way. Every passphrase and fact is made up.
 
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PersonalStore, UNREACHABLE } from "../harness/personal/store.ts";
@@ -98,13 +98,27 @@ test.skipIf(process.platform === "win32")("a store that is a link to a missing f
 
 test.skipIf(process.platform === "win32")("a destroyed linked store takes the file it leads to with it", () => {
   expect(setupCui(PASS).ok).toBe(true);
-  lockPersonal();
-  const away = join(dir, "lucid-away.enc");
+  const drive = join(dir, "drive");
+  mkdirSync(drive, { recursive: true });
+  const away = join(drive, "lucid-away.enc");
   renameSync(cui(), away);
   symlinkSync(away, cui());
-  const [left] = leaveBeside(away);
+  const both = () => [leaveBeside(away)[0], leaveBeside(cui())[0]];
+
+  let left = both();
+  expect(changePersonalPassphrase("cui", PASS, `${PASS} two`)).toEqual({ ok: true });
+  expect(left.map((l) => existsSync(l))).toEqual([false, false]);
+
+  // The file cannot be removed: the link stays, and the caller is told.
+  chmodSync(drive, 0o500);
+  const refused = destroyCui();
+  chmodSync(drive, 0o700);
+  expect(refused.ok).toBe(false);
+  expect([existsSync(away), lstatSync(cui()).isSymbolicLink()]).toEqual([true, true]);
+
+  left = both();
   expect(destroyCui()).toMatchObject({ ok: true, destroyed: true });
-  expect([existsSync(away), existsSync(left)]).toEqual([false, false]);
+  expect([existsSync(away), ...left.map((l) => existsSync(l))]).toEqual([false, false, false]);
   expect(() => lstatSync(cui())).toThrow(); // the link went too
 });
 
