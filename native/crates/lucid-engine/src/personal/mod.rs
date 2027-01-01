@@ -162,6 +162,8 @@ pub struct Personal {
     scanner: Scanner,
     complete: Option<InternalCalls>,
     keys: Mutex<Keys>,
+    /// Held while a key is derived from a passphrase, so that guesses wait for each other. Lock does not take it.
+    deriving: Mutex<()>,
     channel: LaneChannels,
     job: Mutex<Option<import::Job>>,
     at_work: OnceLock<AtWork>,
@@ -317,6 +319,7 @@ impl Personal {
             home: home.to_string_lossy().into_owned(),
             complete,
             keys: Mutex::default(),
+            deriving: Mutex::default(),
             channel,
             job: Mutex::default(),
             at_work: OnceLock::new(),
@@ -356,6 +359,10 @@ impl Personal {
 
     fn keys(&self) -> MutexGuard<'_, Keys> {
         self.keys.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn deriving(&self) -> MutexGuard<'_, ()> {
+        self.deriving.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Zeroes the key of the CUI store, after it has counted its facts for the hint.
@@ -496,6 +503,7 @@ impl Personal {
             return no("Enable personalization first.");
         }
         let seen = self.keys().locks(which);
+        let _one_at_a_time = self.deriving();
         match self.store.setup(which, passphrase) {
             Ok(key) => self.hold(which, seen, key),
             Err(Error::ShortPassphrase) => no("Passphrase must be at least 8 characters."),
@@ -515,8 +523,10 @@ impl Personal {
             });
         }
         let seen = self.keys().locks(which);
+        let _one_at_a_time = self.deriving();
         match self.store.unlock(which, passphrase) {
             Ok(key) => self.hold(which, seen, key),
+            Err(e @ Error::Unreachable) => no(e.to_string()),
             Err(_) if which == Which::Cui => {
                 no("Wrong passphrase, or the CUI store could not be read.")
             }
@@ -548,9 +558,13 @@ impl Personal {
             }
             keys.locks(Which::Main)
         };
+        if self.store.unreachable(Which::Main) {
+            return no(Error::Unreachable.to_string());
+        }
         if !self.store.configured(Which::Main) {
             return no("No store yet - set a passphrase to create one.");
         }
+        self.store.tidy();
         let Some(key) = released_key(dek.expose()) else {
             return no("Malformed key.");
         };

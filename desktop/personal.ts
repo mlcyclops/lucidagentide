@@ -20,7 +20,7 @@ import type { GroomFactWrite } from "./kgw_groom.ts";
 import { dirname, join, normalize, sep } from "node:path";
 import { homedir } from "node:os";
 import { pathWithin } from "./path_guard.ts";
-import { CUI_STORE_VERSION, PersonalStore, type PersonalGraph, type PersonalScope, type ScopeView, type UserKind } from "../harness/personal/store.ts";
+import { CUI_STORE_VERSION, PersonalStore, UNREACHABLE, type PersonalGraph, type PersonalScope, type ScopeView, type UserKind } from "../harness/personal/store.ts";
 // P-KG.3: the PURE decision layer for the agent's KG read/write tools (lock / trust / compartment /
 // shape gates + ranking). Kept out of this file so it is testable without crypto, fs, or HTTP.
 import { LOCKED_READ_REASON, LOCKED_WRITE_REASON, searchGraph, vetAgentWrite, type KgHit, type KgQuery } from "../harness/personal/agent_kg.ts";
@@ -30,7 +30,7 @@ import { load, personalAuditPath, personalCuiArchiveDir, personalCuiStorePath, p
 import { createProtectors, ProtectorError, readProtectors, rewrapPassword, unlockWithPassword, writeProtectors, type ProtectorDoc } from "../harness/personal/protectors.ts";
 import { FipsRequiredError } from "../harness/crypto/fips_crypto.ts";
 import { randomKey } from "../harness/personal/crypto.ts";
-import { withPersonalLock } from "../harness/personal/lock.ts";
+import { linkedFile, removeLeftovers, withPersonalLock } from "../harness/personal/lock.ts";
 import { buildRecall, buildRecallFromGraph } from "../harness/personal/recall.ts";
 import { distillTurn, heuristicExtractor, modelExtractor, type CompleteFn, type Extractor } from "../harness/personal/distiller.ts";
 import { isConversationShard, mergeConversationShards, parseExport, type ImportVendor } from "../harness/personal/import_adapters.ts";
@@ -89,6 +89,7 @@ export function enablePersonal(enabled: boolean): PersonalStatus {
 /** First-run: create the main (work+personal) encrypted store under a new passphrase. */
 export function setupPersonal(passphrase: string): { ok: boolean; error?: string } {
   if (!passphrase || passphrase.length < 8) return { ok: false, error: "Passphrase must be at least 8 characters." };
+  if (PersonalStore.unreachable(personalStorePath())) return { ok: false, error: UNREACHABLE };
   if (PersonalStore.exists(personalStorePath())) return { ok: false, error: "A store already exists - unlock it instead." };
   try {
     mkdirSync(dirname(personalStorePath()), { recursive: true });
@@ -113,7 +114,9 @@ export function setupPersonal(passphrase: string): { ok: boolean; error?: string
  *  into a new protector file (spec §7: zero re-encryption). */
 export function unlockPersonal(passphrase: string): { ok: boolean; error?: string } {
   mustOwn("personal"); // opening can create the protector file, and an open store is what writes it
+  if (PersonalStore.unreachable(personalStorePath())) return { ok: false, error: UNREACHABLE };
   if (!PersonalStore.exists(personalStorePath())) return { ok: false, error: "No store yet - set a passphrase to create one." };
+  tidy();
   let doc: ProtectorDoc | null;
   try { doc = readProtectors(personalProtectorsPath()); }
   catch (e) { return { ok: false, error: `The store's protector file is unusable: ${(e as Error).message}.` }; }
@@ -134,6 +137,16 @@ export function unlockPersonal(passphrase: string): { ok: boolean; error?: strin
   catch { vmk.fill(0); return { ok: false, error: "The protector file does not belong to this store." }; }
 }
 
+/** Removes what writes that never finished left of the stores and the protector file, as a store is opened. Best
+ *  effort, and not at all while somebody else writes. */
+function tidy(): void {
+  try {
+    withPersonalLock(personalStorePath(), () => {
+      for (const path of [personalStorePath(), personalProtectorsPath(), personalCuiStorePath()]) removeLeftovers(path);
+    }, 0);
+  } catch { /* opening goes on; destroying or rewrapping a store says when such a file stays */ }
+}
+
 /** P-KGPASS.1 (ADR-0455): change the passphrase of the main or the CUI store. The store must be unlocked (the
  *  open store owns the envelope it saves) and the current passphrase is re-proven. A re-wrap, never a re-key:
  *  - main: the protector file's password entry is re-wrapped (spec `rewrap_password`; every device protector
@@ -150,9 +163,16 @@ export function changePersonalPassphrase(which: "main" | "cui", current: string,
   if (next === current) return { ok: false, error: "The new passphrase is the same as the current one." };
   const wrong = { ok: false, error: "The current passphrase is wrong." };
   try {
-    if (which === "cui") return target.changePassphrase(current, next) ? { ok: true } : wrong;
+    if (which === "cui") {
+      return withPersonalLock(personalCuiStorePath(), () => {
+        removeLeftovers(personalCuiStorePath()); // a copy left behind may still open with the current passphrase
+        return target.changePassphrase(current, next) ? { ok: true } : wrong;
+      });
+    }
     // One lock over the protector file and the envelope, from the read of the first to the write of the second.
     return withPersonalLock(personalStorePath(), () => {
+    removeLeftovers(personalStorePath()); // a copy left behind may still open with the current passphrase
+    removeLeftovers(personalProtectorsPath());
     const doc = readProtectors(personalProtectorsPath());
     if (!doc) { // never migrated (a failed write at unlock): change the envelope, then migrate under the new passphrase
       if (!target.changePassphrase(current, next)) return wrong;
@@ -209,7 +229,9 @@ function migrateToProtectors(passphrase: string): void {
 export function unlockPersonalWithKey(dekB64: string): { ok: boolean; error?: string } {
   mustOwn("personal");
   if (store) return { ok: true };
+  if (PersonalStore.unreachable(personalStorePath())) return { ok: false, error: UNREACHABLE };
   if (!PersonalStore.exists(personalStorePath())) return { ok: false, error: "No store yet - set a passphrase to create one." };
+  tidy();
   const dek = Buffer.from(dekB64, "base64");
   if (dek.length !== 32) { dek.fill(0); return { ok: false, error: "Malformed key." }; }
   try { store = PersonalStore.openWithKey(personalStorePath(), dek); return { ok: true }; }
@@ -233,6 +255,7 @@ export function lockPersonal(): PersonalStatus {
 export function setupCui(passphrase: string): { ok: boolean; error?: string } {
   if (!load().personalizationEnabled) return { ok: false, error: "Enable personalization first." };
   if (!passphrase || passphrase.length < 8) return { ok: false, error: "Passphrase must be at least 8 characters." };
+  if (PersonalStore.unreachable(personalCuiStorePath())) return { ok: false, error: UNREACHABLE };
   if (PersonalStore.exists(personalCuiStorePath())) return { ok: false, error: "A CUI store already exists - unlock it instead." };
   try { mkdirSync(dirname(personalCuiStorePath()), { recursive: true }); cuiStore = PersonalStore.createWithPassphrase(personalCuiStorePath(), passphrase, { version: CUI_STORE_VERSION }); return { ok: true }; }
   catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
@@ -241,7 +264,9 @@ export function setupCui(passphrase: string): { ok: boolean; error?: string } {
 /** Unlock the isolated CUI store for this session (until CUI is deselected). */
 export function unlockCui(passphrase: string): { ok: boolean; error?: string } {
   mustOwn("personal");
+  if (PersonalStore.unreachable(personalCuiStorePath())) return { ok: false, error: UNREACHABLE };
   if (!PersonalStore.exists(personalCuiStorePath())) return { ok: false, error: "No CUI store yet - set a passphrase to create one." };
+  tidy();
   try { cuiStore = PersonalStore.openWithPassphrase(personalCuiStorePath(), passphrase, { version: CUI_STORE_VERSION }); return { ok: true }; }
   catch { return { ok: false, error: "Wrong passphrase, or the CUI store could not be read." }; }
 }
@@ -545,8 +570,15 @@ export function destroyCui(): { ok: boolean; error?: string; destroyed?: boolean
   const existed = PersonalStore.exists(personalCuiStorePath());
   const facts = cuiStore ? cuiStore.scopeCounts().cui : undefined; // known only if unlocked
   lockCui(); // zeroize the DEK + drop the store first
-  try { if (existed) withPersonalLock(personalCuiStorePath(), () => rmSync(personalCuiStorePath(), { force: true })); }
-  catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
+  try {
+    // Also without a store file: an unfinished write may have left a copy.
+    withPersonalLock(personalCuiStorePath(), () => {
+      if (PersonalStore.unreachable(personalCuiStorePath())) throw new Error(UNREACHABLE);
+      removeLeftovers(personalCuiStorePath());
+      rmSync(linkedFile(personalCuiStorePath()), { force: true }); // the store is the file a link leads to
+      rmSync(personalCuiStorePath(), { force: true }); // then the link
+    });
+  } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
   auditExport("personal_cui_destroyed", { existed, facts: facts ?? null });
   return { ok: true, destroyed: existed, facts };
 }

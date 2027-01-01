@@ -21,7 +21,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { mustOwn } from "../../desktop/engine_owners.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { Snowflake } from "@oh-my-pi/pi-utils";
 import { writeAtomic } from "../../desktop/atomic_file.ts";
 import { linkedFile, withPersonalLock } from "./lock.ts";
@@ -29,6 +29,8 @@ import type { Telemetry } from "../telemetry/events.ts";
 import type { TrustLabel } from "../contracts.ts";
 import { decrypt, deriveKey, encrypt, KDF_ITERS, randomKey, randomSalt, type Sealed } from "./crypto.ts";
 
+/** What every route says about a store that is a link to a file that is not there. */
+export const UNREACHABLE = "The store is a link to a file that is not there. Connect the drive it is on, or remove the link.";
 export const STORE_VERSION = "personal-kg.v1" as const; // main store: work + personal
 // Hard CUI isolation (ADR-0014, P9.5a): the CUI compartment lives in its OWN encrypted
 // document with its OWN DEK + custody, so a single key never decrypts both CUI and non-CUI.
@@ -160,7 +162,12 @@ export class PersonalStore {
     return new PersonalStore(path, dek, env.custody, graph, version, env.kdf, env.wrappedDek);
   }
 
-  static exists(path: string): boolean { return existsSync(path); }
+  /** A link counts, also when its target is not there: such a store is not gone, and nothing is put in its place. */
+  static exists(path: string): boolean {
+    try { lstatSync(path); return true; } catch { return false; }
+  }
+  /** True for a link whose target is not there, such as one on a drive that is not connected. */
+  static unreachable(path: string): boolean { return PersonalStore.exists(path) && !existsSync(path); }
 
   // ── graph mutation (in-memory; call save() to persist) ──────────────────────
   /** Apply a change to the graph in memory and keep it for the next save(). */
@@ -295,7 +302,7 @@ export class PersonalStore {
   #create(): void {
     mustOwn("personal");
     withPersonalLock(this.#path, () => {
-      if (existsSync(this.#path)) throw new Error("a store already exists");
+      if (PersonalStore.exists(this.#path)) throw new Error("a store already exists");
       this.#put({ v: this.#version, custody: this.#custody, kdf: this.#kdf, wrappedDek: this.#wrappedDek }, this.#graph);
     });
   }

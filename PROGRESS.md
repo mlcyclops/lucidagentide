@@ -7377,3 +7377,6 @@ next: the route group personal in Rust.
 shipped: P-CENTER.3: the route group personal in the Rust engine: store, key, gate, import job and a signed door for the TypeScript engine; the memory promotion gate in Rust.
 stubbed: Windows not run for this part; PORTING blob rows for harness/personal wait for the merge.
 next: the Windows run and pull request of personal; then the sign-in remainder.
+shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
+stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
+next: pull request of personal; release note: quit the old version before starting the new one.

@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use lucid_base::atomic_file::write_atomic;
+use lucid_base::atomic_file::{is_temp_name, write_atomic};
 use lucid_base::common_lock::{FileLock, group_lock};
 
 pub use graph::{Entity, Export, Fact, Graph, Link};
@@ -122,6 +122,10 @@ pub enum Error {
     StoreNotRewritten(Box<Error>),
     /// Another process holds the lock.
     Busy,
+    /// The store is a link to a file that is not there, such as one on a drive that is not connected.
+    Unreachable,
+    /// What an unfinished write left beside a store cannot be removed. Nothing was done.
+    Leftover(io::Error),
     /// A cryptographic operation was refused or failed, [`CryptoError::FipsRequired`] among them.
     Crypto(CryptoError),
     /// A file operation failed.
@@ -145,6 +149,13 @@ impl fmt::Display for Error {
             Self::SamePassphrase => f.write_str("the new passphrase is the current one"),
             Self::StoreNotRewritten(e) => write!(f, "the store file could not be rewritten: {e}"),
             Self::Busy => f.write_str("the personal store is busy in another LUCID process"),
+            Self::Unreachable => f.write_str(
+                "The store is a link to a file that is not there. Connect the drive it is on, or remove the link.",
+            ),
+            Self::Leftover(e) => write!(
+                f,
+                "an unfinished copy of the store could not be removed, so nothing was done: {e}"
+            ),
             Self::Crypto(e) => e.fmt(f),
             Self::Io(e) => e.fmt(f),
         }
@@ -193,6 +204,40 @@ fn write(path: &Path, data: &[u8]) -> Result<(), Error> {
     write_atomic(&target, data).map(drop).map_err(Error::Io)
 }
 
+/// Whether `path` is a link whose target is not there. Such a store is not gone, and nothing is put in its place.
+fn dangling(path: &Path) -> bool {
+    path.is_symlink() && !path.exists()
+}
+
+/// Removes what writes that never finished left beside `path`: files named as [`write_atomic`] names its temporary
+/// file, and no others. The caller holds the lock, so no writer is at one of them.
+fn remove_leftovers(path: &Path) -> io::Result<()> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let (Some(folder), Some(file)) = (
+        target.parent(),
+        target.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Ok(());
+    };
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|name| is_temp_name(name, file)) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The personal folder (`personalBaseDir()`).
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -224,9 +269,31 @@ impl Store {
         self.folder.join(PROTECTORS_FILE)
     }
 
-    /// Whether the store file is there.
+    /// Whether the store file is there. A link counts, also when its target is not there.
     pub fn configured(&self, which: Which) -> bool {
-        self.path(which).exists()
+        let path = self.path(which);
+        path.exists() || path.is_symlink()
+    }
+
+    /// Whether the store file is a link whose target is not there.
+    pub fn unreachable(&self, which: Which) -> bool {
+        dangling(&self.path(which))
+    }
+
+    /// Removes what writes that never finished left of the stores and the protector file, as a store is opened. Best
+    /// effort, and not at all while somebody else writes.
+    pub fn tidy(&self) {
+        let Ok(Some(_lock)) = group_lock(&self.folder, LOCK, Duration::ZERO) else {
+            return;
+        };
+        for path in [
+            self.path(Which::Main),
+            self.protectors_path(),
+            self.path(Which::Cui),
+        ] {
+            // A store is opened also when such a file stays; destroying or rewrapping one says so.
+            let _ = remove_leftovers(&path);
+        }
     }
 
     /// The checked protector file, `None` when there is none.
@@ -247,7 +314,8 @@ impl Store {
     /// Makes a new store under `passphrase`, and for the main store its protector file. Gives its key.
     ///
     /// # Errors
-    /// [`Error::ShortPassphrase`], [`Error::Exists`], [`Error::Busy`], [`Error::Crypto`] or [`Error::Io`]. When only
+    /// [`Error::ShortPassphrase`], [`Error::Exists`], [`Error::Unreachable`], [`Error::Busy`], [`Error::Crypto`] or
+    /// [`Error::Io`]. When only
     /// the protector file failed to land, the store opens by its passphrase and gets the file then.
     pub fn setup(&self, which: Which, passphrase: &Secret) -> Result<VaultKey, Error> {
         if passphrase.expose().encode_utf16().count() < PASSPHRASE_MIN {
@@ -255,6 +323,9 @@ impl Store {
         }
         let _lock = self.lock()?;
         let path = self.path(which);
+        if dangling(&path) {
+            return Err(Error::Unreachable);
+        }
         if path.try_exists().map_err(Error::Io)? {
             return Err(Error::Exists);
         }
@@ -280,9 +351,13 @@ impl Store {
     /// # Errors
     /// Any [`Error`]; the files are as they were.
     pub fn unlock(&self, which: Which, passphrase: &Secret) -> Result<VaultKey, Error> {
+        if self.unreachable(which) {
+            return Err(Error::Unreachable);
+        }
         if !self.path(which).try_exists().map_err(Error::Io)? {
             return Err(Error::Missing);
         }
+        self.tidy();
         if which == Which::Main
             && let Some(protectors) = self.protectors()?
         {
@@ -357,6 +432,11 @@ impl Store {
         }
         let _lock = self.lock()?;
         let path = self.path(which);
+        // A copy that an unfinished write left behind may still open with the current passphrase.
+        remove_leftovers(&path).map_err(Error::Leftover)?;
+        if which == Which::Main {
+            remove_leftovers(&self.protectors_path()).map_err(Error::Leftover)?;
+        }
         let (mut envelope, _) = self.open(which, key)?;
         if which == Which::Main
             && let Some(protectors) = self.protectors()?
@@ -387,13 +467,25 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes the CUI store file. `false` when there was none.
+    /// Deletes the CUI store file and what unfinished writes left of it. Where the store file is a link, the file it
+    /// leads to goes first, then the link. `false` when there was no store file.
     ///
     /// # Errors
-    /// [`Error::Busy`] or [`Error::Io`].
+    /// [`Error::Unreachable`], [`Error::Leftover`], [`Error::Busy`] or [`Error::Io`].
     pub fn destroy_cui(&self) -> Result<bool, Error> {
         let _lock = self.lock()?;
-        match std::fs::remove_file(self.path(Which::Cui)) {
+        let path = self.path(Which::Cui);
+        if dangling(&path) {
+            return Err(Error::Unreachable);
+        }
+        remove_leftovers(&path).map_err(Error::Leftover)?;
+        // The store is the file a link leads to: saves go there.
+        if path.is_symlink() {
+            std::fs::canonicalize(&path)
+                .and_then(std::fs::remove_file)
+                .map_err(Error::Io)?;
+        }
+        match std::fs::remove_file(path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(Error::Io(e)),
