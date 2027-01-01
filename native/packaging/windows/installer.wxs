@@ -13,7 +13,7 @@
          back. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of Lucid Agent is installed." />
-    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="$(var.Compression)" />
     <Icon Id="app.ico" SourceFile="$(var.Icon)" />
     <!-- Every file is written over what lies there. Else one of the old app's with a version number (a program Bun
          compiled) counts as newer than ours without one, is not written, and goes with the old product. -->

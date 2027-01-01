@@ -575,8 +575,12 @@ fn two_writers(a: In, b: In) {
     let (mut b, _) = Peer::owner(b, &scratch, 0, Disk::Large);
     a.say("write a 300");
     b.say("write b 300");
-    assert_eq!(a.result(), (0, String::new()));
-    assert_eq!(b.result(), (0, String::new()));
+    // As in the thousand changes: each saves again the moment the other lets go, and the lock has no queue, so on a
+    // loaded machine a save can outlast its five seconds. It says so and the process tries again, which is right.
+    for writer in [a, b] {
+        let (again, error) = writer.result();
+        assert!((0..=5).contains(&again), "{again}: {error}");
+    }
     let settings = on_disk(&scratch);
     holds(&settings, "a", 300);
     holds(&settings, "b", 300);
