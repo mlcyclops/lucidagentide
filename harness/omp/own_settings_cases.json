@@ -1,5 +1,5 @@
 {
-  "about": "Which calls change the settings of LUCID or of omp, for own_settings.test.ts. The calls work in /ws.",
+  "about": "Which calls change the settings of LUCID or of omp, for the tests of own_settings.ts and of its Rust counterpart. The calls work in /ws.",
   "files": [
     [true, {"path": "/h/.omp/lucid-exec.json"}],
     [true, {"path": "~/.omp/lucid-egress.json"}],

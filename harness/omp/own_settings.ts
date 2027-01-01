@@ -3,7 +3,8 @@
 
 // harness/omp/own_settings.ts - whether a call changes the files that decide what the agent may do: LUCID's own settings
 // and those of omp. The sandbox leaves the home folder open, so a person is asked, whatever else is allowed. A command
-// is read as text; one that hides the name of the file is not found here and is rated as any other.
+// is read as text; one that hides the name of the file is not found here and is rated as any other. Rust:
+// native/crates/lucid-session/src/agent_turn/own_settings.rs, with the same cases (own_settings_cases.json).
 
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";

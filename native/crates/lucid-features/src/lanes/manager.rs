@@ -48,7 +48,8 @@ use lucid_models::acp::{AcpClient, AcpError, HeldIo, Pending, RequestOpts, Trim}
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready, remove_held_folder};
 use lucid_session::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Prompt, Question, Request, TurnEvent, Turns, Verdict,
+    CHANGES_SETTINGS, Command, Decision, Judge, Limits, Meaning, Prompt, Question, Request,
+    TurnEvent, Turns, Verdict,
 };
 use lucid_session::session_owner::{OwnerLane, lane_holds_session};
 use lucid_workspace::fleet_resources::{PressureSample, lane_admission, push_sample};
@@ -415,14 +416,20 @@ fn told_of(request: &Request<'_>) -> String {
 impl Judge for LaneJudge {
     fn judge(&self, request: Request<'_>) -> Verdict {
         let verdict = self.inner.judge(request);
-        let always = match &verdict {
+        let (always, settings) = match &verdict {
             Verdict::Allow { .. } | Verdict::Refuse { .. } => return verdict,
-            Verdict::Ask => false,
-            Verdict::AskCommand(command) => command.always_ask,
+            Verdict::Ask => (false, false),
+            Verdict::AskCommand(command) => (command.always_ask, command.reason == CHANGES_SETTINGS),
         };
         if self.flags.remote.load(Ordering::SeqCst) {
             return Verdict::Refuse {
                 reason: "a remote agent's questions are decided by its pairing, which is not connected here".into(),
+            };
+        }
+        // Auto mode asks nothing, and a change of the settings is a person's: it is refused then.
+        if settings && self.flags.auto.load(Ordering::SeqCst) {
+            return Verdict::Refuse {
+                reason: format!("{CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it"),
             };
         }
         if always {

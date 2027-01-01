@@ -23,6 +23,7 @@
 mod asked;
 mod event;
 mod inbox;
+mod own_settings;
 mod places;
 mod question;
 mod rule;
@@ -45,6 +46,7 @@ use lucid_models::omp_start::Omp;
 use serde_json::{Value, json};
 
 pub use event::{TurnEvent, Usage};
+pub use own_settings::CHANGES_SETTINGS;
 pub use question::{Argument, Choice, Command, Meaning, Question};
 pub use rule::{Network, Policy, Rules};
 pub use text::Text;

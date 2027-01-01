@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use lucid_policy::egress_policy::{
@@ -20,18 +21,22 @@ use lucid_policy::egress_policy::{
     load_egress,
 };
 use lucid_policy::exec_policy::{
-    ExecOpts, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask, default_exec_path,
-    exec_store, exec_verdict, load_exec, managed_denied, save_exec,
+    ExecOpts, ExecRisk, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask,
+    default_exec_path, exec_store, exec_verdict, load_exec, managed_denied, save_exec,
+    starts_a_program,
 };
 use lucid_policy::json::Value as Rated;
 use lucid_policy::lockdown_route::lockdown_egress_exempt;
-use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy, RiskTier, managed_config};
+use lucid_policy::managed_config::{
+    ManagedConfig, ManagedEgressPolicy, RiskTier, managed_policy_now,
+};
 use lucid_policy::network_whitelist::{
     EgressPosture, WhitelistContext, WhitelistStore, default_whitelist_path, empty_store,
     load_whitelist,
 };
 use serde_json::Value;
 
+use super::own_settings::{self, CHANGES_SETTINGS};
 use super::places::{self, Address};
 use super::{Command, Decision, Judge, Meaning, Request, Verdict};
 
@@ -54,7 +59,7 @@ impl Network {
         let whitelist = default_whitelist_path().map(|path| load_whitelist(&path));
         let hosts = default_egress_path().map(|path| load_egress(&path));
         Self {
-            managed: managed_config()
+            managed: managed_policy_now()
                 .policy
                 .config()
                 .and_then(ManagedConfig::egress_policy),
@@ -257,6 +262,17 @@ fn rank(tier: RiskTier) -> u8 {
     }
 }
 
+/// A change of the settings: asked every time, and no answer stands for the next one.
+fn settings_change() -> Verdict {
+    Verdict::AskCommand(Command {
+        program: None,
+        reason: CHANGES_SETTINGS.to_owned(),
+        always_ask: true,
+        programs: Vec::new(),
+        reach: rank(RiskTier::T4),
+    })
+}
+
 fn allow(reason: &str) -> Verdict {
     Verdict::Allow {
         reason: reason.to_owned(),
@@ -319,11 +335,17 @@ impl<P: Policy> Rules<P> {
             return unrated("omp does not give the command, so it cannot be rated");
         };
         let name = request.tool.unwrap_or("execute");
-        let call = Rated::Object(vec![("rawInput".to_owned(), rated(arguments))]);
+        let call = Rated::Object(vec![
+            ("kind".to_owned(), Rated::String(name.to_owned())),
+            ("rawInput".to_owned(), rated(arguments)),
+        ]);
         let Some(ask) = classify_exec_ask(&call, name) else {
             return unrated("the call carries no command that can be rated");
         };
         let class = ask.cls;
+        if class.risk != ExecRisk::Safe && own_settings::named_in(&ask.shown) {
+            return self.person(request, settings_change());
+        }
         let store = self.0.commands();
         let attended = self.0.person(request.session);
         let opts = ExecOpts {
@@ -451,11 +473,21 @@ impl<P: Policy> Rules<P> {
         let ask = || self.person(request, Verdict::Ask);
         let has = |key: &str| request.arguments.is_some_and(|a| a[key].is_string());
         let carries_a_command = ["command", "cmd", "script"].into_iter().any(has);
-        if class == Class::Command || (request.tool.is_none() && carries_a_command) {
+        let starts = request
+            .tool
+            .is_some_and(|tool| starts_a_program(tool, request.arguments.map(rated).as_ref()));
+        if class == Class::Command || starts || (request.tool.is_none() && carries_a_command) {
             return self.command(request);
         }
         if let Some(verdict) = self.outside(request, class) {
             return verdict;
+        }
+        if class != Class::Look
+            && let Some(arguments) = request.arguments
+            && let folder = self.0.context(request.session).project.unwrap_or_default()
+            && own_settings::changed_by(arguments, Path::new(&folder))
+        {
+            return self.person(request, settings_change());
         }
         let quiet = match class {
             // omp asks about a removal by itself, in every mode.

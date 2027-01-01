@@ -5,12 +5,13 @@
 // the lists of all settings files and takes the first rule that fits, and a rule that allows a command keeps its
 // question from LUCID. So when the user or the project has one, LUCID's file comes first: every rule that denies, then
 // "ask" for the rest. Without one nothing is written over omp's own way, which lets a sub-agent's command through to
-// the gate.
+// the gate. Rust: native/crates/lucid-models/src/omp_start/bash_rules.rs.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { ompFolders } from "./start_folder.ts";
 
 const stateDir = (): string => dirname(process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"));
 type Rule = Record<string, unknown>;
@@ -46,7 +47,7 @@ export function bashRules(lists: readonly unknown[]): Rule[] {
 
 /** Writes LUCID's settings file for a session in `workspace`. Throws when a file that is there cannot be read. */
 export function writeBashRulesOverlay(workspace: string): string {
-  const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"), project = join(workspace, ".omp");
+  const { agentDir } = ompFolders(), project = join(workspace, ".omp");
   const files = [join(agentDir, "config.yml"), join(agentDir, "config.yaml"), join(project, "config.yml"), join(project, "settings.json")];
   const lists = files.filter((f) => existsSync(f)).map((file) => {
     const text = readFileSync(file, "utf8");

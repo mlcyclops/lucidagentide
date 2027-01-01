@@ -33,7 +33,9 @@ use lucid_features::lanes::view::{
 };
 use lucid_features::turn_progress::DurationHistory;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
-use lucid_session::agent_turn::{Command as Asked, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::agent_turn::{
+    CHANGES_SETTINGS, Command as Asked, Decision, Judge, Meaning, Request, Verdict,
+};
 use lucid_workspace::write_claims::{Claimant, WriteClaims, WriteVerdict};
 use serde_json::{Value, json};
 
@@ -112,14 +114,21 @@ fn bench(name: &str) -> PathBuf {
 struct Rule {
     ask: Arc<AtomicBool>,
     always: Arc<AtomicBool>,
+    settings: Arc<AtomicBool>,
 }
 
 impl Judge for Rule {
     fn judge(&self, _request: Request<'_>) -> Verdict {
-        if self.always.load(Ordering::SeqCst) {
+        let settings = self.settings.load(Ordering::SeqCst);
+        if settings || self.always.load(Ordering::SeqCst) {
+            let reason = if settings {
+                CHANGES_SETTINGS
+            } else {
+                "the test always asks"
+            };
             let command = Asked {
                 program: None,
-                reason: "the test always asks".into(),
+                reason: reason.into(),
                 always_ask: true,
                 programs: Vec::new(),
                 reach: 0,
@@ -141,6 +150,7 @@ struct Host {
     root: PathBuf,
     ask: Arc<AtomicBool>,
     always: Arc<AtomicBool>,
+    settings: Arc<AtomicBool>,
     cap: Option<usize>,
     /// Refuse every start of an omp that does not run already.
     no_new_start: AtomicBool,
@@ -154,6 +164,7 @@ impl Host {
             root: root.to_owned(),
             ask: Arc::new(AtomicBool::new(false)),
             always: Arc::new(AtomicBool::new(false)),
+            settings: Arc::new(AtomicBool::new(false)),
             cap: None,
             no_new_start: AtomicBool::new(false),
             main_session: Mutex::new(None),
@@ -193,6 +204,7 @@ impl LaneHost for Host {
         Box::new(Rule {
             ask: Arc::clone(&self.ask),
             always: Arc::clone(&self.always),
+            settings: Arc::clone(&self.settings),
         })
     }
     fn master_model(&self) -> String {
@@ -602,6 +614,15 @@ fn a_question_waits_for_a_person_and_every_other_end_refuses() {
     );
     assert!(fleet.answer(&other, false, ApprovalScope::Once));
     turn.join().expect("turn");
+
+    // A change of the settings is refused in auto mode: no question, no answer for it.
+    fleet.host.settings.store(true, Ordering::SeqCst);
+    let heard = say(&fleet, &other, "ask");
+    assert!(m.lane_views()[1].pending_approval.is_none());
+    assert!(!heard.lock().expect("heard").iter().any(|event| matches!(
+        event,
+        LaneEvent::AutoApproved { .. } | LaneEvent::Permission { .. }
+    )));
     fleet.manager.shutdown();
     let _ = fs::remove_dir_all(&fleet.root);
 }
