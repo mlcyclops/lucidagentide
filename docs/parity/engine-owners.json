@@ -442,6 +442,29 @@
       ]
     },
     {
+      "name": "editor",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/editor/file",
+        "POST /api/editor/save"
+      ],
+      "files": []
+    },
+    {
+      "name": "network-rules",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/whitelist",
+        "ANY /api/whitelist/posture",
+        "POST /api/whitelist/remove"
+      ],
+      "files": [
+        { "file": "omp:lucid-whitelist.json", "by": ["desktop/network_whitelist.ts"] }
+      ]
+    },
+    {
       "name": "system",
       "step": 4,
       "owner": "rust",
@@ -610,8 +633,6 @@
         "ANY /api/controller/status",
         "ANY /api/controller/unpair",
         "ANY /api/dev",
-        "POST /api/editor/file",
-        "POST /api/editor/save",
         "POST /api/engine/shutdown",
         "POST /api/fleet/answer",
         "POST /api/fleet/auto",
@@ -749,9 +770,6 @@
         "POST /api/viz/artifact",
         "POST /api/viz/artifact/discard",
         "GET /api/viz/artifact/frame",
-        "ANY /api/whitelist",
-        "ANY /api/whitelist/posture",
-        "POST /api/whitelist/remove",
         "ANY /api/workspace",
         "POST /api/workspace/agents-init",
         "POST /api/workspace/clone",
@@ -838,7 +856,6 @@
         { "file": "omp:run/daemon/", "by": ["harness/runs/sandbox_exec.ts"] },
         { "file": "omp:lucid-exec.json", "by": ["desktop/network_whitelist.ts"] },
         { "file": "omp:lucid-egress.json", "by": ["desktop/network_whitelist.ts"] },
-        { "file": "omp:lucid-whitelist.json", "by": ["desktop/network_whitelist.ts"] },
         { "file": "data:secret-intake.json", "by": ["desktop/secret_intake.ts"] },
         { "file": "temp:lucid-secret-*/**", "by": ["desktop/secret_fallback.ts"] },
         { "file": "data:mxc-requests/**", "by": ["desktop/mxc_runtime.ts"] },

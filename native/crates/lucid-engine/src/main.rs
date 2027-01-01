@@ -42,6 +42,7 @@ use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
+use lucid_engine::editor::Editor;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
@@ -53,6 +54,7 @@ use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
 use lucid_engine::market::Market;
+use lucid_engine::network_rules::NetworkRules;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
@@ -491,10 +493,21 @@ fn local_groups(
         Arc::new(GitAi::new(
             &group.home,
             folder,
-            settings,
+            settings.clone(),
             environment(),
             PolicySources::from_process(),
             commit_audit(calls),
+        )),
+        Arc::new(NetworkRules::new(
+            &group.home,
+            folder,
+            settings,
+            PolicySources::from_process(),
+        )),
+        Arc::new(Editor::new(
+            &group.home,
+            folder,
+            group.env.clone().into_iter().collect(),
         )),
         Arc::new(System::default()),
         Arc::new(Market::new(own.vault())),

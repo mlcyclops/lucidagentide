@@ -179,7 +179,7 @@ import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { parseWebTargets } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture, unreadableNetworkFiles } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
-import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
+import { editWhitelist, loadWhitelist, removeEntry, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
 import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
 import { getState as trainerState, submitAnswer as trainerAnswer, getGames as trainerGames, setRole as trainerSetRole, useDemoPack as trainerUseDemoPack } from "./trainer_session.ts"; // P-TRAINER.7/.8 (ADR-0255) // P-PREVIEW.4: read a local file's content for the preview
 import { PREVIEW_FRAME_CSP } from "./preview_resolve.ts"; // P-PREVIEW.4b: per-frame CSP for the served preview doc
@@ -3722,14 +3722,13 @@ return Bun.serve({
           const id = typeof b.id === "string" && b.id ? b.id : `wl_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
           // A project-scoped entry (e.g. an Agent Builder connection the user approved) binds to THIS workspace.
           const project = b.scope === "project" && !b.project ? currentWorkspace() : b.project;
-          const store = upsertEntry(loadWhitelist(), { ...b, id, project } as WhitelistEntry);
-          saveWhitelist(store);
+          const store = editWhitelist((s) => upsertEntry(s, { ...b, id, project } as WhitelistEntry));
           return json({ ok: true, data: store.entries.find((e) => e.id === id) ?? null });
         }
         const store = loadWhitelist();
         return json({ ok: true, data: store.entries, unreadable: !!store.unreadable }); // entries carry no secret, only an opaque vaultRef
       }
-      if (p === "/api/whitelist/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); saveWhitelist(removeEntry(loadWhitelist(), String(b.id ?? ""))); return json({ ok: true }); }
+      if (p === "/api/whitelist/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); const id = String(b.id ?? ""); editWhitelist((s) => removeEntry(s, id)); return json({ ok: true }); }
       // P-NETWL.5 (ADR-0108): the egress posture (allow-all + web-search toggles). GET returns the EFFECTIVE
       // posture (clamped by any managed policy) + `managedLocked` so the UI can lock the toggle for enterprises, and
       // `unreadable`: the store files that could not be read (P-POLICY.4), which make every site ask.
@@ -3739,7 +3738,7 @@ return Bun.serve({
           const patch: { allowAll?: boolean; allowWebSearch?: boolean } = {};
           if (typeof b.allowAll === "boolean") patch.allowAll = b.allowAll;
           if (typeof b.allowWebSearch === "boolean") patch.allowWebSearch = b.allowWebSearch;
-          saveWhitelist(setPosture(loadWhitelist(), patch)); // stored raw; the effective value is clamped on read
+          editWhitelist((s) => setPosture(s, patch)); // stored raw; the effective value is clamped on read
         }
         return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged(), unreadable: unreadableNetworkFiles() } });
       }

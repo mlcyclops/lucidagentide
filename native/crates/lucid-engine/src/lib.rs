@@ -32,6 +32,7 @@ pub mod boards;
 pub mod bundled;
 pub mod codegraph;
 pub mod compare;
+pub mod editor;
 pub mod engine;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
@@ -48,6 +49,7 @@ pub mod link;
 pub mod local;
 pub mod log;
 pub mod market;
+pub mod network_rules;
 pub mod old_engine;
 pub mod owner_switch;
 pub mod owners;

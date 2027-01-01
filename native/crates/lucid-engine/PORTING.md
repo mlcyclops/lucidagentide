@@ -286,6 +286,30 @@ folders write as well, so a lock of the data folder would not keep it to one wri
 Differences: this program lists a folder by name, the TypeScript engine under bun as the system gives it, so nodes and
 edges can come in another order.
 
+## The group `editor`
+
+The built-in table gives it to this program. It answers `/api/editor/file` and `/api/editor/save` (`src/editor.rs`, as
+`desktop/editor.ts`). A save is scanned by the Python scanner first, and a scan that cannot be had refuses it. Paths are
+held to the home folder by name, as there: a link inside it is followed. It has no state files.
+
+Differences: a write the system refuses is answered with the system's words, which differ between the runtimes. A pipe
+is answered "That path is not a file." at once, where the TypeScript engine waits for a writer. A body with a lone
+surrogate is no JSON here and gets 500.
+
+## The group `network-rules`
+
+The built-in table gives it to this program. It answers `/api/whitelist`, `/api/whitelist/remove` and
+`/api/whitelist/posture` (`src/network_rules.rs`) over `~/.omp/lucid-whitelist.json` with
+`lucid_policy::network_whitelist`. Several front doors may own the group, and the TypeScript engine writes the file
+too (the entry of a local provider, and the posture when a website question is answered over an unreadable store):
+every writer loads and saves under `lucid-whitelist.json.lock`.
+
+Differences: `lucid-policy` follows the network rules of a later commit (its `PORTING.md`), so an entry whose scope or
+call budget cannot be read is left out, where `desktop/network_whitelist.ts` of this branch reads it as `always` and
+without a budget. The three answers about a name's address that the later rules add are not taken from a request.
+
+Way back for both: `--owners` with `{"editor": "typescript", "network-rules": "typescript"}`.
+
 ## The group `system`
 
 The built-in table gives it to this program. On Linux it answers `/api/system` from `/proc` and `ps`; on other systems

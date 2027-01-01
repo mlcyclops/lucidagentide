@@ -551,11 +551,23 @@ console.log(JSON.stringify({ signature: sign(null, Buffer.from(text), secret).to
 
 /// Runs `script` in bun with `input` as JSON on its standard input and gives the JSON it prints.
 pub(crate) fn bun(script: &str, input: &serde_json::Value) -> serde_json::Value {
+    bun_with(script, input, &[])
+}
+
+/// [`bun`] for a script whose modules find their files from the home folder.
+#[allow(dead_code, reason = "not every test binary uses it")]
+pub(crate) fn bun_at(home: &Path, script: &str, input: &serde_json::Value) -> serde_json::Value {
+    let home = home.to_str().expect("text");
+    bun_with(script, input, &[("HOME", home), ("USERPROFILE", home)])
+}
+
+fn bun_with(script: &str, input: &serde_json::Value, env: &[(&str, &str)]) -> serde_json::Value {
     use std::io::Write as _;
     limit_run();
     let mut child = std::process::Command::new("bun")
         .args(["-e", script])
         .current_dir(repo())
+        .envs(env.iter().copied())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
