@@ -55,6 +55,7 @@ use crate::personal::{DOOR_PATH, DOOR_REQUEST_MAX, Personal};
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
 use crate::settings::{self, SettingsGroup};
+use crate::share::FeedBody;
 use crate::skills::{self, Skills};
 use crate::usage::{self, Asked, Plan, Read, Usage};
 use crate::voice::{self, Action, InUse, Prepare, Voice};
@@ -1123,11 +1124,7 @@ impl FrontDoor {
                     reply(status, "application/json;charset=utf-8", body)
                 }
                 routes::Answer::Stream(lines) => {
-                    let mut response = data_reply(Bytes::new());
-                    *response.body_mut() = Either::Right(Either::Right(lines));
-                    let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
-                    response.headers_mut().insert(header::CONTENT_TYPE, kind);
-                    response
+                    ndjson(Either::Right(Either::Right(Either::Left(lines))))
                 }
             },
         ))
@@ -1592,6 +1589,10 @@ async fn outcome_reply(
         // `Response.json` of the engine.
         Outcome::Status(status, body) => Ok(reply(status, "application/json;charset=utf-8", body)),
         Outcome::Pass => ask_engine(delivery, parts, sent).await,
+        Outcome::Stream(feed) => {
+            let lines = feed.body().ok_or(Refusal::NotServed)?;
+            Ok(ndjson(Either::Right(Either::Right(Either::Right(lines)))))
+        }
     }
 }
 
@@ -2458,7 +2459,16 @@ impl Body for Upload {
 }
 
 /// The body of a reply: the front door's own, or the engine's.
-type Reply = Either<Full<Bytes>, Either<Passed, Lines>>;
+type Reply = Either<Full<Bytes>, Either<Passed, Either<Lines, FeedBody>>>;
+
+/// An answer that streams `body` as NDJSON.
+fn ndjson(body: Reply) -> Response<Reply> {
+    let mut response = data_reply(Bytes::new());
+    *response.body_mut() = body;
+    let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
+    response.headers_mut().insert(header::CONTENT_TYPE, kind);
+    response
+}
 
 /// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]

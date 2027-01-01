@@ -55,7 +55,7 @@ export async function freePort(): Promise<number> {
 
 /** The LUCID of one run. The program's one argument is lucid-engine-rs; `prelude` makes, from the temporary root, the
  *  code that every start of the agent runs first. "real omp": the one of this checkout, in the sandbox of this machine. */
-export async function lucid(prelude: ((root: string) => string) | "real omp") {
+export async function lucid(prelude: ((root: string) => string) | "real omp", extra: Record<string, string> = {}) {
   if (!process.argv[2]) throw new Error(`usage: bun ${basename(Bun.main)} <lucid-engine-rs>`);
   const binary = resolve(process.argv[2]);
   // By its long name: a container of Windows is given folders by name.
@@ -80,7 +80,7 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
   Object.assign(env, isolatedHome(home), {
     LUCID_DATA_ROOT: data, ...(prelude === "real omp" ? {} : { LUCID_GUI_SETTINGS_FILE: settings }), LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
     LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
-  });
+  }, extra);
   const port = await freePort();
 
   const owners = join(root, "owners.json");

@@ -123,6 +123,8 @@ pub enum Outcome {
     Unstored(StatusCode, Bytes),
     /// The TypeScript engine answers: the request goes on with the body it came with. Only for a lent route.
     Pass,
+    /// NDJSON lines as they come.
+    Stream(crate::share::Feed),
 }
 
 impl Outcome {

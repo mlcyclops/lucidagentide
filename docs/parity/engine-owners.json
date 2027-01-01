@@ -1018,14 +1018,8 @@
         "POST /api/collab/audit",
         "POST /api/collab/authorize-connect",
         "POST /api/collab/authorize-host",
-        "POST /api/collab/guest-abort",
         "POST /api/collab/guest-auto",
         "ANY /api/collab/guest-inbox",
-        "POST /api/collab/guest-model",
-        "POST /api/collab/guest-prompt",
-        "POST /api/collab/guest-workspace",
-        "POST /api/collab/join",
-        "POST /api/collab/leave",
         "GET /api/collab/p2p",
         "POST /api/collab/p2p",
         "POST /api/collab/preview",
@@ -1037,6 +1031,20 @@
         "ANY /api/collab/status",
         "POST /api/collab/stop",
         "POST /api/collab/token"
+      ],
+      "files": []
+    },
+    {
+      "name": "share-guest",
+      "step": 5,
+      "owner": "rust",
+      "routes": [
+        "POST /api/collab/guest-abort",
+        "POST /api/collab/guest-model",
+        "POST /api/collab/guest-prompt",
+        "POST /api/collab/guest-workspace",
+        "POST /api/collab/join",
+        "POST /api/collab/leave"
       ],
       "files": []
     },
