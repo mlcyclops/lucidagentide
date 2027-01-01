@@ -50,8 +50,9 @@ fn read_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// Whether two versions of a spec differ in nothing but their time.
 fn same(a: &Value, b: &Value) -> bool {
+    // Through the text a file would hold, where 3.0 and 3 are one number.
     let timeless = |v: &Value| {
-        let mut v = v.clone();
+        let mut v = js::parse(js::pretty(v).as_bytes()).unwrap_or_default();
         if let Some(map) = v.as_object_mut() {
             map.remove("updated_at");
         }
@@ -89,6 +90,13 @@ fn number_at(value: &Value, key: &str) -> f64 {
 /// Newest first by `key`, keeping the order of the folder between equal ones.
 fn newest_first(all: &mut [Value], key: &str) {
     all.sort_by(|a, b| number_at(b, key).total_cmp(&number_at(a, key)));
+}
+
+/// What replaces a spec file.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Save,
+    Import,
 }
 
 /// The specs of one workspace.
@@ -129,9 +137,18 @@ impl Store {
     pub(super) fn save(&self, value: &Value) -> Result<(), String> {
         let id = Self::savable(value)?;
         let text = js::pretty(value);
-        fs::create_dir_all(self.agents())
-            .and_then(|()| write(&self.agents().join(format!("{id}.json")), text.as_bytes()))
-            .map_err(|e| e.to_string())?;
+        let spec = self.agents().join(format!("{id}.json"));
+        // Read back, so that it compares with what a file holds.
+        let incoming = js::parse(text.as_bytes()).map_err(|e| e.to_string())?;
+        let replace = || -> io::Result<()> {
+            fs::create_dir_all(self.agents())?;
+            // A hand edit is not lost.
+            if let Some(held) = read_there(&spec)? {
+                self.keep_earlier(id, &held, &incoming, By::Save, write)?;
+            }
+            write(&spec, text.as_bytes())
+        };
+        replace().map_err(|e| e.to_string())?;
         self.snapshot(id, value, &text);
         Ok(())
     }
@@ -181,7 +198,7 @@ impl Store {
             fs::create_dir_all(self.agents())?;
             for held in [&spec, &replaced] {
                 if let Some(held) = read_there(held)? {
-                    self.keep_earlier(id, &held, &incoming, &put)?;
+                    self.keep_earlier(id, &held, &incoming, By::Import, &put)?;
                 }
             }
             let before = read_there(&label)?;
@@ -199,13 +216,15 @@ impl Store {
         Ok(())
     }
 
-    /// Puts the version in `held`, which the import of `incoming` is about to replace, into the history under a
-    /// time of its own, unless the import or a revision that stays holds the same.
+    /// Puts the version in `held`, which `incoming` is about to replace, into the history under a time of its own,
+    /// unless `incoming` or a revision that stays holds the same. The revision at the time of `incoming` does not
+    /// stay, save for one case: a save under the time the held version has, whose own revision that is.
     fn keep_earlier(
         &self,
         id: &str,
         held: &[u8],
         incoming: &Value,
+        by: By,
         put: impl Fn(&Path, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         let history = self.history_of(id);
@@ -216,9 +235,10 @@ impl Store {
             if same(version, incoming) {
                 return Ok(());
             }
+            let own = by == By::Save && get(version, "updated_at") == get(incoming, "updated_at");
             let mut staying: Vec<(f64, String)> = names(&history)
                 .into_iter()
-                .filter(|n| *n != taken)
+                .filter(|n| own || *n != taken)
                 .filter_map(|n| revision(&n).map(|at| (at, n)))
                 .collect();
             staying.sort_by(|a, b| b.0.total_cmp(&a.0));

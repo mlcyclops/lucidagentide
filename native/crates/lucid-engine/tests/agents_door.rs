@@ -454,6 +454,57 @@ async fn a_failed_import_leaves_the_users_agent_and_its_label() {
 }
 
 #[tokio::test]
+async fn a_save_keeps_a_hand_edit_as_typescript_does() {
+    let (mine, theirs) = (Side::new(), Side::new());
+    let door = mine.front(environment()).await;
+    let own = good("one", 5000);
+    let changed = |name: &str, at: u64| {
+        let mut spec = good("one", at);
+        spec["name"] = name.into();
+        spec
+    };
+    let edit = |side: &Side| {
+        let file = side.ws.join(".omp/agents/one.json");
+        std::fs::write(file, changed("By hand", 5000).to_string()).expect("written");
+    };
+    let names = |revisions: &Value| {
+        let mut names: Vec<String> = revisions
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|r| r["name"].as_str().expect("a name").to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+
+    post(&door, "/api/agent", &json!({ "spec": own })).await;
+    edit(&mine);
+    post(
+        &door,
+        "/api/agent",
+        &json!({ "spec": changed("Next", 5000) }),
+    )
+    .await;
+    let history = get(&door, "/api/agent/history?id=one").await;
+    theirs.typescript(&[json!({ "op": "save", "spec": own })]);
+    edit(&theirs);
+    let out = theirs.typescript(&[
+        json!({ "op": "save", "spec": changed("Next", 5000) }),
+        json!({ "op": "history", "id": "one" }),
+    ]);
+    assert_eq!(names(&history["revisions"]), ["By hand", "Next"]);
+    assert_eq!(names(&out[1]), names(&history["revisions"]));
+
+    // A restore replaces the file too.
+    edit(&mine);
+    let back = json!({ "id": "one", "ts": 5000 });
+    post(&door, "/api/agent/history/restore", &back).await;
+    let history = get(&door, "/api/agent/history?id=one").await;
+    assert_eq!(names(&history["revisions"]), ["By hand", "Next", "Next"]);
+}
+
+#[tokio::test]
 async fn a_second_agent_of_the_same_name_gets_its_own_share_files() {
     let mine = Side::new();
     let door = mine.front(environment()).await;

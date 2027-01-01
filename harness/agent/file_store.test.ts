@@ -300,3 +300,35 @@ describe("an import over the user's own agent (review N1)", () => {
     expect(loadSpecTrust(r, mine.spec_id).trustLabel).toBe("untrusted");
   }));
 });
+
+describe("a save over a spec file edited by hand", () => {
+  const AT = 1_700_000_000_000;
+  const edit = (r: string, s: AgentSpec) => writeFileSync(join(r, ".omp", "agents", `${s.spec_id}.json`), JSON.stringify(s));
+  const versions = (r: string, id: string) => listSpecHistory(r, id).map((v) => loadSpecRevision(r, id, v.updated_at)!.name).sort();
+
+  test("the edit goes into the history, also when the times are equal", () => {
+    const r = root();
+    try {
+      const first = spec("first", AT);
+      saveSpecFile(r, first);
+      edit(r, { ...first, name: "by hand" });
+      saveSpecFile(r, { ...first, name: "next" });
+      expect(versions(r, first.spec_id)).toEqual(["by hand", "next"]);
+      edit(r, { ...first, name: "by hand again" });
+      saveSpecFile(r, { ...first, name: "restored", updated_at: Date.now() + 60_000 });
+      expect(versions(r, first.spec_id)).toEqual(["by hand", "by hand again", "next", "restored"]);
+    } finally { rmSync(r, { recursive: true, force: true }); }
+  });
+
+  test("saves of an unedited file add nothing of their own", () => {
+    const r = root();
+    try {
+      const first = spec("first", AT);
+      saveSpecFile(r, first);
+      saveSpecFile(r, { ...first, name: "same time" });
+      saveSpecFile(r, { ...first, name: "later", updated_at: AT + 1 });
+      saveSpecFile(r, { ...first, name: "later", updated_at: AT + 2 });
+      expect(listSpecHistory(r, first.spec_id).map((v) => v.updated_at)).toEqual([AT + 2, AT + 1, AT]);
+    } finally { rmSync(r, { recursive: true, force: true }); }
+  });
+});
