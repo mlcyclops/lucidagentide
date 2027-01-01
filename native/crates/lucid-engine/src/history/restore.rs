@@ -9,9 +9,11 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::Path;
 
+use lucid_base::atomic_file;
+
 use super::index::{Index, archive_root, within};
 use super::list::Folder;
-use super::text::{Kind, first_user_text, is_ingest_prompt};
+use super::text::{Kind, first_user_text, is_ingest_prompt, parse_row};
 
 /// Bytes of a transcript a sweep reads: what it judges is at the top.
 const HEAD_BYTES: u64 = 256 * 1024;
@@ -61,17 +63,21 @@ fn refusal(e: &io::Error) -> String {
         io::ErrorKind::AlreadyExists => {
             "a session file with that name is already there; nothing was moved".to_owned()
         }
-        io::ErrorKind::ResourceBusy | io::ErrorKind::PermissionDenied => {
-            "the session file is in use by a running agent; close it and try again".to_owned()
-        }
-        kind => format!("could not move the session file ({kind})"),
+        // By the code as TypeScript reads it: a file that another program holds is no `ErrorKind` of its own.
+        kind => match atomic_file::err_code(e) {
+            Some("EBUSY" | "EPERM") => {
+                "the session file is in use by a running agent; close it and try again".to_owned()
+            }
+            Some(code) => format!("could not move the session file ({code})"),
+            None => format!("could not move the session file ({kind})"),
+        },
     }
 }
 
 /// Makes the folder `dir`, a direct child of `root`, unless it is there, and says whether it lies inside `root`.
 pub(super) fn folder_inside(root: &Path, dir: &Path) -> io::Result<bool> {
     fs::create_dir_all(dir)?;
-    Ok(fs::canonicalize(root).is_ok_and(|root| within(&root, dir)))
+    Ok(within(root, dir))
 }
 
 /// Brings the archived session `id` back to the sessions folder. `None`: there is no such session.
@@ -87,7 +93,8 @@ pub(super) fn restore(index: &Index, root: &Path, id: &str) -> Option<Restored> 
         .parent()
         .map_or(Ok(false), |dir| folder_inside(root, dir))
         .and_then(|inside| {
-            if inside {
+            // Reading follows links; moving does not take a file from outside.
+            if inside && within(&archive, &from) {
                 move_no_replace(&from, &to)
             } else {
                 Err(io::Error::other(
@@ -121,7 +128,7 @@ fn is_ingest_of(path: &Path, folder: &Folder) -> bool {
     let mut scwd = String::new();
     let mut first_user: Option<bool> = None;
     for line in String::from_utf8_lossy(&head).split('\n') {
-        let Ok(row) = lucid_base::json::parse(line) else {
+        let Ok((row, _)) = parse_row(line) else {
             continue;
         };
         if row["type"] == "session" {
@@ -151,7 +158,11 @@ pub(super) fn clear_ingest(index: &Index, root: &Path, folder: &Folder) -> usize
             let parsed = &file.parsed;
             parsed.meta.as_ref().is_some_and(|m| m.kind == Kind::Ingest) && folder.is(&parsed.scwd)
         })
-        // Asked again of the file as it is now.
-        .filter(|file| is_ingest_of(&file.path, folder) && fs::remove_file(&file.path).is_ok())
+        // Asked again of the file as it is now. A link may lead to what is not ours to remove.
+        .filter(|file| {
+            within(root, &file.path)
+                && is_ingest_of(&file.path, folder)
+                && fs::remove_file(&file.path).is_ok()
+        })
         .count()
 }

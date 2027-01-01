@@ -179,6 +179,80 @@ pub(super) fn msg_text(message: &Value) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Levels of a transcript line that are kept. The parser takes a few more.
+const DEPTH_KEPT: usize = 100;
+/// What stands for a value nested below them.
+const TOO_DEEP: &str = r#""[nested too deeply to keep]""#;
+
+/// Valid JSON with what cannot be held replaced, and whether a value was left out: a value nested past
+/// [`DEPTH_KEPT`] becomes a note, and a number past a double becomes `null`, which is how JavaScript writes it.
+fn holdable(text: &str) -> (String, bool) {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut kept, mut at, mut depth, mut cut) = (0, 0, 0_usize, false);
+    let mut in_string = false;
+    // The open levels of a value that is being left out, and where it began.
+    let (mut skipped, mut from) = (0_usize, 0);
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if in_string {
+            match byte {
+                b'\\' => at += 1,
+                b'"' => in_string = false,
+                _ => {}
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b'{' | b'[' if skipped > 0 => skipped += 1,
+                b'{' | b'[' if depth == DEPTH_KEPT => {
+                    skipped = 1;
+                    from = at;
+                }
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' if skipped > 0 => {
+                    skipped -= 1;
+                    if skipped == 0 {
+                        out.push_str(&text[kept..from]);
+                        out.push_str(TOO_DEEP);
+                        kept = at + 1;
+                        cut = true;
+                    }
+                }
+                b'}' | b']' => depth = depth.saturating_sub(1),
+                b'-' | b'0'..=b'9' if skipped == 0 => {
+                    let length = bytes[at..]
+                        .iter()
+                        .take_while(|b| matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'))
+                        .count();
+                    if text[at..at + length].parse().is_ok_and(f64::is_infinite) {
+                        out.push_str(&text[kept..at]);
+                        out.push_str("null");
+                        kept = at + length;
+                    }
+                    at += length - 1;
+                }
+                _ => {}
+            }
+        }
+        at += 1;
+    }
+    out.push_str(&text[kept..]);
+    (out, cut)
+}
+
+/// One transcript line, and whether a value of it was left out because it cannot be held.
+pub(super) fn parse_row(line: &str) -> Result<(Value, bool), lucid_base::json::Error> {
+    match lucid_base::json::parse(line) {
+        Ok(row) => Ok((row, false)),
+        Err(lucid_base::json::Error::Unheld(_)) => {
+            let (line, cut) = holdable(line);
+            lucid_base::json::parse(&line).map(|row| (row, cut))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// What kind of session a transcript is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -280,9 +354,9 @@ pub(super) fn parse_session_text(text: &str, name: &str) -> Parsed {
             if line.is_empty() {
                 return None;
             }
-            let row = lucid_base::json::parse(line);
+            let row = parse_row(line);
             broken |= complete && row.is_err() && !js_trim(line).is_empty();
-            row.ok()
+            row.ok().map(|(row, _)| row)
         })
         .collect();
     for row in &rows {
@@ -391,7 +465,7 @@ pub(super) fn messages(content: &str) -> (Vec<Shown>, u64) {
     let mut out = Vec::new();
     let mut users = 0;
     for line in content.split('\n').filter(|l| !l.is_empty()) {
-        let Ok(row) = lucid_base::json::parse(line) else {
+        let Ok((row, _)) = parse_row(line) else {
             continue;
         };
         let message = &row["message"];

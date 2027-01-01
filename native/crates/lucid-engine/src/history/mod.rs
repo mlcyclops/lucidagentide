@@ -25,6 +25,7 @@ mod transfer_differential;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use hyper::StatusCode;
@@ -38,7 +39,7 @@ use self::index::Index;
 use self::list::{Folder, SpokeFilter};
 use self::portable::{MAX_HISTORY_BYTES, Sanitizer};
 use self::restore::Restored;
-use self::transfer::{Blocked, Export, Gate, Import, Verdict};
+use self::transfer::{Blocked, Chats, Export, Gate, Import, Verdict};
 use crate::internal::{self, CallError, InternalCalls, Live};
 use crate::log::log;
 use crate::skills::Answer;
@@ -89,6 +90,8 @@ pub struct History {
     engine_came_up: AtomicBool,
     /// Started at the first export or import.
     scanner: Scanner,
+    /// Held over one import.
+    importing: Mutex<()>,
 }
 
 /// How long the Security panel may take to have a block.
@@ -252,6 +255,7 @@ impl History {
         let scanner = Scanner::new(env, folder.to_string_lossy(), Limits::default());
         Self {
             scanner,
+            importing: Mutex::new(()),
             sessions: omp.join("agent").join("sessions"),
             ledger: omp.join("lucid-fleet-lanes.jsonl"),
             index: Index::default(),
@@ -429,7 +433,7 @@ impl History {
         let of = |ids, kind, lane| Some(Scope { ids, kind, lane });
         match scope["kind"].as_str()? {
             "project" => of(
-                transfer::chat_ids(&self.index, &self.sessions, folder),
+                transfer::chat_ids(&self.index, &self.sessions, folder, Chats::All),
                 "project",
                 None,
             ),
@@ -502,7 +506,8 @@ impl History {
                     json!({ "id": l.id, "name": l.name, "sessions": sessions })
                 })
                 .collect();
-            let sessions = transfer::chat_ids(&self.index, &self.sessions, folder).len();
+            let sessions =
+                transfer::chat_ids(&self.index, &self.sessions, folder, Chats::Readable).len();
             return data(
                 json!({ "project": project_of(cwd), "sessions": sessions, "lanes": lanes }),
             );
@@ -533,6 +538,11 @@ impl History {
                 dir_name: &dir_name,
                 imported_at: &now,
             };
+            // One at a time: the same file sent twice finds what the first one wrote.
+            let _turn = self
+                .importing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             let done = transfer::import(&self.index, &self.sessions, file, &to, &sanitizer, &gate);
             return data(done);
         }

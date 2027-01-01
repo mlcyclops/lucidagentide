@@ -16,15 +16,15 @@ use serde_json::{Value, json};
 use super::index::Index;
 use super::list::{self, Folder, Place};
 use super::portable::{
-    self, HISTORY_FORMAT, MAX_HISTORY_BYTES, Pictures, Sanitizer, Style, content_allowlist, millis,
-    session_of, sha256, texts, write,
+    self, HISTORY_FORMAT, MAX_HISTORY_BYTES, Picked, Pictures, Sanitizer, Style, content_allowlist,
+    millis, session_of, sha256, texts, write,
 };
 use super::restore::folder_inside;
 use super::text::{IMPORTED_SESSION_TYPE, Kind};
 
 /// Text handed to the scanner per call; a longer one is cut with an overlap so no sequence spans a cut unseen.
-const SCAN_CHUNK: usize = 256 * 1024;
-const SCAN_OVERLAP: usize = 64;
+pub(super) const SCAN_CHUNK: usize = 256 * 1024;
+pub(super) const SCAN_OVERLAP: usize = 64;
 
 /// What the scanner said of one chunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,11 +52,11 @@ pub(super) struct Gate<'a> {
 
 /// Scans `texts` in bounded chunks and stops at the first that is not clean. At least one call is made, so that a
 /// scanner that is gone refuses an empty session too.
-fn scan_texts(texts: &[&str], gate: &Gate<'_>) -> Verdict {
+pub(super) fn scan_texts<S: AsRef<str>>(texts: &[S], gate: &Gate<'_>) -> Verdict {
     let mut chunks: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut held = 0;
-    for text in texts.iter().filter(|t| !t.is_empty()) {
+    for text in texts.iter().map(AsRef::as_ref).filter(|t| !t.is_empty()) {
         let text = portable::unmarked(text);
         let length = text.encode_utf16().count();
         if length > SCAN_CHUNK {
@@ -99,15 +99,25 @@ fn scan_texts(texts: &[&str], gate: &Gate<'_>) -> Verdict {
         .unwrap_or(Verdict::Clean)
 }
 
+/// Which chat sessions of a folder are wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Chats {
+    /// Those that can be read.
+    Readable,
+    /// Also the damaged and unreadable ones, so that an export can name them.
+    All,
+}
+
 /// Every chat session of the folder, archived ones included, in the order listed, each once.
-pub(super) fn chat_ids(index: &Index, root: &Path, folder: &Folder) -> Vec<String> {
+pub(super) fn chat_ids(index: &Index, root: &Path, folder: &Folder, which: Chats) -> Vec<String> {
     let active = index.scan(root);
     let archive = index.scan(&super::index::archive_root(root));
     let mut seen = HashSet::new();
     list::rows(&active, folder, Place::Sessions)
         .iter()
         .chain(&list::rows(&archive, folder, Place::Archive))
-        .filter(|r| r.kind == Kind::Chat && !r.damaged)
+        .filter(|r| r.kind == Kind::Chat)
+        .filter(|r| which == Chats::All || r.closed.is_none())
         .filter(|r| seen.insert(r.id))
         .map(|r| r.id.to_owned())
         .collect()
@@ -191,7 +201,12 @@ fn take(
         }))
     };
     let pictures = Pictures::from(ask.include_images);
-    let Some((session, throwaway)) = session_of(content, id, pictures, f) else {
+    let Some(Picked {
+        session,
+        throwaway,
+        cut,
+    }) = session_of(content, id, pictures, f)
+    else {
         return skipped(id, "", "no messages");
     };
     let own = session["id"].as_str().unwrap_or_default().to_owned();
@@ -219,7 +234,10 @@ fn take(
             let why = format!("hidden or deceptive characters ({reason})");
             (row(&own, &title, "blocked", Some(&why)), None)
         }
-        Verdict::Clean => (row(&own, &title, "exported", None), Some(session)),
+        Verdict::Clean => {
+            let why = cut.then_some("in the file, with a value nested too deeply replaced");
+            (row(&own, &title, "exported", why), Some(session))
+        }
     };
     Ok(Some(Taken {
         id: own,
@@ -300,13 +318,26 @@ pub(super) fn export(
     let mut asked = HashSet::new();
     // One look at the folders for all ids.
     let found = list::files_of(index, root, ask.ids);
-    for (id, path) in ask.ids.iter().zip(found) {
+    for (id, file) in ask.ids.iter().zip(found) {
         if !asked.insert(id.as_str()) {
             continue;
         }
-        let Some(content) = path.and_then(|p| fs::read(p).ok()) else {
-            continue;
+        let Some(file) = file else { continue };
+        let title = file.parsed.meta.as_ref().map_or("", |m| &m.title);
+        let mut left_out =
+            |why| report.push((id.clone(), row(id, &f.apply(title), "left_out", Some(why))));
+        let content = match fs::read(&file.path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                left_out("the file can't be read right now");
+                continue;
+            }
         };
+        if file.parsed.damaged && !file.unreadable {
+            left_out("damaged session file");
+            continue;
+        }
         let content = String::from_utf8_lossy(&content);
         match take(id, &content, ask, &picked, f, gate) {
             Ok(None) => {}
@@ -385,9 +416,26 @@ fn existing_sha(content: &str, id: &str, pictures: Pictures, f: &Sanitizer) -> O
                 .flatten()
         });
     marked.or_else(|| {
-        let (session, _) = session_of(content, id, pictures, f)?;
-        Some(sha256(&write(&session, portable::CANONICAL)))
+        let picked = session_of(content, id, pictures, f)?;
+        Some(sha256(&write(&picked.session, portable::CANONICAL)))
     })
+}
+
+/// Runs `write` on a new file at `path`, never one that is there. A file that could not be finished is removed.
+pub(super) fn write_or_remove(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<File> {
+    let mut file = File::options().write(true).create_new(true).open(path)?;
+    match write(&mut file) {
+        Ok(()) => Ok(file),
+        Err(e) => {
+            // Closed first: Windows removes no open file.
+            drop(file);
+            let _ = fs::remove_file(path);
+            Err(e)
+        }
+    }
 }
 
 /// Writes a new file under `root`, never over one, dated `mtime_ms`.
@@ -397,11 +445,7 @@ fn write_new(root: &Path, dir: &Path, name: &str, content: &str, mtime_ms: f64) 
             "its folder leads out of the sessions folder",
         ));
     }
-    let mut file = File::options()
-        .write(true)
-        .create_new(true)
-        .open(dir.join(name))?;
-    file.write_all(content.as_bytes())?;
+    let file = write_or_remove(&dir.join(name), |file| file.write_all(content.as_bytes()))?;
     // Whole milliseconds, as the file says them; before 1970 is a date too.
     #[expect(
         clippy::cast_possible_truncation,
@@ -504,6 +548,29 @@ fn unchanged(
     Ok(())
 }
 
+/// Scans what the manifest says in free text; it goes into the answer and every imported transcript.
+fn scanned_manifest(manifest: &Value, gate: &Gate<'_>) -> Result<(), String> {
+    let said = ["project", "app", "app_version"];
+    let said = said.map(|field| manifest[field].as_str().unwrap_or_default());
+    match scan_texts(&said, gate) {
+        Verdict::Clean => Ok(()),
+        Verdict::Unavailable { reason } => {
+            let told = "History import stopped: scanner unavailable".to_owned();
+            record_import(gate, "high", "scanner-unavailable", told, None);
+            Err(format!(
+                "Nothing was imported: scanner unavailable: {reason}"
+            ))
+        }
+        Verdict::Findings { reason, count } => {
+            let told = format!("History import refused the manifest: {reason}");
+            record_import(gate, "high", &count.to_string(), told, None);
+            Err(format!(
+                "Nothing was imported: hidden or deceptive characters in the manifest ({reason})."
+            ))
+        }
+    }
+}
+
 /// The sessions of a checked file, sorted by the scanner.
 struct Scanned<'a> {
     clean: Vec<(&'a Value, &'a Value)>,
@@ -572,6 +639,13 @@ pub(super) fn import(
     if let Err(error) = unchanged(&raw["sessions"], listed, &manifest["payload_sha256"], gate) {
         return refuse(out, "integrity", error);
     }
+    if let Err(error) = scanned_manifest(manifest, gate) {
+        // What was refused is not handed on.
+        if let Some(out) = out.as_object_mut() {
+            out.remove("project");
+        }
+        return refuse(out, "scanner", error);
+    }
     let sessions = raw["sessions"].as_array().map_or(&[][..], Vec::as_slice);
     let Scanned { clean, blocked } = match scanned(sessions, listed, gate) {
         Ok(scanned) => scanned,
@@ -586,6 +660,7 @@ pub(super) fn import(
     let id_of = |s: &Value| s["id"].as_str().unwrap_or_default().to_owned();
     let ids: Vec<String> = clean.iter().map(|(s, _)| id_of(s)).collect();
     let present = list::files_of(index, root, &ids);
+    let present = present.into_iter().map(|f| f.map(|f| f.path.clone()));
     let (mut imported, mut skipped, mut conflicts, mut failed) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (((s, sha), id), existing) in clean.into_iter().zip(&ids).zip(present) {

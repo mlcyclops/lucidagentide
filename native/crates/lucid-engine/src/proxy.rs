@@ -599,8 +599,8 @@ impl FrontDoor {
             match name {
                 Some("incidents") => return self.start_incidents(request, &path),
                 Some("chat") => return self.start_chat(request, &path),
-                Some("history") => return self.start_history(request, &path),
                 Some("skills") => return self.start_skills(request, &path),
+                Some("history") => return self.start_history(request, &path),
                 Some("settings") if lent && self.internal.is_some() => {
                     return self.pass_on(request, &path, label, talk);
                 }

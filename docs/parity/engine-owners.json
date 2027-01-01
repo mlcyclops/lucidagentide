@@ -426,25 +426,6 @@
       "files": []
     },
     {
-      "name": "history",
-      "step": 4,
-      "owner": "rust",
-      "routes": [
-        "ANY /api/session",
-        "POST /api/session/restore",
-        "ANY /api/sessions",
-        "ANY /api/sessions/archived",
-        "ANY /api/sessions/export",
-        "ANY /api/sessions/import",
-        "POST /api/sessions/ingest/clear",
-        "ANY /api/sessions/search",
-        "ANY /api/sessions/transfer",
-        "ANY /api/timeline",
-        "POST /api/timeline/session"
-      ],
-      "files": []
-    },
-    {
       "name": "fleet-boards",
       "step": 4,
       "owner": "rust",
@@ -530,6 +511,25 @@
         "ANY /api/git-ai/status"
       ],
       "lent": ["POST /api/git-ai/draft"],
+      "files": []
+    },
+    {
+      "name": "history",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/session",
+        "POST /api/session/restore",
+        "ANY /api/sessions",
+        "ANY /api/sessions/archived",
+        "ANY /api/sessions/export",
+        "ANY /api/sessions/import",
+        "POST /api/sessions/ingest/clear",
+        "ANY /api/sessions/search",
+        "ANY /api/sessions/transfer",
+        "ANY /api/timeline",
+        "POST /api/timeline/session"
+      ],
       "files": []
     },
     {

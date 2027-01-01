@@ -7341,7 +7341,15 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** `lucid-engine-rs` answers 11 session routes (list, search, transcript, timeline, restore, ingest sweep, export, import, transfer); standing answers of the exec and network prompts are saved under one lock in both engines.
 - **stubbed:** archive, delete, archive-now, archive-policy, subagents and session-mode stay with TypeScript, which holds the running chats; the Rust agent turn still saves an "always" answer without the lock.
 - **next:** move archive and delete with the chat; `agent_turn/rule.rs` takes `update_exec` and denies when it fails.
+
+## Rust engine: saved sessions, review fixes (stage 4, group `history`)
+- **shipped:** a session file that can't be read is listed as such and never counted as damaged; both windows say why a damaged or unreadable row does not open; an export names what it left out; 18,000 sessions list, search and open as fast as in TypeScript.
+- **stubbed:** restoring an archived session in the TypeScript engine still reads every head in the sessions folder first (under 1 s at 18,000).
+- **next:** move archive and delete with the chat.
 ## Engine: groups with nothing in their way move to Rust
 - **shipped:** fleet boards, folder list, goal reads, code graph, system reads, store sign-in and the commit panel's status and commit are answered by `lucid-engine-rs`, each in a group of its own (`native/crates/lucid-engine/PORTING.md`); the TypeScript engine still answers all of them under `LUCID_ENGINE_DIRECT=1`.
 - **stubbed:** build-info and net-status stay in TypeScript (no version of one source, no HTTPS client in Rust), as do the routes of `assist` that need a model answer; renewing the store sign-in, the symbol graph and the commit draft are lent to it.
 - **next:** a TLS client for the Rust engine, or leave net-status and the sign-in renewal where they are.
+- **shipped:** the `history` and `settings` groups are merged on `feat/history-engine` and pass a full Windows run; on Windows a project outside home now gets the same session folder name as in TypeScript, and a held session file is named as in use.
+- **stubbed:** restoring an archived chat still reads every head under the sessions root first, because looking in the archive first would answer differently when both folders hold the id.
+- **next:** the head opens the pull request into `staging/rust-integration`.

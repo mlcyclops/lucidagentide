@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use lucid_session::util::slice_utf16;
+use lucid_workspace::agent_folder::plain;
 use serde_json::{Map, Value, json};
 
 use super::index::{Index, Transcript, archive_root};
@@ -16,6 +17,8 @@ use super::text::{Kind, is_space, messages};
 
 /// The title of a row for a file that holds nothing readable. The TypeScript engine does not list such a file.
 pub(super) const DAMAGED_TITLE: &str = "Damaged session file";
+/// The title of a row for a file that cannot be read at the moment and never was.
+pub(super) const UNREADABLE_TITLE: &str = "Session file can't be read right now";
 
 /// A path as two engines compare it (`norm`).
 pub(super) fn norm(path: &str) -> String {
@@ -71,7 +74,12 @@ fn canonical_path(path: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut current = path;
     loop {
-        if let Ok(mut real) = std::fs::canonicalize(current) {
+        if let Ok(real) = std::fs::canonicalize(current) {
+            // Windows answers in the `\\?\` form. TypeScript does not name a folder by it, and `?` cannot be in a name.
+            let mut real = real
+                .into_os_string()
+                .into_string()
+                .map_or_else(PathBuf::from, |real| plain(real).into());
             real.extend(rest.iter().rev());
             return real;
         }
@@ -105,6 +113,15 @@ pub(super) fn omp_session_dir_name(cwd: &Path, home: &Path, temp: &Path) -> Stri
     format!("--{}--", text.replace(['/', '\\', ':'], "-"))
 }
 
+/// Why a row's file cannot be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Closed {
+    /// It was read and holds no session.
+    Damaged,
+    /// The last read of it failed.
+    Unreadable,
+}
+
 /// One row of a list.
 #[derive(Debug, Clone)]
 pub(super) struct Row<'a> {
@@ -114,7 +131,7 @@ pub(super) struct Row<'a> {
     turns: u64,
     pub(super) kind: Kind,
     imported: bool,
-    pub(super) damaged: bool,
+    pub(super) closed: Option<Closed>,
     updated_at: f64,
     archived: bool,
     /// What search reads.
@@ -137,7 +154,8 @@ impl<'a> Row<'a> {
         for (name, set) in [
             ("imported", self.imported),
             ("archived", self.archived),
-            ("damaged", self.damaged),
+            ("damaged", self.closed == Some(Closed::Damaged)),
+            ("unreadable", self.closed == Some(Closed::Unreadable)),
         ] {
             if set {
                 row.insert(name.to_owned(), Value::Bool(true));
@@ -151,6 +169,8 @@ impl<'a> Row<'a> {
         let archived = place == Place::Archive;
         let parsed = &file.parsed;
         let updated_at = file.mtime_ms;
+        // A file says where it ran; its folder says it too, for one that does not.
+        let by_folder = *file.folder == *folder.dir;
         if let Some(meta) = &parsed.meta {
             return folder.ran(file).then(|| Self {
                 id: &meta.id,
@@ -159,22 +179,34 @@ impl<'a> Row<'a> {
                 turns: meta.turns,
                 kind: meta.kind,
                 imported: meta.imported,
-                damaged: false,
+                closed: file.unreadable.then_some(Closed::Unreadable),
                 updated_at,
                 archived,
                 text: &parsed.text,
             });
         }
-        // A damaged file says at most where it ran; its folder says it too.
-        let here = parsed.damaged && (folder.ran(file) || *file.folder == *folder.dir);
+        // An empty session that was read is not listed; one that cannot be read may be anything.
+        let here = if file.unreadable {
+            folder.ran(file) || (file.cwd.is_empty() && by_folder)
+        } else {
+            parsed.damaged && (folder.ran(file) || by_folder)
+        };
         here.then(|| Self {
             id: &file.name,
-            title: DAMAGED_TITLE,
+            title: if file.unreadable {
+                UNREADABLE_TITLE
+            } else {
+                DAMAGED_TITLE
+            },
             model: "-",
             turns: 0,
             kind: Kind::Chat,
             imported: false,
-            damaged: true,
+            closed: Some(if file.unreadable {
+                Closed::Unreadable
+            } else {
+                Closed::Damaged
+            }),
             updated_at,
             archived,
             text: "",
@@ -412,17 +444,25 @@ pub(super) fn search(
 }
 
 /// [`file_of`] for many ids, with one look at each folder.
-pub(super) fn files_of(index: &Index, root: &Path, ids: &[String]) -> Vec<Option<PathBuf>> {
-    let mut known: HashMap<String, PathBuf> = HashMap::new();
+pub(super) fn files_of(index: &Index, root: &Path, ids: &[String]) -> Vec<Option<Arc<Transcript>>> {
+    let mut known: HashMap<String, Arc<Transcript>> = HashMap::new();
     for folder in [root.to_path_buf(), archive_root(root)] {
         for file in index.scan(&folder) {
             let meta = file.parsed.meta.as_ref().map(|m| m.id.as_str());
+            // Of a file that shows nothing, the id is the one its name carries.
+            let named = file
+                .name
+                .strip_suffix(".jsonl")
+                .and_then(|stem| stem.rsplit_once('_'))
+                .filter(|_| meta.is_none())
+                .map(|(_, id)| id);
             for id in meta
                 .into_iter()
+                .chain(named)
                 .chain([&*file.name, &*file.parsed.record_id])
             {
                 if !known.contains_key(id) {
-                    known.insert(id.to_owned(), file.path.clone());
+                    known.insert(id.to_owned(), Arc::clone(&file));
                 }
             }
         }
@@ -432,9 +472,12 @@ pub(super) fn files_of(index: &Index, root: &Path, ids: &[String]) -> Vec<Option
 
 /// The file of session `id`: the sessions folder first, then the archive (`sessionFilePath`).
 pub(super) fn file_of(index: &Index, root: &Path, id: &str) -> Option<PathBuf> {
+    let archive = archive_root(root);
     index
-        .find(id, root)
-        .or_else(|| index.find(id, &archive_root(root)))
+        .quick(id, root)
+        .or_else(|| index.quick(id, &archive))
+        .or_else(|| index.search_all(id, root))
+        .or_else(|| index.search_all(id, &archive))
 }
 
 /// A page of a session's messages, the last `limit` of them, all of them for 0 (`sessionMessages`).

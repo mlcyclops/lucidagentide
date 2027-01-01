@@ -594,13 +594,13 @@ export interface ModeState { available: ModeOption[]; current: string; ui?: UiMo
 export interface FullAutoState { allowed: boolean; accepted: boolean; guests: boolean }
 export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
-export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
+export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true; damaged?: true; unreadable?: true }
 /** P-SESSXFER.1 (ADR-0682): mirrors desktop/session_transfer.ts and session_transfer_routes.ts. */
 export interface HistoryTransferInfo { project: string; sessions: number; lanes: { id: string; name: string; sessions: number }[] }
 export type HistoryExportScope = { kind: "project" } | { kind: "lane"; laneId: string } | { kind: "sessions"; ids: string[] };
 export interface HistoryExportView {
   ok: boolean; error?: string; stage: string; file?: string; filename?: string; payloadSha256?: string; exported: number; blocked: number;
-  report: { id: string; title: string; status: "exported" | "blocked" | "skipped"; reason?: string }[];
+  report: { id: string; title: string; status: "exported" | "blocked" | "skipped" | "left_out"; reason?: string }[];
 }
 export interface HistoryImportView {
   ok: boolean; error?: string; stage: string; imported: string[]; skipped: string[]; conflicts: string[];
