@@ -300,6 +300,13 @@ Where this differs:
 - A clone that git stops at a redirect is refused; the window is told to paste the new address.
 - Every holder here runs from the install folder, so a committed install refuses every held start.
 
+`tests/real_fleet.ts` runs every lane route against this program with the group `fleet` off and again with it on, the
+same scripted omp both times, and prints where the answers differ (`bun native/crates/lucid-engine/tests/real_fleet.ts`,
+with this program and `lucid-holder` built). On purpose: the permission card of a Rust lane shows what runs, and its
+`kind` is the tool's name, where TypeScript names the tool and gives `execute`; TypeScript answers `remove` with an empty
+`ended`; a new lane's first views have the repository at once; a `queue/move` with no `index` TypeScript answers ok and this
+program refuses. The machine's load is read on Linux only, so elsewhere no lane is refused for pressure.
+
 ## The group `fleet-boards`
 
 The built-in table gives it to this program. It answers the eight `/api/fleet/boards*` routes over

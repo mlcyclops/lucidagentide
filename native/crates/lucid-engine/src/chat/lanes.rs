@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_features::lanes::manager::{LaneHost, LaneRef};
 use lucid_features::lanes::view::LaneSessionRecord;
@@ -20,6 +20,10 @@ use lucid_policy::exec_policy::ExecStore;
 use lucid_policy::managed_config::managed_fleet_max_lanes;
 use lucid_policy::network_whitelist::WhitelistContext;
 use lucid_session::agent_turn::{Decision, Judge, Network, Policy, Rules, Site};
+use lucid_workspace::fleet_resources::{PressureSample, pressure_of};
+use lucid_workspace::repo_fs::global_config_paths;
+use lucid_workspace::repo_tracker::RepoTracker;
+use serde_json::Value;
 
 use super::approve;
 use super::launch::Launcher;
@@ -29,14 +33,28 @@ use crate::log::log;
 #[derive(Debug, Clone)]
 pub struct Lanes {
     launcher: Arc<Launcher>,
+    /// The repository each lane's session works on.
+    repos: Arc<RepoTracker>,
+    /// The last reading of the machine.
+    pressure: Arc<Mutex<Option<PressureSample>>>,
 }
 
 impl Lanes {
     /// Lanes that start as the chat of `launcher` does.
-    pub const fn new(launcher: Arc<Launcher>) -> Self {
-        Self { launcher }
+    pub fn new(launcher: Arc<Launcher>) -> Self {
+        let env = launcher.env();
+        let configs = global_config_paths(|name| env.get(name).map(Into::into));
+        let repos = Arc::new(RepoTracker::new(configs.into()));
+        Self {
+            launcher,
+            repos,
+            pressure: Arc::default(),
+        }
     }
 }
+
+/// Never two readings of the machine closer than this: a status poll rides the last one.
+const PRESSURE_GAP_MS: i64 = 2_000;
 
 impl LaneHost for Lanes {
     fn ready(&self, lane: &LaneRef, _running: bool) -> Result<Ready, String> {
@@ -73,6 +91,26 @@ impl LaneHost for Lanes {
                 "fleet: a lane session is not in the ledger: {e}"
             ));
         }
+    }
+
+    fn observe_call(&self, session_id: Option<&str>, call: &Value, cwd: &str) {
+        self.repos.observe(session_id, call, cwd);
+    }
+
+    fn repo(&self, session_id: Option<&str>, cwd: &str) -> Option<Value> {
+        serde_json::to_value(self.repos.peek(session_id, cwd)).ok()
+    }
+
+    /// A new reading when the last is old enough. Blocks for the time the processors are watched.
+    fn pressure(&self) -> Option<PressureSample> {
+        let mut last = self.pressure.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.now();
+        if last.is_none_or(|read| now.saturating_sub(read.at) >= PRESSURE_GAP_MS)
+            && let Some(snap) = crate::system::snapshot()
+        {
+            *last = Some(pressure_of(&snap, now));
+        }
+        *last
     }
 
     fn log(&self, line: &str) {

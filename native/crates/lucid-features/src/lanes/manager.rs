@@ -1892,12 +1892,13 @@ impl Inner {
         let session = lane.state().session_id.clone();
         let repo = self.host.repo(session.as_deref(), &lane.cwd);
         let state = lane.state();
-        let progress = state.busy.then(|| {
+        let dead = state.omp.as_ref().is_some_and(|omp| omp.client().is_dead());
+        let progress = (state.busy || dead).then(|| {
             let history = locked(&self.history);
             progress_view(&ProgressInput {
-                busy: true,
+                busy: state.busy,
                 compacting: state.compaction.active(),
-                dead: state.omp.as_ref().is_some_and(|omp| omp.client().is_dead()),
+                dead,
                 started_at: state.turn_started_at.map(ms_f64),
                 last_activity_at: ms_f64(state.last_activity_at),
                 steps_done: f64::from(state.steps_done),
@@ -3149,6 +3150,16 @@ impl LaneManager {
                 lane.turns.stop();
                 omp.stop();
             }
+        }
+    }
+
+    /// Take a reading of the machine into the window the admission of a new lane looks at, while a
+    /// lane is there to add to the load.
+    pub fn feel_pressure(&self) {
+        let live = (locked(&self.inner.lanes).iter())
+            .any(|lane| lane.state().status != LaneStatus::Stopped);
+        if live {
+            self.inner.admission();
         }
     }
 

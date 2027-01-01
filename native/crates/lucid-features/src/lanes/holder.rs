@@ -1167,7 +1167,7 @@ impl HolderPool {
         // Held until the holder runs, so that an install waits for it.
         let _starting = self.install.start().ok_or_else(|| {
             format!(
-                "agent \"{lane_id}\" did not start: an update is installing, and it would run from the install folder"
+                "agent \"{lane_id}\" did not start: an update is installing, and this engine has no lane runtime copy (a source checkout, or LUCID_LANE_RUNTIME=install), so it would run from the install folder"
             )
         })?;
         let random = |n| random_hex(n).map_err(|e| e.to_string());

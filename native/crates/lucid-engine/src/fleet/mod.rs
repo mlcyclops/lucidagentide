@@ -15,10 +15,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use lucid_base::leftover_reaper::{ProcessOps as _, QUERY_LIMIT, SystemProcesses, list_until};
 use lucid_cli::sandbox::host_platform;
-use lucid_features::call_pulse::{PULSE_SAMPLE_MS, SubagentSignal};
+use lucid_features::call_pulse::SubagentSignal;
 use lucid_features::lanes::holder::HolderPool;
 use lucid_features::lanes::manager::{LaneConfig, LaneManager};
 use lucid_features::turn_progress::DurationHistory;
@@ -37,8 +38,12 @@ use crate::usage::git_exe;
 use crate::workspace::{Workspace, settings_file};
 use crate::workspaces::Workspaces;
 
-/// The stall ladder runs every so many looks at the open calls: twice a minute, as `desktop/dev.ts`.
-const LOOKS_PER_LADDER: u32 = 2;
+/// How often the machine is read while lanes live, as `desktop/fleet_lanes.ts`.
+const PRESSURE_EVERY: Duration = Duration::from_secs(3);
+/// The open calls are looked at every so many readings (`PULSE_SAMPLE_MS`), and the stall ladder
+/// runs every other such look: twice a minute, as `desktop/dev.ts`.
+const READINGS_PER_LOOK: u32 = 5;
+const READINGS_PER_LADDER: u32 = 2 * READINGS_PER_LOOK;
 
 /// What the group reads of the process it runs in.
 #[derive(Debug)]
@@ -198,16 +203,18 @@ impl FleetGroup {
 /// The stall ladder and the watch over open calls, until the sender is gone.
 fn watch(lanes: LaneManager, home: PathBuf) -> mpsc::Sender<()> {
     let (stop, stopped) = mpsc::channel::<()>();
-    let pace = std::time::Duration::from_secs_f64(PULSE_SAMPLE_MS / 1000.0);
     let thread = thread::Builder::new().name("fleet watch".into());
     let started = thread.spawn(move || {
-        let mut looks = 0_u32;
-        while stopped.recv_timeout(pace) == Err(mpsc::RecvTimeoutError::Timeout) {
-            looks = looks.wrapping_add(1);
-            if looks.is_multiple_of(LOOKS_PER_LADDER) {
+        let mut readings = 0_u32;
+        while stopped.recv_timeout(PRESSURE_EVERY) == Err(mpsc::RecvTimeoutError::Timeout) {
+            readings = readings.wrapping_add(1);
+            lanes.feel_pressure();
+            if readings.is_multiple_of(READINGS_PER_LADDER) {
                 lanes.health_tick();
             }
-            pulse(&lanes, &home);
+            if readings.is_multiple_of(READINGS_PER_LOOK) {
+                pulse(&lanes, &home);
+            }
         }
     });
     if let Err(e) = started {

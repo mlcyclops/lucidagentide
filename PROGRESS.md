@@ -7398,3 +7398,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.6): the Rust lanes' channel keys are registered with the TypeScript engine over the internal link; a lane whose key is not taken does not start; child lanes get a key and no agent token.
 - Stubbed: the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
 - Next: each lane route under both owners with the scripted omp.
+- Shipped (P-FLEET-RS.7): each lane route answers the same under both owners with the scripted omp (`tests/real_fleet.ts`, 95 requests, none differ outside the noted ones); Rust lanes got the repository tracker, the pressure readings and the dead lane's progress.
+- Stubbed: pressure readings on Linux only; the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
+- Next: fleet goal, jobs and checkout as Rust groups, off.
