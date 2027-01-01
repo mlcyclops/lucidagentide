@@ -51,4 +51,7 @@ Remove-Item -LiteralPath "$env:APPDATA\lucidagentide-desktop\installer-test-data
 $data = "$env:APPDATA\lucidagentide-desktop"
 if ((Test-Path $data) -and -not (Get-ChildItem -LiteralPath $data -Force)) { Remove-Item -LiteralPath $data -Force }
 Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'lucid-installers') -Recurse -Force
+# A sandbox test can leave its right on the user's temp folder, and `lucid` then refuses a package there. The SID is
+# that of the profile LucidAgentIDE.Sandbox.v1, the same on every machine.
+icacls "$env:LOCALAPPDATA\Temp" /remove '*S-1-15-2-3802126936-2795746403-775501944-2433948917-173682076-3874550610-2678893739' | Out-Null
 exit 0
