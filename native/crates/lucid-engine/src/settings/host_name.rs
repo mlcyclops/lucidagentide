@@ -5,7 +5,7 @@
 
 /// The name of this machine, empty when the system does not say it.
 #[cfg(unix)]
-pub(super) fn host_name() -> String {
+pub(crate) fn host_name() -> String {
     rustix::system::uname()
         .nodename()
         .to_string_lossy()
@@ -14,7 +14,7 @@ pub(super) fn host_name() -> String {
 
 /// The name of this machine, empty when the system does not say it.
 #[cfg(windows)]
-pub(super) fn host_name() -> String {
+pub(crate) fn host_name() -> String {
     use windows_sys::Win32::System::SystemInformation::{
         ComputerNameDnsHostname, GetComputerNameExW,
     };

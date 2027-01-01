@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 /// How often a running child is checked.
 const POLL: Duration = Duration::from_millis(10);
+/// What a late child of [`run_captured`] has to tidy up after it was asked to end.
+const TERM_GRACE: Duration = Duration::from_secs(1);
 
 /// What [`run`] feeds a child and how it bounds it.
 #[derive(Clone, Copy)]
@@ -30,6 +32,9 @@ pub(crate) struct Limits<'a> {
     /// Give the child its own process group (unix) and kill all of it. The pipes are then read to
     /// their end before the child is reaped, and a timeout is an error.
     pub(crate) group: bool,
+    /// A child that still runs at the timeout is ended with all it started, and its output is kept: its group (unix)
+    /// is asked to end first and killed after this long; its job (Windows) is ended at once.
+    pub(crate) term: Option<Duration>,
 }
 
 #[derive(Clone, Copy)]
@@ -81,11 +86,65 @@ pub fn run_bounded(command: Command, timeout: Duration, max: u64) -> io::Result<
             hold: false,
             stderr: false,
             group: true,
+            term: None,
         },
     )?;
     Ok(Captured {
         code: done.status.code(),
         stdout: done.stdout,
+    })
+}
+
+/// What a child of [`run_captured`] left.
+#[derive(Debug)]
+#[expect(clippy::exhaustive_structs, reason = "a plain result record")]
+pub struct Output {
+    /// Exit code, `128 + signal` when a signal ended it; `None` when it was killed at the timeout.
+    pub code: Option<i32>,
+    /// Its output.
+    pub stdout: Vec<u8>,
+    /// Its messages.
+    pub stderr: Vec<u8>,
+    /// It was killed at the timeout.
+    pub timed_out: bool,
+}
+
+/// Runs `command` with no stdin and both streams captured, as `runChild` of `browser_relay_host.ts`: a child that
+/// still runs at `timeout` is ended with all it started, asked first on unix, and what it wrote is kept. The pipes
+/// are read until they close,
+/// but never longer than `timeout` or 500 ms past the child's end.
+///
+/// # Errors
+///
+/// The spawn or read failure, `FileTooLarge` past `max` bytes on a stream.
+pub fn run_captured(mut command: Command, timeout: Duration, max: usize) -> io::Result<Output> {
+    // CREATE_NO_WINDOW.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command.stdin(Stdio::null());
+    let done = run(
+        command,
+        Limits {
+            stdin: None,
+            timeout,
+            max,
+            grace: Duration::from_millis(500),
+            hold: true,
+            stderr: true,
+            group: false,
+            term: Some(TERM_GRACE),
+        },
+    )?;
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&done.status);
+    #[cfg(not(unix))]
+    let signal: Option<i32> = None;
+    let code = done.status.code().or_else(|| signal.map(|s| s + 128));
+    Ok(Output {
+        code: code.filter(|_| !done.timed_out),
+        stdout: done.stdout,
+        stderr: done.stderr,
+        timed_out: done.timed_out,
     })
 }
 
@@ -118,6 +177,7 @@ pub fn run_held(command: Command, timeout: Duration, max: usize) -> io::Result<H
         hold: false,
         stderr: true,
         group: true,
+        term: None,
     };
     #[cfg(not(windows))]
     let done = run(command, limits)?;
@@ -151,7 +211,7 @@ fn in_job(mut command: Command, limits: Limits<'_>) -> io::Result<Finished> {
     let result = match &held {
         Ok(_) => {
             let pipes = (child.stdout.take(), child.stderr.take());
-            watch(&mut child, pipes, deadline, limits)
+            watch(&mut child, pipes, deadline, limits, &|_| {})
         }
         Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
     };
@@ -187,12 +247,40 @@ pub(crate) fn run(mut command: Command, limits: Limits<'_>) -> io::Result<Finish
             Stdio::null()
         });
     #[cfg(unix)]
-    if limits.group {
+    if limits.group || limits.term.is_some() {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
     }
-    let mut child = crate::open_files::give_back(&mut command).spawn()?;
+    let command = crate::open_files::give_back(&mut command);
+    #[cfg(not(windows))]
+    let mut child = command.spawn()?;
+    // In a job, so that a late one can be ended with all it started.
+    #[cfg(windows)]
+    let (mut child, job) = match limits.term {
+        Some(_) => crate::owned_child::spawn_in_job(command, crate::owned_child::NO_WINDOW)?,
+        None => (command.spawn()?, None),
+    };
     let pipes = (child.stdout.take(), child.stderr.take());
-    let result = watch(&mut child, pipes, deadline, limits);
+    #[cfg(unix)]
+    let leader = child.id();
+    let end_all = |for_good: bool| {
+        #[cfg(unix)]
+        crate::owned_child::signal_group(
+            leader,
+            if for_good {
+                libc::SIGKILL
+            } else {
+                libc::SIGTERM
+            },
+        );
+        #[cfg(windows)]
+        {
+            let _ = for_good;
+            if let Some(job) = &job {
+                job.terminate();
+            }
+        }
+    };
+    let result = watch(&mut child, pipes, deadline, limits, &end_all);
     if result.is_err() {
         kill(&mut child, limits);
         // Fails only when the child is already gone.
@@ -206,11 +294,8 @@ pub(crate) fn run(mut command: Command, limits: Limits<'_>) -> io::Result<Finish
 /// cannot have been reused.
 fn kill(child: &mut Child, limits: Limits<'_>) {
     #[cfg(unix)]
-    if limits.group
-        && let Some(leader) = i32::try_from(child.id()).ok().filter(|&p| p > 1)
-    {
-        // SAFETY: kill takes no pointers; a negative pid names the group this child leads.
-        unsafe { libc::kill(-leader, libc::SIGKILL) };
+    if limits.group || limits.term.is_some() {
+        crate::owned_child::signal_group(child.id(), libc::SIGKILL);
     }
     #[cfg(not(unix))]
     let _ = limits;
@@ -235,6 +320,8 @@ fn watch(
     ),
     deadline: Instant,
     limits: Limits<'_>,
+    // Signals all that the child started: to end when it can, or for good.
+    end_all: &dyn Fn(bool),
 ) -> io::Result<Finished> {
     if let (Some(mut stdin), Some(text)) = (child.stdin.take(), limits.stdin) {
         let text = text.to_owned();
@@ -253,33 +340,46 @@ fn watch(
     let mut timed_out = false;
     // Both pipes reached end of file.
     let mut closed = false;
+    // When a late run of `term`, asked to end, is killed for good.
+    let mut last: Option<Instant> = None;
     // The exit status, and when to stop reading.
     let mut ended: Option<(ExitStatus, Instant)> = None;
     loop {
         let now = Instant::now();
         if ended.is_none() {
-            // A group's leader stays unreaped until its pipes are closed.
-            let mut status = if limits.group && !closed {
+            // A group's leader stays unreaped until its pipes are closed, and so does a child that was asked to end,
+            // whose group is still signalled.
+            let mut status = if last.is_some() || (limits.group && !closed) {
                 None
             } else {
                 child.try_wait()?
             };
             if status.is_none() && now >= deadline {
-                // The caller of `watch` then kills the whole group.
-                if limits.group {
-                    return Err(io::ErrorKind::TimedOut.into());
+                match (limits.term, last) {
+                    // The caller of `watch` then kills the whole group.
+                    _ if limits.group => return Err(io::ErrorKind::TimedOut.into()),
+                    (Some(term), None) => {
+                        end_all(false);
+                        last = Some(now + term);
+                    }
+                    (Some(_), Some(at)) if !closed && now < at => {}
+                    (term, _) => {
+                        if term.is_some() {
+                            end_all(true);
+                        }
+                        // Already gone is fine: the wait reaps it either way.
+                        let _ = child.kill();
+                        status = Some(child.wait()?);
+                        timed_out = true;
+                    }
                 }
-                // Already gone is fine: the wait reaps it either way.
-                let _ = child.kill();
-                status = Some(child.wait()?);
-                timed_out = true;
             }
             ended = status.map(|status| {
                 let end = now + limits.grace;
                 (status, if limits.hold { end.max(deadline) } else { end })
             });
         }
-        let until = ended.map_or(deadline, |(_, end)| end);
+        let until = ended.map_or_else(|| last.unwrap_or(deadline), |(_, end)| end);
         let wait = until.saturating_duration_since(now).min(POLL);
         match rx.recv_timeout(wait) {
             Ok(read) => {
@@ -359,6 +459,55 @@ mod tests {
     }
 
     #[test]
+    fn a_captured_run_keeps_what_was_written_before_a_kill() {
+        let long = Duration::from_secs(10);
+        let out = run_captured(sh("echo out; echo err >&2; kill -9 $$"), long, 64).expect("runs");
+        assert_eq!(
+            (out.code, out.stdout.as_slice(), out.stderr.as_slice()),
+            (Some(137), &b"out\n"[..], &b"err\n"[..])
+        );
+        let started = Instant::now();
+        let late = run_captured(
+            sh("echo out; exec sleep 30"),
+            Duration::from_millis(300),
+            64,
+        )
+        .expect("runs");
+        assert_eq!(
+            (late.code, late.timed_out, late.stdout.as_slice()),
+            (None, true, &b"out\n"[..])
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_captured_run_that_is_late_ends_with_all_it_started() {
+        let folder = std::env::temp_dir().join(format!("lucid-late-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let (asked, left) = (folder.join("asked"), folder.join("left"));
+        let _ = (std::fs::remove_file(&asked), std::fs::remove_file(&left));
+        // The shell notes that it was asked to end; the program it started would write later.
+        let script = format!(
+            "trap \"echo x > '{}'; exit 1\" TERM; (sleep 1; echo x > '{}') & echo out; wait",
+            asked.display(),
+            left.display()
+        );
+        let late = run_captured(sh(&script), Duration::from_millis(300), 64).expect("runs");
+        assert_eq!(
+            (late.code, late.timed_out, late.stdout.as_slice()),
+            (None, true, &b"out\n"[..])
+        );
+        std::thread::sleep(Duration::from_millis(1500));
+        let found = (asked.exists(), left.exists());
+        std::fs::remove_dir_all(&folder).expect("removed");
+        assert_eq!(
+            found,
+            (true, false),
+            "asked first, and nothing left running"
+        );
+    }
+
+    #[test]
     fn captures_code_and_output() {
         let out = run_bounded(sh("echo hi; exit 3"), Duration::from_secs(10), 16).expect("runs");
         assert_eq!((out.code, out.stdout.as_slice()), (Some(3), &b"hi\n"[..]));
@@ -427,8 +576,10 @@ mod tests {
                 hold: false,
                 stderr: true,
                 group,
+                term: None,
             };
-            let result = watch(&mut child, pipes, Instant::now() + limits.timeout, limits);
+            let until = Instant::now() + limits.timeout;
+            let result = watch(&mut child, pipes, until, limits, &|_| {});
             child.wait().expect("wait");
             let err = result.err().expect("a shorter answer was returned");
             assert_eq!(

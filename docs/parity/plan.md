@@ -70,6 +70,38 @@ The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_b
    extension list and `MASTER_ENGINE_ENV`, every URL pointing at the public port.
 5. UI waves U2, U3 and U4.
 
+### What moves with the chat step
+
+Two things of `center` need the Main chat and are not groups of their own.
+
+Automations (`/api/automations*`, `desktop/automations.ts`). A run is a goal loop on the Main chat or a built agent
+run through `startAgentRun`, so the Rust chat needs, at that step:
+
+- a goal loop and an agent run that `runAutomation`'s callers can ask for, with its refusals (a run, goal or
+  question already on; another run of the folder; the spec's trust and approval checkpoints; the model lock);
+- the full-auto digest of a schedule and the unattended rules of a run nobody watches;
+- the schedule itself: `lucid_jobs::run` has a store and timer, but asks for `budgetUsd`, which
+  `POST /api/automations` does not take, and never runs an agent schedule. It has to take what TypeScript takes.
+
+Checkout and check-in (`/api/checkout/*`, `/api/checkin*`). They read and change what the Main chat and the lanes
+hold in memory, so one program has to own `chat`, `fleet` and these routes:
+
+- one set of write claims for Main and every lane (`writeClaims`), freed at each turn's end;
+- the queue of peer notes and replies, delivered into a Main or lane turn;
+- the wait notice on Main's status and on a lane's card;
+- the registry of who writes in which checkout (`checkout_registry.ts`, `checkout_owners.ts`).
+
+### Open: scheduled jobs on a day the clock changes
+
+Both engines share these, so neither is ahead. A fix needs one rule for a skipped and a repeated local time, applied
+to the in-app due check, the wake's early-arrival check and the OS task alike.
+
+- A job at a time the spring change skips does not run that day (`0 0 * * *` in Cairo on 30 April 2027).
+- A job in the repeated autumn hour runs in both passes (`0,30 2 * * *` in Berlin runs four times on 31 October 2027).
+- With LUCID closed, systemd skips a wake that falls in the skipped hour, and in autumn a wake comes an hour early and
+  is refused. A Windows task registered for a skipped time starts an hour late and is refused every day until it is
+  registered again.
+
 ### The lucid CLI (ADR-R012)
 
 `lucid` in a terminal is the program of `native/crates/lucid-cli/`. It runs beside the engine waves, not after
@@ -109,7 +141,7 @@ Waves run in order; everything inside a wave runs at once. U2 to U4 start after 
 | Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts`, `engine_boot.ts`, `gpu_watchdog.ts`, `renderer_watchdog.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
 | OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu, the credential vault handlers `lucid:credStore`, `lucid:credStoreFile`, `lucid:credRotate`, `lucid:credRotateFile`, `lucid:credList`, `lucid:credDelete`, `lucid:credEncryptionAvailable` over `safeStorage`, and the device unlock handlers `lucid:kgDeviceStatus`, `lucid:kgDeviceEnroll`, `lucid:kgDeviceUnlock`, `lucid:kgDeviceAuto`, `lucid:kgDeviceForget`; kg_device_unlock.ts itself is a `lucid-vault` row in modules.md), `preload.ts`, `attention_notifier.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
 | Spike: web content | preview iframe, plugin tab, agent browser window (`app.ts:826`, `:19069`, `main.ts:1172`) | | `lucid-webview/`; report becomes ADR-R002 | r630 (Linux, Windows runner), Mac (WKWebView) |
-| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts`, `preview_mute.ts` | | `lucid-webview/` | r630, after ADR-R002 |
+| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts`, `preview_mute.ts`, `preview_serve.ts` | | `lucid-webview/` | r630, after ADR-R002 |
 | Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
 | Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | none: ADR-R010 keeps both views | |
 | Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |

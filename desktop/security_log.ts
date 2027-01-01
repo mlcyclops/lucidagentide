@@ -11,7 +11,7 @@
 // in-memory view — and the dashboard reads from this. Metadata only (tool/severity/findings/
 // reason), never raw scanned content.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Snowflake } from "@oh-my-pi/pi-utils";
@@ -65,32 +65,48 @@ let mem: BlockRecord[] | null = null;
 /** Which path `mem` was loaded FROM. A cache that outlives a path change would serve one ledger's rows
  *  while appending to another, which is how a redirected test would corrupt its own assertions. */
 let memPath = "";
+/** How much of it `mem` holds. The Rust engine adds the user's marks to the same file, so a file of another size is
+ *  read again. */
+let memSize = 0;
+
+function sizeOf(path: string): number {
+  try { return statSync(path).size; } catch { return 0; }
+}
 
 /** Load the append-only log into memory, applying approval markers in order. */
 function load(): BlockRecord[] {
   const LOG_PATH = logPath();
-  if (mem && memPath === LOG_PATH) return mem;
+  const size = sizeOf(LOG_PATH);
+  if (mem && memPath === LOG_PATH && memSize === size) return mem;
   memPath = LOG_PATH;
+  memSize = size;
   const byId = new Map<string, BlockRecord>();
   try {
     if (existsSync(LOG_PATH)) {
       for (const line of readFileSync(LOG_PATH, "utf8").split("\n")) {
         if (!line.trim()) continue;
-        const o = JSON.parse(line) as BlockRecord & { _approval?: boolean; _dismiss?: boolean };
+        // One line that cannot be read hides itself, not what comes after it.
+        let o: BlockRecord & { _approval?: boolean; _dismiss?: boolean };
+        try { o = JSON.parse(line); } catch { continue; }
+        if (typeof o?.id !== "string") continue;
         if (o._approval) { const r = byId.get(o.id); if (r) { r.status = "approved"; r.reviewer = o.reviewer; r.approvedAt = o.approvedAt; } }
         else if (o._dismiss) { const r = byId.get(o.id); if (r) { r.status = "dismissed"; r.reviewer = o.reviewer; r.dismissedAt = o.dismissedAt; } }
         else byId.set(o.id, { ...o, status: o.status ?? "quarantined" });
       }
     }
-  } catch { /* corrupt line / unreadable — best-effort, keep what we have */ }
+  } catch { /* unreadable — best-effort, keep what we have */ }
   mem = [...byId.values()];
   return mem;
 }
 
 function append(obj: unknown): void {
   const LOG_PATH = logPath();
-  try { mkdirSync(dirname(LOG_PATH), { recursive: true }); appendFileSync(LOG_PATH, JSON.stringify(obj) + "\n"); }
-  catch { /* audit is best-effort; the in-memory view still works for the session */ }
+  const line = JSON.stringify(obj) + "\n";
+  try {
+    mkdirSync(dirname(LOG_PATH), { recursive: true });
+    appendFileSync(LOG_PATH, line);
+    memSize += Buffer.byteLength(line);
+  } catch { /* audit is best-effort; the in-memory view still works for the session */ }
 }
 
 /** Record a freshly-observed gate block. Returns the new record (its id wires the UI's review). */

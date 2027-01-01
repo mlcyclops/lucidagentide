@@ -111,6 +111,13 @@ pub enum Session {
         /// The secrets of this workspace, by the names they get.
         secrets: BTreeMap<String, String>,
     },
+    /// A lane of the fleet: the chat's gates, without the tools that need the window or one owner.
+    Lane {
+        /// LUCID's text after omp's system prompt.
+        instructions: String,
+        /// The secrets of the lane's folder, by the names they get.
+        secrets: BTreeMap<String, String>,
+    },
     /// Text in, text out: no tool.
     ShortAnswer,
 }
@@ -125,6 +132,10 @@ impl fmt::Debug for Session {
             } => f
                 .debug_struct("Chat")
                 .field("code_graph", code_graph)
+                .field("secrets", &secrets.keys())
+                .finish_non_exhaustive(),
+            Self::Lane { secrets, .. } => f
+                .debug_struct("Lane")
                 .field("secrets", &secrets.keys())
                 .finish_non_exhaustive(),
             Self::ShortAnswer => f.write_str("ShortAnswer"),
@@ -167,6 +178,20 @@ const CHAT: [Part; 27] = [
     ("vault_redact_extension", true),
 ];
 const CODE_GRAPH: &str = "codegraph_extension";
+/// What a lane loads of [`CHAT`], in its order (`LANE_SESSION` of `harness/launcher/omp_start.ts`).
+const LANE: [&str; 11] = [
+    "security_extension",
+    "mcp_result_gate",
+    "asksage_extension",
+    "azure_entra_extension",
+    "artifact_tools_extension",
+    "interject_extension",
+    "checkin_extension",
+    "commit_gate_extension",
+    "stream_beat_extension",
+    "usage_capture_extension",
+    "vault_redact_extension",
+];
 /// LUCID's settings files that are the same for every session, in the order of `ompConfigs()`.
 const STATIC: [&str; 3] = ["acp_config.yml", "cache_config.yml", "browser_approval.yml"];
 const SHORT_ANSWER: [Part; 5] = [
@@ -369,6 +394,11 @@ impl Ready {
 }
 
 impl Ready {
+    /// Replace the variables omp is to get with what `change` makes of them.
+    pub fn map_env(&mut self, change: impl FnOnce(&[(String, String)]) -> Vec<(String, String)>) {
+        self.spawn.env = change(&self.spawn.env);
+    }
+
     /// As [`connect`](Self::connect), for an omp that a lane holder owns and keeps running after
     /// this process ([`AcpClient::start_held`]). The folder it starts in then stays, also over
     /// later starts, until [`remove_held_folder`] is called with the path given here, once that omp
@@ -502,7 +532,7 @@ impl Launch {
         };
         // The answer to the user's own allow rules is over their files, and under LUCID's.
         let mut theirs = TheirRules::default();
-        if let Session::Chat { .. } = self.session {
+        if self.session != Session::ShortAnswer {
             let rules;
             (theirs, rules) = bash_rules::of(&self.base, Path::new(&self.workspace), &folder)?;
             config(&folder.write_rules(&rules)?);
@@ -516,7 +546,7 @@ impl Launch {
         config(&on_disk(parts.join("native_session.yml"))?);
         match &self.session {
             // One argument each: no text becomes an option of its own.
-            Session::Chat { instructions, .. } => {
+            Session::Chat { instructions, .. } | Session::Lane { instructions, .. } => {
                 // omp's own default runs every tool unasked (`ASK_ALL_ARGS` of `desktop/tool_approval.ts`).
                 args.extend(["--approval-mode".into(), "always-ask".into()]);
                 args.push(format!("--append-system-prompt={instructions}"));
@@ -545,10 +575,12 @@ impl Launch {
     fn extensions(&self, parts: &Path) -> Result<[String; 3], LaunchError> {
         let (all, code_graph) = match &self.session {
             Session::Chat { code_graph, .. } => (&CHAT[..], *code_graph),
+            Session::Lane { .. } => (&CHAT[..], false),
             Session::ShortAnswer => (&SHORT_ANSWER[..], false),
         };
+        let lane = matches!(self.session, Session::Lane { .. });
         let mut names = Vec::new();
-        for &(name, needed) in all {
+        for &(name, needed) in all.iter().filter(|part| !lane || LANE.contains(&part.0)) {
             let there = on_disk(parts.join(format!("{name}.ts")));
             if needed {
                 there?;
@@ -595,7 +627,7 @@ impl Launch {
     fn environment(&self) -> Result<Vec<(String, String)>, LaunchError> {
         let nothing = BTreeMap::new();
         let secrets = match &self.session {
-            Session::Chat { secrets, .. } => secrets,
+            Session::Chat { secrets, .. } | Session::Lane { secrets, .. } => secrets,
             Session::ShortAnswer => &nothing,
         };
         let permitted = match &self.models {

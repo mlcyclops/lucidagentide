@@ -861,6 +861,8 @@ class Backend {
   private asleep: { id: string; mode: string; selected: Record<string, string> } | null = null;
   /** Counts restart(), so that a start it overtook does not hand out a process with the old settings. */
   private restarts = 0;
+  /** How often the agent was restarted: a process of the Rust engine beside this one starts again then. */
+  get restartCount(): number { return this.restarts; }
   /** Set while a prompt waits for omp; Stop marks it, and then it is not sent. */
   private unsent: { stopped: boolean } | null = null;
   private catalogFile: string | null = null;

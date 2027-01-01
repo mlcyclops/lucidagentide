@@ -134,6 +134,8 @@ export function waitBrowserResult(id: string, timeoutMs: number): Promise<Browse
     const idx = live.waiters.indexOf(wake);
     if (idx !== -1) live.waiters.splice(idx, 1);
     if (live.waiters.length === 0 && !live.result) pending.delete(id);
+    // A command the window has not taken is dropped, or a retry would run it twice. A close is wanted however late.
+    queue = queue.filter((c) => c.id !== id || c.op === "close");
     resolve({ ok: false, error: "timed out waiting for the browser window" });
   }, timeoutMs);
   const wake = (r: BrowserCommandResult): void => {
@@ -146,9 +148,10 @@ export function waitBrowserResult(id: string, timeoutMs: number): Promise<Browse
 }
 
 /** KILL SWITCH: the user closed the window (or main declared it dead). Drop everything queued and
- *  settle every pending waiter with `error`, so no route or agent tool call is left hanging. */
+ *  settle every pending waiter with `error`, so no route or agent tool call is left hanging. A `close`
+ *  stays queued: a window that was too busy to take it must still get it. */
 export function failAllBrowserCommands(error: string): void {
-  queue = [];
+  queue = queue.filter((c) => c.op === "close");
   for (const id of [...pending.keys()]) completeBrowserCommand(id, { ok: false, error });
   pending.clear();
   touch();

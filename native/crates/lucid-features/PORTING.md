@@ -11,24 +11,32 @@ commit in the last column, the one that brought the port in.
 
 | TypeScript source | blob | as of |
 |---|---|---|
+| `desktop/agent_buddy_service.ts` | `c83388c9d0d1d57ccab4830020c844d7d272b3c0` | `90ea84a10c` |
 | `desktop/aos.ts` | `cd2a118cdb719d1538cce0812a46405c7aaa33cb` | `fca777babf` |
+| `desktop/ask_lucid.ts` | `0e107f55633fac7592ed955b2143ec3b42910e1a` | `90ea84a10c` |
 | `desktop/ask_lucid_actions.ts` | `3a76b35d1edd9ef5d88647d36b0b1069ef2b8a59` | `c02b8bbcf0` |
 | `desktop/ask_lucid_briefing.ts` | `8720724621b702952acde4bb0ee4afe3ecb6723a` | `15553c74a0` |
 | `desktop/ask_lucid_features.ts` | `18c714d73b6c8e6882f84522c345a47a72944ef0` | `d961498a14` |
 | `desktop/ask_lucid_followups.ts` | `5d6f686d987e2b00428373e13ee86ef1d3b6a811` | `d961498a14` |
+| `desktop/ask_lucid_images.ts` | `7a3946ed9f26633d462b64a6022a6d20d109c5a6` | `90ea84a10c` |
 | `desktop/ask_lucid_screen.ts` | `c3f7dd2167ae4154ec0aea8a0b3592cfe0a4b8bb` | `15553c74a0` |
+| `desktop/ask_lucid_service.ts` | `66583abeb678377d81a6587223846ab71c2d33a3` | `90ea84a10c` |
+| `desktop/ask_lucid_shot.ts` | `b88007db7a0de6e89aa406583a6c1f7e5a88a611` | `90ea84a10c` |
 | `desktop/browser_control.ts` | `8e71cf96f5b5710c918092ecd3b388ef9f89c94c` | `71d22c03f8` |
 | `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/eval_metrics_log.ts` | `037ed091abf1e61d615bf2b35b6cab26335fd695` | `c7fbd4fe54` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+| `desktop/lane_review.ts` | `dbd39876bffe359eb9594221717aa4304ea483be` | `ad78ff37e3` |
+| `desktop/update_lanes.ts` | `b6618fefbc336daedd2c032bb6545e6008a3add8` | `ad78ff37e3` |
 | `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
-| `desktop/lane_channel.ts` | `4dcb71a1f505063105873a09f990b5c0a33488ab` | `c7fbd4fe54` |
+| `desktop/lane_worktree.ts` | `90904766632862b59d7374217c3ce39f4db6a661` | `fd36516072` |
+| `desktop/controller/remote_policy.ts` | `7c041530f73e9f731c03204f370b5839fd2bb2dd` | `c5788a063b` |
+| `desktop/image_edit.ts` | `e27019d150a057b3267864cdbf8940983d03ba26` | `652d1decc6` |
+| `desktop/lane_channel.ts` | `c921b72ea8cd274229126b50095d6023f144eca6` | `982e7efc36` |
 | `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
 | `desktop/tool_approval.ts` | `f6b0fe8337cc2eb22ea899edca7484f9f0b4e0e6` | `c7fbd4fe54` |
 | `desktop/update_lanes.ts` | `b6618fefbc336daedd2c032bb6545e6008a3add8` | `9ec6726ba8` |
-| `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
-| `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 | `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
 | `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
 | `desktop/vault_env_import.ts` | `c2bab1f7dbc3efb5338275d51a7f637c39c3070b` | `6984c7b88c` |
@@ -39,9 +47,11 @@ commit in the last column, the one that brought the port in.
 | `harness/brief/eval_metrics_report.ts` | `9e680943be3d3c51455cfc403564936e7f286564` | `c7fbd4fe54` |
 | `harness/brief/eval_report.ts` | `0edcabf6b927ec5b6e750441ff0f893fb32973ae` | `c7fbd4fe54` |
 | `harness/brief/evals.ts` | `c363123d196dc729601ca8842ca42fa4e22c006a` | `c7fbd4fe54` |
+| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
 | `harness/memory/eval_metrics_ingest.ts` | `ada064a3e22b6bdf28684838c2909268e2b11148` | `c7fbd4fe54` |
 | `harness/memory/latency_ingest.ts` | `eca35611c0c5f8948e0632ba025f52182a7b2fd9` | `c7fbd4fe54` |
-| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
+| `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
+| `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 
 ## Shared
 
@@ -231,8 +241,13 @@ The lanes of the Fleet: open, prompt, watch, stop, close, promote and demote, an
 | `channel.rs` | `harness/omp/engine_channel.ts` (the engine's half), `harness/omp/engine_endpoint.ts`, `desktop/lane_channel.ts` |
 | `holder.rs` | `desktop/lane_holder.ts`: the link, the process identity, the records, the launch |
 | `manager.rs`, `view.rs` | `FleetLaneManager` of `desktop/fleet_lanes.ts`; of `desktop/tool_approval.ts`, `shownPart` |
+| `manager/health.rs` | `healthTick`, `healthReport`, `pulseTargets`, `observePulse` and `stopOpenCall` of `desktop/fleet_lanes.ts`, over `lucid_base::health_watch` and `call_pulse`; the caller sets the pace |
+| `worktree.rs` | `desktop/lane_worktree.ts`: a lane's own git worktree, made, snapshotted on close, removed |
+| `remote_policy.rs` | `desktop/controller/remote_policy.ts`: what a remote lane may do alone, and the check of a remote approval |
+| `review.rs` | `desktop/lane_review.ts`: what a lane changed, the prompt its review notes become, and the send |
+| `update.rs` | `desktop/update_lanes.ts`; the update routes of `desktop/dev.ts`; `commitInstall` of `desktop/lane_holder.ts` |
 
-Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`.
+Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`, `tests/lane_review.rs` (`review.rs` against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_view.rs` (the view and transcript of one scripted turn against `FleetLaneManager`, unix), `tests/lane_worktree.rs` (against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_remote_policy.rs` (against the TypeScript module, decisions signed with keys made in the test, unix), `lucid-engine/tests/chat_launch.rs` (a lane of the engine's host, taken back by a second manager; the routes of the group `fleet` through the front door), `tests/lane_update.rs` (against the TypeScript module; needs Bun).
 
 ### Design
 
@@ -281,7 +296,8 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - Observers are kept by the manager and hear every lane; the per-lane wrappers are gone.
 - The request's target is parsed as a URL before it is signed or matched (`ChannelTarget`), as `new URL(req.url)` does.
 - A held lane's start is contained by `omp_start` before the holder gets it, so `HolderPool::launch` takes no sandbox step. Lane runtime copies are not used here: every held lane reports `heldRuntime: "install"`.
-- The view carries no `progress`, `lastHealth` and `repo`, and the transcript's tool records no `add` and `del`. Not ported from `fleet_lanes.ts`: the progress ticker and view, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), the repo tracker, remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the host gives the readings).
+- The view's `progress` is there while a turn runs, without `lastHealth`, compaction and the open call evidence (the health piece); a lane whose omp ended shows it as dead. No `progress` events are sent yet, and the view carries no `lastHealth`. `repo` is what `LaneHost::repo` answers; the tracker itself is the host's (`lucid_workspace::repo_tracker`, `repo_probe.ts`).
+- Not ported from `fleet_lanes.ts`: the progress ticker (an observed pulse paints at the next look), remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`. The host takes the readings of the machine and calls `feel_pressure` on its ticker.
 - Stricter than the original: a session grant covers one tool and one kind of call; the original keys a request by its kind and a form by its tool.
 - As in the original, a form that is no tool approval is declined. Stricter than the original: the judge decides every tool approval; the original answers one for a tool without a rule (`RULED_TOOLS`) with yes by itself.
 - `pendingApproval.kind` and `sessionAllow` hold the tool's name, when omp gives one, where the original has the kind of a permission request.
@@ -289,7 +305,11 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - A lane without `started` in its holder record is started again at its next prompt; this engine does not write `started`.
 - Not ported: the card does not follow a model omp moves to by itself (`config_option_update`), and a lane has no `webRead`: the route `/api/agent/web-read` is admitted on the channel and its host has to answer it.
 - Not ported: `heldLaneAlive` and `processStartIdAsync` of `lane_holder.ts`; `remoteRequest`, `planApproval` and `ASK_ALL_ARGS` of `tool_approval.ts` (the last belongs to omp's start, not to the lanes).
-- Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `desktop/lane_worktree.ts`, `desktop/lane_review.ts`, and the routes of `desktop/dev.ts`.
+- Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `sendReviewNotes` of `desktop/lane_review.ts` (scan and stage), and the routes of `desktop/dev.ts`.
+- Worktrees: the six hex digits of a name come from a random UUID; a relative root is made absolute; removing the folder is tried again only when it is busy or not empty (on Windows also when access is denied).
+- Remote policy: a keyword-led line, a bare `env` and `git checkout .` wait for the remote person here, where TypeScript rates some of them lower (the command rules are `lucid_policy`'s). A payload with a lone surrogate escape, a number past a double or more than 127 levels is refused. A compressed-point key is refused. `plainWords`, `notPlainlyNamed` and `fenceUntrusted` are written again in the module.
+- The engine's host of lanes is `lucid-engine/src/chat/lanes.rs`: a start is the chat's with the parts of `LANE_SESSION` and the chat's rules over the lane's folder. Not given yet: carried operator notes, the checkout briefing and write record, the held session of the main chat. A lane has the chat's agent token until the front door knows lane keys.
+- Review changes: an untracked file that cannot be read is named with this program's error text, not Node's.
 - Windows: the link to a holder is a named pipe opened with `interprocess`; it is compiled and checked there, and run only on unix. A link that is let go of on Windows ends when its peer or the engine does.
 
 ### TypeScript tests

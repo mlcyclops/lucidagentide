@@ -136,6 +136,24 @@ async function nestedRepository(dir: string): Promise<{ path: string | null } | 
   return { path: others.out.split("\0").find((p) => p.endsWith("/")) ?? null };
 }
 
+/** Why the folder at `wt.path` is no longer the lane's worktree on its branch, or null. Only that worktree is
+ *  removed: a folder that was replaced is somebody else's files, and one whose HEAD left the branch may hold commits
+ *  nothing else reaches. git is asked inside the folder, so a replacement cannot pass on the repository's records. */
+async function notTheWorktree(wt: { root: string; path: string; branch: string }): Promise<string | null> {
+  const inside = await git(wt.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+  if (!inside.ok) return `git could not read the worktree: ${inside.err.split(/\r?\n/).pop() || "unknown error"}`;
+  const root = await git(wt.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!root.ok) return `git could not read ${wt.root}: ${root.err.split(/\r?\n/).pop() || "unknown error"}`;
+  const [top = "", common = ""] = inside.out.split(/\r?\n/);
+  const real = (p: string): string | null => { try { return realpathSync.native(p); } catch { return null; } };
+  const same = (a: string, b: string): boolean => { const x = real(a); return x !== null && x === real(b); };
+  if (!same(top, wt.path) || !same(common, root.out)) return `the folder at ${wt.path} is no longer the worktree of ${wt.root}, so LUCID left it as it is.`;
+  const head = (await git(wt.path, ["symbolic-ref", "-q", "HEAD"])).out;
+  if (head === `refs/heads/${wt.branch}`) return null;
+  const on = head ? `on ${head.replace("refs/heads/", "")}` : "on no branch (detached HEAD)";
+  return `the worktree is ${on}, not on ${wt.branch}, so it stays at ${wt.path}. Switch it back or keep that work from a terminal, then close the lane again.`;
+}
+
 /** ADR-0502: end a lane's worktree and KEEP its branch. Uncommitted work in the worktree (tracked changes and
  *  new files; ignored files are not work) is first committed onto the branch as one snapshot commit, so
  *  removing the folder loses nothing; only then is the worktree removed. A snapshot git refuses leaves the
@@ -144,7 +162,11 @@ async function nestedRepository(dir: string): Promise<{ path: string | null } | 
 export async function closeLaneWorktree(wt: { root: string; path: string; branch: string }, message: string): Promise<{ ok: true; commit: string | null } | { ok: false; reason: string }> {
   let commit: string | null = null;
   if (existsSync(wt.path)) {
-    const status = await git(wt.path, ["status", "--porcelain", "--ignore-submodules=dirty"]);
+    const moved = await notTheWorktree(wt);
+    if (moved) return { ok: false, reason: moved };
+    // `--untracked-files=normal` whatever the user set: with status.showUntrackedFiles=no a new file would be
+    // missing here and deleted below.
+    const status = await git(wt.path, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"]);
     if (!status.ok) return { ok: false, reason: `git could not read the worktree: ${status.err.split(/\r?\n/).pop() || "unknown error"}` };
     if (status.out) {
       const nested = await nestedRepository(wt.path);

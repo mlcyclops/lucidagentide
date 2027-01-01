@@ -7395,3 +7395,45 @@ next: the Windows run and pull request of personal; then the sign-in remainder.
 shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
 stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
 next: pull request of personal; release note: quit the old version before starting the new one.
+- Shipped (P-FLEET-RS.2): a Rust lane's view now carries its folder's repository context, the lines each edit added and removed, and the turn's steps, as `desktop/fleet_lanes.ts` shows them (differential on a scripted and a real omp).
+- Stubbed: no `progress` ticker events, and the lane routes still answer from TypeScript.
+- Next (P-FLEET-RS.3): the lane host in the engine and the start preparation door, with a restart test on a real `lucid-holder` and omp.
+- Shipped (P-FLEET-RS.3): the engine can host Rust lanes (a lane start in its sandbox with the lane's parts, the chat's rules over its folder, ledger), and lane worktrees and the remote lane policy are ported and compared with the TypeScript modules.
+- Stubbed: no lane route; the host gives no operator notes, checkout briefing, repository context or pressure readings, and a lane still has the chat's agent token.
+- Next (P-FLEET-RS.4): lane health (stall ladder, open call watch), then the lane routes behind the owner table.
+- Shipped (P-FLEET-RS.4): the Rust lanes have the stall ladder, the health report and the watch over a call with no sign of life (with "Stop command"); the card says what was done last.
+- Stubbed: no route and no timer calls them yet; no progress ticker.
+- Next (P-FLEET-RS.5): lane routes in the engine behind the owner table, starting with the reads.
+- Shipped (P-FLEET-RS.5): the Rust engine answers the lane routes (spawn, turns, queue, cards, auto, review, promote, watch, update) as the group `fleet`, off in the owner table; a lane can start on a clone, a worktree or a recorded session.
+- Stubbed: the group must not be switched yet: no lane channel at the front door, write claims are not shared, the TypeScript tools, goal, jobs and controller still use their own lanes.
+- Next (P-FLEET-RS.6): the lanes' channel and endpoint file at the front door, then the TypeScript engine as a client of these routes.
+- Shipped (fix/lane-worktree-files, both languages): closing a lane's worktree asks git for untracked files whatever the user set, and removes the folder only while it is still that worktree on its branch.
+- Stubbed: ignored files are still deleted with the folder, without a word to the user.
+- Next (P-FLEET-RS.6): the lanes' channel keys registered with the TypeScript engine.
+- Shipped (P-FLEET-RS.6): the Rust lanes' channel keys are registered with the TypeScript engine over the internal link; a lane whose key is not taken does not start; child lanes get a key and no agent token.
+- Stubbed: the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
+- Next: each lane route under both owners with the scripted omp.
+- Shipped (P-FLEET-RS.7): each lane route answers the same under both owners with the scripted omp (`tests/real_fleet.ts`, 95 requests, none differ outside the noted ones); Rust lanes got the repository tracker, the pressure readings and the dead lane's progress.
+- Stubbed: pressure readings on Linux only; the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
+- Next: fleet goal, jobs and checkout as Rust groups, off.
+- Shipped (P-FLEET-RS.8): the standing fleet goal as the Rust group `fleet-goal`, off in the owner table; the TypeScript goal stops beating and writing when another program owns it.
+- Stubbed: jobs, automations and checkout routes are not ported; the orbit view still reads the TypeScript goal.
+- Next: checkout routes (they go with `fleet`), then the scheduler for jobs and automations.
+shipped: Rust engine answers 15 more paths: provider sign-in, Security panel row acts, browser relay, build info, release notice, left-out files, the other-manager question.
+stubbed: secret question routes, sandbox switch and grant, accounts remove and switch, git exec and the in-memory views stay in TypeScript; Windows type-checked only, not run.
+next: move those once the Rust chat holds the waiting questions and the lanes; a Windows run of these groups.
+shipped: review fixes for the account and security routes: one record per review request, install and sign-in programs end with all they started, sign-ins end when their group changes hands, faster left-out reading, limits on codes and launcher files.
+stubbed: Windows type-checked only, not run; once the Fleet is Rust's, left-out needs its folders without /api/fleet/status.
+next: a Windows run of these groups; then the routes that wait for the Rust chat.
+- Shipped (P-FLEET-RS.9): scheduled jobs, their OS tasks, arm signatures and reports as the Rust group `jobs`, off in the owner table; `fleet`, `fleet-goal` and `jobs` change owner together, and a due job runs once whichever program looks.
+- Stubbed: automations and checkout/check-in stay TypeScript (they need the main chat); moving an agent's folder with scheduled jobs on it fails while Rust owns `jobs`.
+- Next: owner switch for the fleet groups, then automations and checkout with the main chat.
+- Shipped (P-FLEET-RS.10): job routes run one at a time, a change of owner waits for a running job and re-reads the Rust agents, cut-off runs end "interrupted", more places a secret is written are masked, and a refused OS task removal is tried again; both engines where they share the behaviour.
+- Stubbed: a job at a skipped or repeated local time on a clock change behaves as before (docs/parity/plan.md); automations and checkout/check-in stay TypeScript.
+- Next: the controller round (plan written), then owner switch for the fleet groups.
+shipped: share-engine: the route groups share-guest and share-host in the Rust engine (19 of the 22 /api/collab routes), with TypeScript and Rust guests proven against both hosts over a local relay.
+stubbed: guest-auto, relay/serve and relay/status stay TypeScript (group sharing); no Windows or macOS run; a Rust-hosted share keeping the voice server up has no test.
+next: the Windows run and pull request of the share groups; then the three routes left in sharing.
+shipped: share-engine: a Rust share stays responsive under a loud relay, keeps guests over a reconnect, ends with a reason when its relay is gone, and the join panel says when it is dialing again.
+stubbed: no Windows or macOS run; no demo_*.mjs or box audit for the join panel notice; redial screenshots in the dark theme at one size only.
+next: pull request of the share groups with the UX review; then the three routes left in sharing.

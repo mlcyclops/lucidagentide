@@ -3,8 +3,11 @@
 
 //! The group `preview-files`: what the preview panel asks about a local file, as `desktop/preview_file.ts`,
 //! `desktop/preview_electron.ts` and the handlers of `desktop/dev.ts` do. It reads a previewable file, says whether one
-//! would resolve, wraps a chat image into a page in the workspace, and detects and starts an Electron app the user
-//! built. The served frame (`/api/preview/serve`) and the panel of the running page stay with the TypeScript engine.
+//! would resolve, wraps a chat image into a page in the workspace, detects and starts an Electron app the user built,
+//! and serves the document of the preview frame (`frame`). The panel of the running page is the group `preview-relay`.
+//!
+//! `/api/preview/serve` is lent for two requests the TypeScript engine answers: a markdown file, which it renders with
+//! `marked`, and a request with a frame ticket (`k`) in place of the token, whose tickets it keeps.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -20,10 +23,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use http_body_util::{BodyExt as _, Empty};
 use hyper::body::Bytes;
-use hyper::{Request, header};
+use hyper::{HeaderMap, Request, header};
 use hyper_util::rt::TokioIo;
 use lucid_base::exe_path::{is_executable, program_path};
 use lucid_base::image_data_url::parse_image_data_url;
+use lucid_features::image_edit::ask_lucid_images_dir;
 use lucid_policy::egress_policy::is_local_file_target;
 use lucid_session::util::js_trim;
 use lucid_workspace::decode_uri_component;
@@ -48,6 +52,10 @@ const MAX_BINARY: u64 = 25 * 1024 * 1024;
 const MAX_MANIFEST: u64 = 25 * 1024 * 1024;
 const PROBE_WAIT: Duration = Duration::from_secs(3);
 
+mod frame;
+
+const SERVE: &str = "/api/preview/serve";
+
 const NOT_LOCAL: &str = "not a local file path";
 const NOT_PREVIEWABLE: &str = "not a previewable file (html, svg, image, markdown, text, or pdf)";
 const UNREADABLE: &str = "file not found or unreadable";
@@ -55,6 +63,8 @@ const UNREADABLE: &str = "file not found or unreadable";
 /// The preview panel's files for one user.
 pub struct PreviewFiles {
     workspace: Workspace,
+    /// Where Ask Lucid's edited images are: the frame of one asks for its own menu.
+    ask_images: PathBuf,
     /// What a started app gets as its environment, and where `electron` is looked up.
     env: HashMap<String, String>,
     calls: InternalCalls,
@@ -67,7 +77,7 @@ impl fmt::Debug for PreviewFiles {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Html,
     Svg,
     Image,
@@ -116,7 +126,7 @@ fn extension(path: &str) -> Option<String> {
     Some(found.get(1)?.as_str().to_ascii_lowercase())
 }
 
-fn kind_of(path: &str) -> Option<Kind> {
+pub(crate) fn kind_of(path: &str) -> Option<Kind> {
     Some(match extension(path)?.as_str() {
         "html" | "htm" => Kind::Html,
         "svg" => Kind::Svg,
@@ -150,6 +160,11 @@ fn mime_of(path: &str) -> &'static str {
 }
 
 /// A `file://` address as the path it names (`toFsPath`).
+/// `previewMaxBytes`.
+pub(crate) const fn kind_cap(kind: Kind) -> u64 {
+    kind.cap()
+}
+
 fn fs_path(target: &str) -> String {
     let t = js_trim(target);
     let Some(rest) = t
@@ -417,6 +432,7 @@ impl PreviewFiles {
     ) -> Self {
         Self {
             workspace: Workspace::new(home.to_path_buf(), folder.to_path_buf(), settings),
+            ask_images: ask_lucid_images_dir(home),
             env,
             calls,
         }
@@ -545,10 +561,25 @@ impl Local for PreviewFiles {
         true
     }
 
+    /// An `<iframe src>` cannot set a header.
+    fn query_token(&self, asked: &Asked<'_>) -> bool {
+        asked.path == SERVE
+    }
+
+    /// A request with a frame ticket has no token: the TypeScript engine checks the ticket.
+    fn agent_route(&self, asked: &Asked<'_>) -> bool {
+        asked.path == SERVE && asked.param("k").is_some()
+    }
+
+    fn answer_agent(&self, _asked: &Asked<'_>, _sent: &HeaderMap, _body: &[u8]) -> Outcome {
+        Outcome::Pass
+    }
+
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome {
         let path = asked.param("path").unwrap_or_default();
         let target = js_trim(&path);
         match asked.path {
+            SERVE => frame::serve(target, &self.ask_images),
             "/api/preview/file" => Outcome::json(&read(target)),
             "/api/preview/probe" => {
                 let server = target.get(..8).unwrap_or(target).to_ascii_lowercase();

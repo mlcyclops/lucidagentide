@@ -18,6 +18,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { owns } from "./engine_owners.ts";
 import { vaultDerivedKey, vaultStatus } from "./engine_vault.ts";
 
 /** The derivation purpose for vaultDerivedKey. Changing it changes the key, which suspends every armed job. */
@@ -43,10 +44,13 @@ export function loadJobArmKey(vaultDir: string): JobArmKey {
   // backend that answers `unavailable` at one start and `ok` at the next, is caught by the key id, armKeyId.)
   if (status.state === "unreadable") throw new Error(`the vault cannot be read right now (${status.detail ?? "unreadable"}), so the scheduled jobs arm key is unavailable`);
   const file = join(vaultDir, JOB_ARM_KEY_FILE);
-  mkdirSync(vaultDir, { recursive: true, mode: 0o700 });
-  // `wx`: two engines racing at first start agree on whichever key was written first.
-  try { writeFileSync(file, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }); } catch (e) {
-    if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") throw e;
+  // The key is made by the program that owns the jobs; the other one only reads it.
+  if (owns("jobs")) {
+    mkdirSync(vaultDir, { recursive: true, mode: 0o700 });
+    // `wx`: two engines racing at first start agree on whichever key was written first.
+    try { writeFileSync(file, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }); } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") throw e;
+    }
   }
   const value = readFileSync(file, "utf8").trim();
   if (!KEY_RE.test(value)) throw new Error(`${file} does not hold a scheduled jobs arm key`);

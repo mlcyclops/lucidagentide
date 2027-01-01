@@ -139,6 +139,18 @@ struct Number {
     free: bool,
 }
 
+impl Number {
+    fn new(now_ms: i64) -> Self {
+        Self {
+            limit: Limit::new(GUEST_FRAMES, GUEST_BYTES, now_ms),
+            access: None,
+            failed: 0,
+            told: false,
+            free: false,
+        }
+    }
+}
+
 /// Something the socket has to do for the intake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Notice {
@@ -168,13 +180,10 @@ struct State {
 impl State {
     /// Charges a number, and with it everyone's limit unless it is an edit guest.
     fn admit(&mut self, peer: u32, frames: f64, bytes: f64, now_ms: i64) -> bool {
-        let number = self.numbers.entry(peer).or_insert_with(|| Number {
-            limit: Limit::new(GUEST_FRAMES, GUEST_BYTES, now_ms),
-            access: None,
-            failed: 0,
-            told: false,
-            free: false,
-        });
+        let number = self
+            .numbers
+            .entry(peer)
+            .or_insert_with(|| Number::new(now_ms));
         number.free = false;
         let granted = number.limit.take(frames, bytes, now_ms)
             && (number.access == Some(Access::Edit) || self.shared.take(frames, bytes, now_ms));
@@ -432,14 +441,15 @@ impl Intake {
         s.numbers.get(&peer).is_some_and(|n| n.free) || s.admit(peer, REPLAY_FRAMES - 1.0, 0.0, now)
     }
 
-    /// A number has joined.
+    /// A number has joined, or is back with the guest it had.
     pub(crate) fn joined(&self, peer: u32, access: Access) {
-        if let Some(number) = self.inner.state.borrow_mut().numbers.get_mut(&peer) {
-            number.access = Some(access);
-            if access == Access::Edit {
-                number.limit.frames.raise(EDITOR_FRAMES);
-                number.limit.bytes.raise(EDITOR_BYTES);
-            }
+        let now = (self.inner.clock)();
+        let mut s = self.inner.state.borrow_mut();
+        let number = s.numbers.entry(peer).or_insert_with(|| Number::new(now));
+        number.access = Some(access);
+        if access == Access::Edit {
+            number.limit.frames.raise(EDITOR_FRAMES);
+            number.limit.bytes.raise(EDITOR_BYTES);
         }
     }
 

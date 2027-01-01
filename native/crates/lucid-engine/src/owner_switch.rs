@@ -16,9 +16,10 @@
 //! only while none is out.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use lucid_base::common_lock::{FileLock, group_lock, group_lock_shared, shut_group_file};
@@ -57,6 +58,10 @@ const SHARED: &[&str] = &[
     "attachments",
     "agent-builder",
     "personal",
+    "plugins",
+    "image-edit",
+    "browser-relay",
+    "left-out",
 ];
 
 /// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the
@@ -82,8 +87,21 @@ const HOLD_AGAIN: Duration = Duration::from_millis(100);
 
 /// What the requests of this program take while they work on the files of its groups, and what a change of owner holds
 /// so that none does.
-#[derive(Debug, Clone, Default)]
-pub struct Guards(Arc<RwLock<()>>);
+#[derive(Clone, Default)]
+pub struct Guards {
+    requests: Arc<RwLock<()>>,
+    /// Work that goes on with no request waiting for it, and that a change of owner must not cut off.
+    busy: Arc<Mutex<Vec<Busy>>>,
+}
+
+/// What of this program is at work, in the user's words; `None` when nothing is.
+type Busy = Box<dyn Fn() -> Option<String> + Send>;
+
+impl fmt::Debug for Guards {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Guards").finish_non_exhaustive()
+    }
+}
 
 /// A request at work: no change of owner is made while this is held.
 #[derive(Debug)]
@@ -101,15 +119,32 @@ impl Guards {
         group: &str,
         wait: Duration,
     ) -> Option<Guard> {
-        let guard = timeout(wait, Arc::clone(&self.0).read_owned()).await.ok()?;
+        let guard = timeout(wait, Arc::clone(&self.requests).read_owned())
+            .await
+            .ok()?;
         // Asked with the guard held, so that no change comes in between.
         let ours = served.borrow().is_ours(group);
         ours.then_some(Guard(guard))
     }
 
-    /// The hold, when every guard is back within `wait`. Until then, and while it is held, no further one is given out.
+    /// The hold, when every guard is back within `wait` and no work of [`Self::also_busy`] goes on. Until then, and
+    /// while it is held, no further guard is given out: work that marks itself and then takes one is seen or waits.
     pub async fn hold(&self, wait: Duration) -> Option<Hold> {
-        timeout(wait, Arc::clone(&self.0).write_owned()).await.ok()
+        let hold = timeout(wait, Arc::clone(&self.requests).write_owned())
+            .await
+            .ok()?;
+        self.busy_here().is_none().then_some(hold)
+    }
+
+    /// Has a change of owner wait while `probe` names something.
+    pub fn also_busy(&self, probe: impl Fn() -> Option<String> + Send + 'static) {
+        let mut probes = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        probes.push(Box::new(probe));
+    }
+
+    fn busy_here(&self) -> Option<String> {
+        let probes = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        probes.iter().find_map(|probe| probe())
     }
 }
 
@@ -197,6 +232,17 @@ pub struct OwnerSwitch {
     held: BTreeMap<String, FileLock>,
     /// The locks of the groups the last settle gave up, until this program is [done](Self::left) with their files.
     leaving: Vec<FileLock>,
+    on_leave: Vec<(&'static str, Leave)>,
+}
+
+/// Lets go of what a group of this program keeps between requests.
+#[derive(Clone)]
+struct Leave(Arc<dyn Fn() + Send + Sync>);
+
+impl fmt::Debug for Leave {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Leave")
+    }
 }
 
 impl OwnerSwitch {
@@ -223,6 +269,7 @@ impl OwnerSwitch {
             folder: folder.to_owned(),
             held: BTreeMap::new(),
             leaving: Vec::new(),
+            on_leave: Vec::new(),
         };
         (switch, served)
     }
@@ -232,6 +279,11 @@ impl OwnerSwitch {
     pub fn falling_back_to(mut self, table: OwnerTable) -> Self {
         self.builtin = table;
         self
+    }
+
+    /// Calls `leave` each time `group` stops being this program's, before a TypeScript engine starts with it.
+    pub fn on_leave(&mut self, group: &'static str, leave: impl Fn() + Send + Sync + 'static) {
+        self.on_leave.push((group, Leave(Arc::new(leave))));
     }
 
     /// The guards that the requests of this program's groups take, which this switch waits for.
@@ -265,8 +317,10 @@ impl OwnerSwitch {
                     if same {
                         break;
                     }
+                    let here = guards.busy_here();
                     let why = match busy().await {
                         EndNow::NoAnswer => return None,
+                        _ if here.is_some() => here.unwrap_or_default(),
                         EndNow::Busy(why) => why,
                         EndNow::Free => match guards.hold(wait).await {
                             // Another wish may count by now.
@@ -456,7 +510,17 @@ impl OwnerSwitch {
         // The first start can give the TypeScript engine more than was wished for.
         let held_up = self.hold_for(&table, hold).await;
         held_up.inspect_err(|_| self.last_settle = LastSettle::AtWork)?;
+        let gone: Vec<Leave> = {
+            let before = self.serving.borrow();
+            let left = |name: &str| before.is_ours(name) && !table.is_ours(name);
+            let leaving = self.on_leave.iter().filter(|(group, _)| left(group));
+            leaving.map(|(_, leave)| leave.clone()).collect()
+        };
         self.serving.send_replace(table.clone());
+        for leave in gone {
+            // A hook that panics has said so itself; the change of owner goes on.
+            let _ = tokio::task::spawn_blocking(move || (leave.0)()).await;
+        }
         let mine = |name: &str| table.groups().any(|g| g.name() == name && to_lock(g));
         let had = std::mem::take(&mut self.held);
         let (kept, given): (BTreeMap<_, _>, BTreeMap<_, _>) =

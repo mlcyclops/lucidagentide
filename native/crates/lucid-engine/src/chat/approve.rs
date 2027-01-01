@@ -36,6 +36,7 @@ use tokio::task::AbortHandle;
 use super::beside::{locked, text};
 use super::config::Chosen;
 use super::host::Host;
+use super::launch::Launcher;
 use crate::internal::{CallAnswer, GateDecision, GateKind, Goal};
 use crate::log::log;
 
@@ -98,8 +99,59 @@ impl Approvals {
     }
 }
 
-fn file(host: &Host, name: &str) -> PathBuf {
-    host.launcher.home().join(".omp").join(name)
+/// The user's file `name` in omp's folder of their home.
+fn file(launcher: &Launcher, name: &str) -> PathBuf {
+    launcher.home().join(".omp").join(name)
+}
+
+// The reads and writes of the user's rules, for the chat and for the lanes.
+
+pub(super) fn commands(launcher: &Launcher) -> ExecStore {
+    let managed = launcher.policy();
+    let managed = managed.policy.config().and_then(ManagedConfig::exec_policy);
+    clamp_exec(
+        &load_exec(&file(launcher, "lucid-exec.json")),
+        managed.as_ref(),
+    )
+}
+
+pub(super) fn network(launcher: &Launcher) -> Network {
+    let managed = launcher.policy();
+    Network {
+        managed: managed
+            .policy
+            .config()
+            .and_then(ManagedConfig::egress_policy),
+        whitelist: load_whitelist(&file(launcher, "lucid-whitelist.json")),
+        hosts: load_egress(&file(launcher, "lucid-egress.json")),
+    }
+}
+
+pub(super) fn keep_program(launcher: &Launcher, program: &str) -> io::Result<()> {
+    update_exec(&file(launcher, "lucid-exec.json"), |store| {
+        let mut store = store.clone();
+        if !store.allow_programs.iter().any(|p| p == program) {
+            store.allow_programs.push(program.to_owned());
+        }
+        store
+    })
+}
+
+pub(super) fn keep_everything(launcher: &Launcher) -> io::Result<()> {
+    update_exec(&file(launcher, "lucid-exec.json"), |store| ExecStore {
+        danger_mode: true,
+        ..store.clone()
+    })
+}
+
+pub(super) fn keep_site(launcher: &Launcher, site: &Site, choice: EgressChoice) -> io::Result<()> {
+    record_egress_at(
+        &file(launcher, "lucid-egress.json"),
+        &file(launcher, "lucid-whitelist.json"),
+        &site.address,
+        choice,
+        site.remember,
+    )
 }
 
 impl Policy for Host {
@@ -186,48 +238,23 @@ impl Policy for Host {
     }
 
     fn commands(&self) -> ExecStore {
-        let managed = self.launcher.policy();
-        let managed = managed.policy.config().and_then(ManagedConfig::exec_policy);
-        clamp_exec(&load_exec(&file(self, "lucid-exec.json")), managed.as_ref())
+        commands(&self.launcher)
     }
 
     fn network(&self) -> Network {
-        let managed = self.launcher.policy();
-        Network {
-            managed: managed
-                .policy
-                .config()
-                .and_then(ManagedConfig::egress_policy),
-            whitelist: load_whitelist(&file(self, "lucid-whitelist.json")),
-            hosts: load_egress(&file(self, "lucid-egress.json")),
-        }
+        network(&self.launcher)
     }
 
     fn keep_program(&self, program: &str) -> io::Result<()> {
-        update_exec(&file(self, "lucid-exec.json"), |store| {
-            let mut store = store.clone();
-            if !store.allow_programs.iter().any(|p| p == program) {
-                store.allow_programs.push(program.to_owned());
-            }
-            store
-        })
+        keep_program(&self.launcher, program)
     }
 
     fn keep_everything(&self) -> io::Result<()> {
-        update_exec(&file(self, "lucid-exec.json"), |store| ExecStore {
-            danger_mode: true,
-            ..store.clone()
-        })
+        keep_everything(&self.launcher)
     }
 
     fn keep_site(&self, site: &Site, choice: EgressChoice) -> io::Result<()> {
-        record_egress_at(
-            &file(self, "lucid-egress.json"),
-            &file(self, "lucid-whitelist.json"),
-            &site.address,
-            choice,
-            site.remember,
-        )
+        keep_site(&self.launcher, site, choice)
     }
 
     fn can_grant_folders(&self) -> Result<(), String> {
@@ -283,7 +310,7 @@ fn of_a_folder(decision: &'static str, reason: &str) -> GateDecision {
     }
 }
 
-fn audited(decision: &Decision) -> Option<GateDecision> {
+pub(super) fn audited(decision: &Decision) -> Option<GateDecision> {
     let question = decision.question.as_ref()?;
     let of = |kind, severity, tool: &str, tier, reason: String| GateDecision {
         kind,

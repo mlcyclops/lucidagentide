@@ -201,6 +201,9 @@ function darwinPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
 }
 
 function linuxPlan(job: ScheduledJob, argv: string[]): WakeTaskPlan {
+  // systemd takes the program path as it reads (`$$` stays two) and rejects a quote or backslash in it.
+  const program = argv[0] ?? "";
+  if (/[$"'\\]/.test(program)) throw new ScheduleRefusedError("arg-unquotable", `systemd cannot run a program whose path holds $, a quote or a backslash: ${JSON.stringify(program)}`);
   const { slots, days } = wakeSlots(parseCron(job.cron)!);
   const unit = systemdUnit(job.id);
   const dir = SYSTEMD_DIR;

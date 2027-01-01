@@ -89,8 +89,9 @@ export async function freePort(): Promise<number> {
 }
 
 /** The LUCID of one run. The program's one argument is lucid-engine-rs; `prelude` makes, from the temporary root, the
- *  code that every start of the agent runs first. "real omp": the one of this checkout, in the sandbox of this machine. */
-export async function lucid(prelude: ((root: string) => string) | "real omp") {
+ *  code that every start of the agent runs first. "real omp": the one of this checkout, in the sandbox of this machine.
+ *  `more` are further variables of the front door. */
+export async function lucid(prelude: ((root: string) => string) | "real omp", more: Record<string, string> = {}) {
   if (!process.argv[2]) throw new Error(`usage: bun ${basename(Bun.main)} <lucid-engine-rs>`);
   const binary = resolve(process.argv[2]);
   // By its long name: a container of Windows is given folders by name.
@@ -114,7 +115,7 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
   if (WINDOWS) mkdirSync(env.LOCALAPPDATA = join(home, "AppData", "Local"), { recursive: true });
   Object.assign(env, isolatedHome(home), {
     LUCID_DATA_ROOT: data, ...(prelude === "real omp" ? {} : { LUCID_GUI_SETTINGS_FILE: settings }), LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
-    LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), prelude === "real omp" ? env.PATH : withoutSandbox(env.PATH ?? "", join(root, "links"))].join(delimiter),
+    LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), prelude === "real omp" ? env.PATH : withoutSandbox(env.PATH ?? "", join(root, "links"))].join(delimiter), ...more,
   });
   const doors: Door[] = [];
   const logs: string[] = [];
@@ -124,8 +125,9 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
     const owners = join(data, "owners.json");
     const log = join(data, "log");
     logs.push(log);
-    const ask = (method: string, path: string, body?: unknown): Promise<Response> =>
-      fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+    /** `headers` besides the token and the content type. */
+    const ask = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> =>
+      fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
 
     return {
       root, data, home, ws, ask, port, env,
@@ -138,10 +140,11 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
       },
       /** What the front door and the engine wrote so far. */
       log: (): string => readFileSync(log, "utf8"),
-      /** Starts a front door and waits for its engine. Without `to` the built-in table of owners counts. */
-      async start(to: Record<string, "rust" | "typescript"> = {}, line: { ompIdleMs?: number } = {}): Promise<Door> {
+      /** Starts a front door and waits for its engine. Without `to` the built-in table of owners counts; `more` is added
+       *  to its environment. */
+      async start(to: Record<string, "rust" | "typescript"> = {}, line: { ompIdleMs?: number } = {}, more: Record<string, string> = {}): Promise<Door> {
         writeFileSync(owners, JSON.stringify(to));
-        const door: Door = Bun.spawn([binary, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "pipe", stdout: "ignore", stderr: Bun.file(log) });
+        const door: Door = Bun.spawn([binary, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env: { ...env, ...more }, stdin: "pipe", stdout: "ignore", stderr: Bun.file(log) });
         doors.push(door);
         door.stdin.write(handoffLine({ mainToken: UI, ...line }));
         await door.stdin.flush();

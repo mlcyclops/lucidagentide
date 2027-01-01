@@ -5,6 +5,9 @@
 // wake says about a job armed with no arm record, and which installs may not carry an OS task.
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { armJob, armSnapshot, wakeVerdict } from "./job_wake.ts";
 import { changeRefusal, ephemeralInstallReason, jobOsTasks, launcherKey, REARM_TO_KEEP, reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
 import type { WakeTaskAction } from "./os_schedule.ts";
@@ -198,5 +201,26 @@ describe("installs an OS task would outlive", () => {
     expect(ephemeralInstallReason({ ...ok, repoDir: "/tmp/lucid/resources/repo" })).toContain("temporary folder");
     const msi = ephemeralInstallReason({ ...ok, platform: "win32", repoDir: "C:\\Program Files\\Lucid Agent\\resources\\repo", tmpDir: "C:\\Temp", hasUninstaller: false });
     expect(msi).toContain("MSI, Microsoft Store or portable");
+  });
+});
+
+describe("a switch-off or delete the OS refused", () => {
+  test("is tried again at the next start, until it goes through", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "lucid-removals-")), "removals");
+    const asked: string[] = [];
+    let works = false;
+    const make = () => jobOsTasks({ platform: "linux", policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/b/lucid", exeArgs: [] }), apply: (_, action) => { asked.push(action); return { ok: works, output: works ? "" : "bus unreachable" }; }, removalsFile: file });
+    const task = { platform: "linux" as const, registered: true };
+    const gone = { ...createJob({ name: "a", prompt: "p", cron: "0 2 * * *", target: { name: "x", cwd: "/x" } }, 1, "job_gone"), osTask: task };
+    const off = { ...gone, id: "job_off" };
+    make().sync(gone, "remove");
+    make().sync(off, "disable");
+    // Nothing to try again for a job that never had a task.
+    make().sync({ ...gone, id: "job_none", osTask: undefined }, "remove");
+    make().retryRemovals([off]);
+    works = true;
+    make().retryRemovals([off]);
+    make().retryRemovals([off]);
+    expect(asked).toEqual(["remove", "disable", "remove", "remove", "disable", "remove", "disable"]);
   });
 });

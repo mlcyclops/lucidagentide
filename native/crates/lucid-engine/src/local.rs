@@ -5,17 +5,25 @@
 //! reads the body, holds the group's guard when it has state files, and runs [`Local::answer`] on a thread that may
 //! block. A group registers itself with `FrontDoor::with_locals`.
 
+use crate::chat::stream::Lines;
+use std::convert::Infallible;
 use std::fmt;
-use std::sync::OnceLock;
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use hyper::body::Bytes;
+use hyper::body::{Body, Bytes, Frame};
+use hyper::header::{HeaderMap, HeaderName};
 use hyper::{Method, StatusCode};
 use serde_json::Value;
 use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 
+use crate::file_body::Slice;
 use crate::reports::{AskEngine, saved_names};
+use crate::side::Side;
 
 /// How long a group waits for an answer of the TypeScript engine.
 const ASK_WAIT: Duration = Duration::from_secs(10);
@@ -89,6 +97,8 @@ pub struct Asked<'a> {
     pub path: &'a str,
     /// The query, without its `?`.
     pub query: Option<&'a str>,
+    /// The `Range` header.
+    pub range: Option<&'a str>,
 }
 
 impl<'a> Asked<'a> {
@@ -99,6 +109,7 @@ impl<'a> Asked<'a> {
             method,
             path,
             query,
+            range: None,
         }
     }
 
@@ -111,6 +122,75 @@ impl<'a> Asked<'a> {
     }
 }
 
+/// The writing end of a [`Feed`].
+#[derive(Debug, Clone)]
+pub struct Writer(mpsc::UnboundedSender<Bytes>);
+
+impl Writer {
+    /// One line of NDJSON. A window that went away is not an error: the work goes on.
+    pub fn line(&self, event: &Value) {
+        let mut line = event.to_string();
+        line.push('\n');
+        let _ = self.0.send(line.into());
+    }
+
+    /// Whether the window has let go of the stream.
+    pub(crate) fn closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    /// One that does not keep the stream open.
+    pub(crate) fn weak(&self) -> WeakWriter {
+        WeakWriter(self.0.downgrade())
+    }
+}
+
+/// A [`Writer`] that does not keep its stream open.
+#[derive(Debug)]
+pub(crate) struct WeakWriter(mpsc::WeakUnboundedSender<Bytes>);
+
+impl WeakWriter {
+    /// The writer, while another one is there.
+    pub(crate) fn upgrade(&self) -> Option<Writer> {
+        self.0.upgrade().map(Writer)
+    }
+}
+
+/// A body written while the answer is made. It ends when its last [`Writer`] is gone.
+#[derive(Debug)]
+pub struct Feed(mpsc::UnboundedReceiver<Bytes>);
+
+impl Feed {
+    /// A stream and what writes it.
+    #[must_use]
+    pub fn channel() -> (Writer, Self) {
+        let (to, from) = mpsc::unbounded_channel();
+        (Writer(to), Self(from))
+    }
+}
+
+/// A stream is equal to itself only.
+impl PartialEq for Feed {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for Feed {}
+
+impl Body for Feed {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        let piece = self.0.poll_recv(cx);
+        piece.map(|piece| piece.map(|bytes| Ok(Frame::data(bytes))))
+    }
+}
+
 /// An answer to a request of a group.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -119,10 +199,32 @@ pub enum Outcome {
     Data(Bytes),
     /// What its `Response.json` sends, with this status.
     Status(StatusCode, String),
+    /// What its `new Response(text, { status })` sends.
+    Words(StatusCode, &'static str),
     /// What its `json(value, status)` sends: never stored, with this status.
     Unstored(StatusCode, Bytes),
     /// The TypeScript engine answers: the request goes on with the body it came with. Only for a lent route.
     Pass,
+    /// A reply with headers of its own, and a part of a file or nothing as its body.
+    Raw {
+        /// The status.
+        status: StatusCode,
+        /// The headers, nothing else is added.
+        headers: Vec<(&'static str, String)>,
+        /// What is sent.
+        body: Option<Slice>,
+    },
+    /// NDJSON as `ndjsonStream` of `desktop/chat_stream.ts` sends it: 200, never stored.
+    Stream(Feed),
+    /// Bytes with headers of their own, such as a download. A value that cannot be a header's fails the request.
+    File {
+        /// The status.
+        status: StatusCode,
+        /// The headers, all of them.
+        headers: Vec<(HeaderName, String)>,
+        /// The body.
+        body: Bytes,
+    },
 }
 
 impl Outcome {
@@ -168,10 +270,26 @@ pub trait Local: Send + Sync + fmt::Debug {
         true
     }
 
+    /// Whether this request may carry the UI token as `t` in its query, for a `src` that cannot set a header.
+    fn query_token(&self, _asked: &Asked<'_>) -> bool {
+        false
+    }
+
     /// Whether this is a lent route that carries a token only the TypeScript engine knows, so that it goes on unread
     /// without the check of the UI token.
     fn engine_token(&self, _asked: &Asked<'_>) -> bool {
         false
+    }
+
+    /// Whether an agent's tools call this route, which then need not carry the UI token: a request without it goes to
+    /// [`Local::answer_agent`], which checks the sender itself.
+    fn agent_route(&self, _asked: &Asked<'_>) -> bool {
+        false
+    }
+
+    /// The answer to a request of an [`Local::agent_route`] without the UI token, `sent` with it. Blocks.
+    fn answer_agent(&self, _asked: &Asked<'_>, _sent: &HeaderMap, _body: &[u8]) -> Outcome {
+        Outcome::Words(StatusCode::FORBIDDEN, "forbidden")
     }
 
     /// The group whose state this one writes although it has no files of its own: that group's guard is held over each
@@ -197,8 +315,19 @@ pub trait Local: Send + Sync + fmt::Debug {
         None
     }
 
+    /// The answer to a request that is a stream of events, for a group that has such routes. Blocks.
+    fn lines(&self, _asked: &Asked<'_>, _body: &[u8]) -> Option<Lines> {
+        None
+    }
+
     /// The answer. Blocks.
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome;
+
+    /// The process of this group that works in the chat's folder: it is held while the TypeScript engine moves that
+    /// folder.
+    fn works_in_folder(&self) -> Option<Arc<Side>> {
+        None
+    }
 }
 
 /// The body as `await req.json()` gives it, or the answer to one that is no JSON.
@@ -206,7 +335,7 @@ pub trait Local: Send + Sync + fmt::Debug {
 /// # Errors
 /// When the body is no JSON, for which the engine's handler throws.
 pub fn body_json(body: &[u8]) -> Result<Value, Outcome> {
-    serde_json::from_slice(body).map_err(|e| Outcome::failed(&e))
+    lucid_base::json::from_slice(body).map_err(|e| Outcome::failed(&e))
 }
 
 /// `!!value`.
@@ -234,5 +363,20 @@ pub fn js_string(value: Option<&Value>) -> String {
             .join(","),
         Some(Value::Object(_)) => "[object Object]".to_owned(),
         Some(other) => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `desktop/ask_lucid_screen.ts` cuts by UTF-16 unit, so a body may end an emoji half way.
+    #[test]
+    fn a_body_with_half_an_emoji_reads_as_json_parse_reads_it() {
+        let body = body_json(br#"{"command":"ls \ud83d"}"#).ok();
+        assert_eq!(
+            body.and_then(|b| b["command"].as_str().map(str::to_owned)),
+            Some("ls \u{fffd}".to_owned())
+        );
     }
 }

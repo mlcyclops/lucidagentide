@@ -395,11 +395,12 @@ impl BrowserControl {
         }
     }
 
-    /// The kill switch: drops everything queued and settles every waiter with `error`.
+    /// The kill switch: drops everything queued and settles every waiter with `error`. A `close` stays queued: a
+    /// window that was too busy to take it must still get it.
     pub fn fail_all(&self, error: &str) {
         let now = (self.now)();
         let mut state = self.lock();
-        state.queue.clear();
+        state.queue.retain(|command| command.op == BrowserOp::Close);
         let ids: Vec<String> = state.pending.keys().cloned().collect();
         for id in ids {
             state.settle(&id, BrowserCommandResult::failed(error), now);
@@ -495,6 +496,12 @@ impl BrowserWaiter<'_> {
                 self.receiver.try_recv().ok()
             })
             .unwrap_or_else(|| {
+                // A command the window has not taken is dropped, or a retry would run it twice. A close is wanted
+                // however late.
+                let mut state = self.control.lock();
+                state
+                    .queue
+                    .retain(|command| command.id != self.id || command.op == BrowserOp::Close);
                 BrowserCommandResult::failed("timed out waiting for the browser window")
             })
     }

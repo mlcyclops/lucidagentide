@@ -10,6 +10,7 @@ use std::convert::Infallible;
 use std::io;
 use std::mem;
 use std::pin::Pin;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::task::{Context, Poll};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -45,6 +46,29 @@ impl Lines {
         // There is room for one.
         let _ = to.try_send(Bytes::from(out));
         Self(from)
+    }
+
+    /// `head`, and then what `from` gets up to its `None`. A `from` whose senders go without one broke off, and the
+    /// window hears that the stream failed. `left` runs when it ends, also because the window went.
+    ///
+    /// # Errors
+    /// The system gives no thread.
+    pub(crate) fn follow(
+        head: &[Value],
+        from: Receiver<Option<Value>>,
+        left: impl FnOnce() + Send + 'static,
+    ) -> io::Result<Self> {
+        let (to, lines) = mpsc::channel(PIECES);
+        let mut out = Vec::new();
+        for event in head {
+            put(&mut out, event);
+        }
+        let thread = thread::Builder::new().name("lane window".into());
+        thread.spawn(move || {
+            relay(&from, &to, out);
+            left();
+        })?;
+        Ok(Self(lines))
     }
 
     /// `first`, and then what `window` sees until the turn is over.
@@ -94,6 +118,53 @@ fn carry(window: &Window, to: &mpsc::Sender<Bytes>, mut out: Vec<u8>) {
             Next::Quiet => false,
             // Without a `done` the window attaches again, and gets the whole text at once.
             Next::Over | Next::Behind => true,
+        };
+        if !out.is_empty() && to.blocking_send(mem::take(&mut out).into()).is_err() {
+            return;
+        }
+        if over {
+            return;
+        }
+        sent = Instant::now();
+        thread::sleep(GATHER);
+    }
+}
+
+/// Writes the events of `from` to `to` until one of the two is over.
+fn relay(from: &Receiver<Option<Value>>, to: &mpsc::Sender<Bytes>, mut out: Vec<u8>) {
+    let mut sent = Instant::now();
+    loop {
+        let wait = if out.is_empty() {
+            CHECK
+        } else {
+            Duration::ZERO
+        };
+        let over = match from.recv_timeout(wait) {
+            Ok(Some(event)) => {
+                put(&mut out, &event);
+                if out.len() < PIECE {
+                    continue;
+                }
+                false
+            }
+            Ok(None) => true,
+            Err(RecvTimeoutError::Timeout) if out.is_empty() => {
+                if to.is_closed() {
+                    return;
+                }
+                if sent.elapsed() < IDLE {
+                    continue;
+                }
+                put(&mut out, &json!({ "type": "ping" }));
+                false
+            }
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => {
+                let message = "The chat stream failed.";
+                put(&mut out, &json!({ "type": "error", "message": message }));
+                put(&mut out, &json!({ "type": "done" }));
+                true
+            }
         };
         if !out.is_empty() && to.blocking_send(mem::take(&mut out).into()).is_err() {
             return;

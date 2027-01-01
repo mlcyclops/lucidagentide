@@ -219,3 +219,19 @@ Not ported, open:
 - Schedules of built agents (`kind: "agent"`) are listed and never due. `job_scheduler.ts` (lane jobs) and `checker_model.ts` (which model checks) are not ported; a lane job source would implement `timer::Source`.
 - The lines-changed figure of the report needs the host's git (`Host::lines_changed`); without it the report says none.
 - The dial is handed to the host (`AgentAsk::dial`) and blocked calls come back through `Agent::blocks`; the judge that uses them is `port/turn-judge`.
+
+## Scheduled jobs (`src/scheduled/`)
+
+The group `jobs`: the store, claim and scheduler of `desktop/scheduled_jobs.ts` and `job_scheduler.ts`, the arm signature of `job_wake.ts`, the OS tasks of `os_schedule.ts` and `job_os_task.ts`, and the report of `job_report.ts`. It changes owner together with `fleet` and `fleet-goal`.
+
+| Rust | Compared with TypeScript in |
+| --- | --- |
+| `scheduled/store.rs`, `scheduled/scheduler.rs` | `tests/ts_once_per_due.rs` |
+| `scheduled/arm.rs` | `tests/ts_job_arm.rs` |
+| `scheduled/os_schedule.rs`, `scheduled/os_task.rs` | `tests/ts_os_tasks.rs` |
+| `scheduled/report.rs` | `tests/ts_job_report.rs` |
+| the routes (`lucid-engine`, `src/jobs/`) | `lucid-engine/tests/real_jobs.ts` |
+
+Stricter than TypeScript: a list that exists and cannot be read is never written over (TypeScript replaces it). A lone surrogate in a signed text makes that job read as edited.
+
+Not in the group: automations (a run is a goal loop on the main chat or an agent run, and neither is in Rust) and `/api/engine/shutdown`.

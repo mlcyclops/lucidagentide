@@ -119,6 +119,27 @@ describe("JobScheduler", () => {
     await new JobScheduler(f.deps).tick();
     expect(f.calls.prompts.length).toBe(1); // not fired twice for the same 02:00
   });
+  test("a job switched off while an earlier job of the same look ran does not run", async () => {
+    const f = fakeDeps({ prompt: async () => { f.deps.save!(f.jobs().map((j) => (j.id === "second" ? { ...j, armed: false } : j))); f.advance(60_000); } });
+    const second = { ...job(), id: "second", name: "second" };
+    f.deps.save!([job(), { ...second, armedSnapshot: armSnapshot(second) }]);
+    await new JobScheduler(f.deps).tick();
+    expect(f.calls.audit).toEqual(["nightly:started", "nightly:ok"]);
+  });
+  test("a run starts when its prompt is sent, not when the look that found it began", async () => {
+    const f = fakeDeps();
+    const sent = f.deps.now!();
+    const scheduler = new JobScheduler(f.deps);
+    await scheduler.fire(f.jobs()[0]!, sent, sent - H, true);
+    expect(f.jobs()[0]!.history[0]!.startedAt).toBe(sent);
+  });
+  test("the error of a run is masked in the history and the audit", async () => {
+    const f = fakeDeps({ prompt: async (_, __, on) => { on({ type: "error", message: "no DB_PASSWORD=hunter2-long" }); } });
+    const notes: (string | undefined)[] = [];
+    await new JobScheduler({ ...f.deps, audit: (e) => { notes.push(e.note); } }).tick();
+    expect(f.jobs()[0]!.history[0]!.note).toBe("no DB_PASSWORD=[redacted]");
+    expect(notes).toEqual([undefined, "no DB_PASSWORD=[redacted]"]);
+  });
   test("a lane another engine's holder runs counts as busy: nothing is recovered, the fire stays owed, and it runs once the holder has ended", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lucid-held-"));
     const holder = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]);

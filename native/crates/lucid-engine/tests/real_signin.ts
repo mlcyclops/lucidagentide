@@ -39,7 +39,7 @@ await L.run(async () => {
   const written = readFileSync(join(data, "gui.json"), "utf8");
   check("the settings file does not hold it", !written.includes("sk-made-up-real-1111"), written);
   const auth = await reply<Auth>("/api/auth");
-  check("the engine reads it", auth.by === "typescript" && row(auth.data, "anthropic").keyLast4 === "1111" && row(auth.data, "openai").oauthActive, auth.data.vault);
+  check("the providers show it", auth.by === "rust" && row(auth.data, "anthropic").keyLast4 === "1111" && row(auth.data, "openai").oauthActive, auth.data.vault);
   const keys = join(root, "agent-keys");
   await (await ask("POST", "/api/chat", { text: "hello" })).text();
   check("the agent is given it", existsSync(keys) && readFileSync(keys, "utf8").trim().split("\n").at(-1) === "1111");

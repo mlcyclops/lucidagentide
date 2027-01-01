@@ -14,7 +14,7 @@
 // stand, every audit record is kept. An ack only moves the row into the collapsed "reviewed" shelf and
 // out of the active counters. Metadata only — artifact ids and timestamps, never scanned content.
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { emitSecurityEvent } from "./audit_export.ts";
@@ -55,10 +55,14 @@ const DEFAULT_ACK_PATH = join(homedir(), ".omp", "lucid-sec-acks.jsonl");
 
 let mem: AckState | null = null;
 let memPath = ""; // invalidate the cache when the path changes (tests point at temp dirs)
+let memSize = 0; // and when the Rust engine added to the file
 
 function load(): AckState {
   const p = process.env.LUCID_SEC_ACK_PATH || DEFAULT_ACK_PATH;
-  if (mem && memPath === p) return mem;
+  let size = 0;
+  try { size = statSync(p).size; } catch { /* no ledger yet */ }
+  if (mem && memPath === p && memSize === size) return mem;
+  memSize = size;
   let raw = "";
   try { raw = readFileSync(p, "utf8"); } catch { /* no ledger yet — empty state */ }
   mem = foldAcks(raw.split("\n"));
@@ -67,7 +71,12 @@ function load(): AckState {
 }
 
 function append(obj: AckLine): void {
-  try { const p = process.env.LUCID_SEC_ACK_PATH || DEFAULT_ACK_PATH; mkdirSync(dirname(p), { recursive: true }); appendFileSync(p, JSON.stringify(obj) + "\n"); }
+  try {
+    const p = process.env.LUCID_SEC_ACK_PATH || DEFAULT_ACK_PATH, line = JSON.stringify(obj) + "\n";
+    mkdirSync(dirname(p), { recursive: true });
+    appendFileSync(p, line);
+    memSize += Buffer.byteLength(line);
+  }
   catch { /* audit is best-effort; the in-memory view still works for the session */ }
 }
 

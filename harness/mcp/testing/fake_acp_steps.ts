@@ -28,6 +28,7 @@ export type Step =
   | { file: string }                       // until the client's side has made this file in FAKE_ACP_DIR
   | { ask: string }                        // ask permission for this title and wait for the reply
   | { update: Record<string, unknown> }    // any other session update
+  | { notify: string }                     // a notification of this method about the session
   | { permission: Record<string, unknown>; together?: true; session?: string; offer?: unknown[] } // ask permission for this tool call, with omp's four options
   | { form: string; options: string[]; together?: true; session?: string }    // ask by a form with one choice, the other way omp asks
   | { stop: string }                       // end the turn for this reason
@@ -127,6 +128,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
       if (!("together" in s)) await answered;
     } else if ("deaf" in s) { const r = running.get(sid); if (r) r.deaf = true; }
     else if ("update" in s) put(update(sid, s.update));
+    else if ("notify" in s) put(line({ method: s.notify, params: { sessionId: sid } }));
     else if ("exit" in s) process.exit(s.exit);
     else if ("warn" in s) process.stderr.write(s.part ? s.warn : s.warn + "\n");
     else if ("error" in s) { const r = running.get(sid); if (r && !r.canceled) put(line({ id: r.id, error: { code: -32603, message: s.error } })); return "end"; }

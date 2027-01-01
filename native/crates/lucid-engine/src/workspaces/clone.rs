@@ -263,9 +263,13 @@ pub(super) fn run(
     home: &Path,
     env: &HashMap<String, String>,
     plan: &ClonePlan,
+    parent: Option<&Path>,
 ) -> Result<Cloned, String> {
     let name = repo_name_from_url(&plan.url);
-    let root = home.join(".omp").join("lucid-workspaces");
+    let root = parent.map_or_else(
+        || home.join(".omp").join("lucid-workspaces"),
+        Path::to_path_buf,
+    );
     let folder = root.join(&name);
     let dest = folder
         .to_str()

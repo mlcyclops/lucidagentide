@@ -6,7 +6,11 @@
 //! `cargo xtask affected <base>` chooses the tests a pull request runs; see `affected.rs`.
 //! `cargo xtask test-queue` runs them side by side; see `queue.rs`.
 //!
-//! `cargo xtask package <system>` builds the app to install; see `package.rs`.
+//! `cargo xtask package <system>` builds the app to install; `cargo xtask package --check-opens` only checks that it
+//! would hold every file the engine opens by name; see `package.rs`.
+//!
+//! `cargo xtask release-check <folder> <version>` checks the files of a release before they are uploaded; see
+//! `release.rs`.
 //!
 //! `cargo xtask parity [path]` reads the parity inventory (format in `docs/parity/README.md`),
 //! prints the row counts per status and per OS, and exits 0 only when the merge gate is met.
@@ -17,6 +21,7 @@ mod affected;
 mod licenses;
 mod package;
 mod queue;
+mod release;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -270,12 +275,13 @@ fn main() -> ExitCode {
         Some("parity") => {}
         Some("affected") => return affected::affected(args),
         Some("package") => return package::package(args),
+        Some("release-check") => return release::release_check(args),
         Some("test-runner") => return affected::test_runner(args),
         Some("test-queue") => return queue::test_queue(args),
         _ => {
             eprintln!(
-                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected [base] | cargo xtask package <system> | \
-                 cargo xtask test-queue <folder> <programs at a time>"
+                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected [base] | cargo xtask package <system|--check-opens> | \
+                 cargo xtask test-queue <folder> <programs at a time> | cargo xtask release-check <folder> <version> [--unsigned-windows]"
             );
             return ExitCode::from(2);
         }

@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { check, closure, compareFiles, compareGuards, compareRoutes, dataNames, firstWrite, ownerOf, parseTable, readRoutes, TABLE, tokens, type Table } from "./engine_owners.ts";
+import { check, closure, compareFiles, compareGuards, compareRoutes, compareTogether, dataNames, firstWrite, ownerOf, parseTable, readRoutes, TABLE, tokens, type Table } from "./engine_owners.ts";
 
 const repo = join(import.meta.dir, "..");
 const made: string[] = [];
@@ -247,6 +247,14 @@ describe("table", () => {
     const t = structuredClone(ok);
     spoil(t);
     expect(parseTable(JSON.stringify(t))).toEqual({ table: null, problems: expect.arrayContaining([expect.any(String)]) });
+  });
+
+  test("groups that change owner together and do not agree are reported", () => {
+    const pair = [["a", "b"]];
+    expect(compareTogether(table([group("a"), group("b")]), pair)).toEqual([]);
+    const rust = { ...group("b"), owner: "rust" as const };
+    expect(compareTogether(table([group("a"), rust]), pair)).toHaveLength(1);
+    expect(compareTogether(table([group("a")]), pair)).toHaveLength(1);
   });
 
   test("a route in two groups, or one the engine does not have, is reported", () => {

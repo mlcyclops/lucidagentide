@@ -537,6 +537,19 @@ describe("LUCID state that follows", () => {
     expect(fwd(f.maps[0]!(join(from, "pkg"))!)).toBe(fwd(join(to, "pkg")));
     expect(f.maps[0]!(join(r, "elsewhere"))).toBeNull();
   });
+  test("a folder whose scheduled jobs cannot follow it is not touched", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const to = join(r, "moved", "app");
+    const { deps, s: f } = fakeDeps();
+    f.jobs = [{ id: "a", target: { cwd: from, name: "A" } }];
+    deps.jobs.ready = async () => "their list is not reachable";
+    const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, deps);
+    expect(res).toEqual({ ok: false, error: "This folder's scheduled jobs cannot follow it right now (their list is not reachable). Nothing changed." });
+    expect([existsSync(from), existsSync(to), f.phases]).toEqual([true, false, []]);
+    f.jobs = [];
+    expect((await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, deps)).ok).toBe(true); // no job to move: nothing to ask
+  });
 });
 
 describe("chats and the lane ledger follow the folder", () => {

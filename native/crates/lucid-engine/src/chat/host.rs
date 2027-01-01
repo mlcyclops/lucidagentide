@@ -29,7 +29,7 @@ use crate::log::log;
 /// The app around the main chat. A clone is the same one.
 #[derive(Clone)]
 pub struct Host {
-    pub(super) launcher: Arc<Launcher>,
+    pub(crate) launcher: Arc<Launcher>,
     pub(super) lists: Arc<Mutex<Lists>>,
     /// Held while they are written down.
     pub(super) keeping: Arc<Mutex<()>>,

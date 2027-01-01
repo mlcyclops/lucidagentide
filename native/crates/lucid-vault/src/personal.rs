@@ -23,7 +23,7 @@ pub mod json;
 pub mod ops;
 pub mod protectors;
 pub mod recall;
-pub mod unzip;
+pub use lucid_base::unzip;
 
 use std::fmt;
 use std::io;

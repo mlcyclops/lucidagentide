@@ -12,6 +12,7 @@
 //   bun run desktop:web        # http://localhost:5319
 
 import { join, dirname, basename } from "node:path";
+import { request as httpRequest } from "node:http";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
@@ -142,7 +143,8 @@ import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnReco
 import { heldLaneAlive, heldSessionIn, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { endpointPath, namesAnotherEngine } from "../harness/omp/engine_endpoint.ts";
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
-import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
+import { answerChannel, CHANNEL_ROUTES, type ChannelRequest, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
+import { channelProofOfDigest } from "../harness/omp/engine_channel.ts";
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
 import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, guestNoteWaits, IMAGES_NOT_ADDED, notAddedText, pendingInterjectCount, waitingNotes } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
@@ -157,7 +159,7 @@ import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsB
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
-import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
+import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, jobsFile } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, editResigns, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
 import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, startupWake, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
@@ -169,7 +171,7 @@ import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesOpenSessions, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, rekeySessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
-import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, signedInToOmp, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
+import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, RISK_GATED_LOGINS, signedInToOmp, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
@@ -180,18 +182,15 @@ import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepo
 import { parseWebTargets } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture, unreadableNetworkFiles } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { editWhitelist, loadWhitelist, removeEntry, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
-import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
+import { probePreviewFile, readPreviewFile } from "./preview_file.ts";
 import { getState as trainerState, submitAnswer as trainerAnswer, getGames as trainerGames, setRole as trainerSetRole, useDemoPack as trainerUseDemoPack } from "./trainer_session.ts"; // P-TRAINER.7/.8 (ADR-0255) // P-PREVIEW.4: read a local file's content for the preview
-import { PREVIEW_FRAME_CSP } from "./preview_resolve.ts"; // P-PREVIEW.4b: per-frame CSP for the served preview doc
 import { parseImageDataUrl } from "./renderer/image_data_url.ts"; // P-IMG.1 (ADR-0208): strict image gate
 import { previewImageHtml } from "./renderer/chat_images.ts"; // P-IMG.1 (ADR-0208): image → preview wrapper
-// P-PREVIEW.4c: fold a multi-file app's relative assets inline.
 // P-PREVIEW.12: findBlockedRefs / blockedRefsMessage / injectBlockedRefsBanner make the frame CSP's
 // refusal of REMOTE refs legible to both the user (an in-frame banner) and the agent (the tool result),
-// instead of a silently blank page. previewTextDocument renders the non-markup kinds (markdown, json,
-// csv, txt, log, ...) as a readable document so a model can finally show a report it just wrote.
-import { blockedRefsMessage, findBlockedRefs, injectBlockedRefsBanner, inlinePreviewAssets, previewTextDocument } from "./preview_inline.ts";
-import { injectPreviewBridge, injectPreviewShim, injectPreviewZoom } from "./preview_bridge.ts"; // Preview sandbox bridges
+// instead of a silently blank page.
+import { blockedRefsMessage, findBlockedRefs } from "./preview_inline.ts";
+import { previewServeResponse } from "./preview_serve.ts";
 import { InspectRelay } from "./preview_inspect_relay.ts"; // P-PREVIEW.6b: agent preview_inspect ↔ renderer relay
 import { parseFigmaFileKey, collectTopFrames, figmaBoardHtml, FIGMA_API, type BoardFrame } from "./figma_client.ts"; // P-FIGMA.1 (ADR-0154)
 import { designDocPath, DESIGN_DOC_NAME } from "./design_doc.ts"; // P-FIGMA.2 / P-DESIGN.1 (ADR-0154)
@@ -241,12 +240,12 @@ import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, ev
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, pdfTextReply, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { attachmentRetentionDays, managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
-import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
+import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, relayInstallRunning, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
 import { GitAi, handleGitAiRoute, realGitAiIo, type GitAiDeps } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): the commit panel, Draft with AI
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
-import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, insideDir, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
+import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
 import { mkdir as mkdirAsync, rm as rmAsync, writeFile as writeFileAsync } from "node:fs/promises"; // P-ASKLUCID.9: saveEditedImage's fs
 import { realpathSync } from "node:fs"; // P-ASKLUCID.9: Save image as / download containment
 import { discoveryHeaders, HostConfirmRequired, MAX_DISCOVERY_BYTES, parseDiscoveredModels, providerModelsUrl, type LocalProviderDef } from "./local_providers.ts";
@@ -652,6 +651,7 @@ import { ingestSourcesIntoKg } from "../harness/kb/batch_ingest.ts"
 import { exportKgPack, importPackFromPath, installPackFromUrl } from "./kb_pack.ts"
 import { MAX_DOWNLOAD_BYTES as MAX_PLUGIN_PACKAGE_BYTES, addonsDir, exportWorld, inspectPluginFile, installOfferedPlugin, installPluginFile, installPluginFromUrl, installWorldBytes, readOfferedAddons, readPluginLicense, uninstallPlugin } from "./plugins/install.ts" // P-PLUGINS.2 (ADR-0462), P-PLUGINS.7 (ADR-0505), ADR-0541 offered add-ons, ADR-0648 worlds
 import { listInstalledWorlds, readInstalled, resolveWorldAsset } from "./plugins/installed.ts" // ADR-0648 Lucid Agent Worlds
+import { replacePluginMcp } from "./plugins/mcp.ts"
 import { PluginRuntime, resolvePluginNode } from "./plugins/runtime.ts" // P-PLUGINS.2 (ADR-0462)
 import { createPluginHealer } from "./plugins/restore.ts" // P-WORLDS.HEAL1: purchased plugins and worlds come back after a glitch
 import { startKbIngest, kbIngestJobStatus, cancelKbIngest } from "./kb_ingest_job.ts"
@@ -665,7 +665,8 @@ import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { OutsideChat } from "./outside_chat.ts";
-import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
+import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type BrokerPlan, type ChatAsk, type InternalCalls, type SideView } from "./internal_routes.ts";
+import { OutsideShare, type ShareAct } from "./outside_share.ts";
 import { takePersonalDoor } from "./personal_door.ts";
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
@@ -679,7 +680,7 @@ import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"
 // session see the switch (P-COLLAB.14).
 function workspaceChanged(): void {
   backend.restart();
-  if (collabManager.active) collabManager.refreshOptions();
+  if (runningShare().active) runningShare().refreshOptions();
 }
 
 // P-WSSETUP: remember that this workspace was already offered setup (agents-init or an explicit
@@ -814,7 +815,7 @@ onSettingsChanged((effects) => {
     if (effects.has("wake")) applyJobsExternalWake(s.jobsExternalWake === true);
   } finally { // whatever failed above: no agent goes on with the old value
     if (effects.has("restart") || effects.has("workspace")) backend.restart();
-    if (effects.has("workspace") && collabManager.active) collabManager.refreshOptions();
+    if (effects.has("workspace") && runningShare().active) runningShare().refreshOptions();
   }
 });
 // A keyring that is slow to answer holds up only what needs a saved key (savedKeysReady), not the start. One that
@@ -1011,6 +1012,8 @@ function collabWorkspaceId(path: string): string { return createHash("sha256").u
 // P-REMOTE.11b (ADR-0238): the host renderer's favorite model values, pushed with /api/collab/start (favorites
 // live in renderer localStorage - this backend cannot read them). Guests are offered just these + the current.
 let collabFavModels: string[] = [];
+/** The favorites as a caller sent them, validated and capped. */
+const favModelsOf = (sent: unknown): string[] => Array.isArray(sent) ? sent.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_FAVS) : [];
 
 function buildCollabOptions(): CollabOptions {
   // backend.configOptions is omp's `any[]` config catalog (same access style as acp_backend.accessibleModels).
@@ -1046,6 +1049,88 @@ function relayForHosting(authz: { ok: boolean; reason?: string; relay?: RelayTar
   return { relay: authz.relay ?? null, ...(authz.reason ? { relayRefused: authz.reason } : {}) };
 }
 
+// What a share needs of this engine, whether it hosts it itself (collabManager) or the Rust engine does
+// (outside_share.ts, /internal/share/*).
+function shareSessionInfo(): { sessionId: string; title: string; model: string; hostName: string } {
+  const s = loadSettings();
+  return {
+    sessionId: backend.currentSessionId() ?? "local",
+    title: "LUCID session",
+    model: backend.activeModelName() || (s.lastModel ?? "model"),
+    hostName: (s.username ?? "").trim() || osHostname(),
+  };
+}
+// P-REMOTE.14: the CUI + lockdown stance a phone needs to decide whether IT may transcribe (and the host's
+// fail-closed backstop against cloud-transcribed text). Read FRESH on every call, never cached, so flipping
+// a session's mode or the AskSage lock lands on the very next state push. `lockdown` mirrors
+// acp_backend's asksageLocked() (the user's lock OR the org-managed one); sessionMode() already defaults
+// an unknown session to "cui" fail-closed.
+function sharePosture(): { cui: boolean; lockdown: boolean } {
+  return { cui: sessionMode(backend.currentSessionId() ?? "") === "cui", lockdown: asksageOnly() || managedAsksageOnly() };
+}
+// P-PWA-FLEET.1: EDIT-guest fleet controls + mid-turn interjection. Edit rights + frame shapes were
+// re-validated by the host of the share (mirrors set-model); the lane manager re-validates the laneId itself
+// (an unknown lane is refused there, fail-closed). Guests follow progress via the fleet-status
+// broadcast below, so the prompt sink only watches for the busy refusal.
+function guestFleetPrompt(laneId: string, text: string): void {
+  const clipped = String(text).slice(0, 20_000);
+  // Queue-if-busy: run the turn NOW when the lane is idle; a mid-turn lane stages it on the existing
+  // P-FLEET.L3 queue instead (drained FIFO when the lane goes idle), so the guest's prompt never drops.
+  let busy = false;
+  void fleet
+    .prompt(laneId, clipped, (e) => { if (e.type === "error" && e.message.includes("busy")) busy = true; })
+    .then(() => { if (busy) fleet.enqueue(laneId, clipped); })
+    .catch(() => { /* non-fatal: the lane records its own error state */ });
+}
+/** Why the answer was not taken, or undefined. */
+function guestFleetAnswer(laneId: string, askId: string, allow: boolean, scope: "once" | "session" | undefined, guest: string): string | undefined {
+  const answered = fleet.answer(laneId, askId, allow, scope);
+  if (answered.changed) return ASK_CHANGED;
+  if (answered.ok) {
+    const lane = fleet.owners().find((o) => o.id === laneId), by = `guest ${guest.slice(0, 48)}`;
+    emitSecurityEvent({ category: "approval", type: "lane_approval", decision: allow ? "allow" : "block", severity: "medium", tool: "fleet_agent", reason: `${by} answered a request of ${lane?.name ?? laneId}${allow && scope === "session" ? " for its session" : ""}`.slice(0, 200), sessionId: lane?.sessionId ?? undefined, identity: by });
+  }
+  return undefined;
+}
+// Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
+// to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
+function guestInterject(target: string, text: string): void {
+  if (target === "master" && backend.elsewhere) { void backend.elsewhere.want({ kind: "note", text: String(text), guest: true }); return; }
+  if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
+  addInterject(String(target).slice(0, 64), String(text), undefined, true);
+}
+// P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
+// conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
+// next token. The lane manager already returns a COPY; the explicit per-turn map is the deliberate part.
+// LaneTurnRecord and CollabTranscriptTurn are structurally compatible TODAY, so passing the array
+// straight through would typecheck - and would silently ship any future ENGINE-only field (cwd, model,
+// internal ids) to a remote guest the moment someone widens LaneTurnRecord. Naming the fields here is
+// what stops that: a new engine field cannot ride along, it has to be added on purpose.
+// P-REMOTE.16 (ADR-0431): the replay is RICH (thinking / tool records with code + diffstat / error) at
+// fleet-lane parity, and the lane's IN-FLIGHT turn rides last as `live: true` so a guest that taps a
+// working lane sees the work so far. The host bounds the whole replay under the relay frame budget.
+function laneReplay(laneId: string): CollabTranscriptTurn[] {
+  const turns: CollabTranscriptTurn[] = fleet.laneTranscript(laneId).map((t) => {
+    const turn: CollabTranscriptTurn = { role: t.role, text: t.text };
+    if (t.thinking !== undefined) turn.thinking = t.thinking;
+    if (t.tools) turn.tools = t.tools;
+    if (t.error !== undefined) turn.error = t.error;
+    return turn;
+  });
+  const live = fleet.laneLiveTurn(laneId);
+  if (live) turns.push(live);
+  return turns;
+}
+/** An act a guest of the Rust engine's share asked for; why it was refused, or null. */
+function shareAct(act: ShareAct): string | null {
+  switch (act.action) {
+    case "interject": guestInterject(act.target, act.text); return null;
+    case "fleet-prompt": guestFleetPrompt(act.laneId, act.text); return null;
+    case "fleet-stop": fleet.stop(act.laneId); return null;
+    case "fleet-answer": return guestFleetAnswer(act.laneId, act.askId, act.allow, act.scope, act.guest) ?? null;
+  }
+}
+
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
   authorizeRelay: (relay) => hostingRelayAuthzNow(relay, servingRelayBase()), // P-COLLAB.22 (ADR-0847): the policy as it is at each check
@@ -1054,15 +1139,7 @@ const collabManager = new CollabManager({
     pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // as /api/collab/stop
     recordCollabShareStopped({ transport: "relay", access: share.allowEdit ? "edit" : "view", roomId: share.roomId, relaySource: share.relaySource, reason: "relay_not_approved" });
   },
-  sessionInfo: () => {
-    const s = loadSettings();
-    return {
-      sessionId: backend.currentSessionId() ?? "local",
-      title: "LUCID session",
-      model: backend.activeModelName() || (s.lastModel ?? "model"),
-      hostName: (s.username ?? "").trim() || osHostname(),
-    };
-  },
+  sessionInfo: shareSessionInfo,
   // P-REMOTE.2c: present the renderer-pushed Firebase ID token ONLY when the relay is GATED (RELAY_AUTH). For
   // an anonymous relay (embedded / self-hosted / public - the default), authToken stays UNSET so the socket
   // connects anonymously exactly as before (a token frame to an un-gated relay would hang on a missing
@@ -1093,71 +1170,18 @@ const collabManager = new CollabManager({
     })();
   },
   onGuestAbort: () => { guestAbortRequested = true; },
-  // P-REMOTE.14: the CUI + lockdown stance a phone needs to decide whether IT may transcribe (and the host's
-  // fail-closed backstop against cloud-transcribed text). Read FRESH on every call, never cached, so flipping
-  // a session's mode or the AskSage lock lands on the very next state push. `lockdown` mirrors
-  // acp_backend's asksageLocked() (the user's lock OR the org-managed one); sessionMode() already defaults
-  // an unknown session to "cui" fail-closed.
-  posture: () => ({ cui: sessionMode(backend.currentSessionId() ?? "") === "cui", lockdown: asksageOnly() || managedAsksageOnly() }),
+  posture: sharePosture,
   // P-COLLAB.14 (ADR-0228): offer EDIT guests the model + already-used-folder allowlists, and honor their
   // picks. The host has already re-validated the value/id against the allowlist (fail-closed); here we just
   // stage it for the host renderer to apply through its OWN picker path (its UI + omp reconcile identically).
   collabOptions: buildCollabOptions,
   onGuestSetModel: (value, guest) => { pendingGuestModel = { value: String(value).slice(0, 200), from: guest.name }; },
   onGuestSetWorkspace: (id, guest) => { const path = collabWsById[String(id)]; if (path) pendingGuestWorkspace = { path, from: guest.name }; },
-  // P-PWA-FLEET.1: EDIT-guest fleet controls + mid-turn interjection. Edit rights + frame shapes were
-  // re-validated in CollabHost (mirrors set-model); the lane manager re-validates the laneId itself
-  // (an unknown lane is refused there, fail-closed). Guests follow progress via the fleet-status
-  // broadcast below, so the prompt sink only watches for the busy refusal.
-  onGuestFleetPrompt: (laneId, text) => {
-    const clipped = String(text).slice(0, 20_000);
-    // Queue-if-busy: run the turn NOW when the lane is idle; a mid-turn lane stages it on the existing
-    // P-FLEET.L3 queue instead (drained FIFO when the lane goes idle), so the guest's prompt never drops.
-    let busy = false;
-    void fleet
-      .prompt(laneId, clipped, (e) => { if (e.type === "error" && e.message.includes("busy")) busy = true; })
-      .then(() => { if (busy) fleet.enqueue(laneId, clipped); })
-      .catch(() => { /* non-fatal: the lane records its own error state */ });
-  },
+  onGuestFleetPrompt: guestFleetPrompt,
   onGuestFleetStop: (laneId) => { fleet.stop(laneId); },
-  onGuestFleetAnswer: (laneId, askId, allow, scope, guest) => {
-    const answered = fleet.answer(laneId, askId, allow, scope);
-    if (answered.changed) return ASK_CHANGED;
-    if (answered.ok) {
-      const lane = fleet.owners().find((o) => o.id === laneId), by = `guest ${guest.name.slice(0, 48)}`;
-      emitSecurityEvent({ category: "approval", type: "lane_approval", decision: allow ? "allow" : "block", severity: "medium", tool: "fleet_agent", reason: `${by} answered a request of ${lane?.name ?? laneId}${allow && scope === "session" ? " for its session" : ""}`.slice(0, 200), sessionId: lane?.sessionId ?? undefined, identity: by });
-    }
-    return undefined;
-  },
-  // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
-  // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
-  onGuestInterject: (target, text) => {
-    if (target === "master" && backend.elsewhere) { void backend.elsewhere.want({ kind: "note", text: String(text), guest: true }); return; }
-    if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
-    addInterject(String(target).slice(0, 64), String(text), undefined, true);
-  },
-  // P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
-  // conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
-  // next token. The lane manager already returns a COPY; the explicit per-turn map is the deliberate part.
-  // LaneTurnRecord and CollabTranscriptTurn are structurally compatible TODAY, so passing the array
-  // straight through would typecheck - and would silently ship any future ENGINE-only field (cwd, model,
-  // internal ids) to a remote guest the moment someone widens LaneTurnRecord. Naming the fields here is
-  // what stops that: a new engine field cannot ride along, it has to be added on purpose.
-  // P-REMOTE.16 (ADR-0431): the replay is RICH (thinking / tool records with code + diffstat / error) at
-  // fleet-lane parity, and the lane's IN-FLIGHT turn rides last as `live: true` so a guest that taps a
-  // working lane sees the work so far. The host bounds the whole replay under the relay frame budget.
-  laneTranscript: (laneId) => {
-    const turns: CollabTranscriptTurn[] = fleet.laneTranscript(laneId).map((t) => {
-      const turn: CollabTranscriptTurn = { role: t.role, text: t.text };
-      if (t.thinking !== undefined) turn.thinking = t.thinking;
-      if (t.tools) turn.tools = t.tools;
-      if (t.error !== undefined) turn.error = t.error;
-      return turn;
-    });
-    const live = fleet.laneLiveTurn(laneId);
-    if (live) turns.push(live);
-    return turns;
-  },
+  onGuestFleetAnswer: (laneId, askId, allow, scope, guest) => guestFleetAnswer(laneId, askId, allow, scope, guest.name),
+  onGuestInterject: guestInterject,
+  laneTranscript: laneReplay,
   // P-COLLAB.18 (ADR-0204): host-authoritative audit — a guest joined/left the RELAY share. Metadata only.
   onParticipant: (kind, guest) => {
     const meta = { transport: "relay" as const, access: guest.access, roomId: collabManager.status().roomId, guest: guest.name };
@@ -1165,7 +1189,11 @@ const collabManager = new CollabManager({
   },
 });
 
-// P-PWA-FLEET.1: the fleet-status + process-list broadcasters. While a share is ACTIVE, poll the lane
+const outsideShare = new OutsideShare();
+/** The share that runs: this engine's own, or the one the Rust engine hosts (group "share-host"). */
+const runningShare = (): CollabManager | OutsideShare => owns("share-host") ? collabManager : outsideShare;
+
+// P-PWA-FLEET.1: the fleet-status + process-list broadcasters. While a share is ACTIVE (whoever hosts it), poll the lane
 // manager every 5s, map lane views to the guest-safe shape (cwd -> BASENAME: the frames.ts "no file
 // paths" invariant), and tap a ChatEvent into the share ONLY when the payload changed (hash diff - an
 // unchanged fleet sends nothing). The participant count rides in the stamp so a newly joined guest gets
@@ -1176,10 +1204,10 @@ let lastFleetStamp = "";
 let lastFleetSent = "[]";
 let lastProcStamp = "";
 let lastProcSent = "[]";
-if (owns("sharing")) setInterval(() => {
-  if (!collabManager.active) { lastFleetStamp = ""; lastFleetSent = "[]"; lastProcStamp = ""; lastProcSent = "[]"; return; }
+setInterval(() => {
+  if (!runningShare().active) { lastFleetStamp = ""; lastFleetSent = "[]"; lastProcStamp = ""; lastProcSent = "[]"; return; }
   void (async () => {
-    const count = collabManager.status().participantCount;
+    const count = runningShare().status().participantCount;
     try {
       const lanes = (await fleet.status()).lanes.map((l) => ({
         id: l.id, name: l.name, status: l.status as string, cwd: basename(l.cwd), turns: l.turns,
@@ -1190,7 +1218,7 @@ if (owns("sharing")) setInterval(() => {
       const body = JSON.stringify(lanes);
       const stamp = `${body}#${count}`;
       if (stamp !== lastFleetStamp && (lanes.length > 0 || lastFleetSent !== "[]")) {
-        collabManager.tapEvent({ type: "fleet-status", lanes });
+        runningShare().tapEvent({ type: "fleet-status", lanes });
         lastFleetSent = body;
       }
       lastFleetStamp = stamp;
@@ -1200,7 +1228,7 @@ if (owns("sharing")) setInterval(() => {
       const body = JSON.stringify(processes);
       const stamp = `${body}#${count}`;
       if (stamp !== lastProcStamp && (processes.length > 0 || lastProcSent !== "[]")) {
-        collabManager.tapEvent({ type: "process-list", processes });
+        runningShare().tapEvent({ type: "process-list", processes });
         lastProcSent = body;
       }
       lastProcStamp = stamp;
@@ -2093,15 +2121,15 @@ if (!owns("chat")) backend.elsewhere = new OutsideChat((now, before) => {
   if (before.startedAt !== null && now.startedAt !== before.startedAt) backend.writeClaims.endTurn("master"); // P-WAIT.1
   const goal = backend.goalThere(undefined);
   if (goal && now.guestGoal === goal.id) backend.guestSpoke();
-  if (!collabManager.active) return;
-  if (now.model !== before.model) collabManager.refreshOptions(); // P-COLLAB.14
+  if (!runningShare().active) return;
+  if (now.model !== before.model) runningShare().refreshOptions(); // P-COLLAB.14
   // As at /api/chat: a turn that began while the session is shared goes to the guests, a goal's does not.
   if (now.startedAt !== null && now.startedAt !== before.startedAt && !goal) void shareTurnThere();
 }, undefined, () => ({ url: `http://127.0.0.1:${ENGINE_PORT}`, token: TOKEN }));
 /** Shows the guests the turn the Rust chat runs. */
 async function shareTurnThere(): Promise<void> {
   type Shared = Parameters<typeof collabManager.tapEvent>[0];
-  const tap = (event: unknown): void => { try { collabManager.tapEvent(event as Shared); } catch { /* non-fatal */ } };
+  const tap = (event: unknown): void => { try { runningShare().tapEvent(event as Shared); } catch { /* non-fatal */ } };
   try {
     await backend.elsewhere?.watch((event) => {
       tap(event);
@@ -2176,8 +2204,17 @@ const stopCliSpawned = (why: string): void => {
   if (!CLI_SPAWNED || cliStopping || cliClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
   cliStopping = true;
   console.log(`[cli] ${why}; stopping the engine the lucid CLI started`);
-  setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+  endEngine();
 };
+/** This engine is done: its lanes are stopped, and the Rust engine in front of it, which would start it again, ends too
+ *  and stops its own (lucid-engine `proxy::END_PATH`). Waits so the answer to whoever asked is away first. */
+function endEngine(): void {
+  setTimeout(async () => {
+    try { fleet.stopAll(); } catch { /* exiting anyway */ }
+    if (INTERNAL_CALLS) await askRust("/internal/engine/end", "");
+    process.exit(0);
+  }, 50);
+}
 const cliClients = new CliClients({
   channels: fleet.channels,
   pidAlive: ownPidAlive,
@@ -2296,6 +2333,7 @@ const osTaskDeps: OsTaskDeps = {
   policy: externalWake,
   launcher: wakeLauncher,
   owner: JOB_TASK_OWNER,
+  removalsFile: `${jobsFile()}.removals`,
   apply: (plan, action) => applyWakeTask(plan, action),
   onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
@@ -2353,7 +2391,7 @@ const jobScheduler = new JobScheduler({
   ownReport: newReportIn,
   cancel: (laneId) => { fleet.cancel(laneId); },
   audit: (e) => {
-    emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
+    emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "interrupted" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
   },
   enabled: () => managedJobsPolicy().enabled,
   wakeAllowed: () => externalWake().allowExternalWake,
@@ -2365,13 +2403,36 @@ const jobScheduler = new JobScheduler({
 // finished or undone from, and the audit. The route and the start-up recovery share it. The jobs are written through
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
+/** A call back to the Rust engine in front of this one, with the token the two share. Null once it has done it, else why
+ *  not. */
+function askRust(path: string, body: string): Promise<string | null> {
+  const port = HANDOFF?.publicPort, token = INTERNAL_CALLS?.token;
+  if (!port || !token) return Promise.resolve("the engine that owns them cannot be reached");
+  const { promise, resolve } = Promise.withResolvers<string | null>();
+  const call = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers: { [INTERNAL_HEADER]: token, "content-type": "application/json", "content-length": Buffer.byteLength(body) }, signal: AbortSignal.timeout(30_000) }, (res) => {
+    let text = "";
+    res.setEncoding("utf8").on("data", (d) => { text += d; });
+    res.on("end", () => {
+      let said: { ok?: unknown; error?: unknown } = {};
+      try { said = JSON.parse(text); } catch { /* not its answer */ }
+      resolve(res.statusCode === 200 && said.ok === true ? null : typeof said.error === "string" ? said.error : "the engine that owns them did not move them");
+    });
+  });
+  call.on("error", () => resolve("the engine that owns them cannot be reached"));
+  call.end(body);
+  return promise;
+}
+/** Move jobs with their folder where the Rust engine owns the list (lucid-engine `jobs::RETARGET_PATH`); with no moves,
+ *  only whether it can. */
+const rustJobs = (moves: { id: string; from: string; to: string }[]): Promise<string | null> =>
+  askRust("/internal/jobs/retarget", JSON.stringify({ moves }));
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   lanes: async () => (await fleet.status()).lanes,
   main: {
     folder: currentWorkspace,
     busy: () => backend.folderBusy(),
     hold: <T>(work: () => Promise<T>) => backend.holdForFolderChange(work),
-    restart: () => { backend.restart(); if (collabManager.active) collabManager.refreshOptions(); },
+    restart: () => { backend.restart(); if (runningShare().active) runningShare().refreshOptions(); },
   },
   settings: { load: loadSettings, save: (s) => saveSettings(Object.assign(loadSettings(), s)), undo: undoSettings, saved: settingsSaved },
   // P-WAKE.1 (ADR-0483): a folder change is LUCID's own edit of a job's target, so an armed job whose stored snapshot
@@ -2379,8 +2440,17 @@ const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   // folder). A job that did not verify keeps its stale snapshot, so the tick still suspends it as edited.
   jobs: {
     load: loadJobs,
-    save: (next) => {
+    ready: async () => owns("jobs") ? null : rustJobs([]),
+    save: async (next) => {
       const before = new Map(loadJobs().map((j) => [j.id, j]));
+      if (!owns("jobs")) { // the list is the Rust engine's: it moves them, and signs them again
+        const no = await rustJobs(next.flatMap((j) => {
+          const from = before.get(j.id)?.target.cwd;
+          return from === undefined || from === j.target.cwd ? [] : [{ id: j.id, from, to: j.target.cwd }];
+        }));
+        if (no) throw new Error(no);
+        return;
+      }
       saveJobs(next.map((j) => {
         const was = before.get(j.id);
         if (!j.armed || j.suspended || !was || was.target?.cwd === j.target?.cwd || snapshotState(was) !== "ok") return j;
@@ -2538,7 +2608,7 @@ async function askOfChat({ text, share, attachments }: Record<string, unknown>, 
     const view = Number(share.view), edit = Number(share.edit);
     if (Number.isFinite(view) && Number.isFinite(edit)) bodyShare = { view, edit };
   }
-  const awareness = buildShareAwareness(collabManager.active ? accessCounts(collabManager.status().participants) : bodyShare);
+  const awareness = buildShareAwareness(runningShare().active ? accessCounts(runningShare().status().participants) : bodyShare);
   const withFiles = withAttachmentBlock(shown, files.block);
   return {
     text: awareness ? `${awareness}\n\n${withFiles}` : withFiles,
@@ -2568,6 +2638,7 @@ function scheduleAttachmentSweep(): void {
  *  hours, only while the rule is on. Unref'd: it never keeps the engine alive. */
 function scheduleAutoArchive(): void {
   if (autoArchiveTimer) { clearTimeout(autoArchiveTimer); autoArchiveTimer = null; }
+  if (!owns("history")) return; // the Rust engine runs the pass
   const tick = (delay: number): void => {
     autoArchiveTimer = setTimeout(async () => {
       const policy = archivePolicy(loadSettings().sessionArchive);
@@ -2663,7 +2734,10 @@ if (!backend.elsewhere && (HANDOFF?.chat || handedOver !== undefined)) {
   if (!session && (HANDOFF?.chat?.session ?? true)) backend.tellNext("Another part of LUCID runs the chat now and could not take over the conversation. This message starts a new chat session; the agent does not know what was said before.");
 }
 /** Why omp must stay though Main does not use it. */
-function neededElsewhere(): string | null { return pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null; }
+function neededElsewhere(): string | null {
+  const waits = owns("share-host") ? pendingGuestPrompt !== null : outsideShare.promptWaiting;
+  return waits ? "a guest's prompt waits" : runningShare().status().allowEdit ? "a guest may drive" : null;
+}
 if (HANDOFF?.ompIdleMs) backend.startLean({
   idleMs: HANDOFF.ompIdleMs,
   neededElsewhere,
@@ -2680,10 +2754,10 @@ if (HANDOFF?.ompIdleMs) backend.startLean({
 // must do ZERO per-event work - no translation, no allocation, no frame - so the guard has to precede the
 // adapter, not follow it. It is false whenever the share is inactive, so the common case is one map lookup.
 fleet.observe((laneId, e) => {
-  if (!collabManager.laneWatched(laneId)) return; // nobody is looking at this lane
+  if (!runningShare().laneWatched(laneId)) return; // nobody is looking at this lane
   const ev = laneEventToChatEvent(e);
   if (!ev) return; // deliberately untranslatable (permission/status already ride the lane card)
-  collabManager.tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
+  runningShare().tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
 });
 // P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
 // P-PERSIST.1 (ADR-0796): saved under the data root, so open items survive a restart.
@@ -3219,6 +3293,38 @@ const oauthBrokers = new Map<string, ReturnType<typeof Bun.spawn>>();
 // github.com) and BLOCKS on stdin before it ever prints the device URL. So for github-copilot we must feed
 // that first line up front, or the login hangs at the prompt and no URL surfaces. `promptAnswer` is that
 // line (the GHE domain, or "" for github.com); it's written to stdin immediately after spawn.
+/** What is checked before the program of a sign-in starts, also for the one the Rust engine starts: the lockdown, and
+ *  the acceptance a risk-gated login needs. Gives the answer to omp's first prompt. */
+async function oauthLoginGate(id: string, body: { promptAnswer?: unknown; acceptRisk?: unknown }): Promise<{ error: string } | { answer: string | undefined }> {
+  // P-ULTRA.1 (ADR-0808): a login CUI lockdown refuses (the Google AI Ultra plan) never starts under the
+  // lock, whatever the body says; the refusal is audited like any lockdown egress block.
+  const lockRefusal = lockdownLoginRefusal(id, asksageOnly() || managedAsksageOnly());
+  if (lockRefusal) {
+    emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "oauth-cui-lockdown", reason: `sign-in ${id} refused under CUI lockdown`.slice(0, 200) });
+    return { error: lockRefusal };
+  }
+  const resolved = await resolveOauthPromptAnswer(id, body);
+  return resolved.ok ? { answer: resolved.answer } : { error: resolved.error };
+}
+
+/** How the Rust engine starts the program of a sign-in or sign-out, which it then runs itself. */
+async function brokerPlan(verb: "login" | "logout", body: Record<string, unknown>): Promise<BrokerPlan> {
+  const oauthId = String(body.oauthId);
+  let answer: string | undefined;
+  if (verb === "login") {
+    const gate = await oauthLoginGate(oauthId, body);
+    if ("error" in gate) return { oauthId, refused: gate.error };
+    answer = gate.answer;
+  }
+  try {
+    const argv = [...ompLaunch(ompBin()), "auth-broker", verb, oauthId];
+    return { oauthId, argv, ...lucidStart(), answer: answer ?? null, riskGated: isRiskGatedLogin(oauthId), urlHost: RISK_GATED_LOGINS[oauthId]?.urlHost ?? null, developerMode: !!loadSettings().developerMode };
+  } catch (e) {
+    console.error(`[oauth] broker start failed for ${oauthId}:`, e);
+    return { oauthId, failed: e instanceof StartFolderError ? e.message : "could not start login" };
+  }
+}
+
 function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ started: boolean; url: string; output: string; code?: string }> {
   // P-PROV.3: a login ALIAS (`openai-codex-device`) files its credential under its target provider
   // (`openai-codex`), so every vault read and the failure note use the stored id; otherwise a successful
@@ -3321,7 +3427,8 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
     const urlRe = loginUrlPattern(oauthId);
     const scan = () => {
       if (riskAnswer !== undefined && /Type "yes"/.test(out + "\n" + err)) { writeAnswer(riskAnswer); riskAnswer = undefined; }
-      const m = (out + "\n" + err).match(urlRe);
+      // Each stream on its own: joined, the end of one would pass for the end of an address cut by a chunk.
+      const m = out.match(urlRe) ?? err.match(urlRe);
       if (!m?.[1]) return;
       if (!codes) { finish(m[1]); return; }
       if (codes.code) { finish(m[1]); return; }
@@ -3345,6 +3452,8 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
 /** Send a device-authorization code to a running broker's stdin (xAI "Grok Build", GitHub device flow, etc.).
  *  The broker prints "Paste the authorization code (or full redirect URL)::" and reads a line from stdin. */
 function sendOauthCode(oauthId: string, code: string): { sent: boolean; reason?: string } {
+  // A code of a provider, or the address it redirected to, is far shorter.
+  if (Buffer.byteLength(code) > 8 * 1024) return { sent: false, reason: "the code is too long" };
   const proc = oauthBrokers.get(oauthId);
   if (!proc) return { sent: false, reason: "no broker running for " + oauthId };
   const sink = proc.stdin; // Bun types this number | FileSink | undefined; the broker spawns with stdin:"pipe" → FileSink
@@ -3376,17 +3485,105 @@ function recallFor(session: string): Promise<void> {
   if (session !== recalledFor) { recalledFor = session; recalled = refreshRecall(); }
   return recalled;
 }
+
+/** For the routes of the Rust engine that ask a model beside the chat: each view is what the route of this engine
+ *  reads for the same call (/api/ask-lucid, /api/buddy/suggest, /api/skill-studio/analyze). */
+async function sideView(view: SideView, arg: string): Promise<unknown> {
+  switch (view) {
+    case "session": return backend.currentSessionId() ?? null;
+    case "models": {
+      await backend.listsThere();
+      const info = backend.checkerModelInfo();
+      return { ...info, buddy: recommendBuddyModel(info.options, info.current)?.value ?? "", restarts: backend.restartCount };
+    }
+    case "status": return fleet.status();
+    case "goal": return fleetGoal.snapshot();
+    case "knowledge": return (await retrieveKnowledge({ query: arg, mode: "compiled", k: 4, compiled: { store: await kbStore() } })).items;
+    case "sessions": return (await listSessions(undefined, undefined, { spokes: laneSessionNames(), show: true })).sessions;
+    case "tail": return sessionMessages(arg, 8);
+    case "buddy-tail": return sessionMessages(arg, 6);
+    case "transcript": return fleet.laneTranscript(arg);
+    case "work": return gatherWorkDigest(arg === "today" ? "today" : "week");
+    // The block of a question's attached files, or why the question is refused: built and scanned here.
+    case "attached": {
+      const files = await promptWithAttachments("", JSON.parse(arg));
+      return files.ok ? { block: files.block } : { refused: files.error };
+    }
+  }
+}
+/** LH-03: the held lane `req` authenticated as, or null. P-TUI.1: a dead TUI's MACs are refused. */
+async function laneOf(req: Request, url: URL): Promise<ChannelRequest | null> {
+  const channel = await fleet.channels.authenticate(req, url);
+  return channel && cliClients.isCli(channel.laneId) && !cliClients.alive(channel.laneId) ? null : channel;
+}
+const laneMayOpen = (channel: ChannelRequest | null, url: URL): boolean =>
+  channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
+
+/** Lane requests that the Rust engine answers and still has to have proven, by MAC. */
+const proofsOwed = new Map<string, ChannelRequest>();
+/** For the browser and preview groups of the Rust engine: whether an agent's tool sent a request, by the same tokens
+ *  and lane channels as a request here (the keys stay here), the proof of its answer to a lane, the browser
+ *  window's state for the list of processes, and the glow of the preview panel. */
+async function browserAndPreview(said: Record<string, unknown>): Promise<unknown> {
+  switch (said.op) {
+    case "sender": {
+      const { method, target, headers, body } = said;
+      if (typeof method !== "string" || typeof target !== "string" || typeof body !== "string" || !headers || typeof headers !== "object") return { ok: false };
+      const url = new URL(target, `http://127.0.0.1:${ENGINE_PORT}`);
+      const req = new Request(url.href, { method, headers: headers as Record<string, string>, ...(method === "GET" || method === "HEAD" ? {} : { body: Buffer.from(body, "base64") }) });
+      const lane = await laneOf(req, url);
+      const ok = apiAuthorized({ path: url.pathname, headerToken: req.headers.get("x-lucid-token"), queryToken: url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: false, channelAuthorized: laneMayOpen(lane, url), channelRoutes: CHANNEL_AUTH_ROUTES });
+      if (!ok || !lane) return { ok };
+      for (const mac of proofsOwed.keys()) { if (proofsOwed.size < 256) break; proofsOwed.delete(mac); }
+      proofsOwed.set(lane.mac, lane);
+      return { ok, mac: lane.mac };
+    }
+    case "prove": {
+      const { mac, status, digest } = said;
+      if (typeof mac !== "string" || typeof status !== "number" || typeof digest !== "string") return { proof: null };
+      const lane = proofsOwed.get(mac);
+      proofsOwed.delete(mac);
+      return { proof: lane ? channelProofOfDigest(lane.key, lane.mac, status, Buffer.from(digest, "hex")) : null };
+    }
+    case "activity": {
+      if (said.kind === "inspect" || said.kind === "act" || said.kind === "screenshot") backend.notePreviewActivity(said.kind);
+      return null;
+    }
+    case "status": {
+      const s = (said.status ?? {}) as Record<string, unknown>;
+      setBrowserStatus({ active: s.active === true, title: String(s.title ?? ""), url: String(s.url ?? ""), startedAt: typeof s.startedAt === "number" ? s.startedAt : null, shots: typeof s.shots === "number" ? s.shots : 0 });
+      return null;
+    }
+    default: return null;
+  }
+}
+
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
   restartAgent: () => backend.restart(),
+  laneChannel: (laneId, key, drop) => fleet.channels.mirrored(laneId, key, drop), // P-FLEET-RS.6: the Rust engine's lanes
   workspaceChanged,
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
+  authBroker: brokerPlan,
+  signInEnded: (oauthId, why) => { recordOauthFailure(oauthId, why); },
+  relayHost: (omp) => {
+    const hostCommand = lucidHostCommand();
+    if (!omp) return { hostCommand, ompBin: null };
+    try { return { hostCommand, ompBin: ompBin() }; }
+    catch (e) { if (e instanceof StartFolderError) return { hostCommand, ompBin: null, failed: e.message }; throw e; }
+  },
+  authSeen: () => ({
+    current: [chosenModel(), lastChatModel()],
+    ...(PREVIOUS_RUN_VERSION && PREVIOUS_RUN_VERSION !== APP_VERSION ? { upgradedFrom: PREVIOUS_RUN_VERSION } : {}),
+  }),
   securityEvent: emitSecurityEvent,
   goalBlocked: (b) => backend.goalBlocked(b),
   pdfText: pdfTextReply,
   complete: (system, user, signal) => backend.complete(system, user, { signal }),
+  sideView,
+  browserAndPreview,
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,
@@ -3408,7 +3605,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     if (goal?.own) return { text, shown: text, note: text, goal };
     const answer = await askOfChat(asked, model);
     if ("refused" in answer) return answer;
-    if (collabManager.active) { try { collabManager.tapUserTurn(answer.shown, guestName(asked.from)); } catch { /* non-fatal */ } }
+    if (runningShare().active) { try { runningShare().tapUserTurn(answer.shown, guestName(asked.from)); } catch { /* non-fatal */ } }
     return { ...answer, goal };
   },
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
@@ -3423,6 +3620,18 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   },
   sessionHeld: (id) => { const l = spokeHolding(id); return l && { laneId: l.laneId, name: l.name, status: l.status }; },
   chatNeeded: () => neededElsewhere() ?? backend.loopRuns(),
+  shareState: (state) => outsideShare.set(state),
+  shareTaps: (gone) => outsideShare.taps(gone),
+  shareContext: (favModels) => {
+    collabFavModels = favModelsOf(favModels);
+    const options = buildCollabOptions(); // fills collabWsById
+    return { session: shareSessionInfo(), posture: sharePosture(), options, workspacePaths: collabWsById };
+  },
+  // Watched before it is read, with no await between: no event of the lane falls in between.
+  shareLane: (laneId) => { outsideShare.watch(laneId); return laneReplay(laneId); },
+  shareAct,
+  transcribe: async (clip, mime) => { try { return (await transcribeClip(clip, mime)).text; } catch { return ""; } },
+  shareAudit: recordCollabAudit,
   chatFolders: (given) => {
     if (process.platform !== "win32" || managedSandboxFoldersLocked(managedConfig().config)) return { rx: [], rw: [] };
     const plan = verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx: given.rx, grantRw: given.rw, skipped: [] });
@@ -3443,10 +3652,23 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     driven: fleet.promotedLane()?.sessionId ?? null,
     lanes: fleet.owners().map(({ id, name, sessionId, status }) => ({ id, name, sessionId, status })),
   }),
+  heldSessions: async (id, release) => {
+    const holder = (id && spokeHolding(id)?.name) || null;
+    if (release && !holder && backend.currentSessionId() === id) {
+      await backend.newSession().catch(() => {});
+      publishOwnSessions(); // the deleted id is not held any more
+    }
+    return { holder, own: [...ownSessionIds()], elsewhere: [...otherEnginesSessions()], spokes: [...laneSessionNames().keys()] };
+  },
+  pluginState: async ({ mcp }) => {
+    if (replacePluginMcp(mcp)) backend.restart();
+    return null;
+  },
   sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()
     ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
     ?? (jobScheduler.running().length ? "a scheduled job is running" : null)
+    ?? (relayInstallRunning() ? "the browser relay is being installed" : null)
     ?? (importJobStatus()?.state === "running" || kbIngestJobStatus()?.state === "running" ? "an import is running" : null)
     ?? (groomRunning() ? "a knowledge graph is being groomed" : null)
     ?? (programsRunning() ? "a render is running" : null),
@@ -3473,7 +3695,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { let channel = await fleet.channels.authenticate(req, new URL(req.url)); if (channel && cliClients.isCli(channel.laneId) && !cliClients.alive(channel.laneId)) channel = null; /* P-TUI.1: a dead TUI's MACs are refused */ /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
+  async fetch(req, srv) { const channel = await laneOf(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3533,7 +3755,7 @@ return Bun.serve({
       ctrlPairing = CONTROLLER_ROUTES.has(p) && !tokenValid(headerToken, TOKEN) ? await controllerDeps.store.verify(headerToken) : null;
       // LH-03 (ADR-0544 as amended): a request that authenticated as a held lane (above) opens CHANNEL_AUTH_ROUTES,
       // and only where every speaker it names is that lane (a beat's session is the omp session the lane runs).
-      const channelAuthorized = channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
+      const channelAuthorized = laneMayOpen(channel, url);
       const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: fromChat ? url.searchParams.get("t") ?? "" : AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
@@ -5259,8 +5481,10 @@ return Bun.serve({
           setBrowserStatus({ active: false });
           failAllBrowserCommands("browser closed by user");
         } else if (b.active === false) {
+          // A window that was not counted as open has no commands to fail, but for an `open` that waits for the next one.
+          const wasActive = getBrowserStatus().active;
           setBrowserStatus({ active: false });
-          failAllBrowserCommands("browser window closed");
+          if (wasActive) failAllBrowserCommands("browser window closed");
         } else if (getBrowserStatus().active) {
           setBrowserStatus({ ...(typeof b.title === "string" ? { title: b.title } : {}), ...(typeof b.url === "string" ? { url: b.url } : {}) });
         }
@@ -5315,76 +5539,7 @@ return Bun.serve({
           return json({ ok: true, data: { launched: false, reason: `launch failed: ${(e as Error).message}` } });
         }
       }
-      if (p === "/api/preview/serve") {
-        const target = (url.searchParams.get("path") ?? "").trim();
-        const r = readPreviewFile(target);
-        const headers: Record<string, string> = {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "content-security-policy": PREVIEW_FRAME_CSP,
-          "x-content-type-options": "nosniff",
-        };
-        if (r.ok) {
-          // Images need a document host for sandbox wheel routing; PDFs retain their native viewer.
-          if (r.bytes) {
-            if (r.kind === "image") {
-              const data = Buffer.from(r.bytes).toString("base64");
-              // P-ASKLUCID.9 (ADR-0600): an image Ask Lucid edited asks the host for its own right-click menu (Save
-              // image as, Copy path, Show in folder). The frame is opaque-origin, so the host cannot see the click;
-              // the message is only a request, and the host acts only for its Ask Lucid tab's frame.
-              const askMenu = insideDir(ASK_IMAGES_DIR, toFsPath(target))
-                ? `<script>addEventListener('contextmenu',function(e){e.preventDefault();try{parent.postMessage({__lucid:'preview-image-menu',x:e.clientX,y:e.clientY},'*')}catch(_){}},true)</script>`
-                : "";
-              const image = `<!doctype html><html><head><meta charset="utf-8"><title>Preview image</title><style>html,body{margin:0;min-height:100%;background:#fff}img{display:block;max-width:100%;height:auto}</style></head><body><img alt="Preview image" src="data:${r.mime};base64,${data}">${askMenu}</body></html>`;
-              return new Response(injectPreviewZoom(image), { headers });
-            }
-            return new Response(r.bytes, { headers: { ...headers, "content-type": r.mime } });
-          }
-          // P-PREVIEW.12: text-ish kinds (markdown, txt, json, csv, log, yaml, xml, ...) are wrapped in a
-          // minimal readable document by previewTextDocument. This is the core of the reported bug: a model
-          // that wrote a markdown report or a JSON payload previously got "not an .html/.svg file" and had
-          // no way to show its own work. html/svg pass through it untouched.
-          let body = (r.kind === "html" || r.kind === "svg") ? r.html : previewTextDocument(r.kind, r.html, r.label);
-          if (r.kind === "html") {
-            // P-PREVIEW.4c (ADR-0096): fold the app's OWN relative assets (css/js/img/fonts) inline so a
-            // MULTI-FILE app renders under the opaque-origin, egress-blocked frame CSP. HTML only (an .svg is
-            // self-contained); best-effort, a read failure just serves the raw HTML (the CSP blocks the ref).
-            try {
-              body = inlinePreviewAssets(body, dirname(toFsPath(target)), {
-                readText: (pp) => readFileSync(pp, "utf8"),
-                readBytes: (pp) => readFileSync(pp),
-              });
-            } catch { /* serve raw HTML on any inlining failure */ }
-            // P-PREVIEW.13: the EARLY environment shim. Injected right after <head>, so it is the FIRST
-            // script in the document and runs BEFORE the page's own code. It hands the page an in-memory
-            // localStorage/sessionStorage (the frame's origin is opaque, so the real ones THROW and an
-            // uncaught throw kills the rest of the script - the "styled but dead page" bug), installs the
-            // error capture early enough to actually see that first throw, and shows a banner when one
-            // happens so a blank frame is never silent. Injection ORDER does not matter here, only
-            // document position, which injectPreviewShim owns.
-            body = injectPreviewShim(body);
-            // P-PREVIEW.6b (ADR-0153): inject the read-only DOM-inspect bridge (inline JS, CSP-allowed; egress
-            // still blocked by connect-src 'none'). Only for HTML: an .svg is self-contained + has no DOM to
-            // inspect. It answers postMessage queries from the LUCID renderer; it never mutates or evals.
-            body = injectPreviewBridge(body);
-            // P-PREVIEW.12: LAST, and only for HTML. The frame CSP allows no remote origins, so a CDN
-            // <script src>, a remote <img>, a webfont or a fetch() dies silently and the user sees a blank
-            // page with no explanation. This banner names what was refused and what to do instead. It runs
-            // after inlining, so anything successfully folded in locally is no longer reported as blocked,
-            // and it is never injected into an .svg (which has no place to put it).
-            body = injectBlockedRefsBanner(body);
-          }
-          body = injectPreviewZoom(body, r.kind === "svg");
-          // svg keeps its own image/svg+xml MIME: served as text/html a browser would render the markup
-          // as text rather than as an image.
-          return new Response(body, { headers: r.kind === "svg" ? { ...headers, "content-type": r.mime } : headers });
-        }
-        const safe = r.error.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]!));
-        return new Response(
-          `<!doctype html><meta charset="utf-8"><body style="margin:0;font:14px system-ui;color:#9aa;background:#0b0b10;padding:1.25rem">Can't preview this file - ${safe}.</body>`,
-          { status: 200, headers },
-        );
-      }
+      if (p === "/api/preview/serve") return previewServeResponse((url.searchParams.get("path") ?? "").trim(), ASK_IMAGES_DIR);
 
       // P-TASK.5 (ADR-0180): live subagent activity for the delegation card. Reads the CURRENT
       // session's subtask transcripts (omp persists each subtask beside the parent session file) -
@@ -6732,18 +6887,11 @@ return Bun.serve({
         // it so the device URL surfaces. Other providers don't read a leading prompt, so leave it undefined.
         // Issue #722: a risk-gated login (Antigravity CLI) starts ONLY with the user's explicit `acceptRisk`
         // from the visible warning; then the broker's `Type "yes"` prompt is answered with exactly that.
-        // P-ULTRA.1 (ADR-0808): a login CUI lockdown refuses (the Google AI Ultra plan) never starts under the
-        // lock, whatever the body says; the refusal is audited like any lockdown egress block.
-        const lockRefusal = lockdownLoginRefusal(id, asksageOnly() || managedAsksageOnly());
-        if (lockRefusal) {
-          emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "oauth-cui-lockdown", reason: `sign-in ${id} refused under CUI lockdown`.slice(0, 200) });
-          return json({ ok: false, error: lockRefusal });
-        }
-        const resolved = await resolveOauthPromptAnswer(id, body);
-        if (!resolved.ok) return json({ ok: false, error: resolved.error });
+        const gate = await oauthLoginGate(id, body);
+        if ("error" in gate) return json({ ok: false, error: gate.error });
         if (isRiskGatedLogin(id)) srv.timeout(req, 0); // the first run fetches Google's agy CLI; can outlast the 60 s idle limit
         // omp owns the secure OAuth flow; the broker stays alive + drained until the callback lands.
-        return json({ ok: true, data: await startOauthBroker(id, resolved.answer) });
+        return json({ ok: true, data: await startOauthBroker(id, gate.answer) });
       }
       // Issue #722: the exact account-risk warning a risk-gated sign-in will ask the user to accept, read from
       // omp (`loginRiskWarning`), or LUCID's fixed copy flagged `source: "fallback"` when omp's text is unreadable.
@@ -7753,7 +7901,7 @@ return Bun.serve({
         return json({ ok: true, data: exportCuiArchive({ dest: typeof b.dest === "string" ? b.dest : undefined, reviewer: typeof b.reviewer === "string" ? b.reviewer : undefined, designation: typeof b.designation === "object" && b.designation ? b.designation : undefined }) });
       }
       if (p === "/api/personal/exports") return json({ ok: true, data: exportHistory() });
-      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId?: unknown; value?: unknown }>(req); if (typeof configId !== "string" || typeof value !== "string") return json({ ok: false, error: "configId and value must be strings" }); const data = await backend.setConfig(configId, value).catch((e) => notTaken(e, () => backend.configOptions)); if (data instanceof Response) return data; if (configId === "model" && collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
+      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId?: unknown; value?: unknown }>(req); if (typeof configId !== "string" || typeof value !== "string") return json({ ok: false, error: "configId and value must be strings" }); const data = await backend.setConfig(configId, value).catch((e) => notTaken(e, () => backend.configOptions)); if (data instanceof Response) return data; if (configId === "model" && runningShare().active) runningShare().refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
       // P-ACP.2 (ADR-0027): ACP session modes (Plan / Agent). GET lists them + the active one;
       // POST {modeId} switches via session/set_mode.
       if (p === "/api/modes") {
@@ -7964,7 +8112,7 @@ return Bun.serve({
         const refused = shutdownRefusal({ client: req.headers.get(CLI_CLIENT_HEADER), attached: uiAttachedAt(uiSeenAt, Date.now()), wakeSpawned: WAKE_SPAWNED });
         if (refused) return new Response(JSON.stringify({ ok: false, error: refused.error }), { status: refused.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: "engine shutdown requested by lucid job wake" });
-        setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+        endEngine();
         return json({ ok: true, data: { stopping: true } });
       }
       // P-WAKE.1 (ADR-0483 item 2): an OS or cloud trigger, through `lucid job wake`. UI token only. It fires only an
@@ -8072,6 +8220,7 @@ return Bun.serve({
           allowed: (ref) => modelAllowed(ref), // the org's model policy covers image models too
         });
         if (!edited.ok) return refuse(edited.error);
+        mustOwn("image-edit");
         const saved = await saveEditedImage(edited, { prompt }, {
           root: askLucidDataRoot(homedir()),
           now: () => Date.now(),
@@ -8705,7 +8854,7 @@ return Bun.serve({
         // best-effort passthrough — a collab failure must never break the local chat stream.
         // P-COLLAB.15: `from` (present for a guest-driven turn) attributes the broadcast; else the host authors it.
         const turnFrom = guestName(from);
-        if (collabManager.active) { try { collabManager.tapUserTurn(prompt, turnFrom); } catch { /* non-fatal */ } }
+        if (runningShare().active) { try { runningShare().tapUserTurn(prompt, turnFrom); } catch { /* non-fatal */ } }
         // P-REATTACH.1 + P-INTERJECT.1: a prompt that arrives while the master turn is RUNNING is an
         // INTERJECTION, not a superseding turn. The old path called backend.prompt() unconditionally,
         // which silently stole the running turn's listener and raced a second session/prompt onto the
@@ -8717,8 +8866,8 @@ return Bun.serve({
         const runPrompt = async (emit: (e: unknown) => void, connectionAbort: AbortSignal) => {
           const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId, guest: turnFrom !== undefined });
           // Sharing observes execution independently of the originating browser connection.
-          const shared = collabManager.active ? backend.attachTurn((event) => {
-            try { collabManager.tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }
+          const shared = runningShare().active ? backend.attachTurn((event) => {
+            try { runningShare().tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }
           }) : undefined;
           try { await execution; }
           catch (e) {
@@ -8766,7 +8915,7 @@ return Bun.serve({
       if (p === "/api/collab/start" && req.method === "POST") {
         const b = await readBody<{ allowEdit?: unknown; favModels?: unknown }>(req);
         // P-REMOTE.11b: snapshot the renderer's favorite models for the guest picker (validated, capped).
-        collabFavModels = Array.isArray(b.favModels) ? b.favModels.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_FAVS) : [];
+        collabFavModels = favModelsOf(b.favModels);
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // fresh inbox per share
         try {
           collabShareEnded = null;
@@ -9241,7 +9390,8 @@ if (!CLI_SPAWNED) backend.startAutomationScheduler();
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
 async function startJobs(): Promise<void> {
-  if (loadJobs().length) {
+  if (owns("jobs")) osTasks.retryRemovals(loadJobs());
+  if (owns("jobs") && loadJobs().length) {
     // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
     keyVaultStatus();
     while (!(await keyringAnswered(keyVaultDir(), 60_000))) { /* asked again */ }
@@ -9270,14 +9420,15 @@ void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not star
 function relayHostDeps(): RelayHostDeps {
   return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand, beside: !!JOB_TASK_OWNER });
 }
-void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
+// While the Rust engine owns the host, it registers it (native/crates/lucid-engine/src/browser_relay.rs).
+if (owns("browser-relay")) void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
   .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })
   .catch((e) => console.warn("[browser-relay] auto registration failed:", e));
 // P-PLUGINS.8 (ADR-0546): the plugins the user left running come back, once, now that the engine serves. Detached:
 // the bind never waits on a plugin; each one gets a bounded retry, and a user's Stop meanwhile cancels its retry.
 // P-WORLDS.HEAL1: first put back any purchased plugin or world that went missing or got damaged (from its backup,
 // through every install gate), so autostart finds it whole. Detached like autostart; startup() never throws.
-void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console.warn("[plugins] autostart failed:", e));
+if (owns("plugins")) void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console.warn("[plugins] autostart failed:", e));
 // ADR-0501: controller lanes the previous engine ran come back idle on their own lane ids and omp sessions (after
 // the child env above is set, so a restored lane is wired like a new one). Detached: the bind never waits on omp;
 // controller routes do (the gate set with controllerDeps), and open when this settles, success or not.

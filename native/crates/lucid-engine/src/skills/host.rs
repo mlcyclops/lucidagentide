@@ -9,23 +9,27 @@
 //! (`spawn_blocking`), as the routes run.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use hyper::StatusCode;
 use hyper::body::Bytes;
-use lucid_base::scanner_sidecar::{GatePolicy, Limits, Scanner, TrustLabel, scan_and_decide};
+use lucid_base::scanner_sidecar::{self, GatePolicy, Limits, Scanner, TrustLabel, scan_and_decide};
+use lucid_session::turn_recovery::snowflake_next;
 use lucid_session::util::slice_utf16;
 use lucid_skills::gov;
 use lucid_skills::host::{Block, DiscoveredSkill, GateDecision};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::runtime::Handle;
 use tokio::time::{Instant, timeout};
 
 use crate::internal::{self, CallError, CommandEvent, CommandMode, InternalCalls};
 use crate::log::log;
+use crate::usage::js;
 
 /// The longest `reason` the event calls take, in UTF-16 units.
 const REASON_MAX: usize = 300;
@@ -34,6 +38,26 @@ const RECORD_WAIT: Duration = Duration::from_secs(30);
 /// The longest `reason` and `findings` of a block, in UTF-16 units. The engine refuses a call over 64 KiB, and one
 /// unit takes at most six bytes there.
 const BLOCK_TEXT_MAX: usize = 4000;
+
+/// `Telemetry.emit` of the window's events: one line of `lucid-events.ndjson`.
+fn append_event(path: &Path, event: &str, fields: &[(&str, &str)]) -> io::Result<()> {
+    let mut line = Map::new();
+    let mut put = |name: &str, value: String| line.insert(name.to_owned(), value.into());
+    put("event_id", snowflake_next());
+    put("ts", js::iso(js::now_ms()));
+    put("event", event.to_owned());
+    put("run_id", snowflake_next());
+    put("session_id", "gui".to_owned());
+    for (name, value) in fields {
+        put(name, (*value).to_owned());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    // One write, so that lines of two writers do not mix.
+    file.write_all(format!("{}\n", Value::Object(line)).as_bytes())
+}
 
 /// Asks `GET /api/chat/status` with the UI token: the status and body of the answer, `None` without one.
 pub(crate) type ChatStatus = Box<
@@ -47,6 +71,8 @@ pub(crate) type AtWork = Box<dyn Fn() -> Option<bool> + Send + Sync>;
 pub(crate) struct SkillsHost {
     scanner: Scanner,
     calls: InternalCalls,
+    /// The event log, where an activation is written down.
+    events: PathBuf,
     /// Set by the front door that serves the group.
     chat_status: OnceLock<ChatStatus>,
     /// Asked first.
@@ -62,10 +88,16 @@ impl std::fmt::Debug for SkillsHost {
 
 impl SkillsHost {
     /// `env` and `folder`, the TypeScript engine's, decide which scanner is started; none is before the first scan.
-    pub(crate) fn new(env: HashMap<String, String>, folder: &Path, calls: InternalCalls) -> Self {
+    pub(crate) fn new(
+        env: HashMap<String, String>,
+        folder: &Path,
+        events: PathBuf,
+        calls: InternalCalls,
+    ) -> Self {
         Self {
             scanner: Scanner::new(env, folder.to_string_lossy(), Limits::default()),
             calls,
+            events,
             chat_status: OnceLock::new(),
             at_work: OnceLock::new(),
         }
@@ -79,6 +111,12 @@ impl SkillsHost {
     /// How [`lucid_skills::host::SkillsHost::turn_running`] asks. The first one given stays.
     pub(crate) fn ask_with(&self, chat_status: ChatStatus) {
         let _ = self.chat_status.set(chat_status);
+    }
+
+    /// The decision of the gate on `text`, with what it found. A scan that cannot be had is a decision too, one
+    /// that blocks.
+    pub(crate) fn decide(&self, text: &str) -> scanner_sidecar::GateDecision {
+        scan_and_decide(&self.scanner, text, &GatePolicy::default())
     }
 
     /// Waits for `call` on this thread.
@@ -104,6 +142,11 @@ impl RequestHost {
             recording: Mutex::default(),
             unasked: OnceLock::new(),
         }
+    }
+
+    /// The engine this request is of.
+    pub(crate) fn engine(&self) -> &SkillsHost {
+        &self.engine
     }
 
     /// Why this request could not ask the engine for the installed skills, the names in use or whether a turn runs.
@@ -160,15 +203,14 @@ fn command_event<'a>(event: &str, fields: &[(&str, &'a str)]) -> Option<CommandE
             name: field("name"),
             reason: slice_utf16(field("reason"), REASON_MAX),
         }),
-        // `skill_activated` is of a route that the TypeScript engine answers.
+        // `skill_activated` goes to the event log, not to that engine.
         _ => None,
     }
 }
 
 impl lucid_skills::host::SkillsHost for RequestHost {
     fn scan(&self, text: &str) -> Result<GateDecision, String> {
-        // A scan that cannot be had is a decision too, one that blocks.
-        let decision = scan_and_decide(&self.engine.scanner, text, &GatePolicy::default());
+        let decision = self.engine.decide(text);
         Ok(GateDecision {
             block: decision.block(),
             reason: decision.reason().to_owned(),
@@ -208,6 +250,13 @@ impl lucid_skills::host::SkillsHost for RequestHost {
     }
 
     fn emit(&self, event: &'static str, fields: &[(&'static str, &str)]) {
+        if event == "skill_activated" {
+            // Best effort: telemetry never stops an activation.
+            if let Err(e) = append_event(&self.engine.events, event, fields) {
+                log(format_args!("skills: {event} was not written down: {e}"));
+            }
+            return;
+        }
         let Some(told) = command_event(event, fields) else {
             return;
         };
