@@ -7350,3 +7350,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** fleet boards, folder list, goal reads, code graph, system reads, store sign-in and the commit panel's status and commit are answered by `lucid-engine-rs`, each in a group of its own (`native/crates/lucid-engine/PORTING.md`); the TypeScript engine still answers all of them under `LUCID_ENGINE_DIRECT=1`.
 - **stubbed:** build-info and net-status stay in TypeScript (no version of one source, no HTTPS client in Rust), as do the routes of `assist` that need a model answer; renewing the store sign-in, the symbol graph and the commit draft are lent to it.
 - **next:** a TLS client for the Rust engine, or leave net-status and the sign-in renewal where they are.
+- **shipped:** the `history` and `settings` groups are merged on `feat/history-engine` and pass a full Windows run; on Windows a project outside home now gets the same session folder name as in TypeScript, and a held session file is named as in use.
+- **stubbed:** restoring an archived chat still reads every head under the sessions root first, because looking in the archive first would answer differently when both folders hold the id.
+- **next:** the head opens the pull request into `staging/rust-integration`.
