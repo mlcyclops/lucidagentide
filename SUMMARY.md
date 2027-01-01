@@ -1,21 +1,21 @@
 # mlcyclops/lucidagentide usage metrics
 
-Last collected 2026-12-31T12:28:31.685Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
+Last collected 2027-01-01T12:56:40.228Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
 
 All counts are downloads, not people. GitHub does not record who downloaded a file, so one person can count many times.
 
 ## Release downloads
 
-Change is measured against the 2026-12-24 snapshot.
+Change is measured against the 2026-12-25 snapshot.
 
 | Release | Product | Published | Installers | Change | Windows | Mac | Linux | Update checks |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| v2.8.4 | Agent | 2026-12-29 | 20 | new | 8 | 4 | 8 | 14 |
+| v2.8.4 | Agent | 2026-12-29 | 80 | new | 44 | 4 | 32 | 17 |
 | v2.8.3 | Agent | 2026-12-29 | 37 | new | 15 | 10 | 12 | 23 |
 | v2.8.2 | Agent | 2026-12-29 | 48 | new | 16 | 15 | 17 | 11 |
 | v2.8.2-beta.6 (pre) | Agent | 2026-12-28 | 14 | new | 5 | 5 | 4 | 8 |
-| v2.8.2-beta.5 (pre) | Agent | 2026-12-25 | 20 | new | 8 | 6 | 6 | 42 |
-| v2.8.2-beta.4 (pre) | Agent | 2026-12-21 | 47 | +20 | 9 | 23 | 15 | 81 |
+| v2.8.2-beta.5 (pre) | Agent | 2026-12-25 | 20 | +18 | 8 | 6 | 6 | 42 |
+| v2.8.2-beta.4 (pre) | Agent | 2026-12-21 | 47 | +0 | 9 | 23 | 15 | 81 |
 | v2.8.2-beta.3 (pre) | Agent | 2026-12-21 | 13 | +0 | 4 | 4 | 5 | 17 |
 | v2.8.2-beta.2 (pre) | Agent | 2026-12-21 | 8 | +0 | 0 | 4 | 4 | 12 |
 | v2.8.2-beta.1 (pre) | Agent | 2026-12-10 | 24 | +0 | 7 | 4 | 13 | 16 |
@@ -32,7 +32,7 @@ Installers include every file someone can install from, so a Windows app that up
 
 ## Clones and views
 
-Traffic was not collected on 2026-12-31: METRICS_TRAFFIC_TOKEN is not set
+Traffic was not collected on 2027-01-01: METRICS_TRAFFIC_TOKEN is not set
 
 No daily clone history yet.
 
