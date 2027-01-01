@@ -594,7 +594,10 @@ impl Session {
                     language: String::new(),
                 });
             }
-            refused => show_fallback(fallback, refused.and_then(|r| r.error), ctx),
+            refused => {
+                let why = refused.and_then(|r| r.error);
+                show_fallback(fallback, why.as_deref(), ctx);
+            }
         }
     }
 
@@ -697,7 +700,7 @@ fn is_file_path(path: &str) -> bool {
 }
 
 /// What the step carries when there is no readable file. `why` is the engine's reason for refusing it.
-fn show_fallback(f: Fallback, why: Option<String>, ctx: &AreaCtx<'_>) {
+fn show_fallback(f: Fallback, why: Option<&str>, ctx: &AreaCtx<'_>) {
     let name = match base_name(&f.path) {
         "" => "Code",
         n => n,
@@ -707,10 +710,7 @@ fn show_fallback(f: Fallback, why: Option<String>, ctx: &AreaCtx<'_>) {
     } else if let Some(patch) = f.patch {
         (format!("{name} - patch"), patch, "diff".to_owned())
     } else {
-        ctx.toast(warn(
-            "Couldn't open the file",
-            why.as_deref().unwrap_or(NO_ANSWER),
-        ));
+        ctx.toast(warn("Couldn't open the file", why.unwrap_or(NO_ANSWER)));
         return;
     };
     ctx.raise(ShellEvent::OpenInIde {

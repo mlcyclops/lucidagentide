@@ -607,7 +607,8 @@ fn the_design_toast_opens_the_doc_or_says_there_is_none() {
 
 #[test]
 fn a_file_that_does_not_open_says_why() {
-    const WHY: &str = "This file is not UTF-8 text, so the editor does not open it: saving it would damage it.";
+    const WHY: &str =
+        "This file is not UTF-8 text, so the editor does not open it: saving it would damage it.";
     for theme in ["lucid-dark", "lucid-light"] {
         for size in [
             WIDE,

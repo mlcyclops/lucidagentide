@@ -1054,8 +1054,14 @@ async fn a_clone_keeps_what_it_did_not_make_and_takes_no_login_from_an_address()
         // "me:made-up-pass", "deploy-1:made@up" and "x-access-token:ghp_madeup1234"
         ("me:made-up-pass", Some("bWU6bWFkZS11cC1wYXNz")),
         ("deploy-1:made%40up", Some("ZGVwbG95LTE6bWFkZUB1cA==")),
-        ("ghp_madeup1234", Some("eC1hY2Nlc3MtdG9rZW46Z2hwX21hZGV1cDEyMzQ=")),
-        ("glpat-madeup1234:", Some("eC1hY2Nlc3MtdG9rZW46Z2xwYXQtbWFkZXVwMTIzNA==")),
+        (
+            "ghp_madeup1234",
+            Some("eC1hY2Nlc3MtdG9rZW46Z2hwX21hZGV1cDEyMzQ="),
+        ),
+        (
+            "glpat-madeup1234:",
+            Some("eC1hY2Nlc3MtdG9rZW46Z2xwYXQtbWFkZXVwMTIzNA=="),
+        ),
         ("org-name", None),
     ] {
         clear();
