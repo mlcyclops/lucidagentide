@@ -10,6 +10,7 @@
 // LUCID_TEST_SESSION_START=all: every case in every place. LUCID_TEST_OMP_INSTALL: a folder with another omp installed.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import TABLE from "./fixtures/session_start_cases.json";
 import { SESSION_START_MS } from "./session_start.ts";
 import { type Call, closeRig, openRig, type Plan, run, sh, subAgent, wait, write, writeBlocked } from "./scripts/session_start/rig.ts";
@@ -23,14 +24,25 @@ const places = TABLE.places.filter((p) => ALL ? !p.container || (process.platfor
 type Case = {
   steps: string[]; places?: string[]; change: Record<string, string | null>; calls?: Call[];
   prompts: number[]; reads: string | null; ms?: number; files?: Record<string, string | null>; subAgentReads?: string;
+  /** The app of this case waits this long for the report, so that what omp says comes first on a busy computer too. */
+  appWaitMs?: number;
 };
+/** session_start.ts with another wait. The guard inside omp gives up 25 s after the last part registered and the app
+ *  SESSION_START_MS after it asked for the session: on a loaded machine the app was first, and the part had no name. */
+function waiting(ms: number): Record<string, string> {
+  const source = readFileSync(new URL("./session_start.ts", import.meta.url), "utf8");
+  const changed = source.replace(/(export const SESSION_START_MS = )[\d_]+;/, `$1${ms};`);
+  if (changed === source) throw new Error("SESSION_START_MS is not where this test changes it");
+  return { "desktop/session_start.ts": changed };
+}
 const cases = TABLE.cases as unknown as Record<string, Case>;
 const at = (p: (typeof TABLE.places)[number]): Plan => ({ container: p.container, checkoutInHome: p.checkout === "in the home folder" });
 
 async function check(start: keyof typeof TABLE.runs, place: (typeof TABLE.places)[number], c: Case): Promise<void> {
   const steps = start === "chat" ? c.steps : c.steps.slice(0, 1);
   const prompts = c.prompts.filter((n) => n <= steps.length);
-  const o = await run({ ...at(place), start, steps, change: c.change, calls: c.calls, look: Object.keys(c.files ?? {}) });
+  const change = c.appWaitMs ? { ...c.change, ...waiting(c.appWaitMs) } : c.change;
+  const o = await run({ ...at(place), start, steps, change, calls: c.calls, look: Object.keys(c.files ?? {}) });
   expect({ prompts: o.prompts, ran: o.ran, blockedRan: o.blockedRan, files: o.looked }).toEqual({ prompts, ran: prompts, blockedRan: [], files: c.files ?? {} });
   if (c.subAgentReads) expect(o.asked).toContain(c.subAgentReads);
   if (c.reads === null) return;
@@ -40,7 +52,7 @@ async function check(start: keyof typeof TABLE.runs, place: (typeof TABLE.places
   expect(reads).toContain(c.reads);
   expect(reads).toContain("Reinstall LUCID to repair it");
   if (start !== "side completion") expect(reads.match(/\(\w+_(?:extension|extensions|gate)\)/g)).toEqual([c.reads]); // that part and no other
-  expect(refused.ms).toBeLessThan(c.ms ?? SESSION_START_MS); // refused by what was reported, not because the wait ran out
+  expect(refused.ms).toBeLessThan(c.appWaitMs ?? c.ms ?? SESSION_START_MS); // refused by what was reported, not because the wait ran out
 }
 
 describe.skipIf(process.platform === "win32")("a session starts when its extensions have reported", () => {

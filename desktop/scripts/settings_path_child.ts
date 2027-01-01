@@ -15,6 +15,10 @@ import { _setSettingsIoForTest, configureSettingsPath, load, onSettingsChanged, 
 
 const { SP_TOKEN: token = "", SP_KEY = "", SP_PORT = "0", SP_URL, SP_NAME = "", SP_WAIT } = process.env;
 _setVaultBackendForTest(SP_KEY ? () => ({ kind: "dpapi", read: () => Buffer.from(SP_KEY, "hex"), create: () => true }) : () => null);
+// These processes are about what one sees of another's writes, which the page cache gives at once. Waiting for the disk
+// after each of a few thousand saves only made the tests as slow as the disk of the machine was busy.
+const noSync = { fsyncSync: (): void => {} };
+_setSettingsIoForTest(noSync);
 const say = (s: string): void => { process.stdout.write(`${s}\n`); };
 const put = (s: GuiSettings, key: string, value: unknown): void => { (s as Record<string, unknown>)[key] = value; save(s); };
 
@@ -52,7 +56,7 @@ if (mode === "owner") {
     effects: () => effects.splice(0).join(" "),
     lapse: () => {
       Date.now = clock;
-      _setSettingsIoForTest({ renameSync: (from, to) => { if (String(to).endsWith(".bak")) Date.now = () => clock() + 3_600_000; renameSync(from, to); } });
+      _setSettingsIoForTest({ ...noSync, renameSync: (from, to) => { if (String(to).endsWith(".bak")) Date.now = () => clock() + 3_600_000; renameSync(from, to); } });
       return "lapse";
     },
     write: writeOwn,
@@ -72,6 +76,7 @@ if (mode === "owner") {
   const inherited = Bun.spawnSync([process.execPath, "-e", "console.log(process.env.LUCID_SETTINGS_TOKEN ?? '')"]).stdout.toString().trim();
   say(JSON.stringify({ left: Object.keys(process.env).filter((k) => k.startsWith("LUCID_SETTINGS_")), inherited, same: await tryIn(process.env.SP_SAME ?? process.env.LUCID_GUI_SETTINGS_FILE!), other: await tryIn(process.env.SP_OTHER!) }));
 }
+commands.ready = () => "ready";
 for await (const line of createInterface({ input: process.stdin })) {
   const [cmd, ...args] = line.split(" ");
   say(await commands[cmd!]!(args));
