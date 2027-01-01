@@ -843,3 +843,28 @@ On purpose different:
   engine before did not say what it had open, or a note is not taken, the next turn tells the user.
 - A goal's checker model is chosen in the TypeScript engine from the models the chat offers, whichever engine has it
   (`listsThere` in `desktop/acp_backend.ts` asks `/api/config`), so the choice is the same.
+
+## The groups `assist`, `model-choice`, `ask` and `image-edit`
+
+What asks a model beside the chat (`src/side/`), the two model choices (`src/settings/model_choice.rs`) and the image
+editor (`src/image_edit.rs`). `bun tests/real_side.ts` sends the same requests to both owners before the real engine.
+
+| TypeScript source | here |
+|---|---|
+| `desktop/explain_command.ts`, `harness/voice/spoken_digest.ts`, `analyzeWork` of `desktop/skill_studio.ts` | `src/side/assist.rs` |
+| `desktop/ask_lucid_service.ts`, `desktop/agent_buddy_service.ts` | `src/side/ask.rs`, over `lucid_features` |
+| `Backend.complete` and `pinSessionModel` of `desktop/acp_backend.ts` | `src/side/`, over `lucid_models::short_answers` |
+| `desktop/image_edit.ts`, `desktop/ask_lucid_images.ts` | `src/image_edit.rs`, over `lucid_features::image_edit` |
+
+What the TypeScript engine holds (the open session, the model list, the fleet, the goal, the knowledge graph, stored
+sessions, the work of the last week) is read with `/internal/side/view`, one named view per call.
+
+Differences:
+
+- A question to Ask Lucid with attached files goes on to the TypeScript engine, which builds their block.
+- The organization's list of models also counts for the keyed request that explains a command.
+- A screen that gives no readable summary sends no picture of it.
+- A cut of a long text drops a character that would be split; the original keeps half of it.
+- The image editor follows no redirect, refuses a linked image folder and reads no file over the output limit.
+- The short-answer process is started by code that repeats `src/chat/launch.rs`. To be shared.
+

@@ -11,24 +11,27 @@ commit in the last column, the one that brought the port in.
 
 | TypeScript source | blob | as of |
 |---|---|---|
+| `desktop/agent_buddy_service.ts` | `c83388c9d0d1d57ccab4830020c844d7d272b3c0` | `90ea84a10c` |
 | `desktop/aos.ts` | `cd2a118cdb719d1538cce0812a46405c7aaa33cb` | `fca777babf` |
+| `desktop/ask_lucid.ts` | `0e107f55633fac7592ed955b2143ec3b42910e1a` | `90ea84a10c` |
 | `desktop/ask_lucid_actions.ts` | `3a76b35d1edd9ef5d88647d36b0b1069ef2b8a59` | `c02b8bbcf0` |
 | `desktop/ask_lucid_briefing.ts` | `8720724621b702952acde4bb0ee4afe3ecb6723a` | `15553c74a0` |
 | `desktop/ask_lucid_features.ts` | `18c714d73b6c8e6882f84522c345a47a72944ef0` | `d961498a14` |
 | `desktop/ask_lucid_followups.ts` | `5d6f686d987e2b00428373e13ee86ef1d3b6a811` | `d961498a14` |
 | `desktop/ask_lucid_screen.ts` | `c3f7dd2167ae4154ec0aea8a0b3592cfe0a4b8bb` | `15553c74a0` |
+| `desktop/ask_lucid_service.ts` | `66583abeb678377d81a6587223846ab71c2d33a3` | `90ea84a10c` |
+| `desktop/ask_lucid_shot.ts` | `b88007db7a0de6e89aa406583a6c1f7e5a88a611` | `90ea84a10c` |
 | `desktop/browser_control.ts` | `8e71cf96f5b5710c918092ecd3b388ef9f89c94c` | `71d22c03f8` |
 | `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/eval_metrics_log.ts` | `037ed091abf1e61d615bf2b35b6cab26335fd695` | `c7fbd4fe54` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
 | `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
+| `desktop/image_edit.ts` | `e27019d150a057b3267864cdbf8940983d03ba26` | `652d1decc6` |
 | `desktop/lane_channel.ts` | `4dcb71a1f505063105873a09f990b5c0a33488ab` | `c7fbd4fe54` |
 | `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
 | `desktop/tool_approval.ts` | `f6b0fe8337cc2eb22ea899edca7484f9f0b4e0e6` | `c7fbd4fe54` |
 | `desktop/update_lanes.ts` | `b6618fefbc336daedd2c032bb6545e6008a3add8` | `9ec6726ba8` |
-| `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
-| `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 | `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
 | `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
 | `desktop/vault_env_import.ts` | `c2bab1f7dbc3efb5338275d51a7f637c39c3070b` | `6984c7b88c` |
@@ -39,9 +42,11 @@ commit in the last column, the one that brought the port in.
 | `harness/brief/eval_metrics_report.ts` | `9e680943be3d3c51455cfc403564936e7f286564` | `c7fbd4fe54` |
 | `harness/brief/eval_report.ts` | `0edcabf6b927ec5b6e750441ff0f893fb32973ae` | `c7fbd4fe54` |
 | `harness/brief/evals.ts` | `c363123d196dc729601ca8842ca42fa4e22c006a` | `c7fbd4fe54` |
+| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
 | `harness/memory/eval_metrics_ingest.ts` | `ada064a3e22b6bdf28684838c2909268e2b11148` | `c7fbd4fe54` |
 | `harness/memory/latency_ingest.ts` | `eca35611c0c5f8948e0632ba025f52182a7b2fd9` | `c7fbd4fe54` |
-| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
+| `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
+| `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 
 ## Shared
 
