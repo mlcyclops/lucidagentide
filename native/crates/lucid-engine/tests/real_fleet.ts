@@ -71,7 +71,9 @@ async function run(by: Owner): Promise<Seen[]> {
 
   const out: Seen[] = [];
   await L.run(async () => {
-    const door = await L.start({ fleet: by });
+    // The groups that switch together (TOGETHER in tools/engine_owners.ts).
+    const owners = { fleet: by, "fleet-goal": by, jobs: by };
+    const door = await L.start(owners);
     /** An answer as the window reads it: JSON, or the lines of a stream without those that depend on the moment. */
     const read = async (what: string, response: Promise<Response>): Promise<unknown> => {
       const r = await response;
@@ -200,9 +202,14 @@ async function run(by: Owner): Promise<Seen[]> {
     // The engine is told to end, as `lucid job wake` tells the one it started: the whole program ends, and of the
     // lanes what the TypeScript engine ends of its own.
     const wake = { "x-lucid-client": "job-wake" };
-    const started = await L.start({ fleet: by }, {}, { LUCID_ENGINE_WAKE_SPAWNED: "1" });
+    // "ask" stays with TypeScript here: its Ask Lucid reads the lanes and the goal from whoever has them.
+    const started = await L.start({ ...owners, ask: "typescript" }, {}, { LUCID_ENGINE_WAKE_SPAWNED: "1" });
     const last = idOf(await (await L.ask("POST", "/api/fleet/spawn", { cwd: L.ws, name: "last" }, wake)).json());
     await until("the last lane", async () => (await (await L.ask("GET", "/api/fleet/status", undefined, wake)).json() as { data: { lanes: Lane[] } }).data.lanes.find((l) => l.id === last && l.status !== "starting" && l.status !== "working"));
+    const set = await (await L.ask("POST", "/api/fleet/goal", { title: "Ship it", criteria: ["tests pass"], maxUsd: 1, maxHours: 1 }, wake)).json();
+    const added = await (await L.ask("POST", "/api/fleet/goal/task", { title: "Run it", prompt: "say", outputContract: "words", checks: ["read"], assignee: last }, wake)).json() as { ok: boolean };
+    const seen = await (await L.ask("POST", "/api/ask-lucid", { text: "What is the goal?" }, wake)).json() as { data?: { seen?: { lanes?: number; tasks?: number } } };
+    check(`Ask Lucid reads the lane and the goal of ${by}`, seen.data?.seen?.lanes === 1 && seen.data.seen.tasks === 1, { set, added, seen });
     const answer = await (await L.ask("POST", "/api/engine/shutdown", undefined, wake)).json();
     const code = await Promise.race([started.exited, Bun.sleep(15_000).then(() => "it runs on")]);
     check(`told to end, the program ends: ${by}`, code === 0, { code, answer });

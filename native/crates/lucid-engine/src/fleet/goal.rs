@@ -15,7 +15,7 @@ use lucid_features::aos::{AOS_INTERVAL_S, AosSnapshot, AosTurnOutcome};
 use lucid_features::fleet_goal::{DispatchTicket, FleetGoal, FleetGoalDeps};
 use lucid_features::lanes::manager::{LaneManager, Sink};
 use lucid_features::lanes::view::LaneEvent;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::FleetGroup;
 use crate::local::{Asked, Local, Outcome, body_json};
@@ -100,6 +100,11 @@ impl FleetGoalGroup {
             tell,
         });
         goal
+    }
+
+    /// The goal as `GET /api/fleet/goal` answers it.
+    pub(crate) fn snapshot(&self) -> Value {
+        json!(locked(&self.goal()).snapshot())
     }
 
     fn change(

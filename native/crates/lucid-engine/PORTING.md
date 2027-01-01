@@ -289,40 +289,50 @@ The lane routes of `desktop/dev.ts` over `lucid_features::lanes`: `status`, `spa
 `model`, `promote`, `demote`, `promoted`, `transcript`, `update-check`, `stop-for-update`, `commit-install`. The
 owner table gives the group to the TypeScript engine. The goal routes and `/api/session-health` are not in it.
 
-The lanes' calls (their channel routes) stay with the TypeScript engine, so it has their keys: this program
-registers each over `/internal/lanes/channel` before the lane starts (no answer, no lane), takes it back when the lane
-goes, and registers all again after that engine started again. A lane that is this program's own child gets a key the
-same way and no agent token.
+It switches together with `fleet-goal` and `jobs`, and only with `share-host` on this side too (`TOGETHER` and `NEEDS`
+in `tools/engine_owners.ts`): a share hosted by the TypeScript engine cannot act on lanes of this program.
 
-Not in the group yet, so it must not be switched: write claims shared with `/api/checkout/write`, the lane writes of
-the TypeScript engine's own tools, goal, jobs and controller as requests to these routes, the lane's card, folder and
-session for the channel routes that name them (`/api/agent/beat`, `tool-approval`, `web-read`, `/api/git/exec`: the
-TypeScript engine refuses all but the first for a lane it does not run, and the beat does not reach the stall ladder),
-and the state files' claims in the owner table.
+With the group here, both sides talk over internal calls:
+
+- The TypeScript engine runs no lane manager. This program pushes the rows, sessions and events of the lanes to
+  `/internal/fleet/state` (`fleet/push.rs`), which `desktop/rust_lanes.ts` holds for the attention list, guests of a
+  share and the rules for one shared checkout. For the rest it asks `/internal/fleet/ask` (`fleet/door.rs`): status,
+  transcript, git scope, health, answers, guest prompts, stop, full auto, and the agents' web reads and calls.
+- The lanes' calls (their channel routes) stay with the TypeScript engine, so it has their keys: this program
+  registers each over `/internal/lanes/channel` before the lane starts (no answer, no lane), takes it back when the
+  lane goes, and registers all again after that engine started again. A lane that is this program's own child gets a
+  key the same way and no agent token.
+- What a lane needs of the TypeScript engine (web search rules, preface, writes of its tools, notes carried over,
+  the master session) is asked over `/internal/lanes/host`.
+
+The lanes open when the TypeScript engine comes up while this program has them, and held ones are taken back then.
+A change of owner waits while a lane works. An engine that `lucid job wake` started leaves the held lanes alone when
+another engine on the data folder runs them, on both sides.
 
 Where this differs:
 
-- Nothing is read or started before the first request; that request takes back the held lanes. `status` never says
-  `restoring`.
+- `status` never says `restoring`.
 - The block of the staged files comes from the TypeScript engine's `/internal/chat/ask`, which also refuses a model
   with no account and tells of guests who watch.
 - A dismissed controller lane is not forgotten by the controller.
 - A clone that git stops at a redirect is refused; the window is told to paste the new address.
 - Every holder here runs from the install folder, so a committed install refuses every held start.
+- Write claims of `/api/checkout/write` stay with the TypeScript engine while it has the chat; a lane's write there
+  is noted here.
 
 `tests/real_fleet.ts` runs every lane route against this program with the group `fleet` off and again with it on, the
 same scripted omp both times, and prints where the answers differ (`bun native/crates/lucid-engine/tests/real_fleet.ts`,
-with this program and `lucid-holder` built). On purpose: the permission card of a Rust lane shows what runs, and its
-`kind` is the tool's name, where TypeScript names the tool and gives `execute`; TypeScript answers `remove` with an empty
-`ended`; a new lane's first views have the repository at once; a `queue/move` with no `index` TypeScript answers ok and this
-program refuses. The machine's load is read on Linux only, so elsewhere no lane is refused for pressure.
+with this program and `lucid-holder` built). `tests/real_jobs_switch.ts` changes the owner there and back with a lane
+running. On purpose: the permission card of a Rust lane shows what runs, and its `kind` is the tool's name, where
+TypeScript names the tool and gives `execute`; TypeScript answers `remove` with an empty `ended`; a new lane's first
+views have the repository at once; a `queue/move` with no `index` TypeScript answers ok and this program refuses. The
+machine's load is read on Linux only, so elsewhere no lane is refused for pressure.
 
 ## The group `fleet-goal`
 
 `fleet/goal.rs`: `/api/fleet/goal*` over `lucid_features::fleet_goal`, off in the built-in table. Its agents are the
-lanes of the group `fleet`, so switch the two together: with `fleet` on the TypeScript side this group sees no agents
-and dispatches nothing. The goal is read and its heartbeat starts at the first request, and no beat is taken before the
-lanes are open. Before the switch, `desktop/dev.ts` must take the orbit view's goal from this program.
+lanes of the group `fleet`, so the two switch together. The goal is read and its heartbeat starts at the first request,
+and no beat is taken before the lanes are open.
 
 ## The group `fleet-boards`
 

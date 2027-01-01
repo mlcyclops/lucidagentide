@@ -447,7 +447,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             switch
                 .guards()
                 .also_busy(move || working.busy().map(ToOwned::to_owned));
-            let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
+            let goal = Arc::new(FleetGoalGroup::new(Arc::clone(&fleet), &group.home));
             let jobs_config = jobs_config(&group, &command, &told);
             let jobs = JobsGroup::new(
                 jobs_config,
@@ -466,9 +466,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             door = door
                 .with_calls_back(&internal, Arc::clone(&told_to_end))
                 .with_jobs_back(Arc::clone(&jobs))
-                .with_fleet_back(Arc::clone(&fleet));
+                .with_fleet_back(Arc::clone(&fleet), Arc::clone(&goal));
             locals.push(jobs);
-            locals.push(Arc::new(goal));
+            locals.push(goal);
             locals.push(fleet);
             locals.push(workspaces);
             locals.push(sign_in);

@@ -3531,7 +3531,7 @@ async function sideView(view: SideView, arg: string): Promise<unknown> {
       return { ...info, buddy: recommendBuddyModel(info.options, info.current)?.value ?? "", restarts: backend.restartCount };
     }
     case "status": return (rustLanes ?? fleet).status();
-    case "goal": return fleetGoal.snapshot();
+    case "goal": return rustLanes ? rustLanes.goal() : fleetGoal.snapshot();
     case "knowledge": return (await retrieveKnowledge({ query: arg, mode: "compiled", k: 4, compiled: { store: await kbStore() } })).items;
     case "sessions": return (await listSessions(undefined, undefined, { spokes: laneSessionNames(), show: true })).sessions;
     case "tail": return sessionMessages(arg, 8);
@@ -8292,7 +8292,7 @@ return Bun.serve({
         const answer = (phase?: (e: { type: "phase"; phase: string; model?: string }) => void) => answerAskLucid(q.text, sanitizeHistory(b.history), {
           onPhase: (p, model) => phase?.({ type: "phase", phase: p, ...(model ? { model } : {}) }),
           fleetStatus: () => (rustLanes ?? fleet).status(),
-          orbit: () => fleetGoal.snapshot(),
+          orbit: () => rustLanes ? rustLanes.goal() : fleetGoal.snapshot(),
           knowledge: async (query) => (await retrieveKnowledge({ query, mode: "compiled", k: 4, compiled: { store: await kbStore() } })).items,
           scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
           // P-ASKLUCID.MODEL1: the newest small-tier model omp has offered here for the picker's provider (Haiku 5.5,

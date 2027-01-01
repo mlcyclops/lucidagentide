@@ -39,7 +39,7 @@ import { base64Bytes, parseImageDataUrl } from "./renderer/image_data_url.ts"; /
 export interface AskDeps {
   /** The `/api/fleet/status` payload. */
   fleetStatus(): Promise<unknown>;
-  /** The `/api/fleet/goal` snapshot. */
+  /** The `/api/fleet/goal` snapshot, or a promise of it. */
   orbit(): unknown;
   /** Knowledge graph hits for the question (`retrieveKnowledge(...).items`). */
   knowledge(query: string): Promise<unknown>;
@@ -233,7 +233,7 @@ export async function answerAskLucid(question: string, history: readonly AskTurn
 
   let orbitText: string;
   try {
-    orbitRaw = deps.orbit();
+    orbitRaw = await deps.orbit();
     const o = orbitContext(orbitRaw);
     orbitText = o.text;
     seen.tasks = o.tasks;

@@ -72,6 +72,8 @@ export class RustLanes {
     return { turns: said.turns, live: turn };
   }
 
+  /** The fleet goal, which is the Rust engine's with the lanes (`fleet-goal` switches with `fleet`). */
+  async goal(): Promise<unknown> { return await this.ask({ op: "goal" }); }
   async gitScope(laneId: string): Promise<LaneGitScope | null> { return await this.ask({ op: "gitScope", laneId }) as LaneGitScope | null; }
   async healthReport(): Promise<LaneHealth[]> { return await this.ask({ op: "healthReport" }) as LaneHealth[]; }
   async healthTick(): Promise<{ laneId: string; action: "probe" | "recover"; reason: string }[]> {

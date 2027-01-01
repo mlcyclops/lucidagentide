@@ -44,6 +44,7 @@ use crate::chat::stream::Lines;
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
 use crate::file_body::{Pieces, Slice};
+use crate::fleet::goal::FleetGoalGroup;
 use crate::fleet::{self, FleetGroup};
 use crate::history::{self, History};
 use crate::incidents::{self, Incidents};
@@ -202,8 +203,8 @@ pub struct FrontDoor {
     end: Arc<Notify>,
     /// The group `jobs`, which the TypeScript engine asks to move jobs.
     jobs_back: Option<Arc<JobsGroup>>,
-    /// The group `fleet`, which the TypeScript engine asks about its lanes.
-    fleet_back: Option<Arc<FleetGroup>>,
+    /// The groups `fleet` and `fleet-goal`, which the TypeScript engine asks about its lanes and their goal.
+    fleet_back: Option<(Arc<FleetGroup>, Arc<FleetGoalGroup>)>,
     /// The group `personal`, whose door the TypeScript engine comes in by.
     personal: Option<Arc<Personal>>,
     /// Opens the routes of `locals`.
@@ -389,10 +390,10 @@ impl FrontDoor {
         self
     }
 
-    /// Takes the TypeScript engine's questions about the lanes of `fleet`.
+    /// Takes the TypeScript engine's questions about the lanes of `fleet` and the goal over them.
     #[must_use]
-    pub fn with_fleet_back(mut self, fleet: Arc<FleetGroup>) -> Self {
-        self.fleet_back = Some(fleet);
+    pub fn with_fleet_back(mut self, fleet: Arc<FleetGroup>, goal: Arc<FleetGoalGroup>) -> Self {
+        self.fleet_back = Some((fleet, goal));
         self
     }
 
@@ -1460,14 +1461,18 @@ impl FrontDoor {
     /// The TypeScript engine asks the lanes while this program has them. An answer may wait for a person.
     fn start_lanes_ask(&self, request: Request<Incoming>) -> Result<Started, Refusal> {
         self.called_back(&request)?;
-        let fleet = self.fleet_back.as_ref().ok_or(Refusal::Forbidden)?;
+        let (fleet, goal) = self.fleet_back.as_ref().ok_or(Refusal::Forbidden)?;
         if !self.owners.borrow().is_ours("fleet") {
             return Err(Refusal::Forbidden);
         }
-        let fleet = Arc::clone(fleet);
+        let (fleet, goal) = (Arc::clone(fleet), Arc::clone(goal));
         Ok(self.answer_back(request, move |body| {
-            let asked = serde_json::from_slice(body).map_err(|e| e.to_string());
-            match asked.and_then(|asked| fleet.asked(&asked)) {
+            let asked: Result<serde_json::Value, _> =
+                serde_json::from_slice(body).map_err(|e| e.to_string());
+            match asked.and_then(|asked| match asked["op"].as_str() {
+                Some("goal") => Ok(goal.snapshot()),
+                _ => fleet.asked(&asked),
+            }) {
                 Ok(data) => serde_json::json!({ "ok": true, "data": data }),
                 Err(error) => serde_json::json!({ "ok": false, "error": error }),
             }
