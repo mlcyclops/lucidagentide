@@ -321,10 +321,17 @@ fn nested_repository(git: &HostGit, dir: &str) -> Result<Option<String>, String>
 /// not work) onto its branch: the commit, or `None` when there was none.
 fn snapshot(git: &HostGit, wt: &LaneWorktree, message: &str) -> Result<Option<String>, String> {
     let path = wt.path.as_str();
+    // `--untracked-files=normal` whatever the user set: with status.showUntrackedFiles=no a new file
+    // would be missing here and deleted by the removal.
     let status = plain_run(
         git,
         path,
-        &["status", "--porcelain", "--ignore-submodules=dirty"],
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=dirty",
+        ],
     );
     if !status.ok {
         return Err(format!(
@@ -366,6 +373,52 @@ fn snapshot(git: &HostGit, wt: &LaneWorktree, message: &str) -> Result<Option<St
     Ok((!head.is_empty()).then_some(head))
 }
 
+/// Why the folder at `wt.path` is no longer the lane's worktree on its branch. Only that worktree is
+/// removed: a folder that was replaced is somebody else's files, and one whose HEAD left the branch
+/// may hold commits nothing else reaches. git is asked inside the folder, so a replacement cannot
+/// pass on the repository's records.
+fn not_the_worktree(git: &HostGit, wt: &LaneWorktree) -> Option<String> {
+    let path = wt.path.as_str();
+    let dirs = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let mut asked = dirs.to_vec();
+    asked.insert(2, "--show-toplevel");
+    let inside = plain_run(git, path, &asked);
+    if !inside.ok {
+        let why = last_line(&inside.err);
+        return Some(format!("git could not read the worktree: {why}"));
+    }
+    let root = plain_run(git, &wt.root, &dirs);
+    if !root.ok {
+        let why = last_line(&root.err);
+        return Some(format!("git could not read {}: {why}", wt.root));
+    }
+    let mut lines = inside.out.lines();
+    let top = lines.next().unwrap_or_default();
+    let common = lines.next().unwrap_or_default();
+    let same = |a: &str, b: &str| {
+        fs::canonicalize(a).is_ok_and(|a| fs::canonicalize(b).is_ok_and(|b| a == b))
+    };
+    if !same(top, path) || !same(common, &root.out) {
+        return Some(format!(
+            "the folder at {path} is no longer the worktree of {}, so LUCID left it as it is.",
+            wt.root
+        ));
+    }
+    let head = plain_run(git, path, &["symbolic-ref", "-q", "HEAD"]).out;
+    let branch = wt.branch.as_str();
+    if head.strip_prefix("refs/heads/") == Some(branch) {
+        return None;
+    }
+    let on = if head.is_empty() {
+        "on no branch (detached HEAD)".to_owned()
+    } else {
+        format!("on {}", head.replacen("refs/heads/", "", 1))
+    };
+    Some(format!(
+        "the worktree is {on}, not on {branch}, so it stays at {path}. Switch it back or keep that work from a terminal, then close the lane again."
+    ))
+}
+
 /// Ends a lane's worktree and keeps its branch. Uncommitted work is first committed onto the branch
 /// as one snapshot commit, so removing the folder loses nothing; only then is the worktree removed.
 /// Gives the snapshot's id, or `None` when the worktree was clean or already gone.
@@ -381,6 +434,9 @@ pub fn close_lane_worktree(
 ) -> Result<Option<String>, String> {
     let mut commit = None;
     if Path::new(&wt.path).exists() {
+        if let Some(why) = not_the_worktree(git, wt) {
+            return Err(why);
+        }
         commit = snapshot(git, wt, message)?;
         plain_run(git, &wt.root, &["worktree", "remove", "--force", &wt.path]);
         discard(Path::new(&wt.path));

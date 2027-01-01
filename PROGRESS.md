@@ -7392,3 +7392,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.5): the Rust engine answers the lane routes (spawn, turns, queue, cards, auto, review, promote, watch, update) as the group `fleet`, off in the owner table; a lane can start on a clone, a worktree or a recorded session.
 - Stubbed: the group must not be switched yet: no lane channel at the front door, write claims are not shared, the TypeScript tools, goal, jobs and controller still use their own lanes.
 - Next (P-FLEET-RS.6): the lanes' channel and endpoint file at the front door, then the TypeScript engine as a client of these routes.
+- Shipped (fix/lane-worktree-files, both languages): closing a lane's worktree asks git for untracked files whatever the user set, and removes the folder only while it is still that worktree on its branch.
+- Stubbed: ignored files are still deleted with the folder, without a word to the user.
+- Next (P-FLEET-RS.6): the lanes' channel keys registered with the TypeScript engine.

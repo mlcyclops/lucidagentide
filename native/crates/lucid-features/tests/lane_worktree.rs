@@ -313,6 +313,7 @@ fn scenario(side: &mut Side) {
     refusals(side);
     work(side);
     undone_and_remote(side);
+    unlisted_and_replaced(side);
     kept_worktrees(side);
 }
 
@@ -394,6 +395,56 @@ fn work(side: &mut Side) {
     assert_eq!(side.close(&clean)["commit"], Value::Null);
     side.state(&repo);
     assert!(!marker.exists(), "a hook ran");
+}
+
+/// A new file git's settings hide from `status`, and folders that are no longer the lane's worktree.
+fn unlisted_and_replaced(side: &mut Side) {
+    let repo = side.scratch.repo("hidden");
+    side.scratch
+        .git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+    let wt = side.create(&repo, "untracked");
+    let path = PathBuf::from(wt["path"].as_str().expect("path"));
+    write(&path, "new.md", "agent work\n");
+    let closed = side.close(&wt);
+    assert!(closed["commit"].is_string(), "{closed}");
+    let files = side.branch(&repo, wt["branch"].as_str().expect("branch"));
+    assert!(files.contains("new.md"), "{files}");
+
+    for how in ["repository", "outer", "detached", "branch"] {
+        let repo = side.scratch.repo(how);
+        let wt = side.create(&repo, how);
+        let path = PathBuf::from(wt["path"].as_str().expect("path"));
+        let git = |side: &Side, at: &Path, args: &[&str]| side.scratch.git(at, args);
+        match how {
+            "repository" => {
+                fs::remove_dir_all(&path).expect("removed");
+                fs::create_dir_all(&path).expect("dir");
+                git(side, &path, &["init", "-q", "-b", "main"]);
+            }
+            "outer" => {
+                // The folder that holds the lanes' folders is a repository of its own.
+                let beside = repo.with_extension("lucid-worktrees");
+                git(side, &beside, &["init", "-q", "-b", "outer"]);
+                git(
+                    side,
+                    &beside,
+                    &["commit", "-q", "--allow-empty", "-m", "outer"],
+                );
+                fs::remove_dir_all(&path).expect("removed");
+                fs::create_dir_all(&path).expect("dir");
+            }
+            "detached" => {
+                git(side, &path, &["checkout", "-q", "--detach"]);
+            }
+            _ => {
+                git(side, &path, &["checkout", "-q", "-b", "elsewhere"]);
+            }
+        }
+        write(&path, "keep.md", "kept\n");
+        let closed = side.close(&wt);
+        assert_eq!(closed["ok"], false, "{how}: {closed}");
+        assert!(path.join("keep.md").exists(), "{how}");
+    }
 }
 
 /// A lane that never started, and remote controller lanes.
