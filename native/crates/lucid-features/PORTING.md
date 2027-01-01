@@ -24,6 +24,8 @@ commit in the last column, the one that brought the port in.
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
 | `desktop/lane_review.ts` | `dbd39876bffe359eb9594221717aa4304ea483be` | `28d76640b6` |
 | `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
+| `desktop/lane_worktree.ts` | `6e226cf275fbed2adac230f7c760d93fd1beeffa` | `c5788a063b` |
+| `desktop/controller/remote_policy.ts` | `7c041530f73e9f731c03204f370b5839fd2bb2dd` | `c5788a063b` |
 | `desktop/lane_channel.ts` | `4dcb71a1f505063105873a09f990b5c0a33488ab` | `c7fbd4fe54` |
 | `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
 | `desktop/tool_approval.ts` | `f6b0fe8337cc2eb22ea899edca7484f9f0b4e0e6` | `c7fbd4fe54` |
