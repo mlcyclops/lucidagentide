@@ -46,7 +46,7 @@ use lucid_models::omp_start::Omp;
 use serde_json::{Value, json};
 
 pub use event::{TurnEvent, Usage};
-pub use own_settings::CHANGES_SETTINGS;
+pub use own_settings::{CHANGES_SETTINGS, MAY_CHANGE_SETTINGS};
 pub use question::{Argument, Choice, Command, Meaning, Question};
 pub use rule::{Network, Policy, Rules};
 pub use text::Text;
@@ -114,6 +114,22 @@ enum Grant {
     Programs(HashSet<String>, u8),
     /// This very call again: its programs cannot be told.
     Call(Option<Value>),
+    /// Whatever else is done in the debugger's session: an expression or a breakpoint starts no program.
+    DebugSession,
+}
+
+/// Whether a call of the debugger starts a program under it; `None` for a call of another tool.
+fn starts_debugging(tool: Option<&str>, arguments: Option<&Value>) -> Option<bool> {
+    let action = || {
+        arguments
+            .and_then(|a| a["action"].as_str())
+            .unwrap_or_default()
+    };
+    (tool == Some("debug")).then(|| {
+        ["launch", "attach"]
+            .iter()
+            .any(|start| action().eq_ignore_ascii_case(start))
+    })
 }
 
 impl Grant {
@@ -125,8 +141,9 @@ impl Grant {
         }
     }
 
-    fn covers(&self, command: &Command, arguments: Option<&Value>) -> bool {
+    fn covers(&self, command: &Command, tool: Option<&str>, arguments: Option<&Value>) -> bool {
         match self {
+            Self::DebugSession => starts_debugging(tool, arguments) == Some(false),
             Self::Programs(programs, reach) => {
                 !command.programs.is_empty()
                     && command.reach <= *reach
@@ -198,6 +215,10 @@ pub struct Decision {
 pub trait Judge: Send + Sync {
     /// What to do about `request`.
     fn judge(&self, request: Request<'_>) -> Verdict;
+    /// Whether the organization's policy denies a program of `command` as it stands now.
+    fn denied_now(&self, _command: &Command) -> bool {
+        false
+    }
     /// A person chose [`Meaning::Program`] or [`Meaning::Everything`] for `command`.
     fn remember(&self, command: &Command, meaning: Meaning);
     /// Record a decision.
@@ -422,8 +443,17 @@ impl Live {
         }
     }
 
-    fn allowed_for_turn(&self, command: &Command, arguments: Option<&Value>) -> bool {
-        !command.always_ask && self.grants.iter().any(|g| g.covers(command, arguments))
+    fn allowed_for_turn(
+        &self,
+        command: &Command,
+        tool: Option<&str>,
+        arguments: Option<&Value>,
+    ) -> bool {
+        !command.always_ask
+            && self
+                .grants
+                .iter()
+                .any(|g| g.covers(command, tool, arguments))
     }
 
     fn take(&mut self, id: &str) -> Option<Parked> {
@@ -588,7 +618,11 @@ impl Inner {
             (_, Verdict::Refuse { reason }, _) => (Err(refusal), Decided::Rule(reason)),
             (_, Verdict::Allow { reason }, Some(once)) => (Ok(once), Decided::Rule(reason)),
             (Ok(live), Verdict::AskCommand(command), Some(once))
-                if live.allowed_for_turn(&command, asked.arguments.as_ref()) =>
+                if live.allowed_for_turn(
+                    &command,
+                    asked.tool.as_deref(),
+                    asked.arguments.as_ref(),
+                ) =>
             {
                 (Ok(once), Decided::Turn)
             }
@@ -1035,6 +1069,12 @@ impl Turns {
             ..
         } = parked;
         let command = question.command.as_ref();
+        // The rules again: what the organization forbade while the card was open does not run.
+        let forbidden = command.is_some_and(|c| {
+            !c.reason.ends_with("denied by your organization's policy")
+                && self.inner.judge.denied_now(c)
+        });
+        let choice = choice.filter(|_| !forbidden);
         let meaning = choice.as_ref().map_or(Meaning::Refuse, |c| c.meaning);
         let sent = responder.respond(match &choice {
             Some(choice) => asked.reply(&question, choice),
@@ -1045,11 +1085,19 @@ impl Turns {
         } else {
             live.send(TurnEvent::QuestionGone(question.id.clone()));
         }
+        let debugging = starts_debugging(asked.tool.as_deref(), asked.arguments.as_ref());
+        // A new program under the debugger is a new session: what was allowed of the last one does not cover it.
+        if sent && meaning != Meaning::Refuse && debugging == Some(true) {
+            live.grants.retain(|g| !matches!(g, Grant::DebugSession));
+        }
         if let (true, Meaning::Turn, Some(command)) = (sent, meaning, command)
             && !command.always_ask
         {
             live.grants
                 .push(Grant::of(command, asked.arguments.as_ref()));
+            if debugging.is_some() {
+                live.grants.push(Grant::DebugSession);
+            }
         }
         drop(slot);
         if let (true, Meaning::Program | Meaning::Everything, Some(command)) =

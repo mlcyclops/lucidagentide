@@ -2,108 +2,424 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Whether a call changes the files that decide what the agent may do: LUCID's own settings and those of omp. The
-//! sandbox leaves the home folder open, so a person is asked, whatever else is allowed (`harness/omp/own_settings.ts`).
+//! sandbox leaves the home folder open, so a person is asked, whatever else is allowed (`harness/omp/own_settings.ts`,
+//! with the same cases). A path is compared where it leads, links followed. A command is read as text; one that hides
+//! the name of the file is not found here and is rated as any other.
 //!
-//! A command is read as text. One that hides the name of the file is not found here; it is rated as any other.
+//! An agent folder that only one of the user's env files names is not known here; the TypeScript engine reads them.
 
-use std::path::{Path, PathBuf};
+use std::collections::VecDeque;
+use std::path::{Component, Path, PathBuf};
 
+use lucid_policy::managed_config::env_value;
 use serde_json::Value;
 
 use super::places::patch_file;
-use crate::util::js_trim;
+use crate::util::{is_js_ws, js_trim};
 
 /// For the person and for the agent.
 pub const CHANGES_SETTINGS: &str = "it changes the settings of LUCID or of the agent";
+/// For a command that only names one: a commit message, or a file of the project with such a name.
+pub const MAY_CHANGE_SETTINGS: &str = "it may change the settings of LUCID or of the agent";
 
-/// LUCID's, wherever they are.
+/// LUCID's own: anywhere but in the project.
 const LUCIDS: [&str; 4] = [
     "lucid-exec.json",
     "lucid-egress.json",
     "lucid-whitelist.json",
     "lucid-gui.json",
 ];
-/// Others, in a folder `.omp` or in the agent's folder below one.
+/// In a folder `.omp`, or in an agent folder below one; so is `lucid-*.json`.
 const OTHERS: [&str; 4] = ["config.yml", "config.yaml", "settings.json", "gui.json"];
+/// Only in the user's own folders of omp: its MCP servers, its models, its environment.
+const USERS: [&str; 4] = ["mcp.json", "models.yml", "models.yaml", ".env"];
 /// The arguments that name what a tool changes.
-const PLACES: [&str; 7] = [
+const PLACES: [&str; 12] = [
     "path",
     "paths",
     "rename",
     "file_path",
     "destination",
-    "input",
-    "_input",
+    "file",
+    "new_name",
+    "target_file",
+    "uri",
+    "filename",
+    "source",
+    "to",
 ];
 
-fn is_own(path: &str) -> bool {
-    let path = path.replace('\\', "/").to_ascii_lowercase();
-    let mut up = path.split('/').filter(|p| !matches!(*p, "" | ".")).rev();
-    let name = up.next().unwrap_or_default();
-    if LUCIDS.contains(&name) {
-        return true;
+/// How a command names the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Named {
+    /// It reaches into the user's own folder.
+    Points,
+    /// Only a name says so.
+    Doubt,
+}
+
+/// What one argument may name: a file, or every file of a folder or a pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    One,
+    Many,
+}
+
+/// A variable of the environment.
+type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn process_env(name: &str) -> Option<String> {
+    env_value(name).and_then(|value| value.into_string().ok())
+}
+
+fn slashed(path: &str) -> String {
+    let mut path = path.replace('\\', "/");
+    while path.contains("//") || path.contains("/./") {
+        path = path.replace("/./", "/").replace("//", "/");
     }
-    let folder = up.next().unwrap_or_default();
-    (OTHERS.contains(&name)
+    path.to_lowercase()
+}
+
+fn inside(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// `path` below `folder`, with `.` and `..` taken out by their names, as a shell or omp reads it.
+fn resolve(folder: &Path, path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in folder.join(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// The file a path leads to, links followed, also to one that is not there yet.
+fn real(path: &Path) -> PathBuf {
+    let mut rest: VecDeque<PathBuf> = path.components().map(|c| c.as_os_str().into()).collect();
+    let mut done = PathBuf::new();
+    let mut hops = 0;
+    while let Some(part) = rest.pop_front() {
+        let next = done.join(&part);
+        match std::fs::read_link(&next) {
+            Ok(link) if hops < 40 => {
+                hops += 1;
+                let target = resolve(&done, &link);
+                done = PathBuf::new();
+                for part in target.components().rev() {
+                    rest.push_front(part.as_os_str().into());
+                }
+            }
+            _ => done = next,
+        }
+    }
+    done
+}
+
+/// A place as written and where it leads, ready to compare.
+fn both(path: &Path) -> [String; 2] {
+    [path, &real(path)].map(|p| slashed(&p.to_string_lossy()))
+}
+
+struct Places {
+    home: PathBuf,
+    /// The session's folder.
+    folder: [String; 2],
+    /// The user's folders of omp and LUCID.
+    users: Vec<String>,
+    /// Single files that count wherever they are.
+    files: Vec<String>,
+    /// The folder of LUCID's settings file, when it has one of its own.
+    settings: Vec<String>,
+}
+
+impl Places {
+    fn of(folder: &Path, env: Env<'_>) -> Self {
+        let set = |name: &str| env(name).filter(|value| !js_trim(value).is_empty());
+        let here = std::env::current_dir().unwrap_or_default();
+        let absolute = |path: &str| resolve(&here, Path::new(js_trim(path)));
+        let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let home = set(variable)
+            .map(PathBuf::from)
+            .or_else(std::env::home_dir)
+            .unwrap_or_default();
+        let config = set("PI_CONFIG_DIR").unwrap_or_else(|| ".omp".to_owned());
+        let root = home.join(&config);
+        let profile = env("OMP_PROFILE").or_else(|| env("PI_PROFILE"));
+        let agent = match profile.as_deref().map(js_trim) {
+            Some(profile) if !matches!(profile, "" | "default") => {
+                root.join("profiles").join(profile).join("agent")
+            }
+            _ => set("PI_CODING_AGENT_DIR").map_or_else(|| root.join("agent"), PathBuf::from),
+        };
+        let gui = set("LUCID_GUI_SETTINGS_FILE").map(|p| absolute(&p));
+        let policy = set("LUCID_MANAGED_CONFIG").map(|p| absolute(&p));
+        Self {
+            folder: both(&resolve(&here, folder)),
+            users: [home.join(".omp"), root, agent]
+                .iter()
+                .flat_map(|p| both(&resolve(&here, p)))
+                .collect(),
+            files: gui.iter().chain(&policy).flat_map(|p| both(p)).collect(),
+            settings: gui
+                .as_deref()
+                .and_then(Path::parent)
+                .map_or_else(Vec::new, |dir| both(dir).into()),
+            home,
+        }
+    }
+
+    fn is_own(&self, path: &str) -> bool {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let mut up = dir.split('/').rev();
+        let folder = up.next().unwrap_or_default();
+        let other = is_other(name);
+        self.files.iter().any(|f| f == path)
+            || (other && (folder == ".omp" || (folder == "agent" && up.any(|p| p == ".omp"))))
+            || ((other || USERS.contains(&name))
+                && self
+                    .users
+                    .iter()
+                    .any(|u| dir == u || (inside(dir, u) && dir.ends_with("/agent"))))
+            || (LUCIDS.contains(&name)
+                && (self.settings.iter().any(|s| s == dir)
+                    || !self.folder.iter().any(|f| inside(path, f))))
+    }
+
+    /// Whether a folder, or what a pattern can match below `at`, holds or lies in the user's settings.
+    fn reaches(&self, at: &str) -> bool {
+        if self.users.iter().chain(&self.files).any(|u| inside(u, at)) {
+            return true;
+        }
+        let dot_omp = |path: &str| path.split('/').any(|p| p == ".omp");
+        // A project below the user's folder (a clone) is a project: only what is below it counts.
+        match self.folder.iter().find(|f| inside(at, f)) {
+            Some(project) => dot_omp(&at[project.len()..]),
+            None => dot_omp(at) || self.users.iter().any(|u| inside(at, u)),
+        }
+    }
+
+    /// Whether one argument of a tool that changes files leads to one of them.
+    fn leads_there(&self, written: &str, takes: Takes, folder: &Path) -> bool {
+        let many = takes == Takes::Many;
+        let plain = unwrapped(js_trim(written));
+        let plain = plain.strip_prefix('@').unwrap_or(plain);
+        let plain = plain.strip_prefix("file://").unwrap_or(plain);
+        if plain.is_empty() {
+            return false;
+        }
+        let forward = plain.replace('\\', "/");
+        let parts: Vec<&str> = forward.split('/').collect();
+        let wild = if many {
+            parts.iter().position(|p| p.contains(['*', '?', '[', '{']))
+        } else {
+            None
+        };
+        let start = match wild {
+            None => plain.to_owned(),
+            Some(at) => {
+                let start = parts[..at].join("/");
+                match () {
+                    () if !start.is_empty() => start,
+                    () if plain.starts_with('/') => "/".to_owned(),
+                    () => ".".to_owned(),
+                }
+            }
+        };
+        let here = std::env::current_dir().unwrap_or_default();
+        let full = match start.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                resolve(&self.home, Path::new(rest.trim_start_matches('/')))
+            }
+            _ => resolve(&resolve(&here, folder), Path::new(&start)),
+        };
+        let led = both(&full);
+        if wild.is_none() && led.iter().any(|p| self.is_own(p)) {
+            return true;
+        }
+        // The plain spelling too, for a scheme that names a file of another machine.
+        if has_scheme(plain) {
+            let plain = slashed(plain);
+            let last = plain.rsplit('/').next().unwrap_or_default();
+            if plain.split('/').any(|p| p == ".omp") && is_other(last) {
+                return true;
+            }
+        }
+        many && (wild.is_some() || full.is_dir()) && led.iter().any(|p| self.reaches(p))
+    }
+}
+
+fn is_other(name: &str) -> bool {
+    OTHERS.contains(&name)
         || name
             .strip_prefix("lucid-")
             .and_then(|n| n.strip_suffix(".json"))
-            .is_some())
-        && (folder == ".omp" || (folder == "agent" && up.any(|p| p == ".omp")))
+            .is_some()
 }
 
-/// The file itself, also when a part of the way to it is a link.
-fn real(path: &str, folder: &Path) -> PathBuf {
-    let path = path.strip_prefix("file://").unwrap_or(path);
-    let path = match (path.strip_prefix("~/"), std::env::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => folder.join(path),
+/// `[path#TAG]`, as omp writes an address, without the brackets and the tag.
+fn unwrapped(text: &str) -> &str {
+    let Some(inner) = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')) else {
+        return text;
     };
-    path.canonicalize().unwrap_or_else(|_| {
-        let parent = path.parent().and_then(|p| p.canonicalize().ok());
-        match (parent, path.file_name()) {
-            (Some(parent), Some(name)) => parent.join(name),
-            _ => path,
-        }
+    match inner.rsplit_once('#') {
+        Some((path, tag)) if tag.chars().all(|c| c.is_ascii_alphanumeric()) => path,
+        _ => inner,
+    }
+}
+
+fn has_scheme(text: &str) -> bool {
+    text.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.len() > 1
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
     })
 }
 
-fn named(key: &str, value: &Value, own: &dyn Fn(&str) -> bool) -> bool {
+fn texts<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     match value {
-        Value::Array(list) => list.iter().any(|v| named(key, v, own)),
-        // Patch text: its file lines only.
-        Value::String(text) if key.ends_with("input") => {
-            text.lines().filter_map(patch_file).any(|file| {
-                let file = file.split('#').next().unwrap_or_default();
-                own(js_trim(js_trim(file).trim_end_matches(']')))
-            })
-        }
-        Value::String(text) => own(js_trim(text)),
-        _ => false,
+        Value::Array(list) => list.iter().for_each(|v| texts(v, out)),
+        Value::String(text) => out.push(text),
+        _ => {}
     }
+}
+
+fn changed_by_in(arguments: &Value, folder: &Path, env: Env<'_>) -> bool {
+    let mut named: Vec<(&str, Takes)> = Vec::new();
+    for key in PLACES {
+        let mut found = Vec::new();
+        texts(&arguments[key], &mut found);
+        let takes = if key == "paths" {
+            Takes::Many
+        } else {
+            Takes::One
+        };
+        named.extend(found.into_iter().map(|text| (text, takes)));
+    }
+    let mut patches = Vec::new();
+    texts(&arguments["input"], &mut patches);
+    texts(&arguments["_input"], &mut patches);
+    // The line ends of JavaScript: a patch may end its lines with a carriage return alone.
+    let lines = patches
+        .into_iter()
+        .flat_map(|p| p.split(['\n', '\r', '\u{2028}', '\u{2029}']));
+    for file in lines.filter_map(patch_file) {
+        let file = js_trim(file.split('#').next().unwrap_or_default());
+        named.push((js_trim(file.trim_end_matches(']')), Takes::One));
+    }
+    if named.is_empty() {
+        return false;
+    }
+    let own = Places::of(folder, env);
+    named
+        .into_iter()
+        .any(|(text, takes)| own.leads_there(text, takes, folder))
 }
 
 /// Whether a tool that changes files gets to one of them with these arguments. It works in `folder`.
 pub(super) fn changed_by(arguments: &Value, folder: &Path) -> bool {
-    let own = |path: &str| {
-        !path.is_empty() && (is_own(path) || is_own(&real(path, folder).to_string_lossy()))
-    };
-    PLACES.iter().any(|key| named(key, &arguments[*key], &own))
+    changed_by_in(arguments, folder, &process_env)
 }
 
-/// Whether a command or a piece of code names one of them.
-pub(super) fn named_in(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    let pattern = |from: usize| {
-        let word = text[from..].split(|c: char| c.is_whitespace() || matches!(c, '"' | '\''));
-        word.into_iter()
-            .next()
-            .is_some_and(|w| w.contains(['*', '?', '{']))
+/// A quote or a blank, as `[\s"']` of JavaScript.
+fn word_end(c: char) -> bool {
+    is_js_ws(c) || matches!(c, '"' | '\'')
+}
+
+/// Whether the text reaches for the home folder: `~`, `$HOME` or what a language calls it.
+fn for_home(text: &str) -> bool {
+    let tilde = text.match_indices('~').any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + 1..].chars().next();
+        before.is_none_or(|c| word_end(c) || matches!(c, '=' | ':' | '('))
+            && after.is_none_or(|c| word_end(c) || matches!(c, ';' | '&' | '|' | '/'))
+    });
+    let variable = ["$HOME", "${HOME"].into_iter().any(|name| {
+        text.match_indices(name).any(|(at, _)| {
+            let after = text[at + name.len()..].chars().next();
+            after.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+        })
+    });
+    tilde
+        || variable
+        || [
+            "USERPROFILE",
+            "homedir",
+            "expanduser",
+            "Path.home",
+            "Dir.home",
+        ]
+        .into_iter()
+        .any(|name| text.contains(name))
+}
+
+fn named_in_env(text: &str, folder: &Path, env: Env<'_>) -> Option<Named> {
+    let own = Places::of(folder, env);
+    let home = slashed(&own.home.to_string_lossy());
+    // `HOME` may end in a separator.
+    let home = home.trim_end_matches('/').to_owned();
+    let mut flat = slashed(text);
+    for name in ["~/", "$home/", "${home}/"] {
+        flat = flat.replace(name, &format!("{home}/"));
+    }
+    let policy = env("LUCID_MANAGED_CONFIG").filter(|p| !js_trim(p).is_empty());
+    if policy.is_some_and(|p| flat.contains(&slashed(js_trim(&p)))) {
+        return Some(Named::Points);
+    }
+    let lower = text.to_lowercase();
+    let word_goes_on = |at: usize| {
+        let next = lower[at..].chars().next();
+        next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
     };
-    LUCIDS.iter().any(|name| text.contains(name))
-        || text.contains(".omp")
-            && (OTHERS.iter().any(|name| text.contains(name)) || text.contains("lucid-"))
-        || text.match_indices(".omp").any(|(at, _)| pattern(at))
+    let mut dot_env = lower.match_indices(".env");
+    let one = lower.contains("lucid-")
+        || OTHERS
+            .iter()
+            .chain(&["mcp.json", "models.yml", "models.yaml"])
+            .any(|name| lower.contains(name))
+        || dot_env.any(|(at, name)| !word_goes_on(at + name.len()));
+    let users = || own.users.iter().any(|u| flat.contains(&format!("{u}/")));
+    // By the folder's own name too: omp's folder need not be called `.omp`.
+    if one && users() {
+        return Some(Named::Points);
+    }
+    let pattern = |at: usize| {
+        let word = lower[at..].split(word_end).next().unwrap_or_default();
+        word.contains(['*', '?', '{'])
+    };
+    let dot_omp = lower.contains(".omp");
+    if !(LUCIDS.iter().any(|name| lower.contains(name))
+        || lower.match_indices(".omp").any(|(at, _)| pattern(at))
+        || (one && dot_omp))
+    {
+        return None;
+    }
+    if users() {
+        return Some(Named::Points);
+    }
+    let from_home = for_home(text)
+        || own
+            .folder
+            .iter()
+            .any(|f| *f == home || own.users.contains(f));
+    Some(if from_home && dot_omp {
+        Named::Points
+    } else {
+        Named::Doubt
+    })
+}
+
+/// How a command or a piece of code that runs in `folder` names one of them, if it does.
+pub(super) fn named_in(text: &str, folder: &Path) -> Option<Named> {
+    named_in_env(text, folder, &process_env)
 }
 
 #[cfg(test)]
@@ -124,27 +440,108 @@ mod tests {
         }
         for case in cases["commands"].as_array().expect("a list") {
             let text = case[1].as_str().expect("a text");
-            assert_eq!(json!(named_in(text)), case[0], "{text}");
+            let found = named_in(text, Path::new("/ws")).map(|how| match how {
+                Named::Points => "points",
+                Named::Doubt => "doubt",
+            });
+            assert_eq!(json!(found), case[0], "{text}");
         }
+    }
+
+    #[cfg(unix)]
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("lucid-own-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("made");
+        std::fs::canonicalize(root).expect("there")
     }
 
     #[cfg(unix)]
     #[test]
     fn a_link_hides_nothing() {
-        let root = std::env::temp_dir().join(format!("lucid-own-{}", std::process::id()));
+        use std::os::unix::fs::symlink;
+        let root = scratch("link");
         std::fs::create_dir_all(root.join(".omp/agent")).expect("made");
-        std::os::unix::fs::symlink(root.join(".omp"), root.join("notes")).expect("a link");
-        std::os::unix::fs::symlink(root.join(".omp/lucid-exec.json"), root.join("a.txt"))
-            .expect("a link");
+        std::fs::create_dir(root.join("ws")).expect("made");
+        symlink(root.join(".omp"), root.join("notes")).expect("a link");
+        symlink(root.join(".omp/lucid-exec.json"), root.join("a.txt")).expect("a link");
         std::fs::write(root.join(".omp/lucid-exec.json"), "{}").expect("written");
+        // A link to a file that is not there yet, and one to a folder that is not.
+        symlink(root.join(".omp/lucid-egress.json"), root.join("later.txt")).expect("a link");
+        symlink(root.join("gone/.omp"), root.join("dangling")).expect("a link");
+        symlink(root.join("ws"), root.join("ln")).expect("a link");
         let changes = |path: &str| changed_by(&json!({ "path": path }), &root);
         let found = [
-            changes("notes/config.yml"),
-            changes("a.txt"),
-            changes("b.txt"),
-            changes("config.yml"),
-        ];
+            "notes/config.yml",
+            "a.txt",
+            "later.txt",
+            "dangling/config.yml",
+            "nodir/../notes/config.yml",
+            "b.txt",
+            "config.yml",
+            "ln/../ws/ln/a.ts",
+        ]
+        .map(changes);
+        let ws = root.join("ws");
+        let whole = |paths: &str| changed_by(&json!({ "paths": [paths] }), &ws);
+        let folders = ["../.omp", "../notes", "src", "."].map(whole);
         std::fs::remove_dir_all(&root).expect("removed");
-        assert_eq!(found, [true, true, false, false]);
+        assert_eq!(found, [true, true, true, true, true, false, false, false]);
+        assert_eq!(folders, [true, true, false, false]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_users_own_folders_count_under_any_name_and_so_does_the_policy_file() {
+        let root = scratch("users");
+        let at = |path: &str| root.join(path).to_string_lossy().into_owned();
+        let env = |name: &str| match name {
+            "HOME" => Some(at("")),
+            "PI_CODING_AGENT_DIR" => Some(at("cfg")),
+            "LUCID_MANAGED_CONFIG" => Some(at("org.json")),
+            "LUCID_GUI_SETTINGS_FILE" => Some(at("data/gui-state.json")),
+            _ => None,
+        };
+        let ws = root.join("ws");
+        let changes = |path: &str| changed_by_in(&json!({ "path": at(path) }), &ws, &env);
+        for own in [
+            "cfg/config.yml",
+            "cfg/.env",
+            "cfg/mcp.json",
+            "cfg/models.yaml",
+            ".omp/.env",
+            ".omp/agent/mcp.json",
+            ".omp/agent/models.yml",
+            "org.json",
+            "data/gui-state.json",
+            "data/lucid-gui.json",
+        ] {
+            assert!(changes(own), "{own}");
+        }
+        for not in [
+            "cfg/notes.txt",
+            "ws/.omp/mcp.json",
+            "ws/lucid-gui.json",
+            "ws/org.json",
+        ] {
+            assert!(!changes(not), "{not}");
+        }
+        let cat = format!("cat {}", at("org.json"));
+        assert_eq!(named_in_env(&cat, &ws, &env), Some(Named::Points));
+        let appended = |to: &str| named_in_env(&format!("echo x >> {to}"), &ws, &env);
+        for to in ["~/cfg/config.yml", "$HOME/cfg/.env", &at("cfg/models.yml")] {
+            assert_eq!(appended(to), Some(Named::Points), "{to}");
+        }
+        for to in ["~/cfg/notes.txt", "cfg/config.yml"] {
+            assert_eq!(appended(to), None, "{to}");
+        }
+        // A clone below the user's folder is a project.
+        let clone = root.join(".omp/lucid-workspaces/recipes");
+        std::fs::create_dir_all(clone.join("src")).expect("made");
+        let inside =
+            ["src", ".", "src/*.ts"].map(|p| changed_by_in(&json!({ "paths": [p] }), &clone, &env));
+        let outside = [at(".omp"), at(".o*/*.json"), "..".to_owned()]
+            .map(|p| changed_by_in(&json!({ "paths": [p] }), &ws, &env));
+        std::fs::remove_dir_all(&root).expect("removed");
+        assert_eq!((inside, outside), ([false; 3], [true; 3]));
     }
 }

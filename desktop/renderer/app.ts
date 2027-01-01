@@ -1987,6 +1987,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
         </span></div>
       <div class="perm-tldr-out" hidden></div>
       ${e.reason || e.program ? `<div class="perm-exec-why">${e.program ? `<code class="perm-prog">${esc(e.program)}</code> · ` : ""}${esc(e.reason ?? "")}</div>` : ""}
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions perm-actions-col">${btns}</div>
     </div>`);
     const copyBtn = $(".perm-copy", win) as HTMLElement | null;
@@ -2019,6 +2020,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
     win = el(`<div class="perm" data-streaming="1">
       <div class="perm-head">${icon("shield", 14)}<span>Approve tool call?</span></div>
       <div class="perm-body"><b>${esc(e.tool)}</b>${e.detail ? ` · <span class="perm-d">${esc(e.detail)}</span>` : ""}</div>
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions">${btns}</div>
       <div class="perm-result" hidden></div>
     </div>`);

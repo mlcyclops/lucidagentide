@@ -1,11 +1,14 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! omp's rules for shell commands (`bash.patterns`) in a session LUCID decides about. omp takes the
-//! first rule that fits. LUCID's settings file comes first, with every rule of the user and of the
-//! project that denies a command, then "ask" for the rest. The question goes to LUCID, so a rule
-//! that allows a command does not take it past LUCID's own. Nobody can be asked in a sub-agent, so
-//! omp would refuse its commands: without a rule that allows, LUCID adds none, and the gate decides.
+//! What the user's and the project's rules mean in a session LUCID decides about (`desktop/bash_rules.ts`). A rule that
+//! allows a command (`bash.patterns`) or a tool (`tools.approval`) keeps omp's question from LUCID, so LUCID's file,
+//! which omp reads over theirs, takes the allowing away. Rules that deny or ask stay.
+//!
+//! omp takes the first command rule that fits, joins a list that is not empty before the lower ones, and replaces them
+//! with an empty one. So without a rule that denies or asks, LUCID's list is empty: nothing of theirs is left. With
+//! one, LUCID lists every denial first and then every other rule as one that asks. Nobody can be asked in a sub-agent,
+//! so omp refuses it the commands that fit.
 
 use std::path::Path;
 use std::process::Command;
@@ -18,9 +21,10 @@ use super::{Base, LaunchError, program, quiet};
 use crate::proc::Tool;
 
 const READING: Duration = Duration::from_secs(20);
-/// Prints `bash.patterns` of each file as JSON, null for one that omp does not read either.
+/// Prints `[bash.patterns, tools.approval]` of each file as JSON, nulls for one that omp does not read either.
 const READ: &str = "const fs = require('node:fs'); console.log(JSON.stringify(process.argv.slice(1).map((f) => { \
-try { return Bun.YAML.parse(fs.readFileSync(f, 'utf8'))?.bash?.patterns ?? null; } catch { return null; } })));";
+try { const s = Bun.YAML.parse(fs.readFileSync(f, 'utf8')); return [s?.bash?.patterns ?? null, s?.tools?.approval ?? null]; } \
+catch { return [null, null]; } })));";
 /// Where an entry that is for some folders only keeps its rules.
 const LISTS: [&str; 3] = ["patterns", "values", "items"];
 
@@ -39,7 +43,7 @@ pub(super) fn of(
         project.join("config.yml"),
         project.join("settings.json"),
     ];
-    let mut denied = Vec::new();
+    let mut theirs: Vec<(Value, Value)> = Vec::new();
     if files.iter().any(|file| file.exists()) {
         let failed = || LaunchError::Rules("the rules for shell commands could not be read".into());
         let mut command = Command::new(&base.bun);
@@ -53,49 +57,56 @@ pub(super) fn of(
             .and_then(Tool::finish)
             .filter(|done| done.success)
             .ok_or_else(failed)?;
-        let lists: Vec<Value> = serde_json::from_slice(&read.stdout).map_err(|_| failed())?;
-        if lists.iter().any(allowing) {
-            denied = lists.iter().flat_map(denying).collect();
-            denied.push(json!({ "match": "*", "approval": "prompt" }));
-        }
+        theirs = serde_json::from_slice(&read.stdout).map_err(|_| failed())?;
     }
-    Ok(json!({ "bash": { "patterns": denied } }).to_string())
+    let (lists, approvals): (Vec<Value>, Vec<Value>) = theirs.into_iter().unzip();
+    let mut overlay = json!({ "bash": { "patterns": rules_for(&lists) } });
+    let allowed = tool_rules(&approvals);
+    if !allowed.is_empty() {
+        overlay["tools"] = json!({ "approval": allowed });
+    }
+    Ok(overlay.to_string())
 }
 
-/// Whether a list has a rule that neither denies nor asks.
-fn allowing(rules: &Value) -> bool {
-    let entries = rules.as_array().into_iter().flatten();
-    entries.filter_map(Value::as_object).any(|entry| {
-        let other = |said: &Value| {
-            let said = said.as_str().unwrap_or_default().trim();
-            !(said.eq_ignore_ascii_case("deny") || said.eq_ignore_ascii_case("prompt"))
-        };
-        entry.get("approval").is_some_and(other)
-            || LISTS
-                .iter()
-                .any(|list| entry.get(*list).is_some_and(allowing))
-    })
+/// LUCID's list for the lists of the user and of the project, in omp's order.
+fn rules_for(lists: &[Value]) -> Vec<Value> {
+    let all =
+        |answer: Answer| -> Vec<Value> { lists.iter().flat_map(|l| restated(l, answer)).collect() };
+    // A denial as its author wrote it; every other rule as one that asks.
+    let mut denied = all(|said| (said == "deny").then_some("deny"));
+    if denied.is_empty() && all(|said| (said == "prompt").then_some("prompt")).is_empty() {
+        return Vec::new();
+    }
+    denied.extend(all(|said| (said != "deny").then_some("prompt")));
+    denied
 }
 
-/// The entries of a list of rules that deny, with the folders they are for.
-fn denying(rules: &Value) -> Vec<Value> {
+/// What a rule is to say in LUCID's list, by what it says in theirs; `None`: it is left out.
+type Answer = fn(&str) -> Option<&'static str>;
+
+/// The entries of a list that `answer` gives an answer for, with the folders they are for, each saying that answer.
+fn restated(rules: &Value, answer: Answer) -> Vec<Value> {
     let entries = rules.as_array().into_iter().flatten();
-    let deny = |entry: &Map<String, Value>| {
-        let said = entry.get("approval").and_then(Value::as_str);
-        said.is_some_and(|said| said.trim().eq_ignore_ascii_case("deny"))
-    };
     entries
         .filter_map(Value::as_object)
         .filter_map(|entry| {
-            let mut kept = entry.clone();
-            let mut any = deny(entry);
-            if !any {
-                kept.remove("match");
-                kept.remove("approval");
+            let mut kept: Map<String, Value> = entry.clone();
+            let said = entry.get("approval").map(said);
+            let new = said.as_deref().and_then(answer);
+            let mut any = new.is_some();
+            match new {
+                None => {
+                    kept.remove("match");
+                    kept.remove("approval");
+                }
+                Some(new) if said.as_deref() != Some(new) => {
+                    kept.insert("approval".to_owned(), new.into());
+                }
+                Some(_) => {}
             }
             for list in LISTS {
                 if let Some(rules) = kept.get_mut(list).filter(|rules| rules.is_array()) {
-                    let inner = denying(rules);
+                    let inner = restated(rules, answer);
                     any |= !inner.is_empty();
                     *rules = inner.into();
                 }
@@ -105,50 +116,71 @@ fn denying(rules: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn said(value: &Value) -> String {
+    let text = value.as_str().unwrap_or_default();
+    text.trim().to_ascii_lowercase()
+}
+
+/// LUCID's `tools.approval` for theirs. A tool they allow gets a value omp does not know, so its approval mode decides.
+/// The later file wins, as in omp.
+fn tool_rules(approvals: &[Value]) -> Map<String, Value> {
+    let mut merged = Map::new();
+    for theirs in approvals.iter().filter_map(Value::as_object) {
+        merged.extend(theirs.clone());
+    }
+    merged.retain(|_, value| said(value) == "allow");
+    merged
+        .values_mut()
+        .for_each(|value| *value = "lucid".into());
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The same cases as `desktop/bash_rules.test.ts`.
     #[test]
-    fn a_rule_that_allows_is_found_wherever_it_stands() {
-        let rule = |approval: &str| json!([{ "match": "x", "approval": approval }]);
-        for yes in [
-            rule(" Allow"),
-            rule("sometimes"),
-            json!([{ "paths": ["/a"], "values": rule("allow") }]),
-        ] {
-            assert!(allowing(&yes), "{yes}");
-        }
-        for no in [
-            rule("deny"),
-            rule(" Prompt "),
-            json!("allow"),
-            json!([1, null]),
-        ] {
-            assert!(!allowing(&no), "{no}");
-        }
+    fn without_a_rule_that_denies_or_asks_the_list_is_empty() {
+        let allow = json!([{ "match": "touch *", "approval": "allow" }, 1, null]);
+        assert_eq!(
+            rules_for(&[json!(null), json!("allow"), allow]),
+            Vec::<Value>::new()
+        );
+        let kept = json!([{ "match": "rm *", "approval": "deny" }, { "match": "x", "approval": "prompt" }]);
+        assert_eq!(json!(rules_for(std::slice::from_ref(&kept))), kept);
     }
 
     #[test]
-    fn only_rules_that_deny_are_kept_with_their_folders() {
-        let rules = json!([
-            { "match": "ls *", "approval": "allow" },
-            { "match": "rm *", "approval": " Deny " },
-            { "paths": ["/a"], "patterns": [
-                { "match": "x", "approval": "allow" }, { "match": "y", "approval": "deny" } ] },
-            { "paths": ["/b"], "values": [{ "match": "x", "approval": "allow" }] },
-            { "match": "z", "approval": "prompt" },
-            "deny", 1, null,
-        ]);
+    fn with_one_every_denial_comes_first_and_every_other_rule_asks() {
+        let users = json!([{ "match": "git push*", "approval": " Deny " }, { "match": "touch *", "approval": "allow" }]);
+        let projects = json!([{ "match": "curl *", "approval": "deny" }]);
         assert_eq!(
-            denying(&rules),
+            rules_for(&[users, projects]),
             [
-                json!({ "match": "rm *", "approval": " Deny " }),
-                json!({ "paths": ["/a"], "patterns": [{ "match": "y", "approval": "deny" }] }),
+                json!({ "match": "git push*", "approval": " Deny " }),
+                json!({ "match": "curl *", "approval": "deny" }),
+                json!({ "match": "touch *", "approval": "prompt" }),
             ]
         );
-        for none in [json!(null), json!("deny"), json!({ "approval": "deny" })] {
-            assert!(denying(&none).is_empty(), "{none}");
-        }
+        let folders = json!([{ "paths": ["/a"], "patterns": [
+            { "match": "x", "approval": "ALLOW" }, { "match": "y", "approval": "deny" } ] }]);
+        assert_eq!(
+            rules_for(&[folders]),
+            [
+                json!({ "paths": ["/a"], "patterns": [{ "match": "y", "approval": "deny" }] }),
+                json!({ "paths": ["/a"], "patterns": [{ "match": "x", "approval": "prompt" }] }),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tool_counts_as_allowed_when_the_later_file_says_so() {
+        let users = json!({ "write": "allow", "edit": "allow" });
+        let projects = json!({ "write": "deny", "edit": "prompt", "lsp": " Allow" });
+        assert_eq!(
+            Value::Object(tool_rules(&[users, projects, json!(null)])),
+            json!({ "lsp": "lucid" })
+        );
     }
 }

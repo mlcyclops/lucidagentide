@@ -22,7 +22,7 @@ use lucid_policy::egress_policy::{
 };
 use lucid_policy::exec_policy::{
     ExecOpts, ExecRisk, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask,
-    default_exec_path, exec_store, exec_verdict, load_exec, managed_denied, save_exec,
+    default_exec_path, denies, exec_store, exec_verdict, load_exec, managed_denied, save_exec,
     starts_a_program,
 };
 use lucid_policy::json::Value as Rated;
@@ -36,7 +36,7 @@ use lucid_policy::network_whitelist::{
 };
 use serde_json::Value;
 
-use super::own_settings::{self, CHANGES_SETTINGS};
+use super::own_settings::{self, CHANGES_SETTINGS, MAY_CHANGE_SETTINGS, Named};
 use super::places::{self, Address};
 use super::{Command, Decision, Judge, Meaning, Request, Verdict};
 
@@ -263,10 +263,10 @@ fn rank(tier: RiskTier) -> u8 {
 }
 
 /// A change of the settings: asked every time, and no answer stands for the next one.
-fn settings_change() -> Verdict {
+fn settings_change(reason: &str) -> Verdict {
     Verdict::AskCommand(Command {
         program: None,
-        reason: CHANGES_SETTINGS.to_owned(),
+        reason: reason.to_owned(),
         always_ask: true,
         programs: Vec::new(),
         reach: rank(RiskTier::T4),
@@ -343,10 +343,23 @@ impl<P: Policy> Rules<P> {
             return unrated("the call carries no command that can be rated");
         };
         let class = ask.cls;
-        if class.risk != ExecRisk::Safe && own_settings::named_in(&ask.shown) {
-            return self.person(request, settings_change());
+        let folder = self.0.context(request.session).project.unwrap_or_default();
+        let folder = Path::new(&folder);
+        let named = (class.risk != ExecRisk::Safe)
+            .then(|| own_settings::named_in(&ask.shown, folder))
+            .flatten();
+        // The places count whatever the command is rated: a harmless `command` beside a `path` hides nothing.
+        if named == Some(Named::Points) || own_settings::changed_by(arguments, folder) {
+            return self.person(request, settings_change(CHANGES_SETTINGS));
         }
         let store = self.0.commands();
+        // Only a name says so: auto mode goes on, unless something else wants a person.
+        if named == Some(Named::Doubt)
+            && !class.always_prompt
+            && managed_denied(&store, &class).is_none()
+        {
+            return self.person(request, settings_change(MAY_CHANGE_SETTINGS));
+        }
         let attended = self.0.person(request.session);
         let opts = ExecOpts {
             unattended: !attended,
@@ -487,7 +500,7 @@ impl<P: Policy> Rules<P> {
             && let folder = self.0.context(request.session).project.unwrap_or_default()
             && own_settings::changed_by(arguments, Path::new(&folder))
         {
-            return self.person(request, settings_change());
+            return self.person(request, settings_change(CHANGES_SETTINGS));
         }
         let quiet = match class {
             // omp asks about a removal by itself, in every mode.
@@ -520,6 +533,11 @@ impl<P: Policy> Rules<P> {
 impl<P: Policy> Judge for Rules<P> {
     fn judge(&self, request: Request<'_>) -> Verdict {
         self.decide(&request)
+    }
+
+    fn denied_now(&self, command: &Command) -> bool {
+        let store = self.0.commands();
+        command.programs.iter().any(|p| denies(&store, Some(p))) || denies(&store, None)
     }
 
     fn remember(&self, command: &Command, meaning: Meaning) {

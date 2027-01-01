@@ -59,6 +59,8 @@ export interface ExecClass {
   programs: string[];
   /** True when the text holds more than one command or redirects one, so no single program stands for it. */
   compound?: true;
+  /** A call of the debugger: it starts a program under it, or acts in the session that has one. */
+  debug?: "start" | "session";
 }
 
 // ── the classifier (the over-tested keystone, like the scanner) ──────────────────────────────────────
@@ -1105,10 +1107,14 @@ export function execVerdict(
   return gate;
 }
 
+/** What allowing any call of the debugger for the turn adds: the rest of its session. */
+export const DEBUGGER_SCOPE = "debugger";
+
 /** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program
- *  stands for it. Null: a compound command, which covers the turn. */
+ *  stands for it. Null: a compound command, which covers the turn. An expression or a breakpoint in a debugger
+ *  session is covered once the debugger was allowed for the turn. */
 export const turnScope = (cls: ExecClass, command: string): string | null =>
-  cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
+  cls.debug === "session" ? DEBUGGER_SCOPE : cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
 
 /** P-EXEC.1 (ADR-0066): the exec tools omp is told to PROMPT for, by name. A `command` string in the call's
  *  rawInput is the stronger signal (execCommand). */
@@ -1180,6 +1186,7 @@ function classifyStart(tool: string, input: Record<string, unknown>): { cls: Exe
       risk: "risky", tier: fatal ? "T4" : "T3", key: null, alwaysPrompt: fatal !== null,
       reason: fatal ?? (command === null ? `${tool} can start a program` : `${tool} starts a program`),
       programs: [...new Set([tool, ...(inner?.programs ?? []), STARTS[tool]!])],
+      ...(tool === "debug" ? { debug: /^(launch|attach)$/i.test(String(input.action)) ? "start" as const : "session" as const } : {}),
     },
     shown,
   };

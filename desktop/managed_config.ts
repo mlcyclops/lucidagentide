@@ -951,7 +951,7 @@ export function clampToManaged(userTier: RiskTier | undefined, ceiling: RiskTier
 
 /** Whether the "allow-all" danger mode is permitted for a knob (a managed `disableDangerMode` forbids
  *  it — tighten only). */
-export function dangerModeAllowed(kind: "exec" | "egress", mc: ManagedConfig | null = managedConfig().config): boolean {
+export function dangerModeAllowed(kind: "exec" | "egress", mc: ManagedConfig | null = managedPolicyNow().config): boolean {
   const s = mc?.security;
   return kind === "exec" ? !s?.exec?.disableDangerMode : !s?.egress?.disableDangerMode;
 }

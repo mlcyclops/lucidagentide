@@ -4600,9 +4600,10 @@ return Bun.serve({
       // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
       if (p === "/api/agent/tool-approval" && req.method === "POST") {
         srv.timeout(req, 0); // open until the user answered
-        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
+        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown; precheck?: unknown }>(req);
         const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
         const lane = target !== "" && target !== "master";
+        if (b.precheck === true) return json({ ok: true, data: lane ? fleet.precheckCall(target, tool, b.input) : backend.precheckCall(tool, b.input) });
         return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master")) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
