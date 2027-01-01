@@ -347,3 +347,5 @@ await L.run(async () => {
   check("both say the same", wrong.length === 0, wrong);
   await L.stop(door);
 });
+// Bun can wait for ever on a request that ended long ago.
+process.exit(0);

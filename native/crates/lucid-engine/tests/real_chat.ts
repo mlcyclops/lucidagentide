@@ -427,3 +427,5 @@ await L.run(async () => {
   check("an agent ran", agents.size > 0);
   await until("the agents to be gone", async () => ![...agents].some(alive));
 });
+// Bun can wait for ever on a request that ended long ago.
+process.exit(0);
