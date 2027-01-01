@@ -14,6 +14,7 @@ mod beside;
 mod config;
 pub mod host;
 mod idle;
+pub mod lanes;
 pub mod launch;
 mod link;
 mod ownership;

@@ -7383,3 +7383,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.2): a Rust lane's view now carries its folder's repository context, the lines each edit added and removed, and the turn's steps, as `desktop/fleet_lanes.ts` shows them (differential on a scripted and a real omp).
 - Stubbed: no `progress` ticker events, and the lane routes still answer from TypeScript.
 - Next (P-FLEET-RS.3): the lane host in the engine and the start preparation door, with a restart test on a real `lucid-holder` and omp.
+- Shipped (P-FLEET-RS.3): the engine can host Rust lanes (a lane start in its sandbox with the lane's parts, the chat's rules over its folder, ledger), and lane worktrees and the remote lane policy are ported and compared with the TypeScript modules.
+- Stubbed: no lane route; the host gives no operator notes, checkout briefing, repository context or pressure readings, and a lane still has the chat's agent token.
+- Next (P-FLEET-RS.4): lane health (stall ladder, open call watch), then the lane routes behind the owner table.

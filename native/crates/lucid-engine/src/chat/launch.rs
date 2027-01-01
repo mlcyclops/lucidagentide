@@ -21,7 +21,7 @@ use lucid_base::repo_root::RepoResolution;
 use lucid_cli::data_root::discovery_files;
 use lucid_cli::egress::AuditFile;
 use lucid_cli::omp_launch::omp_entry_of;
-use lucid_cli::policy::MASTER_APPENDED_POLICY;
+use lucid_cli::policy::{APPENDED_POLICY, MASTER_APPENDED_POLICY};
 use lucid_cli::repo::launcher_bun;
 use lucid_cli::run::{self, boots_here, trusted_folders};
 use lucid_cli::sandbox::daemon::Daemons;
@@ -258,6 +258,11 @@ impl Launcher {
         last.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// The model used last, empty when unknown: what a new lane starts on.
+    pub(super) fn last_model(&self) -> String {
+        self.now().map(|now| now.model).unwrap_or_default()
+    }
+
     /// Whether `token` is the one that the agent of the chat has.
     pub(super) fn is_agent(&self, token: &str) -> bool {
         let own = self.agent_token.as_ref();
@@ -294,6 +299,24 @@ impl Launcher {
     /// Why nothing may start, for the person.
     pub fn launch(&self) -> Result<Ready, String> {
         let now = self.now()?;
+        let (ready, servers) = self.start(&now, None)?;
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = (now.workspace, servers);
+        Ok(ready)
+    }
+
+    /// The start of the fleet lane `lane` in `folder`, in its sandbox. Blocks, as [`Launcher::launch`] does, and
+    /// leaves what that one told of the chat as it is.
+    ///
+    /// # Errors
+    /// Why nothing may start, for the person.
+    pub fn launch_lane(&self, lane: &str, folder: &Path) -> Result<Ready, String> {
+        let mut now = self.now()?;
+        folder.clone_into(&mut now.workspace);
+        Ok(self.start(&now, Some(lane))?.0)
+    }
+
+    /// A start of the chat, or of `lane`, and the tool servers of its session.
+    fn start(&self, now: &Now, lane: Option<&str>) -> Result<(Ready, Value), String> {
         let home = self.config.home.to_string_lossy();
         let workspace = text(&now.workspace)?;
         let mut resolution = live_resolution(&home, &workspace);
@@ -302,7 +325,7 @@ impl Launcher {
             .block_on(self.calls.prepare_agent(&now.workspace))
             .map_err(|e| format!("the agent could not be prepared: {e}"))?;
         let servers = prepared.mcp_servers.clone();
-        let launch = self.describe(&now, prepared, &resolution)?;
+        let launch = self.describe(now, lane, prepared, &resolution)?;
         let checked = launch.check().map_err(|e| e.to_string())?;
         let sandbox = if isolates(&resolution) {
             let wrapped = self.wrap(&launch, &checked, &workspace, &mut resolution)?;
@@ -324,8 +347,7 @@ impl Launcher {
             }
         };
         let ready = checked.contain(sandbox).map_err(|e| e.to_string())?;
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = (now.workspace, servers);
-        Ok(ready)
+        Ok((ready, servers))
     }
 
     fn now(&self) -> Result<Now, String> {
@@ -365,6 +387,7 @@ impl Launcher {
     fn describe(
         &self,
         now: &Now,
+        lane: Option<&str>,
         prepared: PreparedAgent,
         resolution: &BackendResolution,
     ) -> Result<Launch, String> {
@@ -376,7 +399,12 @@ impl Launcher {
         let bans: Vec<String> = array(&judgment["bans"])
             .filter_map(|ban| Some(ban["label"].as_str()?.to_owned()))
             .collect();
-        let overlays = self.overlays(now, &rule, &judgment, &prepared.skills)?;
+        // Each lane has its own: it may start while the chat does, with other settings.
+        let written = lane.map_or_else(
+            || self.folder.join("settings"),
+            |lane| self.folder.join("lanes").join(lane),
+        );
+        let overlays = self.overlays(now, &written, &rule, &judgment, &prepared.skills)?;
         let keys = self.keys(now);
         let secrets: BTreeMap<String, String> = self
             .secrets
@@ -400,7 +428,7 @@ impl Launcher {
                 user: self.user(now, resolution),
                 only: None,
                 keys,
-                lucid: self.lucid(now, prepared.env)?,
+                lucid: self.lucid(now, lane, prepared.env)?,
             },
         };
         let model = if rule.restricts() && !offered.contains(&now.model) {
@@ -412,10 +440,16 @@ impl Launcher {
         Ok(Launch {
             omp: self.omp(&base)?,
             base,
-            session: Session::Chat {
-                instructions: MASTER_APPENDED_POLICY.to_owned(),
-                code_graph: is_on(&now.values, "codeGraphAgent"),
-                secrets,
+            session: match lane {
+                None => Session::Chat {
+                    instructions: MASTER_APPENDED_POLICY.to_owned(),
+                    code_graph: is_on(&now.values, "codeGraphAgent"),
+                    secrets,
+                },
+                Some(_) => Session::Lane {
+                    instructions: APPENDED_POLICY.to_owned(),
+                    secrets,
+                },
             },
             models: models(&rule, offered, &now.providers)?,
             overlays,
@@ -589,15 +623,15 @@ impl Launcher {
     fn overlays(
         &self,
         now: &Now,
+        folder: &Path,
         rule: &ModelRule,
         judgment: &Value,
         skills: &Path,
     ) -> Result<ConfigOverlays, String> {
-        let folder = self.folder.join("settings");
         let failed = |e: std::io::Error| {
             format!("the agent's settings files cannot be written, so it does not start: {e}")
         };
-        std::fs::create_dir_all(&folder).map_err(failed)?;
+        std::fs::create_dir_all(folder).map_err(failed)?;
         // The engine wrote it where a container of Windows does not read.
         let own = folder.join(skills.file_name().unwrap_or_default());
         std::fs::copy(skills, &own).map_err(failed)?;
@@ -711,6 +745,7 @@ impl Launcher {
     fn lucid(
         &self,
         now: &Now,
+        lane: Option<&str>,
         prepared: BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, String>, String> {
         let mut out = prepared;
@@ -730,7 +765,10 @@ impl Launcher {
             token.expose()
         );
         out.extend(self.open_work.starts(link).map_err(|e| e.to_string())?);
-        out.insert("LUCID_INTERJECT_TARGET".into(), "master".into());
+        out.insert(
+            "LUCID_INTERJECT_TARGET".into(),
+            lane.unwrap_or("master").into(),
+        );
         if is_on(&now.values, "developerMode") {
             out.insert("LUCID_ASKSAGE_DEBUG".into(), "1".into());
         }

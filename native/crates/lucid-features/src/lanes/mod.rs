@@ -7,5 +7,7 @@
 pub mod channel;
 pub mod holder;
 pub mod manager;
+pub mod remote_policy;
 pub mod review;
 pub mod view;
+pub mod worktree;

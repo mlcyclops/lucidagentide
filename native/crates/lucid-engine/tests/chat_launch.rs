@@ -26,6 +26,7 @@ use lucid_base::processes::pid_alive;
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::session_args::{self, chat_session};
 use lucid_engine::chat::host::Host;
+use lucid_engine::chat::lanes::Lanes;
 use lucid_engine::chat::launch::{Config, Launcher, idle_time};
 use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::engine::{Engine, EngineState, Identity};
@@ -34,6 +35,10 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::settings::{self, SettingsGroup};
 use lucid_engine::workspace::Workspace;
+use lucid_features::lanes::holder::HolderPool;
+use lucid_features::lanes::manager::{LaneConfig, LaneManager, Sink, SpawnOptions};
+use lucid_features::lanes::view::{Answered, ApprovalScope};
+use lucid_features::turn_progress::DurationHistory;
 use lucid_models::acp::Handlers;
 use lucid_models::omp_start::Ready;
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
@@ -41,6 +46,7 @@ use lucid_session::agent_turn::{Decision, Judge, Meaning, Question, Request, Ver
 use lucid_session::turn_life::{Ask, Chat, Clocks, Files, Next, Sent, to_json};
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::fips_crypto::FipsCrypto;
+use lucid_workspace::write_claims::WriteClaims;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -1719,4 +1725,101 @@ async fn only_what_the_open_call_started_is_stopped() {
     assert_eq!(health["data"]["busy"], "a turn is running");
     ask(addr, "/api/chat/cancel", json!({})).await;
     to_the_end(&mut window).await;
+}
+
+/// `LUCID_HOLDER_BIN`, or the holder built once from `native/lucid-holder`.
+fn holder_bin() -> PathBuf {
+    if let Some(bin) = std::env::var_os("LUCID_HOLDER_BIN") {
+        return PathBuf::from(bin);
+    }
+    let exe = std::env::current_exe().expect("this test");
+    // <target>/debug/deps/<test>
+    let target = exe.ancestors().nth(3).expect("target folder");
+    let target = target.join("lucid-holder-test");
+    let built = std::process::Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+        .args(["build", "--locked", "--manifest-path"])
+        .arg(omp::repo().join("native/lucid-holder/Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .expect("cargo runs");
+    assert!(built.success(), "lucid-holder builds");
+    target.join("debug/lucid-holder")
+}
+
+/// A turn of the lane `id` whose command a person allows when the card shows.
+fn allowed_turn(manager: &LaneManager, id: &str) {
+    std::thread::scope(|scope| {
+        let turn = scope.spawn(|| {
+            let heard: Sink = Arc::new(|_| {});
+            manager.prompt(id, "run", &heard, Vec::new());
+        });
+        let end = Instant::now() + HANG;
+        let asked = loop {
+            let views = manager.lane_views();
+            let view = views.iter().find(|v| v.id == id).expect("the lane");
+            if let Some(asked) = &view.pending_approval {
+                break asked.id.clone();
+            }
+            assert!(Instant::now() < end, "no card: {views:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let answered = manager.answer(id, &asked, true, ApprovalScope::Once);
+        assert_eq!(answered, Answered::Sent, "the card takes the answer");
+        turn.join().expect("the turn");
+    });
+}
+
+/// The omps the scripted omp has seen start.
+fn starts(root: &Path) -> usize {
+    let trace = fs::read_to_string(root.join("trace")).expect("a trace");
+    trace.matches("\"start\"").count()
+}
+
+/// A lane of the engine's host starts with the chat's gates in its folder, asks by the chat's rules, and the omp of it
+/// is taken back by the next manager, which asks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lane_of_the_engine_asks_by_the_chat_rules_and_is_taken_back() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let root = bench.root();
+    let launcher = Arc::new(bench.launcher.take().expect("there"));
+    let holder = holder_bin();
+    let at = root.clone();
+    let lanes = tokio::task::spawn_blocking(move || {
+        let manager = || {
+            let holders = HolderPool::new(at.join("lane-holders"), holder.clone()).expect("pool");
+            let mut config = LaneConfig::new(
+                Some(holders),
+                Arc::new(WriteClaims::new()),
+                Arc::new(Mutex::new(DurationHistory::default())),
+            );
+            // The card is answered as soon as it shows.
+            config.ask_settle = Duration::ZERO;
+            LaneManager::new(Arc::new(Lanes::new(Arc::clone(&launcher))), config)
+        };
+        let first = manager();
+        let options = SpawnOptions::in_folder(omp::text(&at.join("ws")));
+        let id = first.spawn(options).expect("a lane").id;
+        allowed_turn(&first, &id);
+        first.shutdown();
+        let second = manager();
+        let back = second.restore();
+        let kept = back[0].1.as_ref().expect("came back").session_id.clone();
+        assert!(kept.is_some(), "the session of the omp that runs");
+        // Taken back, not started: the next prompt starts it again, as the manager does with a record of its own.
+        assert_eq!(starts(&at), 1);
+        allowed_turn(&second, &id);
+        assert!(second.stop(&id), "stopped");
+        second.shutdown();
+        id
+    });
+    let id = lanes.await.expect("no panic");
+
+    let replies = [outcome("allow_once"), outcome("allow_once")];
+    assert_eq!(bench.replies(), replies);
+    let variables = fs::read_to_string(root.join("variables")).expect("variables");
+    assert!(variables.contains(&format!("\"LUCID_INTERJECT_TARGET\":\"{id}\"")));
+    assert!(!variables.contains(TOKEN), "{variables}");
+    let ledger = fs::read_to_string(root.join(".omp/lucid-fleet-lanes.jsonl")).expect("a ledger");
+    assert!(ledger.contains(&format!("\"laneId\":\"{id}\"")), "{ledger}");
 }

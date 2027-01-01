@@ -3250,6 +3250,7 @@ dependencies = [
  "lucid-vault",
  "lucid-workspace",
  "regex",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
