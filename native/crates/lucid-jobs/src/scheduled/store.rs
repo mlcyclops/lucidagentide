@@ -494,10 +494,21 @@ impl Store {
     /// The jobs; none when there is no list or it does not parse.
     #[must_use]
     pub fn load(&self) -> Vec<Job> {
-        fs::read_to_string(&self.file)
-            .ok()
-            .and_then(|text| jobs_of(&text))
-            .unwrap_or_default()
+        self.read().unwrap_or_default()
+    }
+
+    /// The jobs; none when there is no list. For who writes the list back: a list that was not read must not be
+    /// taken for an empty one.
+    ///
+    /// # Errors
+    /// A list is there that cannot be read or does not parse.
+    pub fn read(&self) -> io::Result<Vec<Job>> {
+        match fs::read_to_string(&self.file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+            Ok(text) => jobs_of(&text)
+                .ok_or_else(|| io::Error::other("the scheduled jobs list cannot be read")),
+        }
     }
 
     /// Writes the list, for the user alone: it holds the wake nonce of each armed job.

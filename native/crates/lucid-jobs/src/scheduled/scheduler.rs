@@ -315,7 +315,7 @@ impl<H: Host> Scheduler<H> {
         let Some(_owner) = self.0.host.hold() else {
             return Err("this engine does not own the scheduled jobs".to_owned());
         };
-        let mut jobs = self.0.store.load();
+        let mut jobs = self.0.store.read().map_err(|e| e.to_string())?;
         let (write, out) = change(&mut jobs);
         if write {
             self.0.store.save(&jobs).map_err(|e| e.to_string())?;

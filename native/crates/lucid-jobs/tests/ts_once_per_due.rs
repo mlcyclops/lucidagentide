@@ -349,6 +349,36 @@ fn a_run_that_panics_leaves_its_job_free_to_run_again() {
 }
 
 #[test]
+fn an_edit_that_could_not_read_the_list_writes_nothing() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("lucid-half-list-{}", std::process::id()));
+    let folder = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir.join(".omp")).expect("a test folder");
+    let store = Store::new(dir.join(".omp/lucid-scheduled-jobs.json"));
+    let scheduler = Scheduler::new(
+        Store::new(store.file().to_path_buf()),
+        Fake {
+            lost: Arc::default(),
+            folder: folder.clone(),
+            runs: Arc::default(),
+            held: Arc::default(),
+        },
+    );
+    store.save(&[due_job(&folder)]).expect("the list");
+    let whole = fs::read_to_string(store.file()).expect("the list");
+    fs::write(store.file(), &whole[..whole.len() / 2]).expect("half a list");
+    // Whoever was writing it finishes between the edit's read and its write.
+    let done = scheduler.edit(|jobs| {
+        fs::write(store.file(), &whole).expect("the list");
+        (true, jobs.len())
+    });
+    assert!(done.is_err(), "{done:?}");
+    // Nothing of the half read list was written: neither over the half list nor over the whole one.
+    let left = fs::read_to_string(store.file()).expect("the list");
+    assert!(left == whole || left == whole[..whole.len() / 2], "{left}");
+    fs::remove_dir_all(dir).expect("removed");
+}
+
+#[test]
 fn a_due_job_runs_once_across_a_change_of_owner() {
     let dir: PathBuf =
         std::env::temp_dir().join(format!("lucid-once-per-due-{}", std::process::id()));
