@@ -1265,6 +1265,7 @@ fn private_temp_dir() -> io::Result<PathBuf> {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
     let dir = std::env::temp_dir().join(format!("lucid-task-{:016x}", u64::from_le_bytes(bytes)));
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

@@ -8,15 +8,13 @@
 //! No OS command is ever run: both sides get a recording runner and a temporary home.
 
 use std::cell::{Cell, RefCell};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use lucid_jobs::scheduled::os_schedule::{
-    ApplyDeps, ApplyResult, CloudProvider, CommandRunner, PlanRequest, Platform, RunOutput,
-    TaskPlan, WakeTaskAction, apply_wake_task, cloud_wake_template, sd, sh, wake_task_plan,
-    wake_task_removal_plan, xml,
+    ApplyResult, CloudProvider, PlanRequest, Platform, TaskPlan, WakeTaskAction,
+    cloud_wake_template, sd, sh, wake_task_plan, wake_task_removal_plan, xml,
 };
 use lucid_jobs::scheduled::os_task::{
     ExternalWakeState, InstallFacts, JobOsTasks, Launcher, LauncherCheck, OsTaskDeps, ReconcileAsk,
@@ -615,315 +613,324 @@ fn removal_cloud_and_escaping_are_the_typescripts() {
 
 // ── applying ────────────────────────────────────────────────────────────────────────────────────
 
-fn snapshot(dir: &Path, prefix: &str, out: &mut Map<String, Value>) {
-    let mut names: Vec<_> = fs::read_dir(dir)
-        .expect("dir")
-        .map(|e| e.expect("entry").file_name().into_string().expect("name"))
-        .collect();
-    names.sort();
-    for name in names {
-        let path = dir.join(&name);
-        let rel = format!("{prefix}{name}");
-        let meta = fs::symlink_metadata(&path).expect("meta");
-        if meta.is_symlink() {
-            let to = fs::read_link(&path).expect("link");
-            out.insert(rel, json!({ "link": to.to_str().expect("utf-8") }));
-        } else if meta.is_dir() {
-            out.insert(format!("{rel}/"), json!({}));
-            snapshot(&path, &format!("{rel}/"), out);
-        } else {
-            out.insert(
-                rel,
-                json!({ "mode": mode(&meta), "hex": hex(&fs::read(&path).expect("file")) }),
-            );
-        }
-    }
-}
-
-fn home_of(dir: &Path) -> Value {
-    let mut out = Map::new();
-    snapshot(dir, "", &mut out);
-    Value::Object(out)
-}
-
+/// A plan is applied to a home of files with modes and links, which Windows does not have.
 #[cfg(unix)]
-fn mode(meta: &fs::Metadata) -> u32 {
-    std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777
-}
+mod applying {
+    use std::fmt::Write as _;
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
+    use lucid_jobs::scheduled::os_schedule::{
+        ApplyDeps, CommandRunner, RunOutput, apply_wake_task,
+    };
 
-/// `x.tmp-4711` as `x.tmp-PID`. The prefilled `.tmp-1` stays.
-fn without_pid(v: &mut Value) {
-    match v {
-        Value::Array(items) => items.iter_mut().for_each(without_pid),
-        Value::Object(o) => {
-            *o = std::mem::take(o)
-                .into_iter()
-                .map(|(key, mut value)| {
-                    without_pid(&mut value);
-                    let key = match key.rsplit_once(".tmp-") {
-                        Some((name, pid)) if pid.len() > 1 => format!("{name}.tmp-PID"),
-                        _ => key,
-                    };
-                    (key, value)
-                })
-                .collect();
-        }
-        _ => {}
-    }
-}
+    use super::*;
 
-struct Recorder<'a> {
-    home: &'a Path,
-    results: RefCell<Vec<Value>>,
-    calls: RefCell<Vec<Value>>,
-    xml_files: RefCell<Vec<PathBuf>>,
-}
-
-impl CommandRunner for Recorder<'_> {
-    fn run(&self, argv: &[String]) -> RunOutput {
-        let argv: Vec<String> = argv
-            .iter()
-            .map(|a| {
-                if !(a.contains("lucid-task-") && a.ends_with("task.xml")) {
-                    return a.clone();
-                }
-                let meta = fs::metadata(a).expect("the task XML");
-                self.calls.borrow_mut().push(
-                    json!({ "xml": hex(&fs::read(a).expect("the task XML")), "mode": mode(&meta) }),
+    fn snapshot(dir: &Path, prefix: &str, out: &mut Map<String, Value>) {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .expect("dir")
+            .map(|e| e.expect("entry").file_name().into_string().expect("name"))
+            .collect();
+        names.sort();
+        for name in names {
+            let path = dir.join(&name);
+            let rel = format!("{prefix}{name}");
+            let meta = fs::symlink_metadata(&path).expect("meta");
+            if meta.is_symlink() {
+                let to = fs::read_link(&path).expect("link");
+                out.insert(rel, json!({ "link": to.to_str().expect("utf-8") }));
+            } else if meta.is_dir() {
+                out.insert(format!("{rel}/"), json!({}));
+                snapshot(&path, &format!("{rel}/"), out);
+            } else {
+                out.insert(
+                    rel,
+                    json!({ "mode": mode(&meta), "hex": hex(&fs::read(&path).expect("file")) }),
                 );
-                self.xml_files.borrow_mut().push(PathBuf::from(a));
-                "{file}".to_owned()
-            })
-            .collect();
-        self.calls
-            .borrow_mut()
-            .push(json!({ "argv": argv, "home": home_of(self.home) }));
-        let mut results = self.results.borrow_mut();
-        let r = if results.is_empty() {
-            json!({ "status": 0 })
-        } else {
-            results.remove(0)
-        };
-        RunOutput {
-            status: r["status"]
-                .as_i64()
-                .map(|s| i32::try_from(s).expect("status")),
-            stdout: r["stdout"].as_str().unwrap_or("").to_owned(),
-            stderr: r["stderr"].as_str().unwrap_or("").to_owned(),
-            error: r["error"].as_str().map(str::to_owned),
-        }
-    }
-}
-
-fn rust_apply(c: &Value) -> Value {
-    let home = PathBuf::from(text(&c["home"]));
-    let outside = text(&c["outside"]);
-    for item in c["prefill"].as_array().expect("prefill") {
-        let path = home.join(text(&item[0]));
-        fs::create_dir_all(path.parent().expect("parent")).expect("dir");
-        match text(&item[1]) {
-            "dir" => fs::create_dir(&path).expect("dir"),
-            #[cfg(unix)]
-            "link" => std::os::unix::fs::symlink(outside, &path).expect("link"),
-            content => fs::write(&path, content).expect("file"),
-        }
-    }
-    let req = &c["req"];
-    let plan = if c["full"] == true {
-        TaskPlan::Full(rust_plan(req).expect("a plan"))
-    } else {
-        TaskPlan::Control(
-            wake_task_removal_plan(
-                platform(text(&req["platform"])),
-                text(&req["job"]["id"]),
-                req["systemRoot"].as_str(),
-            )
-            .expect("a removal plan"),
-        )
-    };
-    let recorder = Recorder {
-        home: &home,
-        results: RefCell::new(c["results"].as_array().expect("results").clone()),
-        calls: RefCell::default(),
-        xml_files: RefCell::default(),
-    };
-    let result = apply_wake_task(
-        &plan,
-        action(text(&c["action"])),
-        &ApplyDeps {
-            home: &home,
-            runner: &recorder,
-            os_tasks: c["env"]["LUCID_JOB_OS_TASKS"].as_str(),
-        },
-    );
-    let left = recorder
-        .xml_files
-        .borrow()
-        .iter()
-        .filter(|f| f.exists() || f.parent().is_some_and(Path::exists))
-        .count();
-    json!({ "result": result, "calls": recorder.calls.into_inner(), "home": home_of(&home), "left": left })
-}
-
-#[cfg(unix)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table of cases and its comparison"
-)]
-#[test]
-fn applying_a_plan_writes_and_runs_what_the_typescript_does() {
-    let scratch = Scratch::new("apply");
-    let outside = scratch.0.join("outside");
-    fs::write(&outside, "kept").expect("outside");
-    let mut cases: Vec<Value> = Vec::new();
-    let mut add = |platform: &str,
-                   full: bool,
-                   act: &str,
-                   results: Value,
-                   prefill: Value,
-                   env: Value| {
-        let req = plan_case(
-            platform,
-            job("j1", "0 9 1 * 1", json!("n")),
-            "/opt/a b/\u{e9}&/lucid",
-            &["<x>"],
-            NOW,
-        );
-        cases.push(json!({ "kind": "apply", "req": req, "full": full, "action": act, "results": results, "prefill": prefill, "env": env, "outside": outside.to_str().expect("utf-8") }));
-    };
-    let long = "\u{1f600}".repeat(300);
-    for (p, files) in [
-        (
-            "darwin",
-            vec!["Library/LaunchAgents/com.techlead187.lucid.job.j1.plist"],
-        ),
-        (
-            "linux",
-            vec![
-                ".config/systemd/user/lucid-job-j1.service",
-                ".config/systemd/user/lucid-job-j1.timer",
-            ],
-        ),
-        ("win32", vec![]),
-    ] {
-        let present: Vec<Value> = files.iter().map(|f| json!([f, "old"])).collect();
-        let linked: Vec<Value> = files.iter().map(|f| json!([f, "link"])).collect();
-        let stale: Vec<Value> = files
-            .iter()
-            .map(|f| json!([format!("{f}.tmp-1"), "old"]))
-            .collect();
-        for (results, prefill) in [
-            (json!([]), json!([])),
-            (
-                json!([{ "status": 0, "stdout": " out ", "stderr": "err\n" }]),
-                json!(present),
-            ),
-            (json!([{ "status": 1, "stderr": "  no \n" }]), json!([])),
-            (
-                json!([{ "status": null, "error": "spawnSync x ETIMEDOUT" }, { "status": 1 }]),
-                json!(present),
-            ),
-            (
-                json!([{ "status": 5, "stdout": "a".repeat(500) }]),
-                json!([]),
-            ),
-            (json!([{ "status": 2 }]), json!(stale)),
-            (
-                json!([{ "status": 0, "stdout": long.chars().take(200).collect::<String>() }]),
-                json!(linked),
-            ),
-        ] {
-            add(
-                p,
-                true,
-                "register",
-                results.clone(),
-                prefill.clone(),
-                json!({}),
-            );
-            for act in ["disable", "remove"] {
-                add(p, false, act, results.clone(), prefill.clone(), json!({}));
-                add(p, true, act, results.clone(), prefill.clone(), json!({}));
             }
         }
-        add(p, false, "register", json!([]), json!([]), json!({}));
-        for act in ["register", "disable", "remove"] {
-            add(
-                p,
-                true,
-                act,
-                json!([]),
-                json!(present),
-                json!({ "LUCID_JOB_OS_TASKS": "0" }),
-            );
+    }
+
+    fn home_of(dir: &Path) -> Value {
+        let mut out = Map::new();
+        snapshot(dir, "", &mut out);
+        Value::Object(out)
+    }
+
+    fn mode(meta: &fs::Metadata) -> u32 {
+        std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    }
+
+    /// `x.tmp-4711` as `x.tmp-PID`. The prefilled `.tmp-1` stays.
+    fn without_pid(v: &mut Value) {
+        match v {
+            Value::Array(items) => items.iter_mut().for_each(without_pid),
+            Value::Object(o) => {
+                *o = std::mem::take(o)
+                    .into_iter()
+                    .map(|(key, mut value)| {
+                        without_pid(&mut value);
+                        let key = match key.rsplit_once(".tmp-") {
+                            Some((name, pid)) if pid.len() > 1 => format!("{name}.tmp-PID"),
+                            _ => key,
+                        };
+                        (key, value)
+                    })
+                    .collect();
+            }
+            _ => {}
         }
-        add(
-            p,
-            true,
-            "register",
-            json!([]),
-            json!([]),
-            json!({ "LUCID_JOB_OS_TASKS": "1" }),
+    }
+
+    struct Recorder<'a> {
+        home: &'a Path,
+        results: RefCell<Vec<Value>>,
+        calls: RefCell<Vec<Value>>,
+        xml_files: RefCell<Vec<PathBuf>>,
+    }
+
+    impl CommandRunner for Recorder<'_> {
+        fn run(&self, argv: &[String]) -> RunOutput {
+            let argv: Vec<String> = argv
+                .iter()
+                .map(|a| {
+                    if !(a.contains("lucid-task-") && a.ends_with("task.xml")) {
+                        return a.clone();
+                    }
+                    let meta = fs::metadata(a).expect("the task XML");
+                    self.calls.borrow_mut().push(
+                    json!({ "xml": hex(&fs::read(a).expect("the task XML")), "mode": mode(&meta) }),
+                );
+                    self.xml_files.borrow_mut().push(PathBuf::from(a));
+                    "{file}".to_owned()
+                })
+                .collect();
+            self.calls
+                .borrow_mut()
+                .push(json!({ "argv": argv, "home": home_of(self.home) }));
+            let mut results = self.results.borrow_mut();
+            let r = if results.is_empty() {
+                json!({ "status": 0 })
+            } else {
+                results.remove(0)
+            };
+            RunOutput {
+                status: r["status"]
+                    .as_i64()
+                    .map(|s| i32::try_from(s).expect("status")),
+                stdout: r["stdout"].as_str().unwrap_or("").to_owned(),
+                stderr: r["stderr"].as_str().unwrap_or("").to_owned(),
+                error: r["error"].as_str().map(str::to_owned),
+            }
+        }
+    }
+
+    fn rust_apply(c: &Value) -> Value {
+        let home = PathBuf::from(text(&c["home"]));
+        let outside = text(&c["outside"]);
+        for item in c["prefill"].as_array().expect("prefill") {
+            let path = home.join(text(&item[0]));
+            fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            match text(&item[1]) {
+                "dir" => fs::create_dir(&path).expect("dir"),
+                "link" => std::os::unix::fs::symlink(outside, &path).expect("link"),
+                content => fs::write(&path, content).expect("file"),
+            }
+        }
+        let req = &c["req"];
+        let plan = if c["full"] == true {
+            TaskPlan::Full(rust_plan(req).expect("a plan"))
+        } else {
+            TaskPlan::Control(
+                wake_task_removal_plan(
+                    platform(text(&req["platform"])),
+                    text(&req["job"]["id"]),
+                    req["systemRoot"].as_str(),
+                )
+                .expect("a removal plan"),
+            )
+        };
+        let recorder = Recorder {
+            home: &home,
+            results: RefCell::new(c["results"].as_array().expect("results").clone()),
+            calls: RefCell::default(),
+            xml_files: RefCell::default(),
+        };
+        let result = apply_wake_task(
+            &plan,
+            action(text(&c["action"])),
+            &ApplyDeps {
+                home: &home,
+                runner: &recorder,
+                os_tasks: c["env"]["LUCID_JOB_OS_TASKS"].as_str(),
+            },
         );
-        // A write that fails is rolled back; the system's words for it differ.
-        if let Some(last) = files.last() {
+        let left = recorder
+            .xml_files
+            .borrow()
+            .iter()
+            .filter(|f| f.exists() || f.parent().is_some_and(Path::exists))
+            .count();
+        json!({ "result": result, "calls": recorder.calls.into_inner(), "home": home_of(&home), "left": left })
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of cases and its comparison"
+    )]
+    #[test]
+    fn applying_a_plan_writes_and_runs_what_the_typescript_does() {
+        let scratch = Scratch::new("apply");
+        let outside = scratch.0.join("outside");
+        fs::write(&outside, "kept").expect("outside");
+        let mut cases: Vec<Value> = Vec::new();
+        let mut add = |platform: &str,
+                       full: bool,
+                       act: &str,
+                       results: Value,
+                       prefill: Value,
+                       env: Value| {
+            let req = plan_case(
+                platform,
+                job("j1", "0 9 1 * 1", json!("n")),
+                "/opt/a b/\u{e9}&/lucid",
+                &["<x>"],
+                NOW,
+            );
+            cases.push(json!({ "kind": "apply", "req": req, "full": full, "action": act, "results": results, "prefill": prefill, "env": env, "outside": outside.to_str().expect("utf-8") }));
+        };
+        let long = "\u{1f600}".repeat(300);
+        for (p, files) in [
+            (
+                "darwin",
+                vec!["Library/LaunchAgents/com.techlead187.lucid.job.j1.plist"],
+            ),
+            (
+                "linux",
+                vec![
+                    ".config/systemd/user/lucid-job-j1.service",
+                    ".config/systemd/user/lucid-job-j1.timer",
+                ],
+            ),
+            ("win32", vec![]),
+        ] {
+            let present: Vec<Value> = files.iter().map(|f| json!([f, "old"])).collect();
+            let linked: Vec<Value> = files.iter().map(|f| json!([f, "link"])).collect();
+            let stale: Vec<Value> = files
+                .iter()
+                .map(|f| json!([format!("{f}.tmp-1"), "old"]))
+                .collect();
+            for (results, prefill) in [
+                (json!([]), json!([])),
+                (
+                    json!([{ "status": 0, "stdout": " out ", "stderr": "err\n" }]),
+                    json!(present),
+                ),
+                (json!([{ "status": 1, "stderr": "  no \n" }]), json!([])),
+                (
+                    json!([{ "status": null, "error": "spawnSync x ETIMEDOUT" }, { "status": 1 }]),
+                    json!(present),
+                ),
+                (
+                    json!([{ "status": 5, "stdout": "a".repeat(500) }]),
+                    json!([]),
+                ),
+                (json!([{ "status": 2 }]), json!(stale)),
+                (
+                    json!([{ "status": 0, "stdout": long.chars().take(200).collect::<String>() }]),
+                    json!(linked),
+                ),
+            ] {
+                add(
+                    p,
+                    true,
+                    "register",
+                    results.clone(),
+                    prefill.clone(),
+                    json!({}),
+                );
+                for act in ["disable", "remove"] {
+                    add(p, false, act, results.clone(), prefill.clone(), json!({}));
+                    add(p, true, act, results.clone(), prefill.clone(), json!({}));
+                }
+            }
+            add(p, false, "register", json!([]), json!([]), json!({}));
+            for act in ["register", "disable", "remove"] {
+                add(
+                    p,
+                    true,
+                    act,
+                    json!([]),
+                    json!(present),
+                    json!({ "LUCID_JOB_OS_TASKS": "0" }),
+                );
+            }
             add(
                 p,
                 true,
                 "register",
                 json!([]),
-                json!([[format!("{last}/x"), "old"]]),
-                json!({}),
-            );
-            add(
-                p,
-                false,
-                "remove",
                 json!([]),
-                json!([[format!("{last}/x"), "old"]]),
-                json!({}),
+                json!({ "LUCID_JOB_OS_TASKS": "1" }),
             );
+            // A write that fails is rolled back; the system's words for it differ.
+            if let Some(last) = files.last() {
+                add(
+                    p,
+                    true,
+                    "register",
+                    json!([]),
+                    json!([[format!("{last}/x"), "old"]]),
+                    json!({}),
+                );
+                add(
+                    p,
+                    false,
+                    "remove",
+                    json!([]),
+                    json!([[format!("{last}/x"), "old"]]),
+                    json!({}),
+                );
+            }
         }
-    }
-    // Each side gets its own home for each case.
-    let with_home = |side: &str| -> Vec<Value> {
-        cases
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let home = scratch.0.join(format!("{side}-{i}"));
-                fs::create_dir_all(&home).expect("home");
-                let mut c = c.clone();
-                c["home"] = json!(home.to_str().expect("utf-8"));
-                c
-            })
-            .collect()
-    };
-    let ts_cases = with_home("ts");
-    let mut ts = typescript(&scratch, &ts_cases);
-    let mut rust: Vec<Value> = with_home("rs").iter().map(rust_apply).collect();
-    // A temporary file a failed rename leaves is named after the process.
-    for answer in ts.iter_mut().chain(&mut rust) {
-        without_pid(answer);
-    }
-    let mut io_failures = 0;
-    for (t, r) in ts.iter_mut().zip(&mut rust) {
-        if text(&t["result"]["output"]).contains("EISDIR") {
-            io_failures += 1;
-            assert_ne!(text(&r["result"]["output"]), "", "a reason");
-            t["result"]["output"] = Value::Null;
-            r["result"]["output"] = Value::Null;
+        // Each side gets its own home for each case.
+        let with_home = |side: &str| -> Vec<Value> {
+            cases
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let home = scratch.0.join(format!("{side}-{i}"));
+                    fs::create_dir_all(&home).expect("home");
+                    let mut c = c.clone();
+                    c["home"] = json!(home.to_str().expect("utf-8"));
+                    c
+                })
+                .collect()
+        };
+        let ts_cases = with_home("ts");
+        let mut ts = typescript(&scratch, &ts_cases);
+        let mut rust: Vec<Value> = with_home("rs").iter().map(rust_apply).collect();
+        // A temporary file a failed rename leaves is named after the process.
+        for answer in ts.iter_mut().chain(&mut rust) {
+            without_pid(answer);
         }
+        let mut io_failures = 0;
+        for (t, r) in ts.iter_mut().zip(&mut rust) {
+            if text(&t["result"]["output"]).contains("EISDIR") {
+                io_failures += 1;
+                assert_ne!(text(&r["result"]["output"]), "", "a reason");
+                t["result"]["output"] = Value::Null;
+                r["result"]["output"] = Value::Null;
+            }
+        }
+        assert_eq!(io_failures, 4, "the failing writes and removes");
+        same(&cases, &ts, &rust);
     }
-    assert_eq!(io_failures, 4, "the failing writes and removes");
-    same(&cases, &ts, &rust);
 }
 
 // ── decisions ───────────────────────────────────────────────────────────────────────────────────
