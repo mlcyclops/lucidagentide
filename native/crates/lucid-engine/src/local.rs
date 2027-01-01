@@ -289,7 +289,7 @@ pub trait Local: Send + Sync + fmt::Debug {
 
     /// The answer to a request of an [`Local::agent_route`] without the UI token, `sent` with it. Blocks.
     fn answer_agent(&self, _asked: &Asked<'_>, _sent: &HeaderMap, _body: &[u8]) -> Outcome {
-        Outcome::Status(StatusCode::FORBIDDEN, "forbidden".to_owned())
+        Outcome::Words(StatusCode::FORBIDDEN, "forbidden")
     }
 
     /// The group whose state this one writes although it has no files of its own: that group's guard is held over each
