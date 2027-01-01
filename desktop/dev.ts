@@ -87,7 +87,7 @@ import {
   closeLeftJobs, createJob, finishJob, jobStats, listJobs, recordJobArtifact, requestJobCancel, startJob,
   type CreatorJobKind, type JobAdmissionSnapshot, type JobIo,
 } from "./creator_jobs.ts"; // CREATOR-1 (ADR-0292): the durable job ledger
-import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, safeId } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
+import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, exportDir, shareStem } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
 import { validateSpec } from "../harness/agent/spec.ts"; // P-AGENT.1: fail-closed Agent Spec validation
 import { buildAgent } from "../harness/agent/compiler.ts"; // P-AGENT.3: spec -> AgentBundle
 import { exportBundle, writeExportPackage, EXPORT_TARGETS, type ExportTarget } from "../harness/agent/export.ts"; // P-AGENT.6: enterprise export
@@ -540,7 +540,7 @@ import { inspectSkill, listSkills, removeSkill, rescanSkill } from "./skills_dat
 import { builtinSkillOverrides, normalizeBuiltinSkillOverrides, setBuiltinSkillOverrides } from "./shopping_skills.ts";
 import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executive Trivia Wire's news feed
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
-import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
+import { detectElectronApp, electronLaunchPlan, launchEnv } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
 import { listSubagentRuns, readSubagentResult, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read; P-WORLDS.TALK1 run reports
 import { listProcesses } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
 import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
@@ -1957,6 +1957,7 @@ const LOCAL_RENDERERS = ["hyperframes", "openfilm", "blender"];
 if (sharesGroups() && owns("creator")) { // only then is no other engine's program at work
   try { closeLeftJobs(jobIo, CREATOR_DIR, LOCAL_RENDERERS); } catch (e) { console.error("[creator] the jobs of the last engine could not be closed:", e); }
 }
+const SIGN_OUT_FAILED = "Could not sign out: the credential store did not take the change. Close other programs that use it and try again.";
 // ADR-0024: per-launch capability token. Minted once per server process, injected into the served
 // HTML (only a same-origin document can read it), and required on every sensitive /api call. A new
 // random value each launch means a token never outlives the process that issued it.
@@ -4247,9 +4248,9 @@ return Bun.serve({
         if (!v.ok) return json({ ok: false, error: v.errors.join("; ") });
         const target: ExportTarget = (EXPORT_TARGETS as readonly string[]).includes(b.target as string) ? (b.target as ExportTarget) : "electron";
         try {
-          if (!safeId(v.spec!.spec_id)) return json({ ok: false, error: "could not export the agent bundle" });
+          const dir = exportDir(currentWorkspace(), v.spec!.spec_id, target);
+          if (!dir) return json({ ok: false, error: "could not export the agent bundle" });
           const pkg = exportBundle(buildAgent(v.spec!), target);
-          const dir = join(currentWorkspace(), ".omp", "agent-exports", v.spec!.spec_id, target);
           const written = writeExportPackage(pkg, dir);
           return json({ ok: true, data: { dir, target, digest: pkg.manifest.digest, files: written.length } });
         } catch (e) {
@@ -4266,7 +4267,7 @@ return Bun.serve({
           const file = exportPortableAgent(v.spec!);
           const dir = join(currentWorkspace(), ".omp", "agent-shares");
           mkdirSync(dir, { recursive: true });
-          const base = v.spec!.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 40) || "agent";
+          const base = shareStem(dir, v.spec!.name, ".lucid-agent.json", v.spec!.spec_id, `"spec_id": ${JSON.stringify(v.spec!.spec_id)}`);
           const fileName = `${base}.lucid-agent.json`;
           const text = `${JSON.stringify(file, null, 2)}\n`;
           writeFileSync(join(dir, fileName), text);
@@ -4352,7 +4353,7 @@ return Bun.serve({
           const wf = specToN8n(v.spec!, portable);
           const dir = join(currentWorkspace(), ".omp", "agent-shares");
           mkdirSync(dir, { recursive: true });
-          const base = v.spec!.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 40) || "agent";
+          const base = shareStem(dir, v.spec!.name, ".n8n.json", v.spec!.spec_id, `(\`${v.spec!.spec_id}\`)`);
           const fileName = `${base}.n8n.json`;
           const text = `${JSON.stringify(wf, null, 2)}\n`;
           writeFileSync(join(dir, fileName), text);
@@ -5181,7 +5182,9 @@ return Bun.serve({
         const plan = electronLaunchPlan(det, Bun.which("electron"));
         if (!plan) return json({ ok: true, data: { launched: false, reason: "no Electron runtime found - run `npx electron .` in the app folder", appDir: det.appDir } });
         try {
-          const child = spawnChild(plan.cmd, plan.args, { cwd: plan.cwd, detached: true, stdio: "ignore", windowsHide: false });
+          // The app is code in the workspace: it is started without this engine's settings and stored keys.
+          const held = { names: Object.keys(loadSettings().keys ?? {}), values: Object.values(readVault(keyVaultDir()).secrets ?? {}) };
+          const child = spawnChild(plan.cmd, plan.args, { cwd: plan.cwd, env: launchEnv(process.env, held), detached: true, stdio: "ignore", windowsHide: false });
           child.unref();
           emitSecurityEvent({ category: "exec", type: "preview_electron_launch", decision: "allow", severity: "info", tool: "preview", reason: `preview: user launched Electron app at ${det.appDir} (${plan.via} runtime)` });
           return json({ ok: true, data: { launched: true, via: plan.via, appDir: det.appDir } });
@@ -6640,7 +6643,7 @@ return Bun.serve({
         // Settings status reflects it regardless of whether the omp spawn succeeded.
         try { Bun.spawnSync([...ompLaunch(ompBin()), "auth-broker", "logout", id], { ...lucidStart(), timeout: 4000 }); }
         catch (e) { console.warn(`[auth] omp logout did not run: ${e instanceof Error ? e.message : String(e)}`); }
-        disconnectCredential(id);
+        if (disconnectCredential(id).failed) return json({ ok: false, error: SIGN_OUT_FAILED });
         setOauthMemory(forgetOauth(oauthMemory(), [id])); // P-AUTH.RELOGIN1: a deliberate sign-out never prompts a re-login
         return json({ ok: true, data: providerAuth() });
       }
@@ -6657,6 +6660,7 @@ return Bun.serve({
       // row). The reliable post-reinstall reset. API keys are untouched.
       if (p === "/api/auth/logout-all" && req.method === "POST") {
         const r = clearAllOauthCredentials();
+        if (r.failed) return json({ ok: false, error: SIGN_OUT_FAILED });
         setOauthMemory({ seen: [], displaced: {} }); // P-AUTH.RELOGIN1: signed out of everything on purpose
         return json({ ok: true, data: providerAuth(), removed: r.removed });
       }

@@ -23,6 +23,11 @@ const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
 
 /// A front door whose engine names the path and whether the request came as this program's own.
 async fn front(folder: &Folder, owners: &str) -> (common::Door, SmallEngine) {
+    front_with(folder, owners, owners).await
+}
+
+/// The same, where `sign_in` is what the group itself reads and `owners` what the door holds its requests to.
+async fn front_with(folder: &Folder, owners: &str, sign_in: &str) -> (common::Door, SmallEngine) {
     let engine = SmallEngine::start(|mut c: Conn| async move {
         while let Some(head) = c.head().await {
             c.body(&head).await;
@@ -39,7 +44,10 @@ async fn front(folder: &Folder, owners: &str) -> (common::Door, SmallEngine) {
     let home = folder.0.clone();
     let settings = home.join("lucid-gui.json");
     let owners = OwnerTable::embedded().with_owners(owners).expect("a table");
-    let (_, served) = watch::channel(owners.clone());
+    let served = OwnerTable::embedded()
+        .with_owners(sign_in)
+        .expect("a table");
+    let (_, served) = watch::channel(served);
     let (state, _) = watch::channel(up(engine.addr));
     let calls = InternalCalls::new(state.subscribe(), 1, "internal");
     let env = HashMap::from([(
@@ -117,6 +125,37 @@ async fn a_key_the_engine_has_in_its_environment_is_cleared_by_the_engine() {
     let clear = r#"{"env":"GROQ_API_KEY","key":""}"#;
     let (_, body) = send(&door, "POST /api/auth/key", TOKEN, clear).await;
     assert_eq!(body, r#"{"by":"engine","own":true}"#);
+}
+
+#[tokio::test]
+async fn a_request_that_writes_settings_holds_their_owner() {
+    let folder = Folder::new();
+    // The door already gives the settings away while the group still takes the request as its own.
+    let (door, _engine) = front_with(&folder, r#"{"settings":"typescript"}"#, "{}").await;
+    let body = r#"{"providerId":"groq","name":"One","key":"made-up-1111"}"#;
+    let (status, answer) = send(&door, "POST /api/accounts/add", TOKEN, body).await;
+    assert_eq!(status, 503, "{answer}");
+    assert!(!folder.0.join("lucid-gui.json").exists());
+}
+
+#[tokio::test]
+async fn a_sign_out_the_store_does_not_take_says_so() {
+    let folder = Folder::new();
+    let (door, _engine) = front(&folder, "{}").await;
+    let store = lucid_vault::auth_vault::vault_path(None, &folder.0);
+    std::fs::create_dir_all(store.parent().expect("a folder")).expect("made");
+    std::fs::write(
+        &store,
+        "not a database, and long enough to be read as one: ".repeat(40),
+    )
+    .expect("written");
+    let (status, answer) = send(&door, "POST /api/auth/logout-all", TOKEN, "{}").await;
+    assert_eq!(status, 200);
+    assert!(
+        answer.starts_with(r#"{"ok":false,"error":"Could not sign out"#),
+        "{answer}"
+    );
+    assert!(!folder.0.join("lucid-gui.json").exists());
 }
 
 #[tokio::test]

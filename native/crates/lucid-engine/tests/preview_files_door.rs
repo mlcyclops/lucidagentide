@@ -72,7 +72,10 @@ process.exit(0);
 "#;
 
 async fn front(home: &Path) -> Door {
-    let mut env: HashMap<String, String> = std::env::vars().collect();
+    front_with(home, std::env::vars().collect()).await
+}
+
+async fn front_with(home: &Path, mut env: HashMap<String, String>) -> Door {
     env.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
     let settings = home.join("gui.json");
     let (state, watched) = watch::channel(EngineState::Down("not started".to_owned()));
@@ -316,9 +319,21 @@ async fn an_app_starts_only_when_it_is_one_and_the_request_is_the_users() {
     let home = Folder::new();
     lay(&home.0);
     let binary = home.0.join("dev/node_modules/electron/dist/electron");
-    std::fs::write(&binary, "#!/bin/sh\npwd > started\n").expect("written");
+    std::fs::write(&binary, "#!/bin/sh\nenv > environment\npwd > started\n").expect("written");
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("set");
-    let door = front(&home.0).await;
+    // The app is given the door's environment and not this process's, which cargo put these into.
+    let mut env: HashMap<String, String> = std::env::vars().collect();
+    assert!(env.remove("CARGO_MANIFEST_DIR").is_some() && env.remove("CARGO").is_some());
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "GH_TOKEN",
+        "LUCID_MADE_UP",
+        "ELECTRON_RUN_AS_NODE",
+    ] {
+        env.insert(name.to_owned(), "made-up".to_owned());
+    }
+    env.insert("MADE_UP_PLAIN".to_owned(), "kept".to_owned());
+    let door = front_with(&home.0, env).await;
     let page = home.0.join("dev/index.html");
     let body = json!({ "path": page }).to_string();
 
@@ -340,6 +355,22 @@ async fn an_app_starts_only_when_it_is_one_and_the_request_is_the_users() {
     );
     for _ in 0..100 {
         if std::fs::read_to_string(&marker).is_ok_and(|s| !s.is_empty()) {
+            let given = std::fs::read_to_string(home.0.join("dev/environment")).expect("written");
+            let names: Vec<&str> = given
+                .lines()
+                .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+                .collect();
+            assert!(names.contains(&"MADE_UP_PLAIN") && names.contains(&"HOME"));
+            for name in [
+                "CARGO_MANIFEST_DIR",
+                "CARGO",
+                "ANTHROPIC_API_KEY",
+                "GH_TOKEN",
+                "LUCID_MADE_UP",
+                "ELECTRON_RUN_AS_NODE",
+            ] {
+                assert!(!names.contains(&name), "{name}");
+            }
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

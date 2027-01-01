@@ -124,7 +124,7 @@ impl Workspaces {
 
     /// `setWorkspace()`.
     fn set_workspace(&self, path: String) -> Result<(), Outcome> {
-        if !exists(&path) {
+        if !Path::new(&path).is_dir() {
             return Ok(());
         }
         self.change(move |settings| {

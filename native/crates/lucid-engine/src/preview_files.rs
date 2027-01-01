@@ -334,6 +334,15 @@ struct Detected {
     local: Option<PathBuf>,
 }
 
+/// Names that are the engine's own, or that a credential usually has (`launchEnv` of the engine).
+fn not_for_apps(name: &str) -> bool {
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(LUCID|OMP|PI)_|(^|_)(API_?KEY|KEY|KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|PAT)$|^ELECTRON_RUN_AS_NODE$")
+            .expect("constant pattern")
+    });
+    NAMES.is_match(name)
+}
+
 /// Looks for `electron` in the `package.json` beside the file or one level up. Only an absolute target is looked at.
 fn detect(target: &str) -> Detected {
     static START: LazyLock<Regex> =
@@ -452,7 +461,8 @@ impl PreviewFiles {
             .arg(".")
             .current_dir(&found.app)
             .env_clear()
-            .envs(&self.env)
+            // The app is code in the workspace: it gets neither this program's settings nor stored keys.
+            .envs(self.env.iter().filter(|(name, _)| !not_for_apps(name)))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

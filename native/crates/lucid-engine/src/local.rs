@@ -159,6 +159,12 @@ pub trait Local: Send + Sync + fmt::Debug {
         true
     }
 
+    /// The group whose state this one writes although it has no files of its own: that group's guard is held over each
+    /// request, so that no change of its owner is made in the middle of one.
+    fn writes(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether an answer needs the current workspace, which the settings name. While the engine that migrates and
     /// repairs them is down, such a request is refused.
     fn needs_workspace(&self) -> bool {

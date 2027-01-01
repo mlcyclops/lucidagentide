@@ -10,7 +10,7 @@
 // in the GUI settings store.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { groupLock } from "./common_lock.ts";
@@ -52,8 +52,12 @@ export function workspaceInfo(): WorkspaceInfo {
   return { current: cur, name: wsName(cur), isGit: isGitRepo(cur), recent: recent() };
 }
 
+function isFolder(path: string): boolean {
+  try { return statSync(path).isDirectory(); } catch { return false; }
+}
+
 export function setWorkspace(path: string): WorkspaceInfo {
-  if (existsSync(path)) {
+  if (isFolder(path)) {
     const s = load();
     s.workspace = path;
     s.recentWorkspaces = [path, ...(s.recentWorkspaces ?? []).filter((p) => p !== path)].slice(0, 10);

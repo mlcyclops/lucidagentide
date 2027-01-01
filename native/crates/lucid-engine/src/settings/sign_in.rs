@@ -23,13 +23,14 @@ use lucid_session::util::js_trim;
 use lucid_settings::change::Object;
 use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
 use lucid_vault::auth_vault::{
-    AuthStore as _, clear_all_oauth_credentials, list_oauth_rows, vault_path,
+    AuthStore as _, OauthDelete, StoreError, list_oauth_rows, vault_path,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{Answer, Asked, Routed, SettingsGroup, Stop, done, json_answer, refused};
 use crate::local::{self, Local, Outcome, js_string};
+use crate::log::log;
 use crate::owners::{Owner, OwnerTable};
 
 /// What a user is told when the keyring does not answer; the TypeScript engine says no more either.
@@ -85,6 +86,10 @@ impl SignIn {
 impl Local for SignIn {
     fn group(&self) -> &'static str {
         "sign-in"
+    }
+
+    fn writes(&self) -> Option<&'static str> {
+        Some("settings")
     }
 
     fn takes(&self, _: &local::Asked<'_>) -> bool {
@@ -459,8 +464,19 @@ pub(super) fn key(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     Ok(done(provider_auth(group)?))
 }
 
+const SIGN_OUT_FAILED: &str = "Could not sign out: the credential store did not take the change. Close other programs that use it and try again.";
+
 pub(super) fn logout_all(group: &SettingsGroup, _: &Asked<'_>) -> Routed {
-    let removed = clear_all_oauth_credentials(&credentials(group)).removed;
+    let removed = match credentials(group).delete_oauth(OauthDelete::All) {
+        Ok(removed) => removed,
+        Err(StoreError::NotFound) => 0,
+        Err(e) => {
+            log(format_args!("the sign-ins could not be removed: {e}"));
+            return Ok(json_answer(
+                &json!({ "ok": false, "error": SIGN_OUT_FAILED }),
+            ));
+        }
+    };
     group.update(|values| {
         let none = json!({ "seen": [], "displaced": {} });
         values.insert("oauthMemory".to_owned(), none);

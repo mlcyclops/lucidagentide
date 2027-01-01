@@ -920,12 +920,14 @@ impl FrontDoor {
         }
         let name = group.group();
         // Only a group with state files makes a change of its owner wait: nothing else of it is left to another engine.
-        let guard = self
+        let held = self
             .owners
             .borrow()
             .groups()
             .any(|g| g.name() == name && g.has_files())
-            .then(|| self.guard(name));
+            .then_some(name)
+            .or_else(|| group.writes());
+        let guard = held.map(|held| self.guard(held));
         let delivery = self.delivery_later(label);
         let cap = group.body_max(&local::Asked::new(
             request.method().as_str(),
