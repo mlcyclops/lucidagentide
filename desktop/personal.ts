@@ -965,6 +965,6 @@ export async function importChatExport(
       maxMessages: useModel ? MODEL_IMPORT_CAP : undefined, telemetry: tel,
       onProgress: opts.onProgress, signal: opts.signal,
     });
-    return { ok: true, ...sum };
+    return sum.failed ? { ok: false, error: sum.failed } : { ok: true, ...sum };
   } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
 }

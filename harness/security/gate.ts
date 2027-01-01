@@ -14,7 +14,7 @@
 // (CLAUDE.md invariant #4).
 
 import type { Finding, FindingType, Severity, TrustLabel } from "../contracts.ts";
-import { ScannerClient, ScanUnavailableError } from "./scanner_client.ts";
+import { ScannerClient, ScanUnavailableError, type ScanWait } from "./scanner_client.ts";
 
 const SEVERITY_RANK: Record<Severity, number> = {
   info: 0,
@@ -44,6 +44,8 @@ export interface GateDecision {
   findings: Finding[];
   /** True when the decision was forced by a missing/failed scan, not findings. */
   failClosed: boolean;
+  /** True when no answer came at all: still a block, and worth another try. */
+  noAnswer?: boolean;
 }
 
 /** Pure: turn findings into a decision. No I/O. */
@@ -83,9 +85,10 @@ export async function scanAndDecide(
   client: ScannerClient,
   text: string,
   policy: GatePolicy = DEFAULT_POLICY,
+  wait?: ScanWait,
 ): Promise<GateDecision> {
   try {
-    const resp = await client.scan(text);
+    const resp = await client.scan(text, undefined, wait);
     return decideFromFindings(resp.findings, policy);
   } catch (err) {
     // Fail closed. Scan unavailable == unscanned == quarantine. NEVER pass.
@@ -96,6 +99,7 @@ export async function scanAndDecide(
       trustLabel: "quarantined",
       findings: [],
       failClosed: true,
+      noAnswer: !(err instanceof ScanUnavailableError && err.answered),
     };
   }
 }
