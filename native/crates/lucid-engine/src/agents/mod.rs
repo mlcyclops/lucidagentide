@@ -101,7 +101,6 @@ fn invalid(spec: Option<&Value>) -> Option<String> {
     (!errors.is_empty()).then(|| errors.join("; "))
 }
 
-/// The file name a spec's name gives.
 /// The stem of the files a share of `spec` writes: its name, or with a tag of its id when the file of that name
 /// (`<name><ext>` in `dir`) is another agent's. `mark` is how that file names its agent.
 fn share_stem(dir: &Path, spec: &Value, ext: &str, mark: &str) -> String {
@@ -116,6 +115,7 @@ fn share_stem(dir: &Path, spec: &Value, ext: &str, mark: &str) -> String {
     }
 }
 
+/// The file name a spec's name gives.
 fn file_stem(spec: &Value) -> String {
     let mut out = String::new();
     let mut gap = false;
