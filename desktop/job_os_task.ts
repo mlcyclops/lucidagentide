@@ -10,6 +10,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { mustOwn } from "./engine_owners.ts";
 import { ScheduleRefusedError, wakeTaskPlan, wakeTaskRemovalPlan, type Platform, type WakeTaskAction, type WakeTaskControl, type WakeTaskPlan } from "./os_schedule.ts";
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 
@@ -199,6 +200,7 @@ function keepWaiting(file: string | undefined, id: string, wait: boolean): void 
   if (ids.includes(id) === wait) return;
   const left = wait ? [...ids, id] : ids.filter((x) => x !== id);
   try {
+    mustOwn("jobs");
     if (!left.length) return rmSync(file, { force: true });
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(left));

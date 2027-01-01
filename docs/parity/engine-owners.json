@@ -758,7 +758,7 @@
       ],
       "files": [
         { "file": "settings:lucid-engine-vault/job-arm*", "by": ["desktop/job_arm_key.ts"] },
-        { "file": "omp:lucid-scheduled-jobs.json*", "by": ["desktop/scheduled_jobs.ts"] },
+        { "file": "omp:lucid-scheduled-jobs.json*", "by": ["desktop/scheduled_jobs.ts", "desktop/job_os_task.ts"] },
         { "file": "data:job-reports/**", "by": ["desktop/job_report.ts"] }
       ]
     },
