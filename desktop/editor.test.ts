@@ -7,6 +7,7 @@
 //   - conflict detection refuses to clobber a file that drifted on disk (or a Save-As onto an
 //     existing file) unless the caller explicitly overwrites.
 // The scanner is injected (deps.scanner) so these run offline without the Python sidecar.
+import { dlopen, FFIType, ptr } from "bun:ffi";
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, linkSync, mkdtempSync, readdirSync, statSync, symlinkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -20,6 +21,37 @@ import { replaceFile } from "./atomic_file.ts";
 const root = mkdtempSync(join(homedir(), ".lucid-edit-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+
+// Extended attributes, asked of the C library: a test machine need not have the attr and acl tools. Linux only.
+interface Libc {
+  setxattr: (path: unknown, name: unknown, value: unknown, size: number, flags: number) => number;
+  getxattr: (path: unknown, name: unknown, value: unknown, size: number) => number | bigint;
+}
+let libc: Libc | undefined;
+function openLibc(): Libc {
+  return dlopen("libc.so.6", {
+    setxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.i32], returns: FFIType.i32 },
+    getxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i64 },
+  }).symbols as unknown as Libc; // bun:ffi types every symbol loosely; the table above is the contract
+}
+const cString = (s: string) => Buffer.from(`${s}\0`);
+function setAttribute(path: string, name: string, value: Uint8Array): void {
+  expect((libc ??= openLibc()).setxattr(ptr(cString(path)), ptr(cString(name)), ptr(value), value.length, 0)).toBe(0);
+}
+/** The attribute's value, or null when the file has none of that name. */
+function attribute(path: string, name: string): Buffer | null {
+  const value = Buffer.alloc(256);
+  const length = Number((libc ??= openLibc()).getxattr(ptr(cString(path)), ptr(cString(name)), ptr(value), value.length));
+  return length < 0 ? null : value.subarray(0, length);
+}
+/** A default ACL that names `uid`, as the system keeps it: version 2, then tag, permissions and id of each entry. */
+function defaultAclFor(uid: number): Buffer {
+  const entries: [number, number, number][] = [[0x01, 7, 0xffffffff], [0x02, 7, uid], [0x04, 5, 0xffffffff], [0x10, 7, 0xffffffff], [0x20, 5, 0xffffffff]];
+  const acl = Buffer.alloc(4 + entries.length * 8);
+  acl.writeUInt32LE(2, 0);
+  entries.forEach(([tag, perm, id], i) => { acl.writeUInt16LE(tag, 4 + i * 8); acl.writeUInt16LE(perm, 6 + i * 8); acl.writeUInt32LE(id, 8 + i * 8); });
+  return acl;
+}
 
 // Fake scanners: clean (no findings) vs poison (a high-severity finding when the text contains POISON).
 const fake = (findings: (t: string) => unknown[]): ScannerClient =>
@@ -188,18 +220,18 @@ describe("what a save leaves on disk", () => {
     expect(replaceFile(file, "two\n")).toBe(true);
     expect(readFileSync(other, "utf8")).toBe("two\n");
     writeFileSync(marked, "one\n");
-    expect(Bun.spawnSync(["setfattr", "-n", "user.tag", "-v", "x", marked]).exitCode).toBe(0);
+    setAttribute(marked, "user.tag", Buffer.from("x"));
     expect(replaceFile(marked, "two\n")).toBe(true);
-    expect(Bun.spawnSync(["getfattr", "--only-values", "-n", "user.tag", marked]).stdout.toString()).toBe("x");
+    expect(attribute(marked, "user.tag")?.toString()).toBe("x");
     expect(replaceFile(marked, "three\n", () => false)).toBe(false);
     expect(readFileSync(marked, "utf8")).toBe("two\n");
   });
   test.skipIf(process.platform !== "linux")("a default ACL of the folder reaches no saved file", () => {
     const dir = join(root, "default-acl"); mkdirSync(dir);
     const file = join(dir, "a.txt"); writeFileSync(file, "one\n");
-    expect(Bun.spawnSync(["setfacl", "-d", "-m", `u:${process.getuid!()}:rwx`, dir]).exitCode).toBe(0);
+    setAttribute(dir, "system.posix_acl_default", defaultAclFor(process.getuid!()));
     expect(replaceFile(file, "two\n")).toBe(true);
-    expect(Bun.spawnSync(["getfattr", "-m", "-", "-d", file]).stdout.toString()).not.toContain("posix_acl");
+    expect(attribute(file, "system.posix_acl_access")).toBeNull();
   });
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a file the user may not write stays", async () => {
     const p = join(root, "read-only.ts"); writeFileSync(p, "one\n"); chmodSync(p, 0o444);

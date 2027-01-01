@@ -104,6 +104,7 @@ export function saveSpecFile(root: string, spec: AgentSpec): void {
   const id = savableId(spec);
   mustOwn("agent-builder");
   ensureDir(agentsDir(root));
+  keepEarlier(root, id, readThere(specFile(root, id)), spec, writeWhole, true); // a hand edit is not lost
   writeFileSync(specFile(root, id), JSON.stringify(spec, null, 2));
   snapshot(root, id, spec);
 }
@@ -232,9 +233,10 @@ export function saveSpecTrust(root: string, id: string, trust: SpecTrustRecord, 
 
 const timeless = (v: object): object => ({ ...v, updated_at: 0 });
 
-/** Puts the version in `held`, which the import of `incoming` is about to replace, into the history under a time of
- *  its own, unless the import or a revision that stays holds the same. */
-function keepEarlier(root: string, id: string, held: Buffer | null, incoming: AgentSpec, write: Write): void {
+/** Puts the version in `held`, which `incoming` is about to replace, into the history under a time of its own,
+ *  unless `incoming` or a revision that stays holds the same. The revision at the time of `incoming` does not stay,
+ *  save for one case: a `resave` under the time the held version has, whose own revision that is. */
+function keepEarlier(root: string, id: string, held: Buffer | null, incoming: AgentSpec, write: Write, resave = false): void {
   if (!held) return;
   let old: unknown;
   try { old = JSON.parse(held.toString("utf8")); } catch { old = null; }
@@ -244,7 +246,8 @@ function keepEarlier(root: string, id: string, held: Buffer | null, incoming: Ag
   const version = typeof old === "object" && old !== null ? old : null;
   if (version) {
     if (isDeepStrictEqual(timeless(version), timeless(JSON.parse(JSON.stringify(incoming))))) return;
-    const staying = readdirSync(dir).filter((f) => /^\d+\.json$/.test(f) && f !== taken).sort((a, b) => Number.parseInt(b) - Number.parseInt(a)).slice(0, SPEC_HISTORY_KEEP - 1);
+    const gone = resave && "updated_at" in version && version.updated_at === incoming.updated_at ? null : taken;
+    const staying = readdirSync(dir).filter((f) => /^\d+\.json$/.test(f) && f !== gone).sort((a, b) => Number.parseInt(b) - Number.parseInt(a)).slice(0, SPEC_HISTORY_KEEP - 1);
     const holds = (f: string): boolean => {
       try { return isDeepStrictEqual(timeless(JSON.parse(readFileSync(join(dir, f), "utf8"))), timeless(version)); } catch { return false; }
     };
