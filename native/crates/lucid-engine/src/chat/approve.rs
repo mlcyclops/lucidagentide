@@ -35,6 +35,7 @@ use tokio::task::AbortHandle;
 
 use super::beside::{locked, text};
 use super::config::Chosen;
+use super::grants::Mode;
 use super::host::Host;
 use super::launch::Launcher;
 use crate::internal::{CallAnswer, GateDecision, GateKind, Goal};
@@ -267,15 +268,12 @@ impl Policy for Host {
         Ok(())
     }
 
-    /// The TypeScript engine keeps the list and changes the folder, when the agent's tool asks it to: with this answer
-    /// and not without.
+    /// The folder is changed and listed when the agent's tool claims this yes (`grants.rs`): with it and not without.
     fn grant_folder(&self, folder: &Folder) -> Result<(), String> {
         self.launcher.rights_changed();
-        let mode = if folder.write { "rw" } else { "rx" };
-        let calls = self.launcher.calls();
-        let granted = calls.chat_folder_granted(&folder.path, mode, &folder.reason);
-        tokio::task::block_in_place(|| self.launcher.runtime().block_on(granted))
-            .map_err(|e| e.to_string())
+        let grants = self.launcher.grants();
+        grants.approve(&folder.path, Mode::of(folder));
+        Ok(())
     }
 
     fn record(&self, decision: &Decision) {

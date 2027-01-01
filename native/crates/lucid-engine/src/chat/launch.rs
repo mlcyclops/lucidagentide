@@ -70,6 +70,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::runtime::Handle;
 
+use super::grants::{self, Grants};
 use super::idle::{OPEN_WORK_SPAWN, OpenWork};
 use super::secrets;
 use crate::engine::TOKENS;
@@ -154,6 +155,8 @@ pub struct Launcher {
     agent_token: Option<Secret>,
     /// Lets the agent that was started last ask the user for a secret, and no other: not a lane.
     secret_token: Mutex<Option<Secret>>,
+    /// The folders the user gives for good.
+    grants: Grants,
     open_work: OpenWork,
     /// `<data root>/engine-chat`: the folder of the starts and the settings files written for them.
     folder: PathBuf,
@@ -267,6 +270,7 @@ impl Launcher {
             runtime,
             agent_token: Secret::new().ok(),
             secret_token: Mutex::default(),
+            grants: Grants::default(),
             folder,
             providers,
             secrets,
@@ -372,6 +376,10 @@ impl Launcher {
                 ));
             }
         });
+    }
+
+    pub(super) const fn grants(&self) -> &Grants {
+        &self.grants
     }
 
     pub(super) fn home(&self) -> &Path {
@@ -894,6 +902,9 @@ impl Launcher {
         );
         if is_on(&now.values, "developerMode") {
             out.insert("LUCID_ASKSAGE_DEBUG".into(), "1".into());
+        }
+        if lane.is_none() {
+            grants::import_old_list(self);
         }
         if lane.is_none()
             && let Some(own) = secrets::token()

@@ -962,6 +962,14 @@ vault through `SettingsGroup`; the text-file fallback is `lucid_vault::secret_fa
 different: a request ends with the turn that asked, also when the dialog is still open (TypeScript keeps it for up to
 10 minutes), and the token is new at each start of the agent (TypeScript: at each start of the engine).
 
+`src/chat/grants.rs` answers `/api/sandbox/grant` and `/api/security/sandbox-grant/add` and `revoke`:
+`desktop/sandbox_grants.ts` (blob `538247d71c690b6d9d0214d7a8aaa7176ebe8b20`) and those routes of `desktop/dev.ts`. The user's yes is parked
+here, in memory. The saved list (`sandbox-grants.json`) is of this group: the TypeScript engine reads it and writes it
+only while it has the chat, and the start of the chat's agent takes the list of before over. `bun
+tests/real_grants.ts` sends the same requests to both owners. The right on a folder itself is Windows only: its decisions
+are tested on the text of the paths and of the calls, and were not run on Windows. On purpose different: the elevated
+helper gets each argument quoted, so a folder with a space stays one argument.
+
 `src/chat/idle.rs` ends an omp that nobody needed for 10 minutes (`ompWork` and `turnEnded` of `desktop/lean_start.ts`,
 blob `15221f0935bc4073c669c736baa454239096122f`) and looks at the processes of a call that says nothing. Whatever it
 cannot learn keeps omp. The TypeScript engine says what only it knows (`/internal/chat/needed`): a guest, a goal, an
@@ -994,7 +1002,7 @@ On purpose different:
 - The lines `[ASKSAGE_DIAG]` are not kept for the error of a turn yet.
 - On Windows the agent first answers `--version` inside its container, at each start; TypeScript keeps the answer. When
   it does not answer, nothing starts, as with `lucid` in a terminal; TypeScript may go on without the container. The
-  TypeScript engine keeps the list of folders the user gave (`/internal/chat/folders`, `/internal/chat/folder-granted`).
+  TypeScript engine looks again at the folders the user gave before each such start (`/internal/chat/folders`).
   Run on Windows Server 2022 with the real omp in the real container: start, questions, stop, a rest, a folder given for
   good, the end (`tests/real_chat_contained.ts`). First answer after about 18 to 24 s, TypeScript 18 to 21 s; after a
   rest 12 to 13 s and 11 s. LUCID's check of the container is 2 to 2.5 s of it.

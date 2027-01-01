@@ -48,7 +48,6 @@ export const CHAT_HELD = "/internal/chat/held";
 export const CHAT_NEEDED = "/internal/chat/needed";
 export const CHAT_NOTE = "/internal/chat/note";
 export const CHAT_FOLDERS = "/internal/chat/folders";
-export const CHAT_FOLDER_GRANTED = "/internal/chat/folder-granted";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
@@ -162,8 +161,6 @@ export interface InternalCalls {
   chatNeeded(): string | null;
   /** The folders the user gave the chat's agent for good that a start with these folders may add. */
   chatFolders(given: Folders): Folders;
-  /** The user gave the chat's agent a folder for good: its tool may claim it once. */
-  chatFolderGranted(path: string, mode: "rx" | "rw", reason: string): void;
   /** Whether a provider's error says that the account's limit is used up. */
   isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
@@ -238,7 +235,7 @@ function blockOf(b: Record<string, unknown>): InternalBlock | null {
 const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isReason = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= REASON_MAX;
 
-const DECISIONS = { exec_decision: "exec", egress_decision: "egress", sandbox_grant: "approval" } as const;
+const DECISIONS = { exec_decision: "exec", egress_decision: "egress", sandbox_grant: "approval", sandbox_grant_revoke: "approval" } as const;
 
 /** A decision about a call of the Rust engine's agent, or null. */
 function decisionOf({ decision, severity, tool, tier, reason, sessionId }: Record<string, unknown>, type: keyof typeof DECISIONS): SecurityEventInput | null {
@@ -260,7 +257,7 @@ function goalBlockOf({ why, ...b }: Record<string, unknown>): GoalBlock | null {
  *  into the audit this way. */
 function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, reason } = b;
-  if (type === "exec_decision" || type === "egress_decision" || type === "sandbox_grant") return decisionOf(b, type);
+  if (type === "exec_decision" || type === "egress_decision" || type === "sandbox_grant" || type === "sandbox_grant_revoke") return decisionOf(b, type);
   if (type !== "report_fetch" && type !== "report_pr_list") return null;
   const tool = type === "report_fetch" ? "git" : "gh";
   if (b.tool !== tool || !isReason(reason)) return null;
@@ -324,12 +321,6 @@ function commitOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, tool, decision, reason } = b;
   if (type !== "exec_decision" || tool !== "git_ai.commit" || (decision !== "allow" && decision !== "block") || !isReason(reason)) return null;
   return { category: "exec", type, decision, severity: "medium", tool, reason };
-}
-
-function folderGranted(calls: InternalCalls, { path, mode, reason }: Record<string, unknown>): Response {
-  if (typeof path !== "string" || !path || (mode !== "rx" && mode !== "rw") || typeof reason !== "string") return bad("no folder");
-  calls.chatFolderGranted(path, mode, reason);
-  return done();
 }
 
 function commandEvent(calls: InternalCalls, b: Record<string, unknown>): Response {
@@ -435,7 +426,6 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_NEEDED: run = () => done({ why: calls.chatNeeded() }); break;
     case CHAT_NOTE: run = ({ text, guest }) => { if (typeof text !== "string" || typeof guest !== "boolean") return bad("not a note"); calls.chatNote({ text, guest }); return done(); }; break;
     case CHAT_FOLDERS: run = ({ rx, rw }) => isTexts(rx) && isTexts(rw) ? done(calls.chatFolders({ rx, rw })) : bad("no folders"); break;
-    case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;
     case AUTH_BROKER: run = (body) => authBroker(calls, body); break;
     case AUTH_SEEN: run = () => done(calls.authSeen()); break;

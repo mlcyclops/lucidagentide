@@ -120,7 +120,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, approveFolder, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
@@ -2691,7 +2691,7 @@ function publishLocalAgentManifest(port: number): void {
 backend.startHealthWatch();
 // ADR-0827: import the old folder grant list from the agent-writable ~/.omp as unconfirmed rows (listed and
 // revocable, never launched until the user adds the folder again), then delete it. Never throws.
-migrateLegacyGrants();
+if (owns("chat")) migrateLegacyGrants(); // else the Rust engine's chat does it, which keeps the list
 cleanCopies(); // ADR-0851: each report copy's config is its plain format at start
 void removeOldCopies(); // ADR-0851: the copies are kept in the app's data folder
 setInterval(() => { void fleet.healthTick().catch(() => {}); }, 30_000).unref?.();
@@ -3637,7 +3637,6 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     const plan = verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx: given.rx, grantRw: given.rw, skipped: [] });
     return { rx: plan.grantRx, rw: plan.grantRw };
   },
-  chatFolderGranted: (path, mode, reason) => approveFolder({ path, mode, reason, at: new Date().toISOString() }),
   isUsageLimit: matchesUsageLimitText,
   currentSession: () => { const sessionId = backend.currentSessionId() ?? null; return { sessionId, stored: backend.hadPrompt() || !!sessionPathById(sessionId), ui: backend.uiMode(), notes: waitingNotes("master") }; },
   chatNote: ({ text, guest }) => {

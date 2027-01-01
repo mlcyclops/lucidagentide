@@ -12,6 +12,7 @@
 mod approve;
 mod beside;
 mod config;
+mod grants;
 pub mod host;
 mod idle;
 pub mod lanes;

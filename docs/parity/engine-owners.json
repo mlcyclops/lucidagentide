@@ -478,6 +478,9 @@
         "POST /api/recovery/recover",
         "POST /api/recovery/resume",
         "GET /api/recovery/state",
+        "POST /api/sandbox/grant",
+        "POST /api/security/sandbox-grant/add",
+        "POST /api/security/sandbox-grant/revoke",
         "ANY /api/secret/cancel",
         "ANY /api/secret/fallback",
         "ANY /api/secret/fallback/wait",
@@ -498,7 +501,10 @@
         "GET /api/session-health",
         "GET /api/session/busy"
       ],
-      "files": []
+      "files": [
+        { "file": "data:sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
+        { "file": "omp:lucid-sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] }
+      ]
     },
     {
       "name": "attachments",
@@ -1022,11 +1028,8 @@
         "POST /api/preview/open",
         "ANY /api/processes",
         "ANY /api/repo/context",
-        "POST /api/sandbox/grant",
         "ANY /api/security",
         "POST /api/security/mxc/prepare",
-        "POST /api/security/sandbox-grant/add",
-        "POST /api/security/sandbox-grant/revoke",
         "POST /api/security/sandbox/mode",
         "POST /api/session-health/tick",
         "POST /api/skill",
@@ -1054,7 +1057,6 @@
         "ANY /internal/chat/events",
         "ANY /internal/chat/sync",
         "ANY /internal/chat/handoff",
-        "ANY /internal/chat/folder-granted",
         "ANY /internal/chat/folders",
         "ANY /internal/chat/held",
         "ANY /internal/chat/needed",
@@ -1128,8 +1130,6 @@
         { "file": "data:lane-runtime/**", "by": ["desktop/lane_runtime.ts"] },
         { "file": "data:egress-proxy-port", "by": ["desktop/acp_backend.ts"] },
         { "file": "temp:lucid-egress-*/resolv.conf", "by": ["harness/runs/egress_proxy.ts"] },
-        { "file": "data:sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
-        { "file": "omp:lucid-sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
         { "file": "omp:run/contained/**", "by": ["harness/runs/sandbox_exec.ts"] },
         { "file": "omp:run/daemon/", "by": ["harness/runs/sandbox_exec.ts"] },
         { "file": "omp:lucid-exec.json", "by": ["desktop/network_whitelist.ts"] },

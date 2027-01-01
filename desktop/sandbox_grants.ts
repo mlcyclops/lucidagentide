@@ -30,6 +30,7 @@ import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, r
 import { homedir } from "node:os";
 import { dirname, join, win32 } from "node:path";
 import { engineDataRoot } from "./incident_store.ts";
+import { mustOwn } from "./engine_owners.ts";
 import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { managedConfig, managedSandboxFolders } from "./managed_config.ts";
 import { policyFolderPlan, refuseGrantPath, type PolicyFolderPlan } from "./sandbox_control.ts";
@@ -162,6 +163,7 @@ export function loadGrants(file: string | null = grantsFile()): SandboxGrantsSto
  *  without a row the panel can list and revoke. */
 export function saveGrants(s: SandboxGrantsStore, file: string | null = grantsFile()): void {
   if (!file) throw new Error(NO_GRANT_STORE);
+  mustOwn("chat"); // the list is the Rust engine's while it has the chat (grants.rs)
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   const fd = openSync(file, "w");
   try {

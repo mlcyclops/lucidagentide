@@ -113,6 +113,9 @@ pub enum GateKind {
     /// It wanted a folder for good.
     #[serde(rename = "sandbox_grant")]
     Folder,
+    /// The user took a folder's right away.
+    #[serde(rename = "sandbox_grant_revoke")]
+    FolderRevoke,
     /// The rules of a goal kept it from something.
     #[serde(rename = "loop_block")]
     Goal,
@@ -1222,26 +1225,6 @@ impl InternalCalls {
             .data("/internal/chat/folders", given, ANSWER_MAX)
             .await?;
         kept.ok_or_else(no_data)
-    }
-
-    /// A person gave the agent a folder for good: its tool may fetch it there now, once.
-    ///
-    /// # Errors
-    /// See [`CallError`].
-    pub async fn chat_folder_granted(
-        &self,
-        path: &str,
-        mode: &str,
-        reason: &str,
-    ) -> Result<(), CallError> {
-        #[derive(Serialize)]
-        struct Granted<'a> {
-            path: &'a str,
-            mode: &'a str,
-            reason: &'a str,
-        }
-        let granted = Granted { path, mode, reason };
-        self.done("/internal/chat/folder-granted", &granted).await
     }
 
     /// Asks the TypeScript engine `/internal/share/{what}` for a share this program hosts. `max`: the largest answer.

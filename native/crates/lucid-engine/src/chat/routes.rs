@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::beside::locked;
 use super::config::{Fresh, NotMade};
+use super::grants;
 use super::host::Host;
 use super::idle::REPORT_MAX;
 use super::ownership::Whose;
@@ -59,6 +60,8 @@ pub(crate) enum Plan {
     Recover,
     /// `/api/secret/*`.
     Secret(secrets::Route, secrets::Method),
+    /// `/api/sandbox/grant` and `/api/security/sandbox-grant/*`.
+    Folder(grants::Route),
 }
 
 /// An answer, by how the TypeScript engine writes it.
@@ -234,6 +237,7 @@ impl ChatGroup {
             ("GET", "/api/recovery/state") => Plan::RecoveryState,
             ("POST", "/api/recovery/resume") => Plan::Resume,
             ("POST", "/api/recovery/recover") => Plan::Recover,
+            ("POST", _) => Plan::Folder(grants::Route::of(path)?),
             _ => return None,
         })
     }
@@ -253,6 +257,7 @@ impl ChatGroup {
         match (method, path) {
             ("GET", "/api/interject/pending") => Some(Plan::TakeNotes),
             ("POST", "/api/agent/open-work") => Some(Plan::OpenWork),
+            ("POST", "/api/sandbox/grant") => Some(Plan::Folder(grants::Route::Grant)),
             _ => None,
         }
     }
@@ -305,6 +310,10 @@ impl ChatGroup {
             Plan::Resume => return self.resume(body),
             Plan::Recover => return self.recover(),
             Plan::OpenWork => return self.open_work(body),
+            Plan::Folder(route) => {
+                let data = grants::answer(&self.host.launcher, route, body);
+                return Answer::json(&json!({ "ok": true, "data": data }));
+            }
             Plan::Secret(route, method) => {
                 let asked = (route, method);
                 return self
@@ -365,7 +374,8 @@ impl ChatGroup {
             | Plan::RecoveryState
             | Plan::Resume
             | Plan::Recover
-            | Plan::Secret(..) => Answer::internal_error(),
+            | Plan::Secret(..)
+            | Plan::Folder(_) => Answer::internal_error(),
         }
     }
 
