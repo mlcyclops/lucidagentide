@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::origin_guard::token_valid;
@@ -115,9 +115,9 @@ pub struct Config {
     pub idle: Duration,
 }
 
-/// The `idle` of the app.
-pub fn idle_time() -> Duration {
-    Duration::from_millis(u64::from(crate::start_line::IDLE_STOP_MS))
+/// The `idle` of the app, which may have told another one.
+pub fn idle_time(told: Option<u32>) -> Duration {
+    Duration::from_millis(u64::from(told.unwrap_or(crate::start_line::IDLE_STOP_MS)))
 }
 
 /// Without the environment, which holds secrets.
@@ -808,7 +808,16 @@ impl Launcher {
         };
         // ponytail: on Windows each start first asks the contained omp for its version, 1 to 3 s. Keep the answer by
         // what the container is given when that is too slow.
-        match run::decide(&argv, &ctx, resolution, &start, &boots_here) {
+        let boots = |launch: &run::Launch| {
+            let began = Instant::now();
+            let answer = boots_here(launch);
+            let ms = began.elapsed().as_millis();
+            log(format_args!(
+                "chat: the check of the container took {ms} ms"
+            ));
+            answer
+        };
+        match run::decide(&argv, &ctx, resolution, &start, &boots) {
             SandboxDecision::Spawn { plan, .. } => {
                 // The request of a container of Windows holds the session's variables.
                 let request = plan.args.clone();

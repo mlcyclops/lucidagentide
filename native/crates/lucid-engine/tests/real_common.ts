@@ -4,7 +4,7 @@
 // What the real_*.ts programs of a group in Rust share: a LUCID of temporary folders (home, data root, workspace) with
 // the house fake agent, and front doors on it before the REAL engine (desktop/dev.ts).
 
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -12,6 +12,7 @@ import { handoffLine } from "../../../../desktop/engine_handoff.ts";
 import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
 
 export const REPO = join(import.meta.dir, "..", "..", "..", "..");
+export const WINDOWS = process.platform === "win32";
 /** The UI token of the start line. */
 const UI = "ui".padEnd(64, "0");
 
@@ -53,18 +54,23 @@ export async function freePort(): Promise<number> {
 }
 
 /** The LUCID of one run. The program's one argument is lucid-engine-rs; `prelude` makes, from the temporary root, the
- *  code that every start of the agent runs first. */
-export async function lucid(prelude: (root: string) => string) {
+ *  code that every start of the agent runs first. "real omp": the one of this checkout, in the sandbox of this machine. */
+export async function lucid(prelude: ((root: string) => string) | "real omp") {
   const binary = process.argv[2];
   if (!binary) throw new Error(`usage: bun ${basename(Bun.main)} <lucid-engine-rs>`);
-  const root = mkdtempSync(join(tmpdir(), "lucid-real-"));
+  // By its long name: a container of Windows is given folders by name.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "lucid-real-")));
   const [data, home, ws, bin] = ["data", "home", join("home", "ws"), "bin"].map((d) => { const p = join(root, d); mkdirSync(p, { recursive: true }); return p; }) as [string, string, string, string];
   const settings = join(data, "gui.json");
   writeFileSync(settings, JSON.stringify({ workspace: ws }));
-  const omp = buildFakeOmp(join(root, "shim"), REPO, prelude(root));
-  writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // the fake agent needs this checkout and bun
+  let omp = join(REPO, "node_modules", ".bin", WINDOWS ? "omp.exe" : "omp");
+  if (prelude !== "real omp") {
+    omp = buildFakeOmp(join(root, "shim"), REPO, prelude(root));
+    writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // the fake agent needs this checkout and bun
+  }
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
+  if (WINDOWS) mkdirSync(env.LOCALAPPDATA = join(home, "AppData", "Local"), { recursive: true });
   Object.assign(env, isolatedHome(home), {
     LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
     LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
@@ -86,12 +92,14 @@ export async function lucid(prelude: (root: string) => string) {
       if (r.status !== 200 || !parsed.ok) throw new Error(`FAIL: ${method} ${path} ${r.status} ${JSON.stringify(parsed)}`);
       return { by: r.headers.has("date") ? "typescript" : "rust", data: parsed.data };
     },
-    /** Starts a front door that names no owner, so the built-in table counts, and waits for its engine. */
-    async start(): Promise<Door> {
-      writeFileSync(owners, "{}");
+    /** What the front door and the engine wrote so far. */
+    log: (): string => readFileSync(log, "utf8"),
+    /** Starts a front door and waits for its engine. Without `to` the built-in table of owners counts. */
+    async start(to: Record<string, "rust" | "typescript"> = {}, line: { ompIdleMs?: number } = {}): Promise<Door> {
+      writeFileSync(owners, JSON.stringify(to));
       const door: Door = Bun.spawn([binary, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "pipe", stdout: "ignore", stderr: Bun.file(log) });
       doors.push(door);
-      door.stdin.write(handoffLine({ mainToken: UI }));
+      door.stdin.write(handoffLine({ mainToken: UI, ...line }));
       await door.stdin.flush();
       await until("the engine", async () => (await ask("GET", "/api/health")).ok);
       return door;
@@ -107,10 +115,11 @@ export async function lucid(prelude: (root: string) => string) {
       const { socket }: { socket: string } = JSON.parse(readFileSync(join(data, `lucid-front-door-${port}.json`), "utf8"));
       return fetch(`http://127.0.0.1${path}`, { unix: socket, headers: { host: `127.0.0.1:${port}`, "x-lucid-token": UI } });
     },
-    /** Ends a front door as the app does. */
+    /** Ends a front door as the app does. Windows has no signal that a program could answer. */
     async stop(door: Door): Promise<void> {
       door.kill("SIGTERM");
-      check("it ends well", (await door.exited) === 0);
+      if (WINDOWS) await door.exited;
+      else check("it ends well", (await door.exited) === 0);
     },
     /** Runs `scenario`, shows the end of the front door's log when it fails, and removes everything at the end. */
     async run(scenario: () => Promise<void>): Promise<void> {

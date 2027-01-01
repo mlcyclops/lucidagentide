@@ -34,6 +34,8 @@ pub struct Told {
     pub settings_token: Option<String>,
     /// Stored credentials for the engine, by the variable name it uses for each.
     pub credentials: BTreeMap<String, String>,
+    /// omp stops after this time without use, in milliseconds. `None`: [`IDLE_STOP_MS`].
+    pub omp_idle_ms: Option<u32>,
 }
 
 /// Nothing of it is ever printed.
@@ -114,6 +116,7 @@ fn parse(line: &[u8]) -> Result<Told, Refused> {
             Some(Value::Object(all)) => credentials(all),
             Some(_) => return Err(Refused::Field("credentials")),
         },
+        omp_idle_ms: time(&line, "ompIdleMs")?,
     })
 }
 
@@ -127,6 +130,16 @@ fn token(line: &Map<String, Value>, field: &'static str) -> Result<Option<String
         .filter(|t| (32..=512).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic()))
         .map(|t| Some(t.to_owned()))
         .ok_or(Refused::Field(field))
+}
+
+/// `isTime` (`desktop/engine_handoff.ts`).
+fn time(line: &Map<String, Value>, field: &'static str) -> Result<Option<u32>, Refused> {
+    let Some(given) = line.get(field) else {
+        return Ok(None);
+    };
+    let fits = |ms: &u32| (1..=0x7fff_ffff).contains(ms);
+    let ms = given.as_u64().and_then(|ms| u32::try_from(ms).ok());
+    ms.filter(fits).map(Some).ok_or(Refused::Field(field))
 }
 
 /// An entry that does not fit is left out: one stored entry must not keep the engine from starting.
@@ -144,8 +157,8 @@ fn credentials(all: &Map<String, Value>) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// omp and whisper-server start when they are needed and stop after this time without use, 10 minutes
-/// (`docs/parity/lean-start.md`).
+/// omp and whisper-server start when they are needed and stop after this time without use, 10 minutes, when the app
+/// names no other for omp (`docs/parity/lean-start.md`).
 pub(crate) const IDLE_STOP_MS: u32 = 10 * 60 * 1000;
 
 #[derive(Serialize)]
@@ -188,7 +201,7 @@ pub(crate) fn write(
         settings_token: what.told.settings_token.as_deref(),
         engine_socket: socket,
         engine_secret: secret.expose(),
-        omp_idle_ms: IDLE_STOP_MS,
+        omp_idle_ms: what.told.omp_idle_ms.unwrap_or(IDLE_STOP_MS),
         whisper_idle_ms: (!voice::owned(owners)).then_some(IDLE_STOP_MS),
         internal_token: what.internal_token.as_deref(),
         owners: owners
@@ -226,7 +239,6 @@ mod tests {
                     "publicPort",
                     "engineSocket",
                     "engineSecret",
-                    "ompIdleMs",
                     "whisperIdleMs",
                     "internalToken",
                     "owners",

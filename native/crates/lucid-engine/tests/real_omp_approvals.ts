@@ -6,54 +6,17 @@
 //
 //   bun native/crates/lucid-engine/tests/real_omp_approvals.ts <lucid-engine-rs>
 
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, lucid, REPO, until, type Door } from "./real_common.ts";
+import { model, no, order, say as talk, useModel, yes, type Answer, type Call, type Turn } from "./real_model.ts";
 
 type Owner = "rust" | "typescript";
-interface Call { name: string; args: object }
-interface Option { optionId: string; kind?: string }
-interface Event { type: string; id?: string; detail?: string; options?: Option[] }
-interface Message { role: string; content?: string | { text?: string }[]; tool_calls?: unknown }
-interface Turn { cards: Event[]; events: Event[] }
-type Answer = (card: Event, n: number) => string;
-
-const ORDER = "CALL64:";
-const order = (calls: Call[]): string => ORDER + Buffer.from(JSON.stringify(calls)).toString("base64");
-const words = (m: Message): string => typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => p.text ?? "").join("\n");
-
-let made = 0;
-/** The last order in the messages, one call per answer; "finished" when none is left. */
-const model = Bun.serve({
-  port: 0, hostname: "127.0.0.1", idleTimeout: 0,
-  async fetch(req) {
-    if (new URL(req.url).pathname.endsWith("/models")) return Response.json({ data: [{ id: "fake-1", object: "model" }] });
-    if (req.method !== "POST") return new Response(null, { status: 404 });
-    const { messages = [], tools = [] } = await req.json() as { messages?: Message[]; tools?: unknown[] };
-    const id = `c${++made}`;
-    const chunk = (delta: object, finish: string | null): string => `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 1, model: "fake-1", choices: [{ index: 0, delta, finish_reason: finish }], usage: finish ? { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } : undefined })}\n\n`;
-    let at = -1, calls: Call[] = [];
-    messages.forEach((m, i) => {
-      const found = m.role === "user" || m.role === "developer" ? [...words(m).matchAll(/CALL64:([A-Za-z0-9+/=]+)/g)].at(-1) : undefined;
-      if (found) { at = i; calls = JSON.parse(Buffer.from(found[1]!, "base64").toString()) as Call[]; }
-    });
-    const done = messages.slice(at + 1).filter((m) => m.role === "assistant" && m.tool_calls).length;
-    const next = tools.length > 1 ? calls[done] : undefined;
-    const said = next
-      ? chunk({ role: "assistant", content: "" }, null) + chunk({ tool_calls: [{ index: 0, id: `${id}_0`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, null) + chunk({}, "tool_calls")
-      : chunk({ role: "assistant", content: "finished" }, null) + chunk({}, "stop");
-    return new Response(`${said}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
-  },
-});
-
 const L = await lucid(() => "");
 const shim = join(L.root, "shim", "bin", "omp");
 rmSync(shim, { force: true });
 symlinkSync(join(REPO, "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"), shim);
-const agent = join(L.home, ".omp", "agent");
-mkdirSync(agent, { recursive: true });
-writeFileSync(join(agent, "models.yml"), `providers:\n  fake:\n    baseUrl: http://127.0.0.1:${model.port}/v1\n    api: openai-completions\n    apiKey: none\n    models:\n      - id: fake-1\n        name: Fake\n        contextWindow: 200000\n        maxTokens: 8000\n`);
-writeFileSync(join(agent, "config.yml"), "modelRoles:\n  default: fake/fake-1\n  smol: fake/fake-1\n  slow: fake/fake-1\n  task: fake/fake-1\n");
+useModel(L.home);
 const settings = join(L.data, "gui.json");
 writeFileSync(settings, JSON.stringify({ workspace: L.ws, lastModel: "fake/fake-1" }));
 writeFileSync(join(L.home, ".omp", "lucid-whitelist.json"), JSON.stringify({ version: 1, posture: { allowAll: false, allowWebSearch: false }, entries: [] }));
@@ -61,21 +24,7 @@ writeFileSync(join(L.home, ".omp", "lucid-whitelist.json"), JSON.stringify({ ver
 const post = (path: string, body: unknown): Promise<unknown> => L.ask("POST", path, body).then((r) => r.json());
 const mode = (uiMode: string): Promise<unknown> => post("/api/uimode", { uiMode, acceptRisk: true });
 
-/** Sends `text` and answers every card. */
-async function say(text: string, answer: Answer, more: object = {}): Promise<Turn> {
-  const r = await L.ask("POST", "/api/chat", { text, ...more });
-  let all = "", seen = 0;
-  const events = (): Event[] => all.slice(0, all.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Event);
-  const cards = (): Event[] => events().filter((e) => e.type === "permission");
-  for await (const piece of r.body!) {
-    all += new TextDecoder().decode(piece);
-    for (const card of cards().slice(seen)) await post("/api/chat/permission", { id: card.id, optionId: answer(card, seen++) });
-  }
-  return { cards: cards(), events: events() };
-}
-/** The option of this kind, or the last one, which is a no. */
-const option = (kind: RegExp): Answer => (card) => card.options?.find((o) => kind.test(`${o.optionId} ${o.kind}`))?.optionId ?? card.options?.at(-1)?.optionId ?? "none";
-const yes = option(/once/), no = option(/deny|reject/);
+const say = (text: string, answer: Answer, more: object = {}): Promise<Turn> => talk(L.ask, text, answer, more);
 /** Yes to the task itself, no to what its sub-agent wants. */
 const onlyTask: Answer = (card, n) => (/tasks:/.test(card.detail ?? "") ? yes : no)(card, n);
 

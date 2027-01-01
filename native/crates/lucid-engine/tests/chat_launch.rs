@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lucid_base::repo_root::RepoResolution;
+use lucid_cli::session_args::{self, chat_session};
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{Config, Launcher, idle_time};
 use lucid_engine::chat::routes::ChatGroup;
@@ -156,7 +157,7 @@ impl Bench {
 
     /// With an omp that follows `steps`.
     fn with(settings: &Value, policy: Option<&Value>, steps: Value) -> Self {
-        Self::resting(settings, policy, steps, idle_time())
+        Self::resting(settings, policy, steps, idle_time(None))
     }
 
     /// Whose omp is ended after `idle`.
@@ -1411,6 +1412,25 @@ async fn a_session_kept_to_the_locked_routes_opens_no_public_site() {
     assert!(choose(addr, &site, "egress:allow-once").await);
     to_the_end(&mut window).await;
     assert_eq!(bench.replies()[1], outcome("allow_once"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_has_every_part_that_lucid_names_for_it() {
+    let mut bench = Bench::new(&json!({}), None);
+    let (_, args) = bench.start().await.expect("it starts");
+    let parts = args.iter().find_map(|a| a.strip_prefix("--lucid-parts="));
+    let mut parts: Vec<&str> = (parts.expect("the parts").split(','))
+        .map(|name| name.trim_end_matches('!'))
+        .collect();
+    let code_graph = parts.contains(&"codegraph_extension");
+    // Compared with the TypeScript's list in lucid-cli.
+    let kind = chat_session(session_args::Chat { code_graph });
+    let mut named = vec!["security_extension"];
+    named.extend(kind.protects.iter().map(|part| part.name()));
+    named.extend(kind.convenience);
+    parts.sort_unstable();
+    named.sort_unstable();
+    assert_eq!(parts, named);
 }
 
 /// The processes of the omps that ran, each once.

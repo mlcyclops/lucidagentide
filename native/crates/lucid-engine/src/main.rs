@@ -621,7 +621,7 @@ fn chat_group(
         workspace: Workspace::new(group.home.clone(), group.folder.clone(), file),
         policy: PolicySources::from_process(),
         public_port: port,
-        idle: launch::idle_time(),
+        idle: launch::idle_time(told.omp_idle_ms),
     };
     let launcher = Launcher::new(config, vault_of(group), settings, calls, Handle::current());
     let files = Files::of_engine(&group.home, port);
