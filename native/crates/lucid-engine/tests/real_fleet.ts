@@ -70,7 +70,7 @@ async function run(by: Owner): Promise<Seen[]> {
 
   const out: Seen[] = [];
   await L.run(async () => {
-    const door = await L.start({ fleet: by });
+    const door = await L.start({ fleet: by, "fleet-goal": by, jobs: by, controller: by });
     /** An answer as the window reads it: JSON, or the lines of a stream without those that depend on the moment. */
     const read = async (what: string, response: Promise<Response>): Promise<unknown> => {
       const r = await response;
@@ -190,7 +190,7 @@ async function run(by: Owner): Promise<Seen[]> {
     // The engine is told to end, as `lucid job wake` tells the one it started: the whole program ends, and of the
     // lanes what the TypeScript engine ends of its own.
     const wake = { "x-lucid-client": "job-wake" };
-    const started = await L.start({ fleet: by }, {}, { LUCID_ENGINE_WAKE_SPAWNED: "1" });
+    const started = await L.start({ fleet: by, "fleet-goal": by, jobs: by, controller: by }, {}, { LUCID_ENGINE_WAKE_SPAWNED: "1" });
     const last = idOf(await (await L.ask("POST", "/api/fleet/spawn", { cwd: L.ws, name: "last" }, wake)).json());
     await until("the last lane", async () => (await (await L.ask("GET", "/api/fleet/status", undefined, wake)).json() as { data: { lanes: Lane[] } }).data.lanes.find((l) => l.id === last && l.status !== "starting" && l.status !== "working"));
     const answer = await (await L.ask("POST", "/api/engine/shutdown", undefined, wake)).json();

@@ -44,7 +44,7 @@ async function run(by: Owner): Promise<Seen[]> {
   const out: Seen[] = [];
   const store = join(L.home, ".omp", "lucid-scheduled-jobs.json");
   await L.run(async () => {
-    const door = await L.start({ fleet: by, "fleet-goal": by, jobs: by });
+    const door = await L.start({ fleet: by, "fleet-goal": by, jobs: by, controller: by });
     const read = async (what: string, response: Promise<Response>): Promise<{ ok?: boolean; data?: unknown }> => {
       const r = await response;
       const body = await r.json() as { ok?: boolean; data?: unknown }; // every job route answers JSON

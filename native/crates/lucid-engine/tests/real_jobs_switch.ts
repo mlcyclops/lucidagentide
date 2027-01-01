@@ -19,8 +19,8 @@ const STEPS = {
     held: [{ file: "go" }, { chunk: "Done." }],
   },
 };
-const RUST = { fleet: "rust", "fleet-goal": "rust", jobs: "rust" } as const;
-const TS = { fleet: "typescript", "fleet-goal": "typescript", jobs: "typescript" } as const;
+const RUST = { fleet: "rust", "fleet-goal": "rust", jobs: "rust", controller: "rust" } as const;
+const TS = { fleet: "typescript", "fleet-goal": "typescript", jobs: "typescript", controller: "typescript" } as const;
 
 interface Run { outcome: string; endedAt?: number; note?: string }
 interface Job { id: string; armed: boolean; history: Run[]; osTask?: { registered: boolean } }

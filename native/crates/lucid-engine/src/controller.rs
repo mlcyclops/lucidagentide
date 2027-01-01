@@ -73,6 +73,12 @@ impl ControllerHost for Host {
             .collect())
     }
 
+    fn ready(&self) -> bool {
+        self.asker
+            .get("/api/health")
+            .is_some_and(|(status, _)| status == StatusCode::OK)
+    }
+
     fn held_elsewhere(&self, lane_id: &str) -> bool {
         self.fleet.held_elsewhere(lane_id)
     }

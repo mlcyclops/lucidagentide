@@ -23,7 +23,7 @@ const ASK_WAIT: Duration = Duration::from_secs(10);
 
 /// How a group asks the TypeScript engine, as the app does. The front door that serves the group fills it.
 #[derive(Default)]
-pub struct Asker(OnceLock<AskEngine>);
+pub struct Asker(OnceLock<(AskEngine, Handle)>);
 
 impl fmt::Debug for Asker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -32,8 +32,9 @@ impl fmt::Debug for Asker {
 }
 
 impl Asker {
+    /// Called on the runtime, whose handle a later question from a thread of its own goes by.
     pub(crate) fn fill(&self, ask: AskEngine) {
-        let _ = self.0.set(ask);
+        let _ = self.0.set((ask, Handle::current()));
     }
 
     /// The status and body of `GET path`, `None` when the engine does not answer in time. Blocks, so it is only for
@@ -48,8 +49,9 @@ impl Asker {
     }
 
     fn ask(&self, method: Method, path: &'static str, body: Bytes) -> Option<(StatusCode, Bytes)> {
-        let asked = (self.0.get()?)(method, path, body);
-        Handle::current()
+        let (ask, runtime) = self.0.get()?;
+        let asked = ask(method, path, body);
+        runtime
             .block_on(async { timeout(ASK_WAIT, asked).await })
             .ok()?
             .ok()

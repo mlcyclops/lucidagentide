@@ -68,6 +68,10 @@ pub struct Scanned {
 
 /// What the controller needs of the engine it runs in. Every call may block.
 pub trait ControllerHost: Send + Sync + 'static {
+    /// Whether a lane can be brought back now: one needs the engine that takes the calls it makes.
+    fn ready(&self) -> bool {
+        true
+    }
     /// The fleet's lanes.
     fn lanes(&self) -> LaneManager;
     /// git as the engine runs it on a repository of the user's.

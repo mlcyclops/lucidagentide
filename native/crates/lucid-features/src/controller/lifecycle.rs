@@ -103,6 +103,9 @@ impl Controller {
         if held {
             return self.take_back_waiting();
         }
+        if !self.host.ready() {
+            return;
+        }
         // The first look waits for an engine that is closing; later ones only look.
         let wait = Duration::from_secs(if asked { 0 } else { 2 });
         let lock = match group_lock(&self.data_root, "controller-lanes", wait) {
@@ -126,6 +129,7 @@ impl Controller {
             gate.asked = true;
             gate.restoring = true;
         }
+        let _again = AgainOnPanic(self);
         match self.restore(None) {
             Ok(back) if !back.is_empty() => {
                 self.host.log(&format!("restored {}", back.join(", ")));
@@ -151,10 +155,11 @@ impl Controller {
             let free = |id: &&String| !self.host.held_elsewhere(id);
             gate.waiting.iter().filter(free).cloned().collect()
         };
-        if free.is_empty() {
+        if free.is_empty() || !self.host.ready() {
             return;
         }
         self.shut();
+        let _again = AgainOnPanic(self);
         if let Err(e) = self.restore(Some(&free)) {
             self.host.log(&format!("lane restore failed: {e}"));
         }
@@ -475,4 +480,15 @@ enum Brought {
     /// Left for a later start.
     Later,
     Ended,
+}
+
+/// A restore that did not end leaves nothing half open: the lanes are let go of, and the next look starts over.
+struct AgainOnPanic<'a>(&'a Controller);
+
+impl Drop for AgainOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.release();
+        }
+    }
 }

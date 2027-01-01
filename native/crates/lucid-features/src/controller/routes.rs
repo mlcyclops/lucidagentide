@@ -28,8 +28,8 @@ use super::pairings::NotPaired;
 use super::{Controller, StoreError, now_iso};
 use crate::lanes::manager::{Force, LaneManager, Sink, SpawnOptions};
 use crate::lanes::remote_policy::{
-    DEFAULT_APPROVAL_HOURS, DecisionInput, DecisionResult, Expected, MAX_APPROVAL_HOURS, RemoteAsk,
-    p256_from_spki, verify_remote_decision,
+    DEFAULT_APPROVAL_HOURS, DecisionInput, DecisionResult, Expected, MAX_APPROVAL_HOURS,
+    PresenceKind, RemoteAsk, p256_from_spki, verify_remote_decision,
 };
 use crate::lanes::view::{LaneStatus, LaneView};
 use crate::lanes::worktree::{
@@ -719,7 +719,7 @@ impl Controller {
                 let mut data = Map::new();
                 data.insert("allow".into(), json!(approval.allow));
                 data.insert("approver".into(), json!(approval.approver));
-                let presence = approval.presence.map(|kind| kind.as_str());
+                let presence = approval.presence.map(PresenceKind::as_str);
                 data.insert("presence".into(), json!(presence));
                 Ok(ok(Value::Object(data)))
             }
