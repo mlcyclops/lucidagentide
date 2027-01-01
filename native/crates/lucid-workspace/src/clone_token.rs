@@ -28,6 +28,8 @@ use crate::js::{js_number, js_trim};
 const NO_HOST_NOTE: &str =
     "The typed token was not used: the request did not say which host it was typed for.";
 const DASH: &str = "A repository address or host cannot start with \"-\".";
+/// Said when the saved general token is not for the host.
+const GENERAL_ONLY: &str = "The saved general token is only for github.com, gitlab.com and Azure DevOps, so it was not sent to this host. Save a token for this host.";
 
 /// What happens to a token typed in a form.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -327,6 +329,103 @@ pub fn clone_token(
         (typed, saved) => typed.map(str::to_owned).or(saved),
     };
     Ok(CloneToken { token, note })
+}
+
+/// The token a clone request of the window carries.
+#[derive(Clone, Copy)]
+#[expect(clippy::exhaustive_enums, reason = "the two forms of the request")]
+pub enum Pat<'a> {
+    /// `pat`, typed in a form for the host `patHost`.
+    Typed(Option<&'a str>, Option<&'a str>),
+    /// `pat` marked `patSaved`: the general token of Settings.
+    Saved(Option<&'a str>),
+}
+
+/// Prints no token.
+impl fmt::Debug for Pat<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Typed(..) => "Pat::Typed",
+            Self::Saved(_) => "Pat::Saved",
+        })
+    }
+}
+
+/// What one clone request of the window runs with.
+#[derive(Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct ClonePlan {
+    /// The address, trimmed.
+    pub url: String,
+    /// The token and what is said when the clone fails.
+    pub token: CloneToken,
+}
+
+/// Prints no token and no address: one can hold a login.
+impl fmt::Debug for ClonePlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClonePlan")
+            .field("token", &self.token)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The clone of `POST /api/workspace/clone`: [`clone_token`] for a typed token, and for the saved general
+/// token, which goes to its public hosts only.
+///
+/// # Errors
+/// The clone is refused before anything runs; the sentence for the user.
+pub fn clone_plan(
+    url: &str,
+    pat: Pat<'_>,
+    env: &BTreeMap<String, String>,
+) -> Result<ClonePlan, String> {
+    let url = js_trim(url);
+    let token = match pat {
+        Pat::Typed(pat, pat_host) => clone_token(url, pat, pat_host, env)?,
+        Pat::Saved(pat) => {
+            let given = pat.filter(|p| !p.is_empty());
+            let used = given.filter(|_| general_token_host(url));
+            let unused = (given.is_some() && used.is_none()).then_some(GENERAL_ONLY);
+            check_clone_address(url).map_err(|why| match unused {
+                Some(lead) => format!("{lead} {why}"),
+                None => why.to_owned(),
+            })?;
+            let note = used.is_none().then(|| saved_token_note(url, env)).flatten();
+            CloneToken {
+                token: resolve_clone_token(url, used, env),
+                note: match (unused, note) {
+                    (Some(lead), Some(note)) => Some(format!("{lead} {note}")),
+                    (lead, note) => lead.map(str::to_owned).or(note),
+                },
+            }
+        }
+    };
+    Ok(ClonePlan {
+        url: url.to_owned(),
+        token,
+    })
+}
+
+/// The folder name of a clone of `url` (`repoNameFromUrl`): its last part without `.git`, only letters,
+/// digits, `.`, `_` and `-`, no dot at either end, else `repo`.
+pub fn repo_name_from_url(url: &str) -> String {
+    let cut = url.len().checked_sub(4);
+    let url = match cut.and_then(|at| url.get(at..).map(|end| (at, end))) {
+        Some((at, end)) if end.eq_ignore_ascii_case(".git") => &url[..at],
+        _ => url,
+    };
+    let last = url
+        .rsplit_once(['\\', '/', ':'])
+        .map_or("", |(_, last)| last);
+    let safe: String = last
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+    match safe.trim_matches('.') {
+        "" => "repo".to_owned(),
+        name => name.to_owned(),
+    }
 }
 
 /// `scheme://host[:port]` of an http(s) address (default port dropped), lower case.
