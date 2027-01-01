@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use hyper::StatusCode;
 use lucid_relay_client::crypto::RoomKey;
-use lucid_relay_client::frames::{Frame, HostFrame, Participant, Welcome};
+use lucid_relay_client::frames::{HostFrame, Participant, Welcome};
 use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestStartOpts};
 use lucid_relay_client::link::{ParsedShareLink, parse_share_link};
 use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions};
@@ -23,7 +23,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use super::feed::{Lines, feed};
-use super::{PUBLIC_RELAY, display_name, managed_sections, serving_base, socket, text};
+use super::{as_kind, configured_relay, display_name, managed_sections, serving_base, socket};
 use crate::local::{Asked, Asker, Local, Outcome, body_json, js_string};
 use crate::owners::OwnerTable;
 use crate::settings_link::SettingsLink;
@@ -111,15 +111,7 @@ impl ShareGuest {
             Err(e) => return Outcome::failed(&e),
         };
         let base = link.relay.clone().or_else(|| {
-            serving_base(&self.asker).or_else(|| {
-                let own = text(&values, "collabRelayUrl").trim_end_matches('/');
-                if !own.is_empty() {
-                    return Some(own.to_owned());
-                }
-                let public = values.get("collabPublicRelayOptIn");
-                let public = public.and_then(serde_json::Value::as_bool) == Some(true);
-                public.then(|| PUBLIC_RELAY.to_owned())
-            })
+            serving_base(&self.asker).or_else(|| Some(configured_relay(&values)?.ws_base))
         });
         let Some(base) = base else {
             return failed(
@@ -244,19 +236,6 @@ impl Window {
 }
 
 struct Hooks(Rc<Window>);
-
-/// The wire object of a host frame, as `kind` of the stream.
-fn as_kind(kind: &str, frame: HostFrame, keys: &[&str]) -> Value {
-    let wire = Frame::Host(frame).to_json();
-    let mut event = serde_json::Map::new();
-    event.insert("kind".to_owned(), kind.into());
-    for key in keys {
-        if let Some(value) = wire.get(key) {
-            event.insert((*key).to_owned(), value.clone());
-        }
-    }
-    Value::Object(event)
-}
 
 impl GuestHooks for Hooks {
     fn welcome(&self, welcome: &Welcome) {

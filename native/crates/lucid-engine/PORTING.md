@@ -843,3 +843,28 @@ On purpose different:
   engine before did not say what it had open, or a note is not taken, the next turn tells the user.
 - A goal's checker model is chosen in the TypeScript engine from the models the chat offers, whichever engine has it
   (`listsThere` in `desktop/acp_backend.ts` asks `/api/config`), so the choice is the same.
+
+## The groups `share-guest` and `share-host`
+
+Sharing a session (`/api/collab/*`). `share-guest` is this device in another one's session, `share-host` is others in
+this one's. The protocol, the cryptography and the rules are the crate `lucid-relay-client`; `src/share/` has the
+socket, the routes and one thread for each share. A released app and this program join each other's shares.
+
+| What | Where it is |
+|---|---|
+| Room, key, links, roster, the relay and hosting policy, the guest inbox, the relay token | `share-host`, in memory |
+| What guests see of the session, and what they may do to it | The TypeScript engine: `/internal/share/taps` (asked over and over while a share runs), `context`, `lane`, `act`, `transcribe`, `state`, `audit` (`desktop/outside_share.ts`) |
+| Serving a relay from this device | The group `sharing`, still the TypeScript engine's; `share-host` asks `/api/collab/relay/status` |
+
+Without an answer of the TypeScript engine the posture is unknown, which guests get as the strictest, nothing of a lane
+is replayed and nothing is done. A share ends when its group goes back to the TypeScript engine.
+
+Differences, all on the strict side:
+
+- A guest's link is checked as the whole room address: user names, queries, fragments and other schemes than `ws` and
+  `wss` are refused. No redirect is followed.
+- A message of a relay is at most 8 MiB, and what waits to be sent or read is bounded.
+- What guests see of a turn that was already running when the share started is not sent.
+- A token for a gated relay goes only over `wss`, or over `ws` to this machine.
+
+Live test: `tests/real_share.ts`.

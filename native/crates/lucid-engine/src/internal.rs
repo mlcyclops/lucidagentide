@@ -1048,6 +1048,28 @@ impl InternalCalls {
         self.done("/internal/chat/folder-granted", &granted).await
     }
 
+    /// Asks the TypeScript engine `/internal/share/{what}` for a share this program hosts. `max`: the largest answer.
+    pub(crate) async fn share_ask(
+        &self,
+        what: &str,
+        body: &serde_json::Value,
+        max: usize,
+    ) -> Result<Option<serde_json::Value>, CallError> {
+        self.data(&format!("/internal/share/{what}"), body, max)
+            .await
+    }
+
+    /// Puts what happened to a share or a guest of it into the audit. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn share_audit(
+        &self,
+        action: &str,
+        meta: &serde_json::Value,
+    ) -> Result<(), CallError> {
+        let body = serde_json::json!({ "action": action, "meta": meta });
+        let what = "what happened to a share".into();
+        self.record("/internal/share/audit", what, &body).await
+    }
+
     /// Gives that engine a note that waited here. `Ok` as for [`Self::record_block`].
     pub(crate) async fn hand_note(&self, note: &WaitingNote) -> Result<(), CallError> {
         let what = "a note for the agent".into();

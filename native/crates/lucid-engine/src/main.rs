@@ -77,7 +77,7 @@ use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
 use lucid_engine::settings::{self, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
-use lucid_engine::share::ShareGuest;
+use lucid_engine::share::{ShareGuest, ShareHost};
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::system::System;
@@ -334,6 +334,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             personal = Some(Arc::clone(&store));
             let voice = voice_group(&group, &command.folder, &told.main_token, link.clone());
             whisper = Some(StopWhisper(Arc::clone(&voice)));
+            let share_host = Arc::new(ShareHost::new(
+                link.clone(),
+                Arc::clone(&own),
+                calls.clone(),
+                Arc::clone(&voice),
+                served.clone(),
+            ));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
                 .with_voice(voice)
@@ -364,6 +371,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(workspaces);
             locals.push(sign_in);
             locals.push(share_guest);
+            locals.push(share_host);
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door

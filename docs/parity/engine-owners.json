@@ -1031,7 +1031,7 @@
     {
       "name": "share-host",
       "step": 5,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/collab/audit",
         "POST /api/collab/authorize-connect",
