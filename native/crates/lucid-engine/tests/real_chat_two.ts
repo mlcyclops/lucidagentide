@@ -10,7 +10,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asPackage, check, lucid, until, type Door } from "./real_common.ts";
+import { check, lucid, until, type Door } from "./real_common.ts";
 
 type Owner = "rust" | "typescript";
 interface Event { type: string; text?: string; [k: string]: unknown }
@@ -37,7 +37,6 @@ const L = await lucid((root) => {
   }));
   return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
-asPackage(L.root);
 type One = Pick<typeof L, "ask" | "start" | "stop" | "crash" | "port">;
 const other: One = await L.beside();
 

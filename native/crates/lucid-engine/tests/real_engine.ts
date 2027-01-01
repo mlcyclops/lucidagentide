@@ -10,7 +10,8 @@
 //
 // BINARY is the path to lucid-engine-rs. It opens thousands of connections, so it runs in a network of its own.
 //
-// "Direct" below is the same request on the engine's socket file. LUCID_HOLDER_BIN adds the held lane.
+// "Direct" below is the same request on the engine's socket file, so the engine has the chat here (real_chat.ts: the
+// front door's own). LUCID_HOLDER_BIN adds the held lane.
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type NetConnectOpts } from "node:net";
@@ -83,7 +84,9 @@ const pub = await freePort();
 let out = "";
 let err = "";
 /** A front door, started from another folder than the engine's. */
-const start = (port = pub) => Bun.spawn([BINARY, "--port", String(port), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: Buffer.from(handoffLine({ mainToken: UI, settingsToken: SETTINGS })), stdout: "pipe", stderr: "pipe" });
+const owners = join(root, "owners.json");
+writeFileSync(owners, JSON.stringify({ chat: "typescript" }));
+const start = (port = pub) => Bun.spawn([BINARY, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: Buffer.from(handoffLine({ mainToken: UI, settingsToken: SETTINGS })), stdout: "pipe", stderr: "pipe" });
 let door = start();
 const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
 const listen = (): void => { void drain(door.stdout, (t) => { out += t; }); void drain(door.stderr, (t) => { err += t; }); };

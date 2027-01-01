@@ -10,7 +10,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asPackage, check, lucid, until, type Door } from "./real_common.ts";
+import { check, lucid, until, type Door } from "./real_common.ts";
 
 type Owner = "rust" | "typescript";
 interface Event { type: string; text?: string; [k: string]: unknown }
@@ -69,7 +69,6 @@ const L = await lucid((root) => {
   }));
   return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
-asPackage(L.root);
 // The user of the project allows these to omp; the cards say that it does not count.
 mkdirSync(join(L.ws, ".omp"), { recursive: true });
 writeFileSync(join(L.ws, ".omp", "config.yml"), "bash:\n  patterns:\n    - match: npm install x\n      approval: allow\ntools:\n  approval: { edit: allow, write: allow }\n");
@@ -402,7 +401,7 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
 }
 
 await L.run(async () => {
-  const door: Door = await L.start();
+  const door: Door = await L.start({ chat: "typescript" });
   // The risk is accepted once for all runs.
   await answer("/api/uimode", { uiMode: "auto", acceptRisk: true });
   await answer("/api/uimode", { uiMode: "agent" });

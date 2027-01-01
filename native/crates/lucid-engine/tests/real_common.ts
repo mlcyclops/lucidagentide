@@ -29,15 +29,13 @@ export const until = async <T>(what: string, probe: () => Promise<T>): Promise<N
   throw new Error(`timed out waiting for ${what}`);
 };
 
-/** Has the front door of `root` find the agent of `omp` as the package it starts: the Rust engine runs no other script.
- *  Gives the file the agent writes its trace to. */
-export function asPackage(root: string): string {
+/** Has the front door of `root` find the agent of `omp` as the package it starts: the Rust engine runs no other script. */
+function asPackage(root: string): void {
   const [shim, dist] = [join(root, "shim", "bin", "omp"), join(root, "omp", "dist")];
   mkdirSync(dist, { recursive: true });
   writeFileSync(join(root, "omp", "package.json"), JSON.stringify({ name: "@oh-my-pi/pi-coding-agent", version: "19.6.0", type: "module" }));
   renameSync(shim, join(dist, "cli.js"));
   symlinkSync(join(dist, "cli.js"), shim);
-  return join(root, "trace");
 }
 
 /** PATH without bubblewrap, for an agent that needs this checkout and bun: on Linux one folder of links to all of
@@ -104,7 +102,10 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
   const settings = join(data, prelude === "real omp" ? "lucid-gui.json" : "gui.json");
   writeFileSync(settings, JSON.stringify({ workspace: ws }));
   let omp = join(REPO, "node_modules", ".bin", WINDOWS ? "omp.exe" : "omp");
-  if (prelude !== "real omp") omp = buildFakeOmp(join(root, "shim"), REPO, prelude(root));
+  if (prelude !== "real omp") {
+    omp = buildFakeOmp(join(root, "shim"), REPO, prelude(root));
+    asPackage(root);
+  }
   // The gate of the real omp keeps its database in the checkout; real_usage.ts runs only without one.
   const database = (): string[] => [...new Bun.Glob("agent_obs.duckdb*").scanSync(REPO)];
   const users = database().length > 0;

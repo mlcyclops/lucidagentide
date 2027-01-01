@@ -44,7 +44,7 @@ await L.run(async () => {
   console.log("the old incidents go at the start");
   check(`${seeded.length} are on disk`, records().length === seeded.length);
   writeFileSync(crash(L.root), "");
-  let door = await L.start();
+  let door = await L.start({ chat: "typescript" });
   await until("the old ones to go", async () => records().length === INCIDENT_KEEP);
   check("only the newest are left, unasked", !seeded.slice(0, 5).some(there) && seeded.slice(5).every(there), records());
 
@@ -80,7 +80,7 @@ await L.run(async () => {
 
   console.log("\nand back");
   await L.stop(door);
-  door = await L.start();
+  door = await L.start({ chat: "typescript" });
   const again = await L.reply<View[]>("/api/incidents");
   check("the front door reads what the engine wrote", again.by === "rust" && again.data[0]?.id === id && again.data[0].outcome === "recovered", again.data[0]);
   await L.stop(door);

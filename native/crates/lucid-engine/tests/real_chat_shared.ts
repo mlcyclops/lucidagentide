@@ -14,7 +14,7 @@ import { importRoomKey } from "../../../../desktop/collab/crypto.ts";
 import { CollabGuest } from "../../../../desktop/collab/guest.ts";
 import { parseShareLink } from "../../../../desktop/collab/link.ts";
 import { CollabSocket } from "../../../../desktop/collab/relay_client.ts";
-import { asPackage, check, freePort, lucid, until, type Door } from "./real_common.ts";
+import { check, freePort, lucid, until, type Door } from "./real_common.ts";
 
 type Owner = "rust" | "typescript";
 interface Event { type: string; text?: string; [k: string]: unknown }
@@ -45,7 +45,6 @@ const L = await lucid((root) => {
   }));
   return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
-asPackage(L.root);
 const trace = join(L.home, "trace");
 writeFileSync(trace, "");
 const traced = (): { method?: string; side: boolean; pid: number; params?: { sessionId?: string; value?: string; prompt?: { text?: string }[] } }[] =>

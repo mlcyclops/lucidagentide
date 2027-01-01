@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILTIN_SKILLS } from "../../../../desktop/shopping_skills.ts";
-import { asKeyring, asPackage, check, lucid, REPO, until, withStore } from "./real_common.ts";
+import { asKeyring, check, lucid, REPO, until, withStore } from "./real_common.ts";
 
 type Owner = "rust" | "typescript";
 /** What the next message finds: a new agent with a new session, a new agent with the same session, a new session, the
@@ -28,7 +28,6 @@ const L = await lucid((root) => {
   }));
   return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
-asPackage(L.root);
 const trace = join(L.home, "trace");
 writeFileSync(trace, "");
 interface Line { method?: string; side: boolean; pid: number; params?: { sessionId?: string; prompt?: { text?: string }[] } }
