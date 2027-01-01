@@ -875,6 +875,26 @@ describe.if(ALONE)(`races with real processes, ${ROUNDS} rounds each`, () => {
     sound(Array.from({ length: ROUNDS }, (_, i) => [`p${i}`, `p${i} again`]).flat());
   }, 30_000 + ROUNDS * 6_000);
 
+  test("omp dies in the moment it is put to rest: that is a death", async () => {
+    const backend = engine(5_000);
+    await ask(backend, "one");
+    const inside = backend as unknown as { fallAsleep(): void };
+    for (const waits of [true, false]) {
+      process.kill(running()[0]!, "SIGKILL");
+      inside.fallAsleep(); // before this process can hear of the end
+      if (waits) await until(() => backend.healthStatus().dead);
+      const text = `after ${waits}`;
+      expect(await ask(backend, text)).not.toBe("");
+      expect(events().find((e) => e.event === "answered" && e.text?.endsWith(text))!.text).toBe(`${restartLine("")}\n\n${text}`);
+    }
+    // One that only rests is told so.
+    inside.fallAsleep();
+    await until(() => running().length === 0);
+    expect(backend.healthStatus().dead).toBe(false);
+    await ask(backend, "rested");
+    expect(events().find((e) => e.event === "answered" && e.text?.endsWith("rested"))!.text).toBe(`${restartLine("after an idle time")}\n\nrested`);
+  }, 30_000);
+
   test("the engine ends while omp starts or stops: nothing is left", async () => {
     const script = join(ROOT, "engine.ts");
     writeFileSync(script, `

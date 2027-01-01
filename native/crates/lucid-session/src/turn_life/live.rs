@@ -198,7 +198,7 @@ impl Chat {
     }
 
     /// End an omp nobody uses. The next use starts one again, in the same session. False: it was used since `uses` was
-    /// counted, or its end is not confirmed.
+    /// counted, or its end is not confirmed. One that had died just then stays, as after any other death.
     pub fn rest(&self, uses: u64) -> bool {
         let inner = &self.inner;
         let Ok(_work) = inner.work.try_lock() else {
@@ -216,7 +216,16 @@ impl Chat {
             state.rested = session;
             state.omp.take()
         };
-        omp.is_none_or(|omp| inner.let_go(omp.omp))
+        let Some(omp) = omp else { return true };
+        let gone = inner.let_go(omp.omp.clone());
+        let mut state = locked(&inner.state);
+        if gone && omp.client().ended_before() && state.rested.is_some() {
+            state.why = "";
+            state.rested = None;
+            // No other was started: `work` is held.
+            state.omp = Some(omp);
+        }
+        gone
     }
 
     /// End omp after a change that only a new one knows, and stop a turn. With `keep` the conversation goes on in the

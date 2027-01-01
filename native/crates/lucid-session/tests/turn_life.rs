@@ -1003,6 +1003,26 @@ fn an_omp_nobody_uses_is_ended_and_the_conversation_goes_on_in_the_next() {
 }
 
 #[test]
+fn an_omp_that_died_as_it_was_put_to_rest_counts_as_dead() {
+    let bench = Bench::plain(&json!({ "one": [{ "chunk": "a" }], "two": [{ "chunk": "b" }] }));
+    bench.say("one");
+    until("the turn is let go", || {
+        bench.chat.resting().is_some_and(|r| !r.busy)
+    });
+    let at = bench.chat.resting().expect("it runs");
+    bench.kill_omp();
+    assert!(bench.chat.rest(at.uses));
+    let events = bench.say("two");
+    assert_eq!(done(&events), "b");
+    let told = &bench.prompts()[1];
+    assert!(
+        told.contains(RESTART_MARKER) && !told.contains("after an idle time"),
+        "{told}"
+    );
+    assert_eq!(bench.chat.session().as_deref(), Some("s1"));
+}
+
+#[test]
 fn a_change_that_ends_the_conversation_is_told_and_one_that_keeps_it_goes_on() {
     let bench = Bench::plain(&json!({ "one": [{ "chunk": "a" }], "two": [{ "hang": true }] }));
     let notes = |events: &[Seen<ChatEvent>]| {

@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -479,6 +479,8 @@ struct Inner {
     /// The child's tree was signaled and not seen to end.
     #[cfg(windows)]
     tree_left: AtomicBool,
+    /// Said by the first stop.
+    ended_before: OnceLock<bool>,
     /// Bytes queued for stdin and not yet written.
     queued: AtomicUsize,
     stopping: Mutex<Stop>,
@@ -738,6 +740,7 @@ impl AcpClient {
                 job: Mutex::new(None),
                 #[cfg(windows)]
                 tree_left: AtomicBool::new(false),
+                ended_before: OnceLock::new(),
                 queued: AtomicUsize::new(0),
                 stopping: Mutex::new(Stop::Idle),
                 stop_done: Condvar::new(),
@@ -844,6 +847,11 @@ impl AcpClient {
     /// True once the agent has exited or failed to start: nothing will answer again.
     pub fn is_dead(&self) -> bool {
         self.inner.is_dead()
+    }
+
+    /// Whether the agent had ended, or was ending, before [`stop`](Self::stop) asked it to.
+    pub fn ended_before(&self) -> bool {
+        self.inner.ended_before.get() == Some(&true)
     }
 
     /// Whether a request waits for its answer.

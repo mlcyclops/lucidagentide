@@ -311,6 +311,14 @@ fn watch(inner: &Inner, drained: &Receiver<()>) {
     inner.exited(code, &code.map_or_else(|| "null".into(), |c| c.to_string()));
 }
 
+/// Another signal than SIGTERM ended it. The sandbox's own program gives the signal of what it ran as 128 and more.
+#[cfg(unix)]
+fn ended_otherwise(status: ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    let signal = status.signal().or_else(|| Some(status.code()? - 128));
+    signal.is_some_and(|signal| signal > 0 && signal != rustix::process::Signal::TERM.as_raw())
+}
+
 impl Inner {
     fn try_wait(&self) -> std::io::Result<Option<ExitStatus>> {
         match locked(&self.child).as_mut() {
@@ -360,8 +368,12 @@ impl Inner {
         {
             let mut child = locked(&self.child);
             // Unreaped while we hold the lock, so the pid is still ours.
+            let status = child.as_mut().map(Child::try_wait);
+            if matches!(status, Some(Ok(Some(_)))) {
+                let _ = self.ended_before.set(true);
+            }
             if let Some(child) = child.as_mut()
-                && matches!(child.try_wait(), Ok(None))
+                && matches!(status, Some(Ok(None)))
             {
                 let mut term = Command::new("/bin/sh");
                 term.args(["-c", "kill -TERM \"$1\"", "sh", &child.id().to_string()]);
@@ -370,7 +382,10 @@ impl Inner {
             }
         }
         self.tell(ended, None);
-        if self.gone_within(STOP_EXIT) {
+        let gone = self.gone_within(STOP_EXIT);
+        let status = gone.then(|| self.try_wait().ok().flatten()).flatten();
+        let _ = self.ended_before.set(status.is_some_and(ended_otherwise));
+        if gone {
             return true;
         }
         if let Some(child) = locked(&self.child).as_mut() {
@@ -390,6 +405,7 @@ impl Inner {
         let pid = locked(&self.child)
             .as_mut()
             .and_then(|c| (!matches!(c.try_wait(), Ok(Some(_)))).then(|| c.id()));
+        let _ = self.ended_before.set(pid.is_none());
         let Some(pid) = pid else {
             self.tell(ended, None);
             if self.tree_left.load(Ordering::SeqCst) && self.job_empty_within(STOP_EXIT) {

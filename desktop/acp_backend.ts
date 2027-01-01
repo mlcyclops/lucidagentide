@@ -1005,9 +1005,22 @@ class Backend {
     this.acp = null;
     this.starting = null;
     this.retired = old; // start() waits for its end
-    void old.stop();
     this.restartWhy = "after an idle time";
     console.log("[lean] omp was idle and is stopped until it is needed");
+    const { asleep } = this;
+    void old.stop().then(() => { if (old.endedBefore && asleep && this.asleep === asleep && this.retired === old) this.wasDead(old); });
+  }
+
+  /** The omp that was put to rest had died just then: the chat stands as after any other death. */
+  private wasDead(old: ACPClient): void {
+    console.error("[lean] omp had died before it was stopped");
+    const { starting } = this;
+    this.asleep = this.retired = null;
+    this.restartWhy = "";
+    this.acp = old;
+    if (!starting) return; // the next start finds it
+    this.dropDeadMaster();
+    this.starting = starting;
   }
 
   /** Open the session of the stopped omp in the new one, `acp`, with the same mode, model and thinking. If that fails

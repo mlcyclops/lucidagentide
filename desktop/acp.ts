@@ -11,7 +11,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, constants, fstatSync, ftruncateSync, mkdtempSync, openSync, readSync, writeSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { constants as os, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { GUARD } from "../harness/omp/loaded_marks.ts";
@@ -535,12 +535,16 @@ export class ACPClient {
     return this.stopping;
   }
 
+  /** The child had ended, or was ending, before stop() asked it to. Known once stop() is through. */
+  endedBefore = false;
+
   private async endTree(): Promise<boolean> {
     // P-HOLDER.1: the holder owns the agent's tree (a job object on Windows, a process group elsewhere) and ends
     // it whole; confirmed once the holder closed the connection.
     if (this.held) return this.held.kill();
     const proc = this.proc;
-    if (!proc || proc.pid === undefined || !running(proc)) return true; // never spawned, or already exited
+    if (!proc || proc.pid === undefined) return true; // never spawned
+    if (!running(proc)) { this.endedBefore = true; return true; }
     if (process.platform === "win32") {
       // P-RECOVER.1 (ADR-0385): on Windows `omp.exe` is a Bun shim and the real agent is a `bun.exe cli.js`
       // GRANDCHILD, with the agent's own tool processes under it. kill() ends only the shim, so the agent
@@ -557,7 +561,7 @@ export class ACPClient {
     }
     // POSIX: `omp` is the agent process itself. SIGTERM, then SIGKILL if it has not exited in time.
     try { proc.kill(); } catch { /* already gone */ }
-    if (await exited(proc, STOP_EXIT_MS)) return true;
+    if (await exited(proc, STOP_EXIT_MS)) { this.endedBefore = endedOtherwise(proc); return true; }
     try { proc.kill("SIGKILL"); } catch { /* already gone */ }
     return exited(proc, STOP_EXIT_MS);
   }
@@ -569,6 +573,12 @@ const STOP_EXIT_MS = 5_000;
 
 function running(proc: ChildProcess): boolean {
   return proc.exitCode === null && proc.signalCode === null;
+}
+
+/** Another signal than SIGTERM ended it. The sandbox's own program gives the signal of what it ran as 128 and more. */
+function endedOtherwise(proc: ChildProcess): boolean {
+  if (proc.signalCode) return proc.signalCode !== "SIGTERM";
+  return (proc.exitCode ?? 0) > 128 && proc.exitCode !== 128 + os.signals.SIGTERM;
 }
 
 /** True once `proc` has exited, false if it is still running after `ms`. */
