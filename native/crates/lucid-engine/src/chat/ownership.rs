@@ -9,17 +9,24 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use lucid_session::turn_life::{LastSession, read_last_session, write_last_session};
+use lucid_session::turn_life::{
+    Chat, LastSession, MASTER, Note, read_last_session, write_last_session,
+};
 
 use super::beside::locked;
 use super::config::Lists;
 use super::routes::ChatGroup;
-use crate::internal::OpenChat;
+use crate::internal::{OpenChat, WaitingNote};
 use crate::log::log;
 use crate::owners::OwnerTable;
 
 /// For the engine to say which session it has. Without it the chat begins anew.
 const SAYS: Duration = Duration::from_secs(2);
+
+/// For the user, when it did not.
+const LOST: &str = "Another part of LUCID runs the chat now and could not take over what was open before, nor a message that still waited for the agent. This message starts a new chat session.";
+
+const NOTE_LOST: &str = "A message that waited for the agent was lost when another part of LUCID took over the chat. Send it again.";
 
 /// Whose the chat is.
 #[derive(Default)]
@@ -31,6 +38,8 @@ pub(super) enum Whose {
     Ours,
     /// The TypeScript engine has it, and had this open when it was asked.
     Theirs(Option<OpenChat>),
+    /// The TypeScript engine has it, and did not say what was open.
+    Unsaid,
 }
 
 impl ChatGroup {
@@ -40,24 +49,22 @@ impl ChatGroup {
             return;
         }
         let calls = self.host.launcher.calls();
-        let open = match tokio::time::timeout(SAYS, calls.open_chat()).await {
-            Ok(Ok(open)) => Some(open),
+        let said = match tokio::time::timeout(SAYS, calls.open_chat()).await {
+            Ok(Ok(open)) => Whose::Theirs(Some(open)),
             Ok(Err(e)) => {
                 log(format_args!(
                     "chat: the other engine did not name its session: {e}"
                 ));
-                None
+                Whose::Unsaid
             }
             Err(_) => {
                 log(format_args!(
                     "chat: the other engine did not name its session in time"
                 ));
-                None
+                Whose::Unsaid
             }
         };
-        if let Whose::Theirs(has) = &mut *locked(&self.whose) {
-            *has = open;
-        }
+        *locked(&self.whose) = said;
     }
 
     /// No TypeScript engine runs, and the next one starts with these owners. Blocks until the one that loses the chat has
@@ -75,7 +82,10 @@ impl ChatGroup {
         };
         match before {
             Whose::Ours if !ours => self.leave(),
-            Whose::Theirs(open) if ours => self.come(open),
+            Whose::Theirs(open) if ours => {
+                self.come(open);
+            }
+            Whose::Unsaid if ours => self.come(None).tell_next(LOST),
             _ => {}
         }
     }
@@ -86,7 +96,9 @@ impl ChatGroup {
             return;
         };
         self.host.unlink();
-        let Some(session) = chat.hand_over() else {
+        let session = chat.hand_over();
+        self.hand_notes(&chat);
+        let Some(session) = session else {
             log(format_args!("chat: there is no session to hand over"));
             return;
         };
@@ -102,11 +114,34 @@ impl ChatGroup {
         }
     }
 
+    /// The notes that wait go to the next engine as soon as it runs.
+    fn hand_notes(&self, chat: &Chat) {
+        let waiting = chat.notes().drain(MASTER);
+        let calls = self.host.launcher.calls().clone();
+        self.host.launcher.runtime().spawn(async move {
+            for Note { text, guest } in waiting {
+                if let Err(e) = calls.hand_note(&WaitingNote { text, guest }).await {
+                    log(format_args!("chat: a waiting note is lost: {e}"));
+                }
+            }
+        });
+    }
+
     /// The session is the one the other engine had, or the one this program handed over to an engine that never came.
-    fn come(&self, open: Option<OpenChat>) {
+    fn come(&self, open: Option<OpenChat>) -> Chat {
         let mut slot = locked(&self.open);
         *self.host.lists() = Lists::default();
         let chat = self.begin();
+        let (open, waiting) = open.map_or_else(Default::default, |mut open| {
+            let waiting = std::mem::take(&mut open.notes);
+            (Some(open), waiting)
+        });
+        for WaitingNote { text, guest } in waiting {
+            if let Err(e) = chat.notes().add(MASTER, Note { text, guest }) {
+                log(format_args!("chat: a waiting note is lost: {e}"));
+                chat.tell_next(NOTE_LOST);
+            }
+        }
         let left = || {
             let last = read_last_session(&self.files.last_session)?;
             Some((last.session, last.handed_over?))
@@ -122,6 +157,7 @@ impl ChatGroup {
             self.host.lists().goes_on(&session, &ui);
             chat.take_over(&session);
         }
-        *slot = Some(chat);
+        *slot = Some(chat.clone());
+        chat
     }
 }

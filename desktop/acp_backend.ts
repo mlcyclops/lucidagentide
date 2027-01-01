@@ -916,6 +916,9 @@ class Backend {
   /** omp is about to be used: have it ready, with the session open. */
   async needed(): Promise<void> { if (this.idle) await this.ensureSession(); }
 
+  /** Shows `text` with the next turn, once. */
+  tellNext(text: string): void { this.lostNote ||= text; }
+
   /** Not to be stopped yet; one that sleeps is left asleep. */
   keepAwake(): void { this.idle?.used(); }
 
@@ -1046,6 +1049,15 @@ class Backend {
   private keepCatalog(): void {
     if (this.catalogStale) return;
     writeCatalog(this.catalogFile, currentWorkspace(), APP_VERSION, { configOptions: this.shownOptions(), modes: this.availableModes, commands: this.commands });
+  }
+
+  /** The Rust engine runs the chat: the models to choose from are those of its agent, and not what this engine's own
+   *  omp said last, which may never have run. */
+  async listsThere(): Promise<void> {
+    const options = await this.elsewhere?.options().catch((e: unknown) => { console.error(`[chat] the models of the chat are not known: ${e instanceof Error ? e.message : String(e)}`); return []; });
+    if (!options?.length) return;
+    this.configOptions = options;
+    this.catalogStale = false;
   }
 
   /** Whether the lists omp gave last can be shown without asking it. */
@@ -3201,6 +3213,7 @@ class Backend {
     let matured: PreflightSpec = spec;
     let maturedGoal = "";
     try {
+      await this.listsThere();
       const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModelName() }).value;
       const out = await this.complete(preflightSystemPrompt(), preflightUserPrompt(spec, summarizePriorRuns(relevant)), { idleMs: 90_000, model });
       const fields = parsePreflightJson(out);
@@ -3425,6 +3438,7 @@ class Backend {
    *  P-GOAL.6: runs on the resolved CHECKER model (the user's choice, else a cheap/capable recommendation,
    *  else the maker's model) — a distinct, cheaper judge that costs less to run every iteration. */
   private async checkGoal(a: { goal: string; condition: string; command: string; lastWork: string; criteria?: string }): Promise<{ done: boolean; reason: string }> {
+    await this.listsThere();
     const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModelName() }).value;
     // P-GOAL.12 (ADR-0057): give the small checker the matured SUCCESS CRITERIA from the Pre-Flight design,
     // and have it report back against EACH — appropriate context for a deterministic grade, not a bare check.

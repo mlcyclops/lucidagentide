@@ -8,7 +8,7 @@
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 400 bun native/crates/lucid-engine/tests/real_chat_shared.ts BINARY'
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importRoomKey } from "../../../../desktop/collab/crypto.ts";
 import { CollabGuest } from "../../../../desktop/collab/guest.ts";
@@ -30,14 +30,15 @@ const L = await lucid((root) => {
   ];
   writeFileSync(steps, JSON.stringify({
     chat: true,
-    models: { offered: ["p/one", "p/two"] },
+    models: { offered: ["p/one", "p/two", "p/claude-haiku-5"] },
     modes: { offered: ["default", "plan"] },
     prompts: {
       hello: [{ chunk: "good " }, { chunk: "day" }],
       "a long one": [{ chunk: "it begins" }, { hang: true }],
       "a command": [...asks("c1", "bash", "execute", { command: "npm install x" }), { chunk: "asked" }],
       [ROUND]: [...asks("g1", "bash", "execute", { command: "npm install x" }), ...asks("g2", "write", "edit", { path: "a.txt", content: "x" }),
-        ...asks("g3", "delete", "delete", { path: "a.txt" }), ...asks("g4", "fetch", "fetch", { url: "https://a.example/x" }), { chunk: "a round" }],
+        ...asks("g3", "delete", "delete", { path: "a.txt" }), ...asks("g4", "fetch", "fetch", { url: "https://a.example/x" }),
+        { update: { sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: 1, currency: "USD" } } }, { pause: 500 }, { chunk: "a round" }],
       [checks("true")]: [{ chunk: '{"done": true, "reason": "it passed"}' }],
       [checks("false")]: [{ chunk: '{"done": false, "reason": "it failed"}' }],
     },
@@ -46,7 +47,7 @@ const L = await lucid((root) => {
 });
 const trace = asPackage(L.root);
 writeFileSync(trace, "");
-const traced = (): { method?: string; side: boolean; pid: number; params?: { sessionId?: string } }[] =>
+const traced = (): { method?: string; side: boolean; pid: number; params?: { sessionId?: string; value?: string; prompt?: { text?: string }[] } }[] =>
   readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
 
 const events = (text: string): Event[] => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -99,6 +100,9 @@ async function join_(name: string, link: string, since = 0): Promise<Joined> {
   });
   guest.seedSince(since);
   guest.start();
+  await until(`${name} to be in`, async () => /live|ended/.test(guest.view().phase));
+  // The answer with the link does not wait for the host to be in the room.
+  if (guest.view().note === "no such room") { await Bun.sleep(100); return join_(name, link, since); }
   await until(`${name} to be in`, async () => guest.view().phase === "live").catch((e: unknown) => { throw new Error(`${String(e)}: ${link} ${JSON.stringify(guest.view())}`); });
   return { guest, heard, said, ended };
 }
@@ -189,6 +193,11 @@ async function goals(said: Record<string, unknown>): Promise<void> {
   const goal = { goal: "make the file", maxIters: 2 };
   said["a goal"] = shown(await run("/api/goal", { ...goal, command: "true" }, "egress:allow-once"));
   said["a goal that does not get there"] = shown(await run("/api/goal", { ...goal, command: "false" }, "egress:deny", "egress:allow-once"));
+  // Of the cheaper models that the chat offers, whichever engine has it.
+  said["the model that checks"] = [...new Set(traced().filter((l) => l.side && l.method === "session/set_config_option").map((l) => l.params?.value))];
+  check("a cheaper model checks", Bun.deepEquals(said["the model that checks"], ["p/claude-haiku-5"]), said["the model that checks"]);
+  said["a goal that is too dear"] = shown(await run("/api/goal", { ...goal, command: "false", budgetUsd: 0.5 }, "egress:deny"));
+  check("it says that the budget is used up", JSON.stringify(said["a goal that is too dear"]).includes("budget cap $0.50 reached"), said["a goal that is too dear"]);
   await Bun.sleep(300); // the last record is on its way
   said["the audit of the goals"] = audit();
 
@@ -232,9 +241,22 @@ async function automations(said: Record<string, unknown>): Promise<void> {
   await until("the end of it", async () => (await busy()).busy === null);
 }
 
+/** A guest writes to the agent while nothing runs: it waits for the next turn. */
+async function leaveNote(text: string): Promise<void> {
+  const port = await freePort();
+  await data("POST", "/api/collab/relay/serve", { port });
+  const { fullLink } = await data<{ fullLink: string }>("POST", "/api/collab/start", { allowEdit: true });
+  const phone = await join_("Phone", parseShareLink(fullLink).relay ? fullLink : `ws://127.0.0.1:${port}/${fullLink}`);
+  check("a note is left", phone.guest.interject("master", text));
+  await Bun.sleep(1_000); // nothing says when it is there
+  await data("POST", "/api/collab/stop", {});
+  await data("POST", "/api/collab/relay/serve", { enabled: false });
+}
+
 /** The session goes on with the other owner, in the mode of the composer, and the agent of the one before is gone. */
-async function switchTo(door: Door, owner: Owner): Promise<void> {
+async function switchTo(door: Door, owner: Owner, waiting = ""): Promise<void> {
   const before = await busy();
+  if (waiting) await leaveNote(waiting);
   const agent = traced().filter((l) => l.method === "session/prompt" && !l.side).at(-1)?.pid;
   // omp writes a session down at its first prompt. The fake one does not.
   if (before.sessionId) {
@@ -242,6 +264,8 @@ async function switchTo(door: Door, owner: Owner): Promise<void> {
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, `2026_${before.sessionId}.jsonl`), `${JSON.stringify({ type: "session", id: before.sessionId, timestamp: new Date().toISOString(), cwd: L.ws })}\n`);
   }
+  // The engine that comes has no list of models of its own.
+  for (const known of new Bun.Glob("**/omp-catalog.json").scanSync({ cwd: L.root, dot: true })) rmSync(join(L.root, known));
   writeFileSync(trace, "");
   await L.give(door, { chat: owner });
   // Only an answer of the engine has a date.
@@ -251,9 +275,11 @@ async function switchTo(door: Door, owner: Owner): Promise<void> {
   check(`${owner}: the session is the one of before`, (await busy()).sessionId === before.sessionId, [before, await busy()]);
   check(`${owner}: the composer is as before`, (await data<{ ui: string }>("GET", "/api/modes")).ui === "ask");
   if (agent) await until("the agent of before to be gone", async () => { try { process.kill(agent, 0); return false; } catch { return true; } });
-  await run("/api/chat", { text: "hello" });
+  const turn = await run("/api/chat", { text: "hello" });
+  check(`${owner}: the next message is answered`, turn.at(-1)?.type === "done" && turn.some((e) => e.type === "token") && !turn.some((e) => e.type === "error"), turn);
   const main = traced().filter((l) => !l.side && l.method?.startsWith("session/"));
   check(`${owner}: the agent opens that session and no other`, main.some((l) => /resume|load/.test(l.method!) && l.params?.sessionId === before.sessionId) && !main.some((l) => l.method === "session/new"), main.map((l) => l.method));
+  if (waiting) check(`${owner}: the note that waited goes along`, main.filter((l) => l.method === "session/prompt").map((l) => l.params?.prompt?.[0]?.text ?? "").join("").split(waiting).length === 2, main);
   check(`${owner}: the next message goes there`, main.filter((l) => l.method === "session/prompt").every((l) => l.params?.sessionId === before.sessionId));
 }
 
@@ -272,8 +298,8 @@ await L.run(async () => {
     await data("POST", "/api/uimode", { uiMode: "ask" });
     await run("/api/chat", { text: "hello" });
   }
-  await switchTo(door, "typescript");
-  await switchTo(door, "rust");
+  await switchTo(door, "typescript", "keep the old name");
+  await switchTo(door, "rust", "and the old color");
   const [theirs, ours] = [all.typescript!, all.rust!];
   if (process.argv.includes("--show")) console.log(JSON.stringify(theirs, null, 1));
   const wrong = Object.keys(theirs).filter((what) => !Bun.deepEquals(theirs[what], ours[what]));

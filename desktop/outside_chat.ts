@@ -128,6 +128,12 @@ export class OutsideChat {
     return data?.running === true;
   }
 
+  /** What the agent there offers (omp's `configOptions`) and what of it is chosen, as known now: no agent starts for it. */
+  async options(): Promise<unknown[]> {
+    const { data } = await (await this.send("/api/config")).json() as { data?: unknown };
+    return Array.isArray(data) ? data : [];
+  }
+
   /** Runs one turn there, as a message of the window would. Resolves when it is over. */
   async prompt(text: string, requestId: string, onEvent: (e: { type: string }) => void): Promise<void> {
     const answer = await this.send("/api/chat", { text, requestId });

@@ -1401,6 +1401,15 @@ fn a_note_taken_for_a_prompt_that_stop_kept_back_waits_again() {
 }
 
 #[test]
+fn news_for_the_user_come_with_the_next_turn_and_once() {
+    let bench = Bench::plain(&json!({ "go": [{ "chunk": "a" }] }));
+    bench.chat.tell_next("a note is lost");
+    assert!(shown(&bench.say("go")).contains("a note is lost"));
+    assert!(!shown(&bench.say("go")).contains("a note is lost"));
+    assert!(bench.prompts().iter().all(|p| !p.contains("is lost")));
+}
+
+#[test]
 fn another_session_leaves_the_last_turn_behind() {
     let bench = Bench::plain(&json!({ "go": [{ "chunk": "a" }] }));
     bench.say("go");

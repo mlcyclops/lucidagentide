@@ -145,7 +145,7 @@ import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (A
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
-import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, guestNoteWaits, IMAGES_NOT_ADDED, notAddedText, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
+import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, guestNoteWaits, IMAGES_NOT_ADDED, notAddedText, pendingInterjectCount, waitingNotes } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
 import { CheckoutRegistry, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
 import { WRITE_WAIT_MAX_MS, writeRefusal, type WaitView } from "./write_claims.ts"; // P-WAIT.1: file-scoped write waits
 import { browserProcesses, setBrowserProcessSource, type ProcessView } from "./process_view.ts"; // P-INTERJECT.1: the /api/processes shape + wave-2 browser seam
@@ -2079,6 +2079,7 @@ backend.onAuthoredPath = (path) => checkouts.recordWrite({ id: "master", name: "
 // P-WAIT.1: a write claim counts only while its holder's turn runs (the backstop behind endTurn).
 if (!owns("chat")) backend.elsewhere = new OutsideChat((now, before) => {
   if (now.sessionId !== before.sessionId) publishOwnSessions();
+  if (now.sessionId !== before.sessionId || now.model !== before.model) void backend.listsThere(); // for what is chosen from them here
   const goal = backend.goalThere(undefined);
   if (goal && now.guestGoal === goal.id) backend.guestSpoke();
   if (!collabManager.active) return;
@@ -3426,7 +3427,11 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   },
   chatFolderGranted: (path, mode, reason) => approveFolder({ path, mode, reason, at: new Date().toISOString() }),
   isUsageLimit: matchesUsageLimitText,
-  currentSession: () => { const sessionId = backend.currentSessionId() ?? null; return { sessionId, stored: backend.hadPrompt() || !!sessionPathById(sessionId), ui: backend.uiMode() }; },
+  currentSession: () => { const sessionId = backend.currentSessionId() ?? null; return { sessionId, stored: backend.hadPrompt() || !!sessionPathById(sessionId), ui: backend.uiMode(), notes: waitingNotes("master") }; },
+  chatNote: ({ text, guest }) => {
+    if (guest) backend.guestSpoke();
+    if (!addInterject("master", text, undefined, guest).ok) backend.tellNext("A message that waited for the agent was lost when another part of LUCID took over the chat. Send it again.");
+  },
   cloneRepo: (url) => cloneRepo(url),
   liveSessions: () => ({
     appVersion: APP_VERSION,
@@ -8924,9 +8929,10 @@ return Bun.serve({
       // P-GOAL.4: loops that stopped without meeting their condition (resumable from their memory file).
       // P-GOAL.6 (ADR-0048): the /goal checker MODEL — a distinct, cheaper judge. GET returns the saved
       // choice + the auto recommendation + the accessible list; POST persists the choice ("" = auto).
-      if (p === "/api/checker-model" && req.method === "GET") return json({ ok: true, data: backend.checkerModelInfo() });
+      if (p === "/api/checker-model" && req.method === "GET") { await backend.listsThere(); return json({ ok: true, data: backend.checkerModelInfo() }); }
       if (p === "/api/checker-model" && req.method === "POST") {
         const b = await readBody<{ value?: unknown }>(req);
+        await backend.listsThere();
         backend.setCheckerModelChoice(String(b.value ?? ""));
         await settingsSaved();
         return json({ ok: true, data: backend.checkerModelInfo() });

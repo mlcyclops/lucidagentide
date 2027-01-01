@@ -44,6 +44,16 @@ test("what is no state is refused", () => {
   for (const bad of [null, 5, {}, { ...idle, sessionId: 5 }, { ...idle, startedAt: "1" }, { ...idle, task: null }, { ...idle, fullAuto: 1 }, { ...idle, guestGoal: 1 }]) expect(chatStateOf(bad)).toBeNull();
 });
 
+test("the models there are asked of the front door", async () => {
+  const offered = [{ id: "model", currentValue: "p/one" }];
+  let answer: unknown = { ok: true, data: offered };
+  using door = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => Response.json(new URL(r.url).pathname === "/api/config" ? answer : null) });
+  const chat = new OutsideChat(undefined, undefined, () => ({ url: door.url.origin, token: "t" }));
+  expect(await chat.options()).toEqual(offered);
+  answer = { ok: false, error: "no" };
+  expect(await chat.options()).toEqual([]);
+});
+
 test("a turn is asked of the front door and its events come one by one", async () => {
   const asked: unknown[] = [];
   const line = JSON.stringify({ type: "token", text: "grün" });

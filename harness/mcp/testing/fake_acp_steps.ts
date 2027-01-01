@@ -164,6 +164,10 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         if (model !== undefined) model = String(msg.params?.value);
         ok(config());
         return;
+      case "session/resume":
+        reportStarted(sid);
+        ok(script.modes ? { ...config(), ...modes() } : {});
+        return;
       case "session/load":
         if (script.load === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no such session" } })); return; }
         reportStarted(sid);

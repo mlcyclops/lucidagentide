@@ -463,6 +463,8 @@ struct State {
     why: &'static str,
     /// A change ended the conversation, and the window was not told yet.
     left: bool,
+    /// What the window is told with the next turn.
+    news: Option<&'static str>,
     /// The session of an omp that was ended after an idle time. The next one opens it before anything else.
     rested: Option<String>,
 }
@@ -1331,6 +1333,11 @@ impl Chat {
             });
         }
         self.inner.app.changed();
+    }
+
+    /// Show `text` with the next turn, once.
+    pub fn tell_next(&self, text: &'static str) {
+        locked(&self.inner.state).news = Some(text);
     }
 
     /// As [`shut_down`](Self::shut_down), and the session for another program to go on with. None when there is none omp

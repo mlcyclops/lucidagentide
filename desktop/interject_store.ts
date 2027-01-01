@@ -87,6 +87,12 @@ export function restartLine(why: string): string {
   return `${RESTART_MARKER}${why ? ` ${why}` : ""}. What it held in memory is gone: shell variables, functions and activated environments, variables of eval cells, background jobs. MCP servers were connected again. Set up again what you need before you rely on it.`;
 }
 
+/** The notes that wait for `target`, for another engine to take over. They stay here. */
+export function waitingNotes(target: string): { text: string; guest: boolean }[] {
+  const guest = guestNoteWaits(target);
+  return (queues.get(target) ?? []).map((text) => ({ text, guest }));
+}
+
 /** ADR-0414: drain every note still waiting for `target` into the block that opens its next prompt
  *  ("" when none). Called by the prompt paths (acp_backend for "master", fleet_lanes for a lane) at the
  *  moment the prompt is sent, so the note reaches the agent exactly once: either here or at a tool

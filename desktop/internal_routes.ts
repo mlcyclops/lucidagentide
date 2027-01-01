@@ -39,6 +39,7 @@ export const CHAT_ANSWER = "/internal/chat/answer";
 export const CHAT_SYNC = "/internal/chat/sync";
 export const CHAT_HELD = "/internal/chat/held";
 export const CHAT_NEEDED = "/internal/chat/needed";
+export const CHAT_NOTE = "/internal/chat/note";
 export const CHAT_FOLDERS = "/internal/chat/folders";
 export const CHAT_FOLDER_GRANTED = "/internal/chat/folder-granted";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
@@ -69,8 +70,10 @@ export interface InternalCalls {
   reloadCredentials(): void;
   recordBlock(b: InternalBlock): { id: string };
   /** The session of the chat, whether omp wrote it down (only then another omp can open it), and the mode of the
-   *  composer. */
-  currentSession(): { sessionId: string | null; stored: boolean; ui: string };
+   *  composer. `notes` wait for the next turn. */
+  currentSession(): { sessionId: string | null; stored: boolean; ui: string; notes: { text: string; guest: boolean }[] };
+  /** A note that waited in the Rust chat when this engine took the chat over. */
+  chatNote(note: { text: string; guest: boolean }): void;
   /** What would be cut off if this engine ended now, for the log, or null. */
   busy(): string | null;
   cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
@@ -254,6 +257,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_SYNC: run = (body) => sync(calls, body); break;
     case CHAT_HELD: run = ({ sessionId }) => typeof sessionId === "string" ? done({ held: calls.sessionHeld(sessionId) }) : bad("no session"); break;
     case CHAT_NEEDED: run = () => done({ why: calls.chatNeeded() }); break;
+    case CHAT_NOTE: run = ({ text, guest }) => { if (typeof text !== "string" || typeof guest !== "boolean") return bad("not a note"); calls.chatNote({ text, guest }); return done(); }; break;
     case CHAT_FOLDERS: run = ({ rx, rw }) => isTexts(rx) && isTexts(rw) ? done(calls.chatFolders({ rx, rw })) : bad("no folders"); break;
     case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;

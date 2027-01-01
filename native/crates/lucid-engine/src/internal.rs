@@ -561,6 +561,17 @@ pub(crate) struct OpenChat {
     /// The mode of the composer.
     #[serde(default)]
     pub(crate) ui: String,
+    /// What waits for the next turn.
+    #[serde(default)]
+    pub(crate) notes: Vec<WaitingNote>,
+}
+
+/// A note that changes the engine it waits in.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct WaitingNote {
+    pub(crate) text: String,
+    /// Somebody else than the user wrote it.
+    pub(crate) guest: bool,
 }
 
 /// One lane of the fleet, as far as it decides who holds a session.
@@ -957,6 +968,12 @@ impl InternalCalls {
         }
         let granted = Granted { path, mode, reason };
         self.done("/internal/chat/folder-granted", &granted).await
+    }
+
+    /// Gives that engine a note that waited here. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn hand_note(&self, note: &WaitingNote) -> Result<(), CallError> {
+        let what = "a note for the agent".into();
+        self.record("/internal/chat/note", what, note).await
     }
 
     /// The drafts for the user in a tool call of this title and these arguments, as events of the window's stream.

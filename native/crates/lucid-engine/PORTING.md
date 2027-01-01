@@ -595,7 +595,7 @@ holds the agent's token; it comes here as a `decide` among the events of the tur
 answer back. That is no when the turn ends, the agent gives the call up, or no turn asks for events any more.
 
 `src/chat/link.rs` keeps the two engines at one answer to "which session is open" (`desktop/outside_chat.ts`, blob
-`f4cc16c87901b58806795612ff799a87d828f70e`, is the other end). The chat tells its session, its turn and its model over
+`bf27bd81918182ec59f7fe01204a2e09b7a1308b`, is the other end). The chat tells its session, its turn and its model over
 `/internal/chat/sync` and gets back what the TypeScript engine wants of it: a restart, a restart that keeps the
 session, a new session, no start while the folder changes, a note. So the settings, the skills and the history ask one
 owner, whoever it is. `/api/session/archive` refuses a session that the Rust chat has open.
@@ -650,4 +650,7 @@ On purpose different:
   applied here (`agent_turn/dial.rs`, from `goal_dial.ts` and `exec_policy.ts`). A sub-agent goes by the dial as well.
 - The chat changes its owner while LUCID runs: the one that loses it ends its turn and its omp, and the other opens the
   same session at the next need, in the mode of the composer. A session without a prompt is not handed over, because omp
-  has not written it down. Notes that wait without a turn are lost, as with a restart of the TypeScript engine.
+  has not written it down. Notes that wait without a turn go along, each once, and a guest's stays a guest's. When the
+  engine before did not say what it had open, or a note is not taken, the next turn tells the user.
+- A goal's checker model is chosen in the TypeScript engine from the models the chat offers, whichever engine has it
+  (`listsThere` in `desktop/acp_backend.ts` asks `/api/config`), so the choice is the same.

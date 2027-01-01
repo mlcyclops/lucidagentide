@@ -791,6 +791,7 @@
         "ANY /internal/chat/folders",
         "ANY /internal/chat/held",
         "ANY /internal/chat/needed",
+        "ANY /internal/chat/note",
         "ANY /internal/chat/preamble",
         "ANY /internal/chat/startup-model",
         "ANY /internal/chat/usage-limit",

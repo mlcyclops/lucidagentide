@@ -60,6 +60,10 @@ struct Outcome {
     unsaid: bool,
 }
 
+/// For the user, when omp no longer has the session.
+const LOST: &str =
+    "The previous chat session could not be loaded, so this message starts a new one.";
+
 impl Inner {
     /// An event of omp for the windows.
     fn hand_on(&self, turn: &Turn, mut event: TurnEvent) {
@@ -311,6 +315,14 @@ impl Inner {
         Ok((prepared.model, notes, blocks))
     }
 
+    /// What the user has to know before the agent answers.
+    fn tell_news(&self, turn: &Turn, lost: Option<&str>) {
+        let news = locked(&self.state).news.take();
+        for text in lost.into_iter().chain(news) {
+            turn.tell(left_to_user(text));
+        }
+    }
+
     fn rounds(
         self: &Arc<Self>,
         turn: &Arc<Turn>,
@@ -331,11 +343,7 @@ impl Inner {
             Ok(None) => return Outcome::default(),
             Err(error) => return failed(error),
         };
-        if lost {
-            let why =
-                "The previous chat session could not be loaded, so this message starts a new one.";
-            turn.tell(left_to_user(why));
-        }
+        self.tell_news(turn, lost.then_some(LOST));
         locked(&turn.live).session_id = Some(session.clone());
         self.app.began(&session, Say(Arc::downgrade(self)));
         self.app.changed();
