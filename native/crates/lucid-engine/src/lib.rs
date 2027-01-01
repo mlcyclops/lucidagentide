@@ -34,6 +34,7 @@
 //!   its start.
 
 pub mod agents;
+pub mod app_facts;
 pub mod attachments;
 pub mod boards;
 pub mod browser_relay;

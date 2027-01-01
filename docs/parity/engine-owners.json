@@ -688,6 +688,20 @@
       "files": []
     },
     {
+      "name": "build-info",
+      "step": 4,
+      "owner": "rust",
+      "routes": ["ANY /api/build-info"],
+      "files": []
+    },
+    {
+      "name": "release-notice",
+      "step": 4,
+      "owner": "rust",
+      "routes": ["GET /api/release-cleanup", "POST /api/release-cleanup/ack"],
+      "files": []
+    },
+    {
       "name": "agent-builder",
       "step": 4,
       "owner": "rust",
@@ -772,7 +786,6 @@
         "POST /api/browser/status",
         "POST /api/browser/type",
         "POST /api/buddy/suggest",
-        "ANY /api/build-info",
         "GET /api/chat/file-link",
         "POST /api/chat/file-link",
         "GET /api/chat/media",
@@ -878,8 +891,6 @@
         "ANY /api/preview/shot",
         "POST /api/preview/shot-cache",
         "ANY /api/processes",
-        "GET /api/release-cleanup",
-        "POST /api/release-cleanup/ack",
         "ANY /api/remote-spokes",
         "ANY /api/remote-spokes/**",
         "ANY /api/repo/context",

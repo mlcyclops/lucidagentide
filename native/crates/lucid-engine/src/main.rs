@@ -40,6 +40,7 @@ use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::repo_root::resolved_repo;
 use lucid_engine::agents::AgentBuilder;
+use lucid_engine::app_facts::{BuildInfo, ReleaseNotice};
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::browser_relay::BrowserRelay;
@@ -380,6 +381,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(provider_sign_ins);
             locals.push(Arc::new(SecurityReview::new(&group.home, calls.clone())));
             locals.push(relay);
+            locals.push(Arc::new(BuildInfo::new(&group, port, |name| {
+                std::env::var_os(name)
+            })));
+            locals.push(Arc::new(ReleaseNotice::new(&group)));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door

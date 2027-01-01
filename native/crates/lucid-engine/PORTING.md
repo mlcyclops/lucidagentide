@@ -891,3 +891,12 @@ On purpose different:
   engine before did not say what it had open, or a note is not taken, the next turn tells the user.
 - A goal's checker model is chosen in the TypeScript engine from the models the chat offers, whichever engine has it
   (`listsThere` in `desktop/acp_backend.ts` asks `/api/config`), so the choice is the same.
+
+## The groups `build-info` and `release-notice`
+
+The built-in table gives both to this program (`src/app_facts.rs`). `/api/build-info` is said from this program's own
+build and environment; the port is the front door's. `/api/release-cleanup` reads the report that the TypeScript engine
+writes at a start after a move from a development build to a release, and `ack` marks it. Both programs replace the file
+whole.
+
+Differences: a `LUCID_IDENTITY_PORT` that is not a plain port number counts as none.
