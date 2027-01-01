@@ -86,7 +86,7 @@ import {
   createJob, finishJob, jobStats, listJobs, recordJobArtifact, requestJobCancel, startJob,
   type CreatorJobKind, type JobAdmissionSnapshot, type JobIo,
 } from "./creator_jobs.ts"; // CREATOR-1 (ADR-0292): the durable job ledger
-import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
+import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, exportDir } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
 import { validateSpec } from "../harness/agent/spec.ts"; // P-AGENT.1: fail-closed Agent Spec validation
 import { buildAgent } from "../harness/agent/compiler.ts"; // P-AGENT.3: spec -> AgentBundle
 import { exportBundle, writeExportPackage, EXPORT_TARGETS, type ExportTarget } from "../harness/agent/export.ts"; // P-AGENT.6: enterprise export
@@ -3993,8 +3993,9 @@ return Bun.serve({
         if (!v.ok) return json({ ok: false, error: v.errors.join("; ") });
         const target: ExportTarget = (EXPORT_TARGETS as readonly string[]).includes(b.target as string) ? (b.target as ExportTarget) : "electron";
         try {
+          const dir = exportDir(currentWorkspace(), v.spec!.spec_id, target);
+          if (!dir) return json({ ok: false, error: "could not export the agent bundle" });
           const pkg = exportBundle(buildAgent(v.spec!), target);
-          const dir = join(currentWorkspace(), ".omp", "agent-exports", v.spec!.spec_id, target);
           const written = writeExportPackage(pkg, dir);
           return json({ ok: true, data: { dir, target, digest: pkg.manifest.digest, files: written.length } });
         } catch (e) {

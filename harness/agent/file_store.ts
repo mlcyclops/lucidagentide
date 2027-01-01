@@ -48,6 +48,12 @@ function safeId(id: unknown): string | null {
   return typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
 }
 
+/** Where an export of the spec `id` goes, or null: only an id that is a file name names a folder. */
+export function exportDir(root: string, id: string, target: string): string | null {
+  const sid = safeId(id);
+  return sid ? join(root, ".omp", "agent-exports", sid, target) : null;
+}
+
 /** Validate then write a spec to `<root>/.omp/agents/<spec_id>.json`. Throws (fail-closed) if invalid. */
 export function saveSpecFile(root: string, spec: AgentSpec): void {
   const v = validateSpec(spec);
