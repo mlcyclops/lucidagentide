@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import cases from "./own_settings_cases.json";
@@ -193,3 +193,20 @@ test("a very long command is answered in time, and rightly", () => {
     }
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 60_000);
+
+// What cannot be looked into is not what is not there. Without the read right there is nothing to see for root, and
+// Windows has no such right.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a folder that cannot be listed counts as one that points there", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  const ws = join(home, "ws"), closed = join(ws, "d");
+  try {
+    mkdirSync(closed, { recursive: true });
+    mkdirSync(join(home, ".omp"));
+    symlinkSync(join(home, ".omp", "lucid-exec.json"), join(closed, "lucid-exec.json"));
+    chmodSync(closed, 0o311);
+    expect(namesSettings("cd d && printf x > lucid-exec.json", ws, { HOME: home })).toBe("points");
+  } finally {
+    if (existsSync(closed)) chmodSync(closed, 0o755);
+    rmSync(home, { recursive: true, force: true });
+  }
+});

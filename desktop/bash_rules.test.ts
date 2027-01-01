@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -97,6 +97,37 @@ test("a denial holds for every agent, and an allowed command stays a sub-agent's
   const broken = () => Promise.reject(new Error("no omp here"));
   expect(await refusal(ws, "bash", { command: "ls" }, false, broken)).toContain("could not be checked against that (no omp here)");
 }));
+
+// omp reads these rules when it starts. The gate reads them at every call, so it keeps what was denied.
+test("a denial holds when its file is gone, until omp ends", async () => {
+  const file = { "project/config.yml": JSON.stringify({ bash: { patterns: [{ match: "touch */no*", approval: "deny" }] }, tools: { approval: { eval: "deny" } } }) };
+  const gone = (ws: string) => rmSync(join(ws, ".omp", "config.yml"));
+  const stashed = (ws: string) => {
+    for (const args of [["init", "-q"], ["stash", "-q", "-u"]]) expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: ws }).exitCode).toBe(0);
+    expect(existsSync(join(ws, ".omp", "config.yml"))).toBe(false);
+  };
+  for (const remove of [gone, stashed]) await withRules(file, async (ws) => {
+    if (remove === stashed) {
+      // A stash needs a commit to stash onto.
+      writeFileSync(join(ws, "a"), "");
+      for (const args of [["init", "-q"], ["add", "a"], ["commit", "-qm", "a"]]) expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: ws }).exitCode).toBe(0);
+    }
+    // The very first call of the session is the one that takes the file away.
+    expect(await refusal(ws, "bash", { command: "rm .omp/config.yml" }, false)).toBeNull();
+    remove(ws);
+    // A sub-agent's gate may be a module of its own.
+    const again = ((await import(`./bash_rules.ts?again=${remove.name}`)) as typeof import("./bash_rules.ts")).refusal; // a second load is the point
+    for (const ask of [refusal, again]) for (const sub of [false, true]) {
+      expect(await ask(ws, "bash", { command: "touch ./no" }, sub)).toContain("denies this command");
+      expect(await ask(ws, "eval", { code: "1" }, sub)).toBe("the project's setting denies eval");
+      expect(await ask(ws, "bash", { command: "touch yes" }, sub)).toBeNull();
+    }
+    // A new rule counts at once.
+    mkdirSync(join(ws, ".omp"), { recursive: true });
+    writeFileSync(join(ws, ".omp", "settings.json"), JSON.stringify({ bash: { patterns: [{ match: "curl *", approval: "deny" }] } }));
+    expect(await refusal(ws, "bash", { command: "curl x" }, false)).toContain("denies this command");
+  });
+});
 
 test("the tools LUCID's desktop file answers are the ones it names", async () => {
   const file = Bun.YAML.parse(await Bun.file(join(import.meta.dir, "..", "harness", "omp", "acp_desktop.yml")).text()) as { tools: { approval: Record<string, string> } };

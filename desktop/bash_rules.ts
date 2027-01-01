@@ -139,17 +139,35 @@ export const DESKTOP_TOOLS: ReadonlySet<string> = new Set(["bash", "eval", "debu
 // Loaded at first need, not with this module: the engine imports it too, and omp's tools are heavy.
 const loadOmpBash = () => Promise.all([import("@oh-my-pi/pi-coding-agent/tools/bash"), import("@oh-my-pi/pi-coding-agent/config/settings")]);
 
+interface Denied { commands: Map<string, Rule>; tools: Map<string, string> }
+// On the realm, not in the module: omp may load an extension, and what it imports, anew for a sub-agent.
+const realm = globalThis as { lucidDenied?: Map<string, Denied> };
+
+/** What was denied to the sessions in `workspace` since this omp started, with what is denied now. As in omp, a denial
+ *  holds until the next start: a command that removes the file, or a switch to a branch without it, does not end it. */
+function denied(workspace: string, theirs: ReturnType<typeof theirRules>): Denied {
+  const all = (realm.lucidDenied ??= new Map());
+  let kept = all.get(workspace);
+  if (!kept) all.set(workspace, (kept = { commands: new Map(), tools: new Map() }));
+  for (const rule of denials(theirs.map((t) => t.patterns))) kept.commands.set(JSON.stringify(rule), rule);
+  for (const tool of theirs.flatMap((t) => Object.keys(record(t.approval)))) {
+    const who = setTo(theirs, tool, "deny");
+    if (who) kept.tools.set(tool, who);
+  }
+  return kept;
+}
+
 /** Why the call is refused whatever anybody answers, or null. A denial of the user or the project holds here for every
  *  agent, also where LUCID's settings files stand over it. `asksNobody`: a sub-agent, which omp refuses a tool it would
  *  ask about, so a card for it would be a yes that does nothing. Throws when their files cannot be read; a command that
  *  cannot be checked against a denial is refused. */
 export async function refusal(workspace: string, tool: string, input: unknown, asksNobody: boolean, load: typeof loadOmpBash = loadOmpBash): Promise<string | null> {
-  const theirs = theirRules(workspace);
-  const denies = setTo(theirs, tool, "deny");
+  const theirs = theirRules(workspace), kept = denied(workspace, theirs);
+  const denies = kept.tools.get(tool);
   if (denies) return `${denies.toLowerCase()} setting denies ${tool}`;
   const asks = asksNobody && !DESKTOP_TOOLS.has(tool) ? setTo(theirs, tool, "prompt") : null;
   if (asks) return `${asks.toLowerCase()} setting asks before ${tool}, and a sub-agent has nobody to ask. Run it in the main chat`;
-  const command = record(input).command, patterns = denials(theirs.map((t) => t.patterns));
+  const command = record(input).command, patterns = [...kept.commands.values()];
   if (tool !== "bash" || typeof command !== "string" || !patterns.length) return null;
   try {
     const [{ BashTool }, { Settings }] = await load();
