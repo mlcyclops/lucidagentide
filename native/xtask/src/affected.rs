@@ -347,7 +347,11 @@ fn report_choice(base: Option<&str>) -> Result<(), String> {
         Selection::All => println!("tests to run: the whole workspace"),
     }
     if let Some(path) = std::env::var_os("GITHUB_OUTPUT") {
-        let text = format!("scope={scope}\nsmoke={smoke}\nconfig={config}\nqueue={queue}\n");
+        // For `tools/preflight.ts`, whose quick part documents what the tests would cover.
+        let packages = if scope == "all" { "*" } else { &names };
+        let text = format!(
+            "scope={scope}\npackages={packages}\nsmoke={smoke}\nconfig={config}\nqueue={queue}\n"
+        );
         std::fs::OpenOptions::new()
             .append(true)
             .open(path)

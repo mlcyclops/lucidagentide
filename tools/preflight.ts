@@ -5,10 +5,11 @@
 // image lacks, or a test that only fails there, shows here instead of after a CI round.
 //
 // Usage: bun tools/preflight.ts [--tests] [--engine] [--base REF] [--body FILE] [--list]
-//   (none)       the quick part, about 8 minutes cold, cheapest first, so a red one shows in the first minute:
-//                licence headers and engine owners, the UX gate, fmt, cargo-deny, clippy for the Mac and for Windows
-//                (with stand-ins for their C compilers, as clippy links nothing), then the Linux row of
-//                .github/workflows/rust-app.yml up to its clippy, with the choice of the tests it would run
+//   (none)       the quick part, about 9 minutes cold, cheapest first, so a red one shows in the first minute:
+//                licence headers and engine owners, the Bun tests that read the whole source tree, the UX gate, fmt,
+//                cargo-deny, clippy for the Mac and for Windows (with stand-ins for their C compilers, as clippy
+//                links nothing), then the Linux row of .github/workflows/rust-app.yml up to its clippy, with the
+//                choice of the tests it would run, and `cargo doc -D warnings` of those crates
 //   --tests      the rest of that row too: its tests, narrowed by `cargo xtask affected`, and what follows them
 //   --engine     the rest of .github/workflows/engine-tests.yml too (tsc, the whole Bun suite)
 //   --base REF   what the change is compared with (default origin/master; give the branch the PR goes into).
@@ -18,7 +19,9 @@
 //
 // The steps are read from the workflow files, so they cannot drift from CI. Differences: `uses:` steps are what
 // the image and this script provide; apt-get packages are baked into an image layer of their own (no sudo here);
-// every step runs even after a failed one, so one run names everything.
+// every step runs even after a failed one, so one run names everything. The installed packages of the worktree
+// are hidden, as the runner's checkout has none: with them the tests that start a real omp would run among all
+// the others, and in CI they run in a step of their own.
 //
 // Needs rootless podman and localhost/github-runner:latest (r630), and the Bun the workflow pins. The worktree and
 // its clone are mounted at the same paths with `:O`: nothing written there reaches the host. Build output and
@@ -29,6 +32,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { requireProgram } from "../desktop/exe_path.ts";
 
 const REPO = join(import.meta.dir, "..");
 const BASE_IMAGE = "localhost/github-runner:latest";
@@ -106,6 +110,21 @@ function job(path: string, name: string): { file: Workflow; steps: Step[] } {
 /** Without `--tests` the Linux row ends here. */
 const QUICK_ENDS = "clippy (-D warnings)";
 
+/** The Bun tests that hold every source file to a rule, whoever wrote it. Seconds, and they need no package. */
+const TREE_TESTS = [
+  "desktop/spawn_bare_name.test.ts", "desktop/start_folder_sites.test.ts", "tools/engine_owners.test.ts",
+  "tools/parity_owners.test.ts", "tools/parity_inventory_check.test.ts", "tools/parity_engine_boundary.test.ts",
+];
+
+/** `cargo doc` of the crates the tests were chosen for. With `--tests` the row's own step documents them all. */
+const QUICK_DOC: Step = {
+  name: "doc (-D warnings) of the affected crates",
+  if: "steps.tests.outputs.scope != 'none'",
+  env: { RUSTDOCFLAGS: "-D warnings" },
+  run: `p='\${{ steps.tests.outputs.packages }}'
+if [ "$p" = '*' ]; then cargo doc --workspace --no-deps --locked; else cargo doc --no-deps --locked $(printf -- '-p %s ' \${p//,/ }); fi`,
+};
+
 /** Every step that runs a command, in the order of preflight: the cheapest checks first. */
 export function plan(engine: boolean, base: string, tests: boolean): Planned[] {
   const of = (check: string, path: string, name: string, keep: (s: Step) => boolean = () => true): Planned[] => {
@@ -119,12 +138,13 @@ export function plan(engine: boolean, base: string, tests: boolean): Planned[] {
   if (end < 0) throw new Error(`${RUST}: no step "${QUICK_ENDS}"`);
   return [
     ...owners,
+    { check: "tree", file: { jobs: {} }, step: { name: "Bun tests that read the whole source tree", run: `bun test ${TREE_TESTS.map((t) => `./${t}`).join(" ")}`, "working-directory": "." } },
     // .github/workflows/ux-gate.yml asks GitHub for the stack of a PR; before the push there is the branch.
     { check: "ux", file: { jobs: {} }, step: { name: "UX gate", run: `bun tools/ux_pr_gate.ts --base '${base}'`, "working-directory": "." } },
     ...of("fmt", RUST, "test", (s) => s.name === FMT),
     ...of("deny", RUST, "deny"),
     ...CROSS.map((t) => ({ check: "cross", file: { env: job(RUST, "test").file.env, jobs: {} }, step: crossClippy(t) })),
-    ...(tests ? rust : rust.slice(0, end + 1)),
+    ...(tests ? rust : [...rust.slice(0, end + 1), { check: "rust", file: job(RUST, "test").file, step: QUICK_DOC }]),
     ...(engine ? of("engine", ENGINE, "engine", (s) => s.name !== OWNERS) : []),
   ];
 }
@@ -221,11 +241,13 @@ function image(packages: string[], toolchain: string): string {
   return tag;
 }
 
-/** The `podman run` of one preflight. `clone` is the folder that holds the worktree's git data. */
-export function podmanRun(o: { tag: string; worktree: string; clone: string; cache: string; bun: string; uid: number; gid: number; body: string; args: string[] }): string[] {
+/** The `podman run` of one preflight. `clone` is the folder that holds the worktree's git data, `hidden` are the
+ *  worktree's folders of installed packages: each gets the empty folder of the same name in `cache` over it. */
+export function podmanRun(o: { tag: string; worktree: string; clone: string; cache: string; hidden: string[]; bun: string; uid: number; gid: number; body: string; args: string[] }): string[] {
   const overlays = [...new Set([o.clone, o.worktree])].flatMap((dir) => ["-v", `${dir}:${dir}:O`]);
   const kept: [string, string][] = [
     ...["native/target", "native/lucid-scanner/target", "native/lucid-holder/target"].map((t): [string, string] => [t.replaceAll("/", "-"), join(o.worktree, t)]),
+    ...o.hidden.map((d): [string, string] => [d.replaceAll("/", "-"), join(o.worktree, d)]),
     ["cargo", "/cache/cargo"], ["bun", "/cache/bun"],
   ];
   return [
@@ -254,16 +276,21 @@ function main(): number {
     return 0;
   }
   const bun = pinnedBun(job(RUST, "test").steps.find((s) => s.uses?.startsWith("oven-sh/setup-bun@"))!.with!["bun-version"]!);
-  const whole = sh(["git", "status", "--porcelain"]) !== "";
+  const git = requireProgram("git");
+  const whole = sh([git, "status", "--porcelain"]) !== "";
   if (whole && values.tests) console.log("preflight: uncommitted changes, so the whole workspace is tested (commit to narrow it)");
   if (!values.tests) console.log("preflight: the quick part; the Rust tests run with --tests");
   const body = values.body ? readFileSync(values.body, "utf8") : openPrBody();
-  const worktree = sh(["git", "rev-parse", "--show-toplevel"]);
-  const common = sh(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const worktree = sh([git, "rev-parse", "--show-toplevel"]);
+  const common = sh([git, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const cache = process.env.PREFLIGHT_CACHE ?? join(homedir(), ".cache/lucid-preflight");
-  for (const dir of ["native-target", "native-lucid-scanner-target", "native-lucid-holder-target", "cargo", "bun"]) mkdirSync(join(cache, dir), { recursive: true });
+  const hidden = sh([git, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], worktree)
+    .split("\n").filter((d) => /(^|\/)node_modules\/$/.test(d)).map((d) => d.slice(0, -1));
+  // Empty each time, as after the runner's checkout.
+  for (const d of hidden) rmSync(join(cache, d.replaceAll("/", "-")), { recursive: true, force: true });
+  for (const dir of ["native-target", "native-lucid-scanner-target", "native-lucid-holder-target", "cargo", "bun", ...hidden]) mkdirSync(join(cache, dir.replaceAll("/", "-")), { recursive: true });
   const argv = podmanRun({
-    tag: image(packages, job(RUST, "test").file.env!.RUSTUP_TOOLCHAIN!), worktree, clone: common.endsWith("/.git") ? dirname(common) : common, cache, bun, uid: process.getuid!(), gid: process.getgid!(), body,
+    tag: image(packages, job(RUST, "test").file.env!.RUSTUP_TOOLCHAIN!), worktree, clone: common.endsWith("/.git") ? dirname(common) : common, cache, hidden, bun, uid: process.getuid!(), gid: process.getgid!(), body,
     args: [...(values.tests ? ["--tests"] : []), ...(values.engine ? ["--engine"] : []), ...(whole ? ["--whole"] : []), `--base=${base}`],
   });
   return Bun.spawnSync(argv, { stdin: "ignore", stdout: "inherit", stderr: "inherit" }).exitCode;
@@ -272,7 +299,7 @@ function main(): number {
 /** The body of the branch's open PR, or nothing: then the UX gate says what the change needs in it. */
 function openPrBody(): string {
   try {
-    const r = Bun.spawnSync(["gh", "pr", "view", "--json", "body", "--jq", ".body"], { cwd: REPO, stdout: "pipe", stderr: "ignore" });
+    const r = Bun.spawnSync([requireProgram("gh"), "pr", "view", "--json", "body", "--jq", ".body"], { cwd: REPO, stdout: "pipe", stderr: "ignore" });
     return r.exitCode === 0 ? r.stdout.toString() : "";
   } catch {
     return ""; // no gh on this machine
