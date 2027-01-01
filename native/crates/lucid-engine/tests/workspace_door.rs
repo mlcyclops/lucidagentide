@@ -844,6 +844,158 @@ async fn two_clones_into_one_folder_both_find_it_whole() {
     assert_eq!(names.len(), 1, "{names:?}");
 }
 
+/// A git that, on a clone, logs its environment and does what the file `wrap` beside it says: `cut` (killed in the
+/// middle), `intrude` (the user writes into the folder meanwhile) or `deny` (it names the address it was given).
+const WRAPPER: &str = r#"#!/bin/sh
+if [ "$1" = clone ]; then
+  env >> "$BIN/env.log"
+  case "$(cat "$BIN/wrap" 2>/dev/null)" in
+    cut) mkdir -p "$3/.git"; : > "$3/.git/HEAD"; kill -9 $$ ;;
+    intrude) mkdir -p "$(dirname "$3")/tools"; echo mine > "$(dirname "$3")/tools/mine.txt" ;;
+    deny) echo "fatal: could not read Password for '$2'" >&2; exit 128 ;;
+  esac
+fi
+exec "$REAL_GIT" "$@"
+"#;
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one folder through all that a clone meets"
+)]
+async fn a_clone_keeps_what_it_did_not_make_and_takes_no_login_from_an_address() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = Folder::new();
+    let root = folder.0.canonicalize().expect("there");
+    origin(&root, &["alice/tools", "bob/tools"]);
+    let bin = root.join("bin");
+    write(&bin.join("git"), WRAPPER);
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755))
+        .expect("executable");
+    let path = std::env::var("PATH").expect("a path");
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git is on PATH");
+    let mut env = clone_env(&root.join("origin"));
+    env.insert("PATH".to_owned(), format!("{}:{path}", text(&bin)));
+    env.insert("BIN".to_owned(), text(&bin));
+    env.insert("REAL_GIT".to_owned(), text(&real));
+    let front = front(env.clone(), Vec::new()).await;
+    let theirs_home = root.join("theirs");
+    let theirs_file = theirs_home.join("gui.json");
+    write(&theirs_file, "{}");
+    let dests = [&front.home, &theirs_home]
+        .map(|home| home.join(".omp").join("lucid-workspaces").join("tools"));
+
+    // Both engines answer alike; gives whether it went well, the error and what git ran with.
+    let clone = async |wrap: &str, url: &str| -> (bool, String, String) {
+        write(&bin.join("wrap"), wrap);
+        let log = bin.join("env.log");
+        let _ = std::fs::remove_file(&log);
+        let case = json!({ "url": url });
+        let ours = front.json("POST", "/api/workspace/clone", &case).await;
+        let ran = std::fs::read_to_string(&log).unwrap_or_default();
+        let theirs = typescript(&theirs_home, &theirs_file, &env, &json!([["clone", case]]));
+        assert_eq!(
+            ours["ok"], theirs[0]["ok"],
+            "{wrap} {url}: {ours} {theirs:?}"
+        );
+        let error = moved(&theirs[0]["error"], &text(&theirs_home), &text(&front.home));
+        assert_eq!(
+            ours["data"].get("error").unwrap_or(&Value::Null),
+            &error,
+            "{wrap} {url}"
+        );
+        let error = error.as_str().unwrap_or_default().to_owned();
+        (ours["ok"] == true, error, ran)
+    };
+    let clear = || {
+        for dest in &dests {
+            let _ = std::fs::remove_dir_all(dest);
+        }
+    };
+    let alice = "https://git.invalid/alice/tools.git";
+
+    // The user writes into the folder while git runs.
+    assert!(!clone("intrude", alice).await.0);
+    for dest in &dests {
+        assert_eq!(
+            files(dest),
+            [(PathBuf::from("mine.txt"), b"mine\n".to_vec())]
+        );
+        let beside = std::fs::read_dir(dest.parent().expect("a folder")).expect("listed");
+        let hidden: Vec<_> = beside
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(hidden.is_empty(), "nothing is left beside it: {hidden:?}");
+    }
+    clear();
+
+    // git is killed in the middle: nothing is left that a second try would take for a clone.
+    assert!(!clone("cut", alice).await.0);
+    for dest in &dests {
+        assert!(!dest.exists());
+    }
+    assert!(clone("", alice).await.0);
+    for dest in &dests {
+        assert!(dest.join("a.txt").exists());
+    }
+
+    // The folder is used again for its own repository only.
+    for same in [
+        "https://git.invalid/Alice/tools",
+        "git@git.invalid:alice/tools.git",
+        "https://me:made-up-pass@git.invalid/alice/tools",
+    ] {
+        assert!(clone("", same).await.0, "{same}");
+    }
+    let (ok, error, _) = clone("", "https://me:made-up-pass@git.invalid/bob/tools.git").await;
+    assert!(!ok);
+    assert!(error.contains(alice), "{error}");
+    assert!(
+        error.contains("https://git.invalid/bob/tools.git"),
+        "{error}"
+    );
+    assert!(!error.contains("made-up"), "{error}");
+    for dest in &dests {
+        git(dest, &["remote", "remove", "origin"]);
+    }
+    let (ok, error, _) = clone("", alice).await;
+    assert!(!ok && error.contains("no origin"), "{error}");
+
+    // A login in the address: a token is sent as one, a plain user name is dropped, neither is kept.
+    for (login, sent) in [
+        (
+            "me:made-up-pass",
+            Some("eC1hY2Nlc3MtdG9rZW46bWFkZS11cC1wYXNz"),
+        ),
+        (
+            "ghp_madeup1234",
+            Some("eC1hY2Nlc3MtdG9rZW46Z2hwX21hZGV1cDEyMzQ="),
+        ),
+        ("org-name", None),
+    ] {
+        clear();
+        let (ok, error, ran) =
+            clone("", &format!("https://{login}@git.invalid/alice/tools.git")).await;
+        assert!(ok, "{login}: {error}");
+        match sent {
+            Some(basic) => assert!(ran.contains(&format!("Authorization: Basic {basic}"))),
+            None => assert!(!ran.contains("Authorization"), "{login}"),
+        }
+        for dest in &dests {
+            let config = std::fs::read_to_string(dest.join(".git").join("config")).expect("read");
+            assert!(config.contains(&format!("url = {alice}\n")), "{config}");
+        }
+    }
+    clear();
+    let (ok, error, _) = clone("deny", "https://ghp_madeup1234@git.invalid/alice/tools.git").await;
+    assert!(!ok && !error.contains("madeup"), "{error}");
+}
+
 #[tokio::test]
 async fn a_stored_token_goes_to_its_host_only() {
     let folder = Folder::new();

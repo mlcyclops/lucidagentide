@@ -5,6 +5,7 @@
 //! is decided before ([`lucid_workspace::clone_token::clone_plan`]).
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -13,6 +14,7 @@ use lucid_base::common_lock::group_lock;
 use lucid_workspace::agent_folder::real_path;
 use lucid_workspace::clone_token::{
     ClonePlan, clone_command, clone_error_hint, git_saw_redirect, redact, repo_name_from_url,
+    same_repository, shown_address,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -37,41 +39,132 @@ struct Git<'a> {
     env: &'a HashMap<String, String>,
     base: BTreeMap<String, String>,
     token: Option<&'a str>,
+    folder: &'a Path,
     dest: &'a str,
 }
 
+/// How one run of git ended.
+enum Ran {
+    /// The clone is in place.
+    Done,
+    /// With what git said, without the token.
+    Said(String),
+    /// With this sentence for the user.
+    NotPlaced(String),
+}
+
 impl Git<'_> {
-    /// Clones `url`, or gives what git said, without the token. What a failed try left without a repository is taken
-    /// away.
-    fn clone(&self, url: &str) -> Result<Result<(), String>, String> {
-        let (args, added) = clone_command(url, self.dest, self.token, &self.base);
+    fn command(&self) -> Command {
         let mut git = Command::new(&self.program);
+        // The credentials of the app's start line included, as the engine's git has them; its tokens are not.
+        git.env_clear().envs(self.env).stdin(Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut git, 0x0800_0000);
+        git
+    }
+
+    /// git works in a folder of this call, beside the destination: a clone cut short is never taken for a finished
+    /// one, and the destination is not touched until git has succeeded.
+    fn clone(&self, url: &str) -> Result<Ran, String> {
+        let name = self
+            .folder
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let random = uuid::Uuid::new_v4().simple().to_string();
+        let work = self.folder.with_file_name(format!(
+            ".{name}.clone-{}",
+            random.get(..12).unwrap_or(&random)
+        ));
+        if let Err(e) = std::fs::create_dir(&work) {
+            return Ok(Ran::NotPlaced(format!(
+                "The folder for this clone cannot be made: {e}"
+            )));
+        }
+        let ran = self.clone_in(url, &work);
+        // Gone already when it was moved into place.
+        let _ = std::fs::remove_dir_all(&work);
+        ran
+    }
+
+    fn clone_in(&self, url: &str, work: &Path) -> Result<Ran, String> {
+        let into = work
+            .to_str()
+            .ok_or("the folder for clones has no name in UTF-8")?;
+        let (args, added) = clone_command(url, into, self.token, &self.base);
+        let mut git = self.command();
         git.args(args)
-            // The credentials of the app's start line included, as the engine's git has them; its tokens are not.
-            .env_clear()
-            .envs(self.env)
             .envs(added)
             .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
             .stdout(Stdio::null());
         if !is_web(url) && self.env.get("GIT_SSH_COMMAND").is_none_or(String::is_empty) {
             git.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
         }
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut git, 0x0800_0000);
         let ran = git
             .output()
             .map_err(|e| format!("git did not start: {e}"))?;
         if ran.status.success() {
-            return Ok(Ok(()));
+            return Ok(self.move_into(work));
         }
-        let dest = Path::new(self.dest);
-        if dest.exists() && !dest.join(".git").exists() {
-            remove(dest);
+        let said = String::from_utf8_lossy(&ran.stderr).replace(into, self.dest);
+        Ok(Ran::Said(redact(&said, self.token)))
+    }
+
+    /// Puts a finished clone in place. Only an empty folder is removed for it. Windows can refuse for a moment (a
+    /// virus scanner has a file open), so it is tried a few times.
+    fn move_into(&self, work: &Path) -> Ran {
+        let mut attempt = 1;
+        loop {
+            let emptied = if self.folder.exists() {
+                std::fs::remove_dir(self.folder)
+            } else {
+                Ok(())
+            };
+            let Err(e) = emptied.and_then(|()| std::fs::rename(work, self.folder)) else {
+                return Ran::Done;
+            };
+            if !is_free(self.folder) {
+                return Ran::NotPlaced(taken(self.dest));
+            }
+            if attempt >= 5 {
+                return Ran::NotPlaced(format!(
+                    "The clone could not be moved into {}: {e}",
+                    self.dest
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100 * attempt));
+            attempt += 1;
         }
-        Ok(Err(redact(
-            &String::from_utf8_lossy(&ran.stderr),
-            self.token,
+    }
+
+    /// A repository already in the folder is used again only when its origin is the repository asked for.
+    fn reuse(&self, url: &str) -> Result<Cloned, String> {
+        let ran = self
+            .command()
+            .arg("--git-dir")
+            .arg(self.folder.join(".git"))
+            .args(["config", "--local", "--get", "remote.origin.url"])
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|e| format!("git did not start: {e}"))?;
+        let origin = String::from_utf8_lossy(&ran.stdout);
+        let origin = Some(origin.trim()).filter(|o| ran.status.success() && !o.is_empty());
+        if origin.is_some_and(|origin| same_repository(origin, url)) {
+            return Ok(Cloned::Folder(self.dest.to_owned()));
+        }
+        let asked = shown_address(url);
+        let holds = match origin {
+            Some(origin) => format!(
+                "This folder already holds a clone of {}, not of {asked}",
+                shown_address(origin)
+            ),
+            None => format!(
+                "This folder already holds a git repository with no origin, so it is not taken as a clone of {asked}"
+            ),
+        };
+        Ok(Cloned::Failed(format!(
+            "{holds}: {}. Move or delete it, then clone again.",
+            self.dest
         )))
     }
 }
@@ -81,14 +174,20 @@ fn is_web(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
-/// `rmSync(path, { recursive: true, force: true })`, as far as it goes.
-fn remove(path: &Path) {
-    let folder = path.symlink_metadata().is_ok_and(|m| m.is_dir());
-    let _ = if folder {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    };
+/// True when a clone can land here: nothing, or an empty folder (a link is not one).
+fn is_free(path: &Path) -> bool {
+    match path.symlink_metadata() {
+        Ok(found) => {
+            found.is_dir() && std::fs::read_dir(path).is_ok_and(|mut held| held.next().is_none())
+        }
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    }
+}
+
+fn taken(dest: &str) -> String {
+    format!(
+        "This folder already exists and is not a git repository, so a clone does not replace it: {dest}. Move or delete it, then clone again."
+    )
 }
 
 /// The lock of one clone into `root/name`, the same name as `cloneLockName` of `desktop/workspace.ts` gives.
@@ -128,26 +227,32 @@ pub(super) fn run(
             "Another clone into this folder is still running. Try again when it has finished.";
         return Ok(Cloned::Failed(busy.to_owned()));
     };
-    if folder.join(".git").exists() {
-        return Ok(Cloned::Folder(dest.to_owned()));
-    }
-    // What holds something and is no repository may be the user's: a clone never removes it. git takes an empty folder.
-    if folder.exists() && std::fs::read_dir(&folder).map_or(true, |mut held| held.next().is_some())
-    {
-        return Ok(Cloned::Failed(format!(
-            "This folder already exists and is not a git repository, so a clone does not replace it: {dest}. Move or delete it, then clone again."
-        )));
-    }
     let token = plan.token.token.as_deref();
     let git = Git {
         program: git_exe::find(env).ok_or("git is not installed")?,
         env,
         base: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         token,
+        folder: &folder,
         dest,
     };
-    let Err(said) = git.clone(&plan.url)? else {
-        return Ok(Cloned::Folder(dest.to_owned()));
+    if folder.join(".git").exists() {
+        return git.reuse(&plan.url);
+    }
+    // What holds something and is no repository may be the user's: a clone never removes it.
+    if !is_free(&folder) {
+        return Ok(Cloned::Failed(taken(dest)));
+    }
+    let noted = |why: String| {
+        Cloned::Failed(match &plan.token.note {
+            Some(note) => format!("{note} {why}").trim().to_owned(),
+            None => why,
+        })
+    };
+    let said = match git.clone(&plan.url)? {
+        Ran::Done => return Ok(Cloned::Folder(dest.to_owned())),
+        Ran::NotPlaced(why) => return Ok(noted(why)),
+        Ran::Said(said) => said,
     };
     // With a token attached git does not follow redirects.
     if token.is_some() && git_saw_redirect(&said) {
@@ -156,15 +261,15 @@ pub(super) fn run(
         let end = lower.strip_suffix('/').unwrap_or(&lower);
         if end.strip_suffix(".git").is_none() {
             let dotted = format!("{}.git", plan.url.trim_end_matches('/'));
-            if git.clone(&dotted)?.is_ok() {
+            if matches!(git.clone(&dotted)?, Ran::Done) {
                 return Ok(Cloned::Folder(dest.to_owned()));
             }
         }
         return Ok(Cloned::Redirected);
     }
-    let hint = clone_error_hint(&said, token.is_some(), !is_web(&plan.url));
-    Ok(Cloned::Failed(match &plan.token.note {
-        Some(note) => format!("{note} {hint}").trim().to_owned(),
-        None => hint,
-    }))
+    Ok(noted(clone_error_hint(
+        &said,
+        token.is_some(),
+        !is_web(&plan.url),
+    )))
 }

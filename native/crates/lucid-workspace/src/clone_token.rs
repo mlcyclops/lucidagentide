@@ -16,8 +16,8 @@ use std::sync::LazyLock;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use lucid_base::git_url::{
-    git_label_host_env_name, git_saved_host_env_name, git_token_env_name, parse_git_remote,
-    token_host,
+    breaks_address, git_label_host_env_name, git_saved_host_env_name, git_token_env_name,
+    parse_git_remote, token_host,
 };
 use regex::{Regex, RegexBuilder};
 use url::Url;
@@ -298,6 +298,91 @@ impl fmt::Debug for CloneToken {
     }
 }
 
+/// `decodeURIComponent`, or the text as it is where that would refuse it.
+fn decode_component(s: &str) -> String {
+    let mut parts = s.split('%');
+    let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let byte = part
+            .get(..2)
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        let Some(byte) = byte else {
+            return s.to_owned();
+        };
+        out.push(byte);
+        out.extend_from_slice(part.as_bytes().get(2..).unwrap_or_default());
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
+/// An http(s) address without its user and password, which git never sees, and the token they held:
+/// the password, or a user name that is itself a token (Azure and Bitbucket put a plain user name in
+/// their clone address). Other addresses come back as they are: ssh needs its user.
+pub fn address_login(url: &str) -> (String, Option<String>) {
+    static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^((?i-u:https?)://)([^/?#]*)@([^/?#@]*)([/?#].*)?$")
+            .expect("static pattern compiles")
+    });
+    // With a backslash or white space the host could read differently; the address is refused as it stands.
+    let Some(found) = LOGIN
+        .captures(url)
+        .filter(|_| !url.contains(breaks_address))
+    else {
+        return (url.to_owned(), None);
+    };
+    let part = |at| found.get(at).map_or("", |m| m.as_str());
+    let (user, password) = part(2).split_once(':').unwrap_or((part(2), ""));
+    let (user, password) = (decode_component(user), decode_component(password));
+    let is_token = [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+    ]
+    .iter()
+    .any(|start| user.starts_with(start))
+        || user.encode_utf16().count() >= 40;
+    let token = match password.as_str() {
+        "" if is_token => user.as_str(),
+        given => given,
+    };
+    let token = Some(js_trim(token).to_owned()).filter(|t| !t.is_empty());
+    (format!("{}{}{}", part(1), part(3), part(4)), token)
+}
+
+/// An address as a message shows it: without a password, a query or, over http(s), a user.
+pub fn shown_address(url: &str) -> String {
+    static WEB: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^((?i-u:https?)://).*@").expect("static pattern compiles"));
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^((?i-u:[a-z][a-z0-9+.-]*)://[^:@/]*):[^/]*@")
+            .expect("static pattern compiles")
+    });
+    let lower = url.to_ascii_lowercase();
+    let bare = if lower.starts_with("http:") || lower.starts_with("https:") {
+        WEB.replace(url, "${1}")
+    } else {
+        OTHER.replace(url, "${1}@")
+    };
+    bare.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
+/// True when both addresses name one repository: host, owner and name, whatever the case, `.git` and
+/// scheme. An address the parser cannot read is compared as written.
+pub fn same_repository(origin: &str, asked: &str) -> bool {
+    let name = |url| {
+        parse_git_remote(url).map(|r| format!("{}/{}/{}", r.host, r.owner, r.repo).to_lowercase())
+    };
+    match (name(origin), name(asked)) {
+        (Some(a), Some(b)) => a == b,
+        _ => address_login(origin).0 == asked,
+    }
+}
+
 /// Which token goes with a clone of `url`, `pat` being typed in a form for the host `pat_host`.
 ///
 /// # Errors
@@ -309,7 +394,8 @@ pub fn clone_token(
     pat_host: Option<&str>,
     env: &BTreeMap<String, String>,
 ) -> Result<CloneToken, String> {
-    let url = js_trim(url);
+    let (url, login) = address_login(js_trim(url));
+    let url = url.as_str();
     let typed = typed_clone_token(url, pat, pat_host);
     if let Some(refuse) = typed.refuse {
         return Err(refuse);
@@ -318,9 +404,10 @@ pub fn clone_token(
         Some(note) => format!("{note} {why}"),
         None => why.to_owned(),
     })?;
-    let token = resolve_clone_token(url, typed.token.as_deref(), env);
-    let saved = typed
-        .token
+    // A token typed in the form wins over one in the address.
+    let given = typed.token.or(login);
+    let token = resolve_clone_token(url, given.as_deref(), env);
+    let saved = given
         .is_none()
         .then(|| saved_token_note(url, env))
         .flatten();
@@ -376,13 +463,15 @@ impl fmt::Debug for ClonePlan {
 /// # Errors
 /// The clone is refused before anything runs; the sentence for the user.
 pub fn clone_plan(
-    url: &str,
+    given_url: &str,
     pat: Pat<'_>,
     env: &BTreeMap<String, String>,
 ) -> Result<ClonePlan, String> {
-    let url = js_trim(url);
+    let (url, login) = address_login(js_trim(given_url));
+    let url = url.as_str();
     let token = match pat {
-        Pat::Typed(pat, pat_host) => clone_token(url, pat, pat_host, env)?,
+        // `clone_token` reads the login itself, from the address as given.
+        Pat::Typed(pat, pat_host) => clone_token(given_url, pat, pat_host, env)?,
         Pat::Saved(pat) => {
             let given = pat.filter(|p| !p.is_empty());
             let used = given.filter(|_| general_token_host(url));
@@ -391,9 +480,10 @@ pub fn clone_plan(
                 Some(lead) => format!("{lead} {why}"),
                 None => why.to_owned(),
             })?;
-            let note = used.is_none().then(|| saved_token_note(url, env)).flatten();
+            let from = login.as_deref().or(used);
+            let note = from.is_none().then(|| saved_token_note(url, env)).flatten();
             CloneToken {
-                token: resolve_clone_token(url, used, env),
+                token: resolve_clone_token(url, from, env),
                 note: match (unused, note) {
                     (Some(lead), Some(note)) => Some(format!("{lead} {note}")),
                     (lead, note) => lead.map(str::to_owned).or(note),
