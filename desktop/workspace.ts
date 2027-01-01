@@ -9,9 +9,11 @@
 // ~/.omp/lucid-workspaces/<name> and then opened. Current + recent are persisted
 // in the GUI settings store.
 
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { groupLock } from "./common_lock.ts";
 import { load, save } from "./settings_store.ts";
 import { gitLabelHostEnvName, gitSavedHostEnvName, gitTokenEnvName, parseGitRemote } from "./git_url.ts";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
@@ -336,15 +338,33 @@ export async function cloneWithToken(url: string, tokenOverride?: string, parent
   if (/^(?:ssh:\/\/)?(?:[^@/:]*@)?-/i.test(url)) return { ok: false, error: "A repository address or host cannot start with \"-\"." };
   const parent = (parentDir ?? "").trim() || CLONE_ROOT();
   const dest = join(parent, repoNameFromUrl(url));
-  if (existsSync(join(dest, ".git"))) return { ok: true, path: dest }; // already cloned → reuse
-  // A prior clone that failed after creating the dir (or a Windows trailing-dot desync) leaves a non-empty,
-  // .git-less folder that makes every future clone fail with "already exists and is not empty". Clear it.
-  if (existsSync(dest)) { try { rmSync(dest, { recursive: true, force: true }); } catch { /* best-effort */ } }
   try { mkdirSync(dirname(dest), { recursive: true }); } catch { /* ignore */ }
+  // Held to the end: another clone into this folder, of this engine or the Rust one, waits and then finds it whole.
+  const lock = await groupLock(join(homedir(), ".omp"), cloneLockName(dest), CLONE_WAIT_MS);
+  if (!lock) return { ok: false, error: "Another clone into this folder is still running. Try again when it has finished." };
+  try {
+    if (existsSync(join(dest, ".git"))) return { ok: true, path: dest }; // already cloned → reuse
+    // A prior clone that failed after creating the dir (or a Windows trailing-dot desync) leaves a non-empty,
+    // .git-less folder that makes every future clone fail with "already exists and is not empty". Clear it,
+    // unless it is a folder LUCID works in.
+    if (existsSync(dest)) {
+      if (dest === join(CLONE_ROOT(), "default") || dest === currentWorkspace()) return { ok: false, error: `This folder is a LUCID workspace, so a clone does not replace it: ${dest}` };
+      try { rmSync(dest, { recursive: true, force: true }); } catch { /* best-effort */ }
+    }
+    const r = await spawnClone(url, dest, resolveCloneToken(url, tokenOverride), false);
+    const note = r.ok || tokenOverride ? "" : savedTokenNote(url);
+    return note ? { ...r, error: `${note} ${r.error ?? ""}`.trim() } : r;
+  } finally { lock.release(); }
+}
 
-  const r = await spawnClone(url, dest, resolveCloneToken(url, tokenOverride), false);
-  const note = r.ok || tokenOverride ? "" : savedTokenNote(url);
-  return note ? { ...r, error: `${note} ${r.error ?? ""}`.trim() } : r;
+/** How long a clone into a folder waits for another one into it. */
+const CLONE_WAIT_MS = 600_000;
+
+/** The lock of one clone into `dest`; the Rust engine builds the same name (lucid-engine `workspaces/clone.rs`). */
+function cloneLockName(dest: string): string {
+  let parent = dirname(dest);
+  try { parent = realpathSync(parent); } catch { /* the name as given */ }
+  return `clone-${createHash("sha256").update(join(parent, basename(dest)).toLowerCase()).digest("hex").slice(0, 16)}`;
 }
 
 async function spawnClone(url: string, dest: string, token: string | null, moved: boolean): Promise<CloneResult> {
