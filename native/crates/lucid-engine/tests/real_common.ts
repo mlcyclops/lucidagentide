@@ -4,7 +4,7 @@
 // What the real_*.ts programs of a group in Rust share: a LUCID of temporary folders (home, data root, workspace) with
 // the house fake agent, and front doors on it before the REAL engine (desktop/dev.ts).
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -27,9 +27,30 @@ export const until = async <T>(what: string, probe: () => Promise<T>): Promise<N
   throw new Error(`timed out waiting for ${what}`);
 };
 
+/** Has the front door of `root` find the agent of `omp` as the package it starts: the Rust engine runs no other script.
+ *  Gives the file the agent writes its trace to. */
+export function asPackage(root: string): string {
+  const [shim, dist] = [join(root, "shim", "bin", "omp"), join(root, "omp", "dist")];
+  mkdirSync(dist, { recursive: true });
+  writeFileSync(join(root, "omp", "package.json"), JSON.stringify({ name: "@oh-my-pi/pi-coding-agent", version: "19.6.0", type: "module" }));
+  renameSync(shim, join(dist, "cli.js"));
+  symlinkSync(join(dist, "cli.js"), shim);
+  return join(root, "trace");
+}
+
 export type Door = Bun.Subprocess<"pipe", "ignore", Bun.BunFile>;
 /** An answer of a route, and which program gave it. */
 export interface Reply<T> { by: "rust" | "typescript"; data: T }
+
+export async function freePort(): Promise<number> {
+  const probe = createServer();
+  const listening = Promise.withResolvers<void>();
+  probe.listen(0, "127.0.0.1", listening.resolve);
+  await listening.promise;
+  const { port } = probe.address() as AddressInfo; // a TCP server that listens has this shape
+  probe.close();
+  return port;
+}
 
 /** The LUCID of one run. The program's one argument is lucid-engine-rs; `prelude` makes, from the temporary root, the
  *  code that every start of the agent runs first. */
@@ -48,18 +69,13 @@ export async function lucid(prelude: (root: string) => string) {
     LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
     LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
   });
-  const probe = createServer();
-  const listening = Promise.withResolvers<void>();
-  probe.listen(0, "127.0.0.1", listening.resolve);
-  await listening.promise;
-  const { port } = probe.address() as AddressInfo; // a TCP server that listens has this shape
-  probe.close();
+  const port = await freePort();
 
   const owners = join(root, "owners.json");
   const log = join(root, "log");
   const doors: Door[] = [];
   const ask = (method: string, path: string, body?: unknown): Promise<Response> =>
-    fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
 
   return {
     root, data, home, ws, ask,

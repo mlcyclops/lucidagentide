@@ -8,9 +8,9 @@
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 300 bun native/crates/lucid-engine/tests/real_chat.ts BINARY'
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, lucid, until, type Door } from "./real_common.ts";
+import { asPackage, check, lucid, until, type Door } from "./real_common.ts";
 
 type Owner = "rust" | "typescript";
 interface Event { type: string; text?: string; [k: string]: unknown }
@@ -69,13 +69,7 @@ const L = await lucid((root) => {
   }));
   return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "trace") })});`;
 });
-// The Rust side starts only the script of omp's own package.
-const [shim, dist] = [join(L.root, "shim", "bin", "omp"), join(L.root, "omp", "dist")];
-mkdirSync(dist, { recursive: true });
-writeFileSync(join(L.root, "omp", "package.json"), JSON.stringify({ name: "@oh-my-pi/pi-coding-agent", version: "19.6.0", type: "module" }));
-renameSync(shim, join(dist, "cli.js"));
-symlinkSync(join(dist, "cli.js"), shim);
-const trace = join(L.root, "trace");
+const trace = asPackage(L.root);
 
 const choices = (card: Event): { optionId: string; kind: string }[] => card.options as { optionId: string; kind: string }[];
 
