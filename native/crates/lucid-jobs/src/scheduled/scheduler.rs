@@ -509,6 +509,11 @@ impl<H: Host> Scheduler<H> {
         if !self.busy().firing.insert(id.clone()) {
             return;
         }
+        // Marked, then asked again: a change of owner either sees the mark and waits, or has been made by now.
+        if !self.owned() {
+            self.busy().firing.remove(&id);
+            return;
+        }
         let claim: Option<FireClaim> = self.0.store.claim_fire(&id);
         if claim.is_some() {
             // Read again under the claim: a fire another engine has acted on is not owed.

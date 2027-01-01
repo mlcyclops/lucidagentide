@@ -379,6 +379,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 Arc::clone(&workspaces),
             );
             _lanes = Some(StopFleet(Arc::clone(&fleet)));
+            // Kept lanes would not see what the TypeScript engine does with them meanwhile.
+            let kept = Arc::clone(&fleet);
+            switch.on_leave("fleet", move || kept.shut_down());
             let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
             let jobs_config = jobs_config(&group, &command, &told);
             let jobs = JobsGroup::new(
@@ -390,6 +393,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 switch.guards(),
                 door.ui_seen(),
             );
+            let running = Arc::clone(&jobs);
+            switch.guards().also_busy(move || {
+                (!running.running().is_empty()).then(|| "a scheduled job is running".to_owned())
+            });
             jobs.start();
             door = door
                 .with_calls_back(&internal, Arc::clone(&told_to_end))

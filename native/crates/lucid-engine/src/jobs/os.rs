@@ -217,6 +217,7 @@ impl OsTaskDeps for EngineHost {
 impl JobsGroup {
     /// `startJobs`: the list is brought in line with its OS tasks before any job fires.
     pub(super) fn reconcile_at_start(&self) {
+        let _one = self.changing();
         let host = self.host();
         if self.jobs().is_empty() {
             return;

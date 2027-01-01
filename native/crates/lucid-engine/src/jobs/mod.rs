@@ -15,7 +15,7 @@ pub const RETARGET_PATH: &str = "/internal/jobs/retarget";
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -65,6 +65,9 @@ pub struct JobsGroup {
     served: watch::Receiver<OwnerTable>,
     /// When a window last called, in milliseconds; 0 for never.
     ui_seen: Arc<AtomicI64>,
+    /// Held over every change a request makes, its OS command included: requests run side by side here, and the
+    /// TypeScript engine answers one at a time.
+    changing: Mutex<()>,
 }
 
 impl std::fmt::Debug for JobsGroup {
@@ -199,6 +202,7 @@ impl JobsGroup {
             scheduler: Scheduler::new(store, host),
             served,
             ui_seen,
+            changing: Mutex::new(()),
         })
     }
 
@@ -234,6 +238,12 @@ impl JobsGroup {
         if let Err(e) = started {
             log(format_args!("jobs: no scheduled job will run: {e}"));
         }
+    }
+
+    /// The jobs with a run on.
+    #[must_use]
+    pub fn running(&self) -> Vec<String> {
+        self.scheduler.running()
     }
 
     fn host(&self) -> &EngineHost {
@@ -328,7 +338,12 @@ impl JobsGroup {
         }))
     }
 
+    pub(super) fn changing(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn create(&self, body: &Value) -> Result<Outcome, Outcome> {
+        let _one = self.changing();
         if self.policy().lock {
             return Ok(refused(LOCKED));
         }
@@ -388,6 +403,7 @@ impl JobsGroup {
             moves: Vec<Move>,
         }
         let asked: Asked = serde_json::from_slice(body).map_err(|_| "not a move".to_owned())?;
+        let _one = self.changing();
         let host = self.host();
         self.scheduler.edit(|jobs| {
             let mut moved = false;
@@ -448,6 +464,7 @@ impl JobsGroup {
         if self.policy().lock && !disarm_only {
             return Ok(refused(LOCKED));
         }
+        let _one = self.changing();
         let Some(current) = self.find(&id) else {
             return Ok(refused(NO_JOB));
         };
@@ -492,64 +509,82 @@ impl JobsGroup {
             return Ok(refused(&why));
         }
         // An edit signs again only what the user signed. A disarm never reads the key.
-        let signed = if armed && current.armed() && current.suspended().is_none() {
+        let mut key = None;
+        let mut signed = false;
+        if armed && (rearmed || current.suspended().is_none()) {
             match self.host().arm_key() {
-                Ok(key) => key.edit_resigns(&current, armed),
-                Err(e) => {
+                Ok(found) => {
+                    signed = current.armed()
+                        && current.suspended().is_none()
+                        && found.edit_resigns(&current, armed);
+                    key = Some(found);
+                }
+                Err(e) if current.armed() && !rearmed => {
                     return Ok(refused(&format!(
                         "the scheduled jobs arm key cannot be read right now ({e}); disarm the job, or edit it once the vault can be read"
                     )));
                 }
+                Err(e) => return Err(Outcome::failed(&e)),
             }
-        } else {
-            false
-        };
+        }
         let recron = merged.get("cron").and_then(Value::as_str) != Some(current.text("cron"));
-        let job = self.change(&id, |job| {
-            job.0.extend(merged.clone());
-            if rearmed {
-                job.remove("suspended");
-            }
-            if rearmed || recron {
-                job.set("lastFireAt", now);
-            }
-        })?;
-        let job = match job {
-            Some(job) if job.armed() => {
-                let stale = signed
-                    && self
-                        .host()
-                        .arm_key()
-                        .ok()
-                        .and_then(|k| k.snapshot(&job))
-                        .as_deref()
-                        != Some(job.text("armedSnapshot"));
-                if rearmed || stale {
-                    let mut signed = self.arm(&job)?;
-                    let task = self.host().sync_task(&signed, "register");
-                    signed.set("osTask", task);
-                    self.change(&id, |job| *job = signed)?
-                } else {
-                    Some(job)
+        // The edit and its signature are one write: nothing ever reads an armed job that does not fit its signature.
+        let mut task = None;
+        let mut job = self
+            .scheduler
+            .edit(|jobs| {
+                let Some(job) = jobs.iter_mut().find(|j| j.id() == id) else {
+                    return (false, Ok(None));
+                };
+                job.0.extend(merged.clone());
+                if rearmed {
+                    job.remove("suspended");
                 }
-            }
-            Some(job) if current.armed() => {
-                // Disarm clears what was signed too.
-                let had_task =
-                    !current.text("wakeNonce").is_empty() || current.0.contains_key("osTask");
-                let task = had_task.then(|| self.host().sync_task(&current, "disable"));
-                let _ = job;
-                self.change(&id, |job| {
+                if rearmed || recron {
+                    job.set("lastFireAt", now);
+                }
+                if job.armed() {
+                    let key = key.as_ref();
+                    let stale = signed
+                        && key.and_then(|k| k.snapshot(job)).as_deref()
+                            != Some(job.text("armedSnapshot"));
+                    if let Some(key) = key.filter(|_| rearmed || stale) {
+                        let Some(armed) = key.arm(job) else {
+                            return (false, Err("no random bytes"));
+                        };
+                        *job = armed;
+                        task = Some("register");
+                    }
+                } else if current.armed() {
+                    // Disarm clears what was signed too.
+                    if !current.text("wakeNonce").is_empty() || current.0.contains_key("osTask") {
+                        task = Some("disable");
+                    }
                     for key in ["wakeNonce", "armedSnapshot", "armKeyId"] {
                         job.remove(key);
                     }
-                    if let Some(task) = task {
-                        job.set("osTask", task);
-                    }
-                })?
+                }
+                (true, Ok(Some(job.clone())))
+            })
+            .and_then(|done| done.map_err(str::to_owned))
+            .map_err(|e| Outcome::failed(&e))?;
+        // The OS command takes as long as it takes. A run that ends meanwhile writes its row, so afterwards only
+        // what this request learned is written.
+        if let (Some(action), Some(changed)) = (task, job.as_ref()) {
+            let on = if action == "register" {
+                changed
+            } else {
+                &current
+            };
+            let told = self.host().sync_task(on, action);
+            job = self.change(&id, |job| job.set("osTask", told))?;
+            // A run that switched the job off meanwhile found no task to switch off.
+            if action == "register"
+                && let Some(job) = job.as_ref().filter(|j| !j.armed())
+            {
+                self.host().sync_task(job, "disable");
             }
-            other => other,
-        };
+        }
         let turned = match (patch.contains_key("armed"), armed) {
             (false, _) => "",
             (true, true) => " armed",
@@ -569,6 +604,7 @@ impl JobsGroup {
         if self.policy().lock {
             return Ok(refused(LOCKED));
         }
+        let _one = self.changing();
         let before = self.jobs();
         let elsewhere = before
             .iter()
@@ -647,6 +683,7 @@ impl JobsGroup {
                 "your organization keeps scheduled jobs in-app (jobs.allowExternalWake is off)",
             ));
         }
+        let _one = self.changing();
         self.host()
             .launcher
             .change(|values| {
