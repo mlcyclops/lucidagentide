@@ -887,12 +887,25 @@ fn chart(c: &ReportChart) -> String {
     format!("<figure class=\"panel\">{caption}{drawn}</figure>")
 }
 
+/// Beyond these a diagram is not drawn: laying one out takes long, holds the next job up, and nobody reads it.
+const DRAWN_NODES: usize = 40;
+const DRAWN_EDGES: usize = 80;
+
 fn diagram(d: &ReportDiagram, i: usize) -> String {
     let spec = spec::normalize_spec(&d.spec);
     if spec.nodes.is_empty() {
         return String::new();
     }
-    let drawing = svg::render_svg(&spec, &format!("d{i}"));
+    let drawing = if spec.nodes.len() > DRAWN_NODES || spec.edges.len() > DRAWN_EDGES {
+        format!(
+            "<p class=\"muted\">This diagram is too large to draw here (more than {DRAWN_NODES} boxes or {DRAWN_EDGES} links).</p>"
+        )
+    } else {
+        format!(
+            "<div class=\"draw\">{}</div>",
+            svg::render_svg(&spec, &format!("d{i}"))
+        )
+    };
     let mut out = String::from("<figure class=\"panel sketch\">");
     // Writing to a String cannot fail.
     if !d.heading.is_empty() {
@@ -901,7 +914,7 @@ fn diagram(d: &ReportDiagram, i: usize) -> String {
     if !d.description.is_empty() {
         let _ = write!(out, "<p class=\"muted\">{}</p>", esc(&d.description));
     }
-    let _ = write!(out, "<div class=\"draw\">{drawing}</div></figure>");
+    let _ = write!(out, "{drawing}</figure>");
     out
 }
 

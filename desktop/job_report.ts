@@ -193,11 +193,16 @@ function donutChart(c: ReportChart): string {
 }
 const chart = (c: ReportChart): string => `<figure class="panel">${c.title ? `<figcaption>${esc(c.title)}</figcaption>` : ""}${c.type === "line" ? lineChart(c) : c.type === "donut" ? donutChart(c) : barChart(c)}</figure>`;
 
+/** Beyond these a diagram is not drawn: laying one out takes long, holds the next job up, and nobody reads it. */
+const DRAWN = { nodes: 40, edges: 80 };
+
 function diagram(d: ReportDiagram, i: number): string {
   const { spec } = normalizeSpec(d.spec);
   if (!spec.nodes.length) return "";
-  const svg = renderSvg(spec, { theme: "light", showTitle: false, idPrefix: `d${i}`, embed: true });
-  return `<figure class="panel sketch">${d.heading ? `<figcaption>${esc(d.heading)}</figcaption>` : ""}${d.description ? `<p class="muted">${esc(d.description)}</p>` : ""}<div class="draw">${svg}</div></figure>`;
+  const drawing = spec.nodes.length > DRAWN.nodes || spec.edges.length > DRAWN.edges
+    ? `<p class="muted">This diagram is too large to draw here (more than ${DRAWN.nodes} boxes or ${DRAWN.edges} links).</p>`
+    : `<div class="draw">${renderSvg(spec, { theme: "light", showTitle: false, idPrefix: `d${i}`, embed: true })}</div>`;
+  return `<figure class="panel sketch">${d.heading ? `<figcaption>${esc(d.heading)}</figcaption>` : ""}${d.description ? `<p class="muted">${esc(d.description)}</p>` : ""}${drawing}</figure>`;
 }
 
 const table = (t: ReportTable): string => `${t.title ? `<h3>${esc(t.title)}</h3>` : ""}<div class="scroll"><table><thead><tr>${t.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>`
