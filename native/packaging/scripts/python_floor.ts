@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/build/python_floor.ts - P-RUNTIME-PY.1 (ADR-0548): the decision fetch-runtimes.ts makes about the
+// native/packaging/scripts/python_floor.ts - P-RUNTIME-PY.1 (ADR-0548): the decision fetch-runtimes.ts makes about the
 // bundled CPython after it runs it, kept pure so it is testable (fetch-runtimes.ts runs on import).
 //
 // The python-build-standalone pin stayed at 20260623 (CPython 3.12.13) while the OpenSSL inside it (3.5.7)

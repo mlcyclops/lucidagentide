@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/build/fetch-runtimes.ts — fetch + VERIFY the static `bun` + `uv` binaries the
+// native/packaging/scripts/fetch-runtimes.ts: fetch + VERIFY the static `bun` + `uv` binaries the
 // packaged app bundles into Resources/runtimes (see desktop/runtime.ts `bundled()`).
 //
 // Supply-chain posture (this repo is a provenance/security harness): runtimes are
@@ -14,7 +14,7 @@
 // release · uv: <asset>.tar.gz.sha256) — not merely "whatever downloaded".
 //
 // Refresh after a version bump:
-//   REFRESH=1 bun run build/fetch-runtimes.ts
+//   REFRESH=1 bun run ../native/packaging/scripts/fetch-runtimes.ts
 //   -> downloads each archive and PRINTS its SHA-256 (writes nothing). Paste the values
 //      into SPECS, AND cross-check them against the vendor's published checksums before
 //      committing (so the committed hash actually means something).
@@ -216,10 +216,12 @@ const SPECS: readonly RuntimeSpec[] = [
 
 const REFRESH = process.env.REFRESH === "1";
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT = join(HERE, "..", "runtimes");
+const REPO = join(HERE, "..", "..", "..");
+const DESKTOP = join(REPO, "desktop");
+const OUT = join(DESKTOP, "runtimes");
 const hashOf = (file: string): string => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-// Same OneDrive reparse-point quirk documented in build/copy-natives.ts: `recursive: true` is supposed
+// Same OneDrive reparse-point quirk documented in desktop/build/copy-natives.ts: `recursive: true` is supposed
 // to be a no-op on an existing dir, and on a OneDrive-backed Windows path it throws EEXIST instead.
 // That aborted every local `runtimes:*` run, which is the shape of build bug that only ever breaks a
 // developer machine. An already-present runtimes/ is the success condition, so swallow only EEXIST.
@@ -283,7 +285,7 @@ for (const spec of specs) {
 	if (!spec.sha256) {
 		rmSync(tmp, { recursive: true, force: true });
 		throw new Error(
-			`fetch-runtimes: no committed sha256 for ${spec.name}. Run "REFRESH=1 bun run build/fetch-runtimes.ts", cross-check the vendor checksum, then paste it into SPECS.`,
+			`fetch-runtimes: no committed sha256 for ${spec.name}. Run "REFRESH=1 bun run ../native/packaging/scripts/fetch-runtimes.ts", cross-check the vendor checksum, then paste it into SPECS.`,
 		);
 	}
 	if (got !== spec.sha256) {
@@ -366,7 +368,7 @@ if (!REFRESH) {
 	const TARGET_ARCH = process.env.RUNTIME_ARCH ?? process.arch;
 	const EXT = TARGET === "win32" ? ".exe" : "";
 	const aliasArchs = TARGET === "darwin" ? ["arm64", "x64"] : [TARGET_ARCH];
-	const aliasDir = (arch: string): string => (TARGET === "darwin" ? join(HERE, "..", `runtimes-darwin-${arch}`) : OUT);
+	const aliasDir = (arch: string): string => (TARGET === "darwin" ? join(DESKTOP, `runtimes-darwin-${arch}`) : OUT);
 	if (TARGET === "darwin") rmSync(join(OUT, "bun"), { force: true });
 	for (const arch of aliasArchs) {
 		// The win32 specs carry the extension IN the name (`bun-win32-x64.exe`), which the old
@@ -400,7 +402,7 @@ if (!REFRESH) {
 	// the packaged app's agent never starts. Checked by running it, so only when it is this machine's own
 	// platform and arch (a cross-staged runtime cannot run here).
 	if (TARGET === process.platform && TARGET_ARCH === process.arch) {
-		const ompPkg: unknown = JSON.parse(readFileSync(join(HERE, "..", "..", "node_modules", "@oh-my-pi", "pi-coding-agent", "package.json"), "utf8"));
+		const ompPkg: unknown = JSON.parse(readFileSync(join(REPO, "node_modules", "@oh-my-pi", "pi-coding-agent", "package.json"), "utf8"));
 		const engines = ompPkg && typeof ompPkg === "object" && "engines" in ompPkg ? ompPkg.engines : null;
 		const range = engines && typeof engines === "object" && "bun" in engines && typeof engines.bun === "string" ? engines.bun : null;
 		const version = (await $`${plain} --version`.text()).trim();

@@ -56,6 +56,7 @@ const SHARED: &[&str] = &[
     "network-rules",
     "attachments",
     "agent-builder",
+    "personal",
 ];
 
 /// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the
@@ -89,7 +90,7 @@ pub struct Guards(Arc<RwLock<()>>);
 pub struct Guard(#[expect(dead_code, reason = "held, not read")] OwnedRwLockReadGuard<()>);
 
 /// While this is held, nothing of this program is at work on its groups and nothing begins.
-pub(crate) type Hold = OwnedRwLockWriteGuard<()>;
+pub type Hold = OwnedRwLockWriteGuard<()>;
 
 impl Guards {
     /// A guard for work on `group`. While a change of owner holds them back it waits, for up to `wait`. `None` when
@@ -107,7 +108,7 @@ impl Guards {
     }
 
     /// The hold, when every guard is back within `wait`. Until then, and while it is held, no further one is given out.
-    pub(crate) async fn hold(&self, wait: Duration) -> Option<Hold> {
+    pub async fn hold(&self, wait: Duration) -> Option<Hold> {
         timeout(wait, Arc::clone(&self.0).write_owned()).await.ok()
     }
 }

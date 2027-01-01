@@ -458,3 +458,116 @@ fn escape_on_the_secret_dialog_keeps_the_form_under_it() {
     );
     h.get_by_label("Add provider");
 }
+
+/// A new version this install does not replace itself: what the card says, what a press gives back, and
+/// that it leaves the message box free.
+fn available() -> UpdateState {
+    let mut s = UpdateState::new(UpdatePhase::Available, "2.9.0", 0.0);
+    s.detail = Some(
+        "Your package manager owns this install. Download the new .deb and install it: sudo apt install ./<file>.deb"
+            .to_owned(),
+    );
+    s.choices = vec!["Open download page".to_owned(), "Later".to_owned()];
+    s
+}
+
+/// The Ready card as the updater fills it with an idle agent.
+fn ready() -> UpdateState {
+    let mut s = UpdateState::new(UpdatePhase::Ready, "2.9.0", 1.0);
+    s.detail = Some("Idle, doing nothing (1): \"Docs\".\n\nStopping keeps each agent's transcript; Respawn brings it back.".to_owned());
+    s.choices = vec![
+        "Stop 1 idle or stuck agent and restart".to_owned(),
+        "Restart and keep every agent".to_owned(),
+        "Later".to_owned(),
+    ];
+    s
+}
+
+#[test]
+fn an_update_card_gives_the_press_back_and_stays_off_the_message_box() {
+    let mut h = harness(Fake::default(), "lucid-dark", NARROW);
+    h.state_mut().set_update_state(Some(available()));
+    h.run_steps(3);
+    h.get_by_label_contains("LUCID 2.9.0 is available");
+    assert!(
+        h.query_by_label("Update progress").is_none(),
+        "nothing is downloading"
+    );
+    let composer = h.get_by_role(Role::MultilineTextInput).rect();
+    let button = h.get_by_role_and_label(Role::Button, "Open download page");
+    assert!(
+        !button.rect().intersects(composer),
+        "the card lies on the message box"
+    );
+    button.click();
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().take_update_choice(),
+        Some(("2.9.0".to_owned(), 0))
+    );
+    assert_eq!(h.state_mut().take_update_choice(), None);
+}
+
+#[test]
+fn about_offers_the_check_only_when_updates_are_checked() {
+    let mut h = dark(Fake::default());
+    wait(&mut h, 1);
+    click(&mut h, "About");
+    assert!(h.query_by_label("Check for updates").is_none());
+    h.state_mut().allow_update_checks();
+    h.run_steps(2);
+    click(&mut h, "Check for updates");
+    assert!(h.state_mut().take_update_check());
+    assert!(!h.state_mut().take_update_check());
+}
+
+/// An install closes the window; "Stay" at the question must be heard, once.
+#[test]
+fn stay_at_the_close_question_is_told_to_the_app() {
+    let mut h = dark(Fake::default());
+    send(&mut h, "Long task");
+    h.input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+    h.run_steps(3);
+    h.get_by_label("Close LUCID?");
+    assert!(!h.state_mut().take_stayed(), "nothing was answered yet");
+    click(&mut h, "Stay");
+    assert!(h.state_mut().take_stayed());
+    assert!(!h.state_mut().take_stayed());
+}
+
+#[test]
+fn update_stills() {
+    let mut results = SnapshotResults::new();
+    for theme in ["lucid-dark", "lucid-light"] {
+        for (width, size) in [("wide", WIDE), ("narrow", NARROW)] {
+            let name = |row: &str, when: &str| format!("{row}-{theme}-{width}-{when}");
+
+            let mut h = harness(Fake::default(), theme, size);
+            wait(&mut h, 1);
+            still(
+                &mut results,
+                &mut h,
+                &name("SHELL-312-update-card", "before"),
+            );
+            h.state_mut().set_update_state(Some(ready()));
+            h.run_steps(3);
+            still(
+                &mut results,
+                &mut h,
+                &name("SHELL-312-update-card", "after"),
+            );
+            h.state_mut().set_update_state(Some(available()));
+            h.run_steps(3);
+            still(
+                &mut results,
+                &mut h,
+                &name("SHELL-314-update-by-hand", "after"),
+            );
+        }
+    }
+}

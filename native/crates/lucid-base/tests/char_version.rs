@@ -11,16 +11,6 @@
 use lucid_base::version::APP_VERSION;
 
 #[test]
-fn char_version_app_version_is_the_ts_value() {
-    let ts = include_str!("../../../../desktop/version.ts");
-    let line = format!("export const APP_VERSION = \"{APP_VERSION}\";");
-    assert!(
-        ts.contains(&line),
-        "desktop/version.ts has another version than {APP_VERSION}"
-    );
-}
-
-#[test]
 fn char_version_app_version_is_semver_core_plus_optional_prerelease() {
     let (core, pre) = match APP_VERSION.split_once('-') {
         Some((c, p)) => (c, Some(p)),

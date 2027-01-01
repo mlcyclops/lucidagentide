@@ -16,7 +16,7 @@ prices.
 
 1. `git fetch --all --prune`; master must match origin. Merge the PRs that ship in the release first.
 2. On a `release/vX.Y.Z` branch:
-   - `desktop/package.json` `version` and `desktop/version.ts` `APP_VERSION`, with its changelog comment line, and `APP_VERSION` in `native/crates/lucid-base/src/version.rs`.
+   - `desktop/package.json` `version` and `desktop/version.ts` `APP_VERSION`, with its changelog comment line. The Rust app reads the version from `version.ts` when it is built.
    - `desktop/renderer/release_notes.ts`: a new entry, or `quiet: true` when there is nothing new to picture (a 2.7.1
      install still sees every skipped beta's highlights).
    - `README.md`: the "New in vX.Y.Z" section in plain language, the downloads line, the release-notes link, and

@@ -172,6 +172,9 @@ pub struct HandOver {
     pub internal_token: Option<String>,
     /// What this program's chat left to the engine, empty while it has the chat itself.
     pub chat: Arc<Mutex<Option<LeftChat>>>,
+    /// The key of this start for the door of the group `personal`. The engine gets it only while the owner table gives
+    /// this program that group.
+    pub personal_key: Option<String>,
 }
 
 /// Nothing of it is ever printed.
@@ -746,6 +749,7 @@ mod tests {
             told: Told::default(),
             internal_token: None,
             chat: Arc::default(),
+            personal_key: None,
         };
         let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)), 1);
         let sockets = sockets.expect("a name");

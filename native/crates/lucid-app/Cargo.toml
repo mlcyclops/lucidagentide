@@ -20,6 +20,8 @@ lucid-webview.workspace = true
 lucid-api.workspace = true
 lucid-shell.workspace = true
 lucid-updater.workspace = true
+# The update loop keeps the schedule and the estimate (src/update.rs).
+lucid-workspace.workspace = true
 eframe.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -44,6 +46,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 winit = "0.30"
 
 [dev-dependencies]
+base64 = "0.22"
 egui_kittest.workspace = true
 lucid-ui-kit = { workspace = true, features = ["kittest"] }
 

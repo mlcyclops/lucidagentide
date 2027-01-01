@@ -8,8 +8,7 @@
 //! An engine that cannot start shows its reason and never a fake success. Closing the window
 //! stops the engine tree. Everything that asks the system for processes runs off the window's thread. `--version` prints the version and exits.
 //!
-//! `lucid://` SEAM: links reaching a second launch focus this window but are not yet forwarded
-//! to the UI (`lucid_shell::os::deep_link::AuthUrlInbox` has no receiving area).
+//! A `lucid://` sign-in link, from the start or from a second launch, goes to the engine ([`links`]).
 
 // An installed app opens no console window beside its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -17,11 +16,17 @@
 mod agent_browser;
 mod boot;
 mod calls;
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "Windows only; tested on every host")
+)]
+mod cli_forwarder;
 mod dialogs;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
 mod frameless;
+mod links;
 #[cfg(target_os = "macos")]
 mod mac_menu;
 mod notify;
@@ -31,6 +36,7 @@ mod prefs;
 mod screens;
 mod session_end;
 mod software_gl;
+mod update;
 mod web;
 
 use std::cell::Cell;
@@ -39,21 +45,21 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use lucid_base::version::APP_VERSION;
 use lucid_shell::engine::supervisor::LatestOutput;
-use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
+use lucid_shell::os::{deep_link, opener};
 use lucid_ui::areas::{
     Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
 };
 use lucid_ui::engine::ApiEngine;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
-use lucid_updater as _;
 use lucid_webview::agent::AgentWindow;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
@@ -94,6 +100,8 @@ struct Wire {
     /// What the engine prints, for the splash.
     output: LatestOutput,
     ending: Arc<AtomicBool>,
+    /// This start copied the old app's data and there are scheduled jobs: said once, when the shell shows.
+    jobs_run_again: bool,
 }
 
 impl Wire {
@@ -175,14 +183,23 @@ fn relaunch_app(ctx: &egui::Context, relaunch: &RelaunchCell) -> Option<Relaunch
     }
 }
 
-/// What follows the window: free the instance lock, stop the engine, then start the relaunch. A
-/// relaunch that starts earlier finds the lock held, takes itself for a second launch and quits.
-fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
+/// What follows the window: free the instance lock, stop the engine, then install the update the
+/// person chose or start the relaunch. A new process that starts earlier finds the lock held, takes
+/// itself for a second launch and quits.
+fn after_window<L, E>(
+    instance: L,
+    engine: E,
+    install: Option<update::Installing>,
+    relaunch: &RelaunchCell,
+) {
     // The lock first, so that a launch by hand while the engine stops becomes the new primary
     // instead of handing its argv to this exiting process.
     drop(instance);
     drop(engine);
-    if let Some(mut cmd) = lock(relaunch).take()
+    if let Some(install) = install {
+        // The installed version starts itself.
+        install.run();
+    } else if let Some(mut cmd) = lock(relaunch).take()
         && let Err(e) = cmd.spawn()
     {
         // The window is gone by now, so stderr is all that is left to say it on.
@@ -208,6 +225,9 @@ struct App {
     /// Set when the launch itself failed (no engine to retry).
     failed: Option<String>,
     product: &'static str,
+    /// The window's id for the desktop (Wayland `app_id`, X11 class): a release's is its menu entry's name, so
+    /// that the dock shows that entry's icon.
+    window_id: Option<&'static str>,
     last_check: Instant,
     relaunch: RelaunchCell,
     /// The preferences file was damaged and set aside: said once, when the shell shows.
@@ -218,8 +238,16 @@ struct App {
     session_over: Arc<AtomicBool>,
     /// The macOS menu's Quit was chosen.
     quit_asked: Arc<AtomicBool>,
+    /// What became of each `lucid://` link, to tell the user.
+    links_done: Receiver<links::Outcome>,
     /// An engine restart under way: the tickets that asked, and where its outcome arrives.
     restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
+    /// The update loop; `None` in a build or install that checks nothing.
+    updater: Option<update::Handle>,
+    /// The install the person chose, run when the window is gone.
+    installing: update::Pending,
+    /// What the failure screen adds when the version that fails was just installed.
+    way_back: Option<String>,
 }
 
 impl App {
@@ -257,6 +285,9 @@ impl App {
                     *lock(&self.old) = run.take_old();
                     self.port = Some(run.port());
                     drop(run);
+                    if self.updater.is_some() {
+                        self.shell.allow_update_checks();
+                    }
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
@@ -270,6 +301,8 @@ impl App {
     fn heed(&mut self, ctx: &egui::Context) {
         // The end of the session is not asked about.
         if self.session_over.load(Ordering::SeqCst) {
+            // Nothing installs on a way out that nobody chose it for.
+            drop(update::take(&self.installing));
             self.shell.allow_close();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ctx.request_repaint();
@@ -279,8 +312,50 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ctx.request_repaint();
         }
+        match self.links_done.try_recv() {
+            Ok(links::Outcome::SignedIn) => self.shell.show_signed_in(),
+            Ok(links::Outcome::Refused) => self.shell.show_notice(
+                "Sign-in failed",
+                "The engine did not take the sign-in. Sign in again.",
+            ),
+            Err(_) => {}
+        }
         self.shell.set_working_agents(self.watch.working());
+        self.hear_updater(ctx);
         self.shell.logic(ctx);
+    }
+
+    /// Passes what the update loop says to the shell, and what was pressed to the loop.
+    fn hear_updater(&mut self, ctx: &egui::Context) {
+        let Some(updater) = &self.updater else {
+            return;
+        };
+        while let Some(told) = updater.told() {
+            match told {
+                update::Told::Card(card) => self.shell.set_update_state(card),
+                update::Told::Notice(text) => self.shell.update_notice(&text),
+                update::Told::Warn(title, text) => self.shell.show_notice(&title, &text),
+                update::Told::Open(url) => {
+                    // The address is the feed's own; a refusal opens nothing.
+                    let _ = opener::open_external_http(&url, &opener::SystemOpener);
+                }
+                update::Told::Install(install) => {
+                    *lock(&self.installing) = Some(install);
+                    // Closing asks about unsent text and a running answer, like any close.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            ctx.request_repaint();
+        }
+        if self.shell.take_stayed() && update::take(&self.installing).is_some() {
+            updater.stayed();
+        }
+        if let Some((version, index)) = self.shell.take_update_choice() {
+            updater.choice(version, index);
+        }
+        if self.shell.take_update_check() {
+            updater.check();
+        }
     }
 
     /// The shell, with what the watch beside the window has for it.
@@ -363,7 +438,9 @@ impl App {
                     &[FailureChoice::Quit]
                 };
                 let choice = egui::CentralPanel::default()
-                    .show(ui, |ui| screens::failure(ui, &why, offered))
+                    .show(ui, |ui| {
+                        screens::failure(ui, &why, self.way_back.as_deref(), offered)
+                    })
                     .inner;
                 match (choice, &self.wire) {
                     (Some(FailureChoice::Retry), Some(w)) => {
@@ -378,10 +455,20 @@ impl App {
                 self.shell.close_question(ui);
             }
             Phase::Ready => {
+                // This version runs: a failure from here on is not the update's.
+                self.way_back = None;
                 if self.prefs_set_aside.take() {
                     self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
                 }
+                if let Some(w) = &mut self.wire
+                    && std::mem::take(&mut w.jobs_run_again)
+                {
+                    self.shell.show_notice(JOBS_RUN_AGAIN.0, JOBS_RUN_AGAIN.1);
+                }
                 self.draw_shell(ui);
+                if let (Some(updater), Some(w)) = (&self.updater, &self.wire) {
+                    updater.engine_up(&w.engine);
+                }
                 if let Some(w) = &self.wire {
                     // The engine died under a live window: the status line says so at once.
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
@@ -422,17 +509,19 @@ impl eframe::App for App {
 }
 
 /// Single instance (ADR-0206), keyed on the port-suffixed userData: a second launch hands its
-/// argv to the first, which comes to the front, and quits (`Break`). A lock that cannot be taken
+/// argv to the first, which comes to the front and takes the link among them, and quits (`Break`). A lock that cannot be taken
 /// does not stop the app (`Continue(None)`), as Electron's lock failing open.
 fn single_instance(
     l: &Launch,
     ctx: &Arc<OnceLock<egui::Context>>,
+    links: &Sender<String>,
 ) -> ControlFlow<(), Option<single_instance::InstanceLock>> {
     match single_instance::acquire(&l.user_data, &std::env::args().collect::<Vec<_>>()) {
         Ok(Instance::Secondary) => ControlFlow::Break(()),
         Ok(Instance::Primary(lock)) => {
-            let c = Arc::clone(ctx);
-            let _ = lock.listen(move |_argv| {
+            let (c, links) = (Arc::clone(ctx), links.clone());
+            let _ = lock.listen(move |argv| {
+                links::queue(&argv, &links);
                 if let Some(c) = c.get() {
                     notify::raise(c);
                 }
@@ -452,6 +541,12 @@ const PREFS_SET_ASIDE: (&str, &str) = (
     "Your interface choices were reset",
     "The file that keeps them could not be read, so they start from their defaults. It was set aside as lucid-native-ui-prefs.json.bad.",
 );
+/// The notice of the first start after an update: `lucid job` refuses while only the old app's data folder exists, so
+/// scheduled jobs did not run until now.
+const JOBS_RUN_AGAIN: (&str, &str) = (
+    "Your scheduled jobs run again",
+    "They did not run between the update and this start. From now on they run as scheduled.",
+);
 
 /// What the thread that starts the engine shares with [`EndOnDrop`].
 #[derive(Clone, Default)]
@@ -468,9 +563,12 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
             c.request_repaint();
         }
     });
+    let mut jobs_run_again = false;
     if let Some(package) = &launch.package {
         // Before the engine, which writes into `~/.omp`, and before anything else of this app does.
-        old_data::take_over(&launch.user_data)?;
+        // True at one start only, the one that finishes the copy.
+        jobs_run_again = old_data::take_over(&launch.user_data)?
+            && old_data::has_jobs(&old_data::jobs_file(&launch.home));
         let today = packaged::day(std::time::SystemTime::now());
         packaged::backup_once(&launch.home.join(".omp"), &launch.user_data, &today)?;
         package.check_once(&launch.user_data)?;
@@ -487,6 +585,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
         phase: Arc::new(Mutex::new(Phase::Starting)),
         output,
         ending: Arc::clone(&end.flag),
+        jobs_run_again,
     })
 }
 
@@ -509,6 +608,22 @@ fn check_install() -> eframe::Result {
             println!("{why}");
             std::process::exit(1)
         }
+    }
+}
+
+/// `--check-package`: compares the files beside the program with the package's list, and reads and writes nothing of
+/// the user's. The Windows Setup and the `AppImage` updater ask a new copy this before it takes the installed one's
+/// place.
+#[expect(clippy::print_stdout, reason = "its answer goes to stdout")]
+fn check_package() {
+    let whole = std::env::current_exe()
+        .map_err(|e| format!("The app cannot find itself: {e}"))
+        .and_then(|exe| packaged::find(&exe, boot::platform()))
+        .and_then(|p| p.ok_or_else(|| "No package lies beside the program.".to_owned()))
+        .and_then(|p| p.check());
+    if let Err(why) = whole {
+        println!("{why}");
+        std::process::exit(1)
     }
 }
 
@@ -565,6 +680,7 @@ fn start_engine(
     seat: Arc<agent_browser::Seat>,
     end: Ending,
     seen: Arc<notify::Watch>,
+    (links, links_done): (Receiver<String>, Sender<links::Outcome>),
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -586,6 +702,14 @@ fn start_engine(
             let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
             let window = Arc::clone(&ctx);
             std::thread::spawn(move || notify::run(&seen, &engine, &window, &ending, product));
+            let (engine, ending) = (w.engine.clone(), Arc::clone(&w.ending));
+            std::thread::spawn(move || {
+                let waker = engine.clone();
+                links::serve(&links, &engine, &ending, |outcome| {
+                    let _ = links_done.send(outcome);
+                    waker.wake();
+                });
+            });
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
@@ -628,16 +752,109 @@ fn shells(
     }
 }
 
-fn main() -> eframe::Result {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
-        {
-            println!("{}", env!("CARGO_PKG_VERSION"));
+/// The way back when this start fails, and the updater of an install that updates itself.
+fn updates(
+    launch: &Result<Launch, String>,
+    ctx_cell: &Arc<OnceLock<egui::Context>>,
+) -> (Option<String>, Option<update::Handle>) {
+    let data = match launch {
+        Ok(l) => Some(l.user_data.clone()),
+        Err(_) => boot::damaged_install_data(),
+    };
+    // First: it marks the note that the updater reads.
+    let way_back = data.and_then(|d| update::way_back(&d));
+    let woken = Arc::clone(ctx_cell);
+    let updater = launch.as_ref().ok().and_then(|l| {
+        update::Handle::start(l, move || {
+            if let Some(c) = woken.get() {
+                c.request_repaint();
+            }
+        })
+    });
+    (way_back, updater)
+}
+
+/// The window of the old app, and the areas it does not offer.
+fn old_window(
+    launch: &Launch,
+    old: &web::Engine,
+) -> Option<(web::Engine, &'static [lucid_ui::areas::AreaId])> {
+    let creator = launch.flavor.creator_build || launch.capabilities.iter().any(|c| c == "creator");
+    let without = if creator { &[] } else { web::CREATOR };
+    launch.old_window.then(|| (Arc::clone(old), without))
+}
+
+/// `--version`, `--check-install` and `--check-package`: answers on the terminal and opens nothing.
+fn asked_only() -> Option<eframe::Result> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
+            {
+                println!("{APP_VERSION}");
+            }
+            Some(Ok(()))
         }
-        return Ok(());
+        Some("--check-install") => Some(check_install()),
+        Some("--check-package") => {
+            check_package();
+            Some(Ok(()))
+        }
+        _ => None,
     }
-    if std::env::args().nth(1).as_deref() == Some("--check-install") {
-        return check_install();
+}
+
+/// Makes this the one window of its data folder, takes the `lucid://` link of the command line and what a release
+/// registers. `Break`: another window has it, and got the link.
+fn first_start(
+    launch: Option<&Launch>,
+    ctx: &Arc<OnceLock<egui::Context>>,
+) -> ControlFlow<(), (Option<single_instance::InstanceLock>, Receiver<String>)> {
+    let (links, arriving) = mpsc::channel();
+    links::queue(&std::env::args().collect::<Vec<_>>(), &links);
+    let instance = match launch {
+        Some(l) => single_instance(l, ctx, &links)?,
+        None => None,
+    };
+    if let Some(l) = launch
+        && l.claims_links()
+    {
+        claim_links(l);
+    }
+    #[cfg(target_os = "macos")]
+    links::apple::watch(links);
+    ControlFlow::Continue((instance, arriving))
+}
+
+/// What an installed release takes for itself at each start: `lucid://` links, and on Windows the `lucid` command.
+fn claim_links(l: &Launch) {
+    #[cfg(windows)]
+    if let Some(package) = &l.package
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        cli_forwarder::install(std::path::Path::new(&local), &package.resources);
+    }
+    // Only Windows needs the launch.
+    #[cfg(not(windows))]
+    let _ = l;
+    // `reg.exe` and `xdg-settings` take their time.
+    std::thread::spawn(|| {
+        let _ = deep_link::register_protocol_client(
+            deep_link::AUTH_PROTOCOL,
+            "lucidagentide-desktop.desktop",
+            None,
+        );
+    });
+}
+
+/// A release's window id: the name of its menu entry.
+fn window_id(l: &Launch) -> Option<&'static str> {
+    let release = l.package.as_ref()?.channel == packaged::Channel::Release;
+    release.then_some("lucidagentide-desktop")
+}
+
+fn main() -> eframe::Result {
+    if let Some(answer) = asked_only() {
+        return answer;
     }
     lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
@@ -656,26 +873,23 @@ fn main() -> eframe::Result {
         ));
         return Ok(());
     }
-    let instance = match &launch {
-        Ok(l) => match single_instance(l, &ctx_cell) {
-            ControlFlow::Break(()) => return Ok(()),
-            ControlFlow::Continue(lock) => lock,
-        },
-        Err(_) => None,
+    let (instance, arriving_links) = match first_start(launch.as_ref().ok(), &ctx_cell) {
+        ControlFlow::Break(()) => return Ok(()),
+        ControlFlow::Continue(first) => first,
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let old = web::Engine::default();
-    let offers_old = launch.as_ref().ok().filter(|l| l.old_window).map(|l| {
-        let creator = l.flavor.creator_build || l.capabilities.iter().any(|c| c == "creator");
-        let without = if creator { &[] } else { web::CREATOR };
-        (Arc::clone(&old), without)
-    });
+    let offers_old = launch.as_ref().ok().and_then(|l| old_window(l, &old));
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
+    let (way_back, updater) = updates(&launch, &ctx_cell);
+    let installing = update::Pending::default();
+    let window_id = launch.as_ref().ok().and_then(window_id);
     let ending = Ending::default();
     let system_end = ending.clone();
     let watch = Arc::<notify::Watch>::default();
     let session_over = heed_session_end(&ctx_cell);
     let seat = Arc::<agent_browser::Seat>::default();
+    let (tell, links_done) = mpsc::channel();
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
             let (thread, rx) = start_engine(
@@ -684,6 +898,7 @@ fn main() -> eframe::Result {
                 Arc::clone(&seat),
                 ending.clone(),
                 Arc::clone(&watch),
+                (arriving_links, tell),
             );
             (Some(thread), Some(rx), None)
         }
@@ -707,13 +922,18 @@ fn main() -> eframe::Result {
         wire: None,
         failed,
         product,
+        window_id,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
         prefs_set_aside,
         watch,
         session_over,
         quit_asked: Arc::default(),
+        links_done,
         restarting: None,
+        updater,
+        installing: Arc::clone(&installing),
+        way_back,
     };
     let r = show(app, ctx_cell, offers_old, &system_end, seat);
     let second = std::env::current_exe().ok().and_then(|exe| {
@@ -724,7 +944,7 @@ fn main() -> eframe::Result {
     if let Some(cmd) = second {
         *lock(&relaunch) = Some(cmd);
     }
-    after_window(instance, end, &relaunch);
+    after_window(instance, end, update::take(&installing), &relaunch);
     #[cfg(windows)]
     if let Err(e) = &r {
         software_gl::no_window(&e.to_string());
@@ -745,13 +965,15 @@ fn show(
     ending: &Ending,
     seat: Arc<agent_browser::Seat>,
 ) -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(WINDOW_TITLE)
+        // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
+        .with_decorations(false)
+        .with_inner_size(START_SIZE)
+        .with_min_inner_size(MIN_SIZE);
+    viewport.app_id = app.window_id.map(str::to_owned);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
-            .with_decorations(false)
-            .with_inner_size(START_SIZE)
-            .with_min_inner_size(MIN_SIZE),
+        viewport,
         ..Default::default()
     };
     web::run(
@@ -829,6 +1051,7 @@ mod tests {
         after_window(
             Held(marker.clone()),
             Held(marker.clone()),
+            None,
             // The window may still hold its side when the event loop returns.
             &Arc::clone(&relaunch),
         );
@@ -912,13 +1135,18 @@ mod tests {
             wire: None,
             failed: Some("The engine stopped.".to_owned()),
             product: "LUCID",
+            window_id: None,
             last_check: Instant::now(),
             relaunch: RelaunchCell::default(),
             prefs_set_aside: Rc::default(),
             watch: Arc::default(),
             session_over: Arc::default(),
             quit_asked: Arc::default(),
+            links_done: mpsc::channel().1,
             restarting: None,
+            updater: None,
+            installing: update::Pending::default(),
+            way_back: None,
         }
     }
 
@@ -1018,6 +1246,55 @@ mod tests {
         h.run_steps(2);
         assert!(matches!(h.state().phase(), Phase::Failed(_)));
         assert!(asks(&mut h), "it did not come");
+    }
+
+    /// The engine came up once, so what fails later is not the update.
+    #[test]
+    fn a_version_that_ran_is_not_said_to_have_failed_to_start() {
+        use egui_kittest::kittest::Queryable as _;
+        let root = std::env::temp_dir().join(format!("lucid-app-ran-{}", std::process::id()));
+        let launch = boot::tests::no_engine(&root);
+        let wire = wire(&launch, &Arc::default(), &Ending::default()).expect("wire");
+        let phase = Arc::clone(&wire.phase);
+        let app = App {
+            failed: None,
+            wire: Some(wire),
+            way_back: Some("To go back, start the old one.".to_owned()),
+            ..failed_app()
+        };
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::from(MIN_SIZE))
+            .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+        *lock(&phase) = Phase::Failed("No answer.".to_owned());
+        h.run_steps(2);
+        let shows = |h: &egui_kittest::Harness<'_, App>, text: &str| {
+            h.query_all_by_label_contains(text).count() > 0
+        };
+        assert!(shows(&h, "To go back"));
+        *lock(&phase) = Phase::Ready;
+        h.run_steps(2);
+        *lock(&phase) = Phase::Failed("The engine is gone.".to_owned());
+        h.run_steps(2);
+        assert!(shows(&h, "The engine is gone."));
+        assert!(!shows(&h, "To go back"));
+        drop(h);
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn the_notice_that_scheduled_jobs_run_again_shows_its_text() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut shell = Shell::new(Box::new(NoEngine));
+        shell.show_notice(JOBS_RUN_AGAIN.0, JOBS_RUN_AGAIN.1);
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::from(START_SIZE))
+            .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+        h.run_steps(4);
+        for text in [JOBS_RUN_AGAIN.0, "did not run"] {
+            assert_ne!(h.query_all_by_label_contains(text).count(), 0, "{text}");
+        }
     }
 
     /// Text only, no picture: the notice stays until it is dismissed.

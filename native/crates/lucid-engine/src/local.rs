@@ -168,6 +168,12 @@ pub trait Local: Send + Sync + fmt::Debug {
         true
     }
 
+    /// Whether this is a lent route that carries a token only the TypeScript engine knows, so that it goes on unread
+    /// without the check of the UI token.
+    fn engine_token(&self, _asked: &Asked<'_>) -> bool {
+        false
+    }
+
     /// The group whose state this one writes although it has no files of its own: that group's guard is held over each
     /// request, so that no change of its owner is made in the middle of one.
     fn writes(&self) -> Option<&'static str> {

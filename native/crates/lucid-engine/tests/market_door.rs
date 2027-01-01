@@ -7,26 +7,37 @@
 
 mod common;
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::{Conn, Door, Folder, SmallEngine, bun, door_with, header, up};
-use lucid_engine::market::Market;
+use lucid_engine::market::{Market, Transport};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
 use lucid_vault::engine_vault::{
     EngineVault, MasterMiss, MasterRead, OsKeyStore, VaultBackendKind, VaultKey,
 };
 use lucid_vault::fips_crypto::{FipsCrypto, FipsPolicy};
+use lucid_vault::market_token::{FetchError, FetchResponse};
 use lucid_vault::vault_store::VaultStore;
 use serde_json::{Value, json};
 
 const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
 
-/// The routes over the real module, with the vault of `dir` and its master key in `dir/master.bin`.
+/// The routes over the real module, with the vault of `dir` and its master key in `dir/master.bin`. Google's answers
+/// are `google`, in turn; `null` is no answer.
 const TYPESCRIPT: &str = r#"
 const { readFileSync, writeFileSync } = await import("node:fs");
-const { dir, calls } = await Bun.stdin.json();
+const { dir, calls, google = [] } = await Bun.stdin.json();
+const asked = [];
+const fetchImpl = async (url, init) => {
+  asked.push([url, init.body]);
+  const answer = google.shift();
+  if (!answer) throw new Error("offline");
+  return new Response(answer[1], { status: answer[0] });
+};
 process.env.LUCID_GUI_SETTINGS_FILE = dir + "/lucid-gui.json";
 delete process.env.LUCID_ENGINE_VAULT_DIR;
 const { _setVaultBackendForTest } = await import("./desktop/engine_vault.ts");
@@ -38,9 +49,11 @@ _setVaultBackendForTest(() => ({ kind: "dpapi",
 const out = [];
 for (const [method, path, body] of calls) {
   const init = { method, headers: { "x-lucid-token": "t" }, ...(method === "GET" ? {} : { body }) };
-  const r = await handleMarketAuthRoutes(new Request("http://x" + path, init), path, { uiToken: "t" });
+  const r = await handleMarketAuthRoutes(new Request("http://x" + path, init), path, { uiToken: "t", fetchImpl });
   out.push([r.status, await r.json(), r.headers.get("content-type"), r.headers.get("cache-control")]);
 }
+if (google.length) throw new Error("answers left over");
+if (asked.length) out.push(asked);
 console.log(JSON.stringify(out));
 "#;
 
@@ -82,6 +95,10 @@ struct Front {
 }
 
 async fn front(dir: &Path) -> Front {
+    front_of(market(dir)).await
+}
+
+async fn front_of(market: Market) -> Front {
     let owners = OwnerTable::embedded()
         .with_owners(r#"{"market":"rust"}"#)
         .expect("a table");
@@ -100,7 +117,7 @@ async fn front(dir: &Path) -> Front {
         }
     })
     .await;
-    let group = Arc::new(market(dir));
+    let group = Arc::new(market);
     let door = door_with(up(engine.addr), owners, Limits::default(), |door| {
         door.with_locals(TOKEN.to_owned(), vec![group])
     })
@@ -250,12 +267,10 @@ async fn each_side_reads_the_vault_the_other_wrote() {
 }
 
 #[tokio::test]
-async fn renewing_is_left_to_typescript_and_the_token_is_needed() {
+async fn the_token_is_needed() {
     let dir = Folder::new();
     let front = front(&dir.0).await;
     let renew = "/api/market/auth/renew";
-    let (status, _, body) = send(&front, "POST", renew, TOKEN, "{}").await;
-    assert_eq!((status, &body[..]), (200, &b"them"[..]));
     for path in [
         "/api/market/auth",
         "/api/market/auth/clear",
@@ -265,10 +280,7 @@ async fn renewing_is_left_to_typescript_and_the_token_is_needed() {
         let (status, _, _) = send(&front, "POST", path, "no", "{}").await;
         assert_eq!(status, 403, "{path}");
     }
-    assert_eq!(
-        *front.passed.lock().expect("lock poisoned"),
-        ["POST /api/market/auth/renew"]
-    );
+    assert!(front.passed.lock().expect("lock poisoned").is_empty());
     assert!(
         !dir.0.join("lucid-engine-vault").exists(),
         "nothing opened a vault"
@@ -322,4 +334,101 @@ async fn a_vault_that_does_not_open_refuses_a_change_and_stays_as_it_is() {
             "the key store could not be opened, so nothing was changed"
         );
     }
+}
+
+/// Google's answers to come: a status and a body, or none.
+type Answers = VecDeque<Option<(u16, String)>>;
+
+/// The answer with `expiresAt` as whole minutes from `start`, so that both sides' clocks read the same.
+fn minutes(mut answer: Value, start: i64) -> Value {
+    let expires = &mut answer[1]["data"]["view"]["expiresAt"];
+    if let Some(at) = expires.as_i64() {
+        *expires = ((at - start + 30_000).div_euclid(60_000)).into();
+    }
+    answer
+}
+
+#[tokio::test]
+async fn a_renewal_asks_and_answers_as_typescript_does() {
+    let (rust, typescript) = (Folder::new(), Folder::new());
+    let google: Arc<Mutex<Answers>> = Arc::default();
+    let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let transport: Transport = {
+        let (google, asked) = (Arc::clone(&google), Arc::clone(&asked));
+        Box::new(move |request| {
+            asked
+                .lock()
+                .expect("lock poisoned")
+                .push(json!([request.url, request.body]));
+            let answer = google.lock().expect("lock poisoned").pop_front().flatten();
+            let (status, body) = answer.ok_or(FetchError)?;
+            Ok(FetchResponse { status, body })
+        })
+    };
+    let front = front_of(market(&rust.0).with_transport(transport)).await;
+    let start = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("fits");
+
+    let (auth, renew) = ("/api/market/auth", "/api/market/auth/renew");
+    let call = |body: Value| ("POST", renew, body.to_string());
+    let calls = [
+        call(json!({ "apiKey": "made-up key&" })),
+        (
+            "POST",
+            auth,
+            record(&json!({ "expiresAt": 4_000_000_000_000_u64 })),
+        ),
+        call(json!({ "apiKey": "made-up key&" })),
+        call(json!({ "apiKey": "made-up key&", "force": true })),
+        call(json!({ "apiKey": "made-up key&", "force": true })),
+        call(json!({ "apiKey": "made-up key&", "force": true })),
+        call(json!({ "apiKey": "k".repeat(201), "force": true })),
+        call(json!({ "apiKey": 7, "force": true })),
+        // The window is cut to an hour, which the renewed token is inside of.
+        call(json!({ "apiKey": "made-up key&", "skewMs": 1e12 })),
+        call(json!({ "apiKey": "made-up key&", "skewMs": -5 })),
+        call(json!({ "apiKey": "made-up key&", "force": true })),
+        ("GET", auth, String::new()),
+        ("GET", renew, String::new()),
+    ];
+    let answers = [
+        Some((
+            200,
+            json!({ "id_token": "new-id", "refresh_token": "new refresh", "expires_in": "3600" })
+                .to_string(),
+        )),
+        Some((500, "down".to_owned())),
+        None,
+        Some((200, json!({ "id_token": "newer-id" }).to_string())),
+        Some((
+            400,
+            json!({ "error": { "message": "TOKEN_EXPIRED : gone" } }).to_string(),
+        )),
+    ];
+    let theirs = bun(
+        TYPESCRIPT,
+        &json!({ "dir": typescript.0, "calls": calls, "google": answers }),
+    );
+    google.lock().expect("lock poisoned").extend(answers);
+    for (i, call) in calls.iter().enumerate() {
+        let ours = answer(&front, call).await;
+        assert_eq!(
+            minutes(ours, start),
+            minutes(theirs[i].clone(), start),
+            "{i} {} {}",
+            call.1,
+            call.2
+        );
+    }
+    assert_eq!(
+        Value::from(asked.lock().expect("lock poisoned").clone()),
+        theirs[calls.len()]
+    );
+    assert!(google.lock().expect("lock poisoned").is_empty());
+    assert!(front.passed.lock().expect("lock poisoned").is_empty());
 }

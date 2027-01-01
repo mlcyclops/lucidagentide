@@ -23,6 +23,8 @@ One JSON object in UTF-8, ended by a newline, at most 1 MiB. The starter may clo
 | `internalToken` | token | the token for the calls of the Rust engine ([internal-calls.md](internal-calls.md)). Only with `engineSocket`, and none of the other tokens. Without it the engine takes no such calls |
 | `chat` | object | what the Rust engine's chat left to this one when the group `chat` changed its owner: `mode`, what the composer was set to, and `session`, whether there was a conversation. The engine starts in that mode also without a session, and tells the user when there was one and it cannot go on with it |
 | `owners` | object | group name to `typescript` or `rust`: who owns each group of the table in this run ([README.md](README.md), "Engine owners"). Without it the engine owns every group and takes no locks, and does not start while a `lucid-engine-rs` runs on its data folder or somebody holds a group there |
+| `personalKey` | 64 lowercase hexadecimal digits | while `owners` gives `personal` to `rust`: the key of the personal door, new for every run of `lucid-engine-rs`, a channel key of `harness/omp/engine_channel.ts` ([personal-door-cases.json](personal-door-cases.json)). Only with `personalUrl` |
+| `personalUrl` | `http://127.0.0.1:<publicPort>/internal/personal` | the address of that door. Only with `personalKey` |
 | `ompIdleMs` | whole number, 1 to 2147483647 | omp starts when it is needed and stops after this many milliseconds without use ([lean-start.md](lean-start.md)); without it omp runs all the time |
 | `whisperIdleMs` | whole number, 1 to 2147483647 | the same for whisper-server |
 

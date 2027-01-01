@@ -1,0 +1,240 @@
+{
+  "about": "Correctness keystone #2, the promotion gate, for both languages: harness/memory/promotion_gate.test.ts and native/crates/lucid-policy/tests/promotion_gate.rs run every case. Each gate case has its own database: 'artifacts' maps an id to its stored label, the steps run in order. A blocked step writes no fact.",
+  "mostSevere": [
+    { "inputs": ["trusted", "trusted"], "floor": "trusted", "want": "trusted" },
+    { "inputs": ["trusted", "untrusted"], "floor": "trusted", "want": "untrusted" },
+    { "inputs": ["trusted", "suspicious"], "floor": "trusted", "want": "suspicious" },
+    { "inputs": ["trusted", "quarantined"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["untrusted", "trusted"], "floor": "trusted", "want": "untrusted" },
+    { "inputs": ["untrusted", "untrusted"], "floor": "trusted", "want": "untrusted" },
+    { "inputs": ["untrusted", "suspicious"], "floor": "trusted", "want": "suspicious" },
+    { "inputs": ["untrusted", "quarantined"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["suspicious", "trusted"], "floor": "trusted", "want": "suspicious" },
+    { "inputs": ["suspicious", "untrusted"], "floor": "trusted", "want": "suspicious" },
+    { "inputs": ["suspicious", "suspicious"], "floor": "trusted", "want": "suspicious" },
+    { "inputs": ["suspicious", "quarantined"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["quarantined", "trusted"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["quarantined", "untrusted"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["quarantined", "suspicious"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["quarantined", "quarantined"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", "trusted", "suspicious", "untrusted"], "floor": "trusted", "want": "suspicious" },
+    { "inputs": ["untrusted", "quarantined", "suspicious"], "floor": "untrusted", "want": "quarantined" },
+    { "inputs": [], "floor": "untrusted", "want": "untrusted" },
+    { "inputs": ["trusted"], "floor": "untrusted", "want": "untrusted" },
+    { "inputs": [], "floor": "trusted", "want": "trusted" },
+    { "inputs": ["trusted"], "floor": "suspicious", "want": "suspicious" },
+    { "inputs": ["trusted", null], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", ""], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", "TRUSTED"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", "safe"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", "verified"], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", 0], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", {}], "floor": "trusted", "want": "quarantined" },
+    { "inputs": ["trusted", ["trusted"]], "floor": "trusted", "want": "quarantined" }
+  ],
+  "needsReview": [
+    { "label": "trusted", "want": false },
+    { "label": "untrusted", "want": false },
+    { "label": "suspicious", "want": true },
+    { "label": "quarantined", "want": true },
+    { "label": null, "want": true },
+    { "label": "", "want": true },
+    { "label": "safe", "want": true },
+    { "label": 3, "want": true }
+  ],
+  "gate": [
+    {
+      "name": "quarantined source is blocked and writes no fact",
+      "artifacts": { "q": "quarantined" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "q" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "q", "reason": "quarantined" } } }
+      ]
+    },
+    {
+      "name": "suspicious source is blocked",
+      "artifacts": { "s": "suspicious" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "s" }, "want": { "promoted": false, "reason": "blocked: source is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s", "reason": "suspicious" } } }
+      ]
+    },
+    {
+      "name": "trusted and untrusted sources are promoted",
+      "artifacts": { "t": "trusted", "u": "untrusted" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "t" }, "want": { "promoted": true, "reason": "promoted (source trusted)", "sourceTrust": "trusted", "source": "t" } },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "u" }, "want": { "promoted": true, "reason": "promoted (source untrusted)", "sourceTrust": "untrusted", "source": "u" } }
+      ]
+    },
+    {
+      "name": "KEYSTONE: a caller cannot lie about trust, source provenance wins",
+      "artifacts": { "q": "quarantined" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "q" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "q", "reason": "quarantined" } } }
+      ]
+    },
+    {
+      "name": "fail-closed: unknown source artifact is blocked",
+      "artifacts": {},
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "nope" }, "want": { "promoted": false, "reason": "fail-closed: source artifact not found (provenance unverifiable)", "sourceTrust": null, "event": { "artifact": "nope", "reason": "unknown-source" } } }
+      ]
+    },
+    {
+      "name": "each approving action unblocks",
+      "artifacts": { "q1": "quarantined", "q2": "quarantined", "s3": "suspicious" },
+      "steps": [
+        { "approve": ["q1", "promotion_approve"] },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "q1" }, "want": { "promoted": true, "reason": "promoted (source quarantined)", "sourceTrust": "quarantined", "source": "q1" } },
+        { "approve": ["q2", "quarantine_release"] },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "q2" }, "want": { "promoted": true, "reason": "promoted (source quarantined)", "sourceTrust": "quarantined", "source": "q2" } },
+        { "approve": ["s3", "approve"] },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "s3" }, "want": { "promoted": true, "reason": "promoted (source suspicious)", "sourceTrust": "suspicious", "source": "s3" } }
+      ]
+    },
+    {
+      "name": "a denial, an unknown action or an approval of another artifact approves nothing",
+      "artifacts": { "s": "suspicious", "other": "suspicious" },
+      "steps": [
+        { "approve": ["s", "deny"] },
+        { "approve": ["s", "Approve"] },
+        { "approve": ["other", "promotion_approve"] },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "s" }, "want": { "promoted": false, "reason": "blocked: source is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s", "reason": "suspicious" } } }
+      ]
+    },
+    {
+      "name": "no source: the caller's label decides, and a blocked one cannot be approved",
+      "artifacts": {},
+      "steps": [
+        { "promote": { "trustLabel": "suspicious" }, "want": { "promoted": false, "reason": "blocked: source is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": null, "reason": "suspicious" } } },
+        { "promote": { "trustLabel": "quarantined" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "trusted" }, "want": { "promoted": true, "reason": "promoted (source trusted)", "sourceTrust": "trusted", "source": null } },
+        { "promote": { "trustLabel": "untrusted" }, "want": { "promoted": true, "reason": "promoted (source untrusted)", "sourceTrust": "untrusted", "source": null } },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": [] }, "want": { "promoted": true, "reason": "promoted (source trusted)", "sourceTrust": "trusted", "source": null } }
+      ]
+    },
+    {
+      "name": "no source: a label outside the four is quarantined",
+      "artifacts": {},
+      "steps": [
+        { "promote": { "trustLabel": "TRUSTED" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "safe" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } },
+        { "promote": {}, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } }
+      ]
+    },
+    {
+      "name": "an empty source id names no source",
+      "artifacts": {},
+      "steps": [
+        { "promote": { "trustLabel": "suspicious", "sourceArtifactId": "" }, "want": { "promoted": false, "reason": "blocked: source is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": null, "reason": "suspicious" } } }
+      ]
+    },
+    {
+      "name": "FAIL-CLOSED: an empty derived id is a source that cannot be found",
+      "artifacts": {},
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": [""] }, "want": { "promoted": false, "reason": "fail-closed: source artifact not found (provenance unverifiable)", "sourceTrust": null, "event": { "artifact": "", "reason": "unknown-source" } } }
+      ]
+    },
+    {
+      "name": "derived from clean sources: promoted, with the most severe of their labels",
+      "artifacts": { "t1": "trusted", "u1": "untrusted" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["t1", "u1"] }, "want": { "promoted": true, "reason": "promoted (source untrusted)", "sourceTrust": "untrusted", "source": "t1" } },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "u1", "derivedFrom": ["t1"] }, "want": { "promoted": true, "reason": "promoted (source untrusted)", "sourceTrust": "untrusted", "source": "u1" } }
+      ]
+    },
+    {
+      "name": "derived from one suspicious source among clean ones: blocked, nothing written",
+      "artifacts": { "t1": "trusted", "s1": "suspicious" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["t1", "s1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s1", "reason": "suspicious" } } }
+      ]
+    },
+    {
+      "name": "derived from a quarantined source: blocked, whatever else it derives from",
+      "artifacts": { "t1": "trusted", "q1": "quarantined" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["q1"] }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "q1", "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["t1", "q1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "q1", "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["q1", "t1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "q1", "reason": "quarantined" } } }
+      ]
+    },
+    {
+      "name": "the caller's own label never softens a derived fact",
+      "artifacts": { "s1": "suspicious" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["s1"] }, "want": { "promoted": false, "reason": "blocked: source is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s1", "reason": "suspicious" } } },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "s1", "derivedFrom": [] }, "want": { "promoted": false, "reason": "blocked: source is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s1", "reason": "suspicious" } } }
+      ]
+    },
+    {
+      "name": "a clean primary source does not cover for a suspicious derived one",
+      "artifacts": { "t1": "trusted", "s1": "suspicious" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "t1", "derivedFrom": ["s1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s1", "reason": "suspicious" } } },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "s1", "derivedFrom": ["t1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s1", "reason": "suspicious" } } }
+      ]
+    },
+    {
+      "name": "FAIL-CLOSED: one derived source that cannot be found blocks the fact",
+      "artifacts": { "t1": "trusted" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["t1", "no-such-artifact"] }, "want": { "promoted": false, "reason": "fail-closed: source artifact not found (provenance unverifiable)", "sourceTrust": null, "event": { "artifact": "no-such-artifact", "reason": "unknown-source" } } }
+      ]
+    },
+    {
+      "name": "an unfindable source is reported before any source that needs review, approved or not",
+      "artifacts": { "q1": "quarantined", "s1": "suspicious" },
+      "steps": [
+        { "approve": ["s1", "approve"] },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["q1", "nope"] }, "want": { "promoted": false, "reason": "fail-closed: source artifact not found (provenance unverifiable)", "sourceTrust": null, "event": { "artifact": "nope", "reason": "unknown-source" } } },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["s1", "gone", "lost"] }, "want": { "promoted": false, "reason": "fail-closed: source artifact not found (provenance unverifiable)", "sourceTrust": null, "event": { "artifact": "gone", "reason": "unknown-source" } } }
+      ]
+    },
+    {
+      "name": "FAIL-CLOSED: a stored label outside the closed set counts as quarantined",
+      "artifacts": { "odd": "verified-by-agent" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["odd"] }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "odd", "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "odd" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "odd", "reason": "quarantined" } } }
+      ]
+    },
+    {
+      "name": "each source that needs review needs its own approval: one does not clear the other",
+      "artifacts": { "s1": "suspicious", "s2": "suspicious" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["s1", "s2"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s1", "reason": "suspicious" } } },
+        { "approve": ["s1", "approve"] },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["s1", "s2"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s2", "reason": "suspicious" } } },
+        { "approve": ["s2", "promotion_approve"] },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["s1", "s2"] }, "want": { "promoted": true, "reason": "promoted (source suspicious)", "sourceTrust": "suspicious", "source": "s1" } }
+      ]
+    },
+    {
+      "name": "an approved suspicious source does not clear an unapproved quarantined one, and the block names the worse",
+      "artifacts": { "s1": "suspicious", "q1": "quarantined" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["s1", "q1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "q1", "reason": "quarantined" } } },
+        { "approve": ["s1", "approve"] },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["s1", "q1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "q1", "reason": "quarantined" } } }
+      ]
+    },
+    {
+      "name": "with the worse source approved, the block names the one left and the fact keeps the worst label",
+      "artifacts": { "s1": "suspicious", "q1": "quarantined" },
+      "steps": [
+        { "approve": ["q1", "quarantine_release"] },
+        { "promote": { "trustLabel": "trusted", "derivedFrom": ["q1", "s1"] }, "want": { "promoted": false, "reason": "blocked: a source this fact derives from is suspicious (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": "s1", "reason": "suspicious" } } }
+      ]
+    },
+    {
+      "name": "the same source named twice is one source",
+      "artifacts": { "u1": "untrusted", "s1": "suspicious" },
+      "steps": [
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "u1", "derivedFrom": ["u1", "u1"] }, "want": { "promoted": true, "reason": "promoted (source untrusted)", "sourceTrust": "untrusted", "source": "u1" } },
+        { "promote": { "trustLabel": "trusted", "sourceArtifactId": "s1", "derivedFrom": ["s1"] }, "want": { "promoted": false, "reason": "blocked: source is suspicious (human review required before promotion)", "sourceTrust": "suspicious", "event": { "artifact": "s1", "reason": "suspicious" } } }
+      ]
+    }
+  ]
+}

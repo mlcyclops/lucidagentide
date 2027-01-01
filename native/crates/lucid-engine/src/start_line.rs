@@ -194,6 +194,11 @@ struct Line<'a> {
     internal_token: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chat: Option<LeftChat>,
+    /// The key and the address of the door of the group `personal`, both only while this program owns it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    personal_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    personal_url: Option<String>,
     owners: BTreeMap<&'a str, Owner>,
 }
 
@@ -205,6 +210,10 @@ pub(crate) fn write(
     secret: &Secret,
     owners: &OwnerTable,
 ) -> io::Result<Vec<u8>> {
+    let personal = what
+        .personal_key
+        .as_deref()
+        .filter(|_| owners.is_ours("personal"));
     let mut line = serde_json::to_vec(&Line {
         v: 1,
         main_token: &what.told.main_token,
@@ -220,6 +229,9 @@ pub(crate) fn write(
         chat: (what.chat.lock())
             .unwrap_or_else(PoisonError::into_inner)
             .clone(),
+        personal_key: personal,
+        personal_url: personal
+            .map(|_| format!("http://127.0.0.1:{}/internal/personal", what.public_port)),
         owners: owners
             .groups()
             .map(|g| (g.name(), Group::owner(g)))
@@ -259,6 +271,8 @@ mod tests {
                     "engineSecret",
                     "whisperIdleMs",
                     "internalToken",
+                    "personalKey",
+                    "personalUrl",
                     "owners",
                     "chat",
                 ];
@@ -301,6 +315,7 @@ mod tests {
                 public_port: port.try_into().expect("a port"),
                 nonce: String::new(),
                 internal_token: field("internalToken").map(str::to_owned),
+                personal_key: None,
                 told: got,
                 chat: Arc::default(),
             };
@@ -321,6 +336,7 @@ mod tests {
             public_port: 1,
             nonce: String::new(),
             internal_token: None,
+            personal_key: None,
             told: Told::default(),
             chat: Arc::default(),
         };
@@ -348,6 +364,7 @@ mod tests {
             internal_token: None,
             told: Told::default(),
             chat: Arc::new(Mutex::new(Some(left))),
+            personal_key: None,
         };
         let table = OwnerTable::embedded();
         let line = write(&what, Path::new("s"), &Secret::given("x"), &table).expect("a line");
@@ -393,6 +410,7 @@ mod tests {
             told,
             internal_token: Some("SECRET".to_owned()),
             chat: Arc::default(),
+            personal_key: None,
         };
         assert_eq!(format!("{what:?}"), "HandOver { .. }");
     }

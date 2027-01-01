@@ -135,7 +135,7 @@ await L.run(async () => {
   await reply<unknown>("/api/personal/enable", "POST", { enabled: true });
   await reply<unknown>("/api/personal/setup", "POST", { passphrase: "a passphrase of this run" });
   const toKg = await reply<unknown>("/api/report/to-kg", "POST", { kind: "brief", rel: saved.data.rel });
-  check("/api/report/to-kg reads a brief the front door wrote", toKg.by === "typescript", toKg);
+  check("/api/report/to-kg reads a brief the front door wrote", toKg.by === "rust" && (toKg.data as { ok?: boolean }).ok === true, toKg);
   // The engine has not asked `gh` itself yet; it keeps the answer for a minute.
   writeFileSync(asked, "");
   const choices = await reply<unknown>("/api/repo/github?refresh=1");
