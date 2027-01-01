@@ -21,3 +21,5 @@ mod ownership;
 mod recovery;
 pub mod routes;
 pub mod stream;
+
+pub(crate) use beside::session_file;

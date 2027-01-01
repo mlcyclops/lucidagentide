@@ -4,15 +4,17 @@
 //! Review changes against `desktop/lane_review.ts` itself: the same made-up repositories, the same
 //! note bodies, the same answers. Needs Bun (`LUCID_TEST_BUN`, else `bun` on PATH) and git.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use lucid_features::lanes::review::{compose_review_prompt, parse_review_notes, read_lane_review};
-use lucid_models::lane_review_model::{
-    LaneReviewResult, ReviewFile, ReviewFileStatus, ReviewRow, ReviewRowKind,
+use lucid_features::lanes::review::{
+    ReviewScan, ReviewSendDeps, compose_review_prompt, parse_review_notes, read_lane_review,
+    review_json, send_review_notes,
 };
+use lucid_features::lanes::view::Staged;
 use lucid_workspace::host_git::HostGit;
 use serde_json::{Value, json};
 
@@ -135,47 +137,6 @@ fn typescript(scratch: &Scratch, script: &str, input: &Value) -> Value {
     );
     let answers = fs::read(scratch.0.join("output.json")).expect("answers");
     serde_json::from_slice(&answers).expect("json")
-}
-
-fn row_json(r: &ReviewRow) -> Value {
-    let kind = match r.kind {
-        ReviewRowKind::Add => "add",
-        ReviewRowKind::Del => "del",
-        ReviewRowKind::Ctx => "ctx",
-    };
-    json!({ "kind": kind, "old": r.old, "new": r.new, "text": r.text })
-}
-
-fn file_json(f: &ReviewFile) -> Value {
-    let status = match f.status {
-        ReviewFileStatus::Modified => "modified",
-        ReviewFileStatus::Added => "added",
-        ReviewFileStatus::Deleted => "deleted",
-        ReviewFileStatus::Untracked => "untracked",
-    };
-    let hunks: Vec<Value> = f
-        .hunks
-        .iter()
-        .map(|h| json!({ "header": h.header, "rows": h.rows.iter().map(row_json).collect::<Vec<_>>() }))
-        .collect();
-    let mut out = json!({ "path": f.path, "status": status, "hunks": hunks });
-    if let Some(note) = &f.note {
-        out["note"] = json!(note);
-    }
-    out
-}
-
-fn result_json(r: &LaneReviewResult) -> Value {
-    match r {
-        LaneReviewResult::Ok { review } => json!({ "ok": true, "review": {
-            "base": review.base,
-            "baseLabel": review.base_label,
-            "files": review.files.iter().map(file_json).collect::<Vec<_>>(),
-            "truncated": review.truncated,
-        } }),
-        LaneReviewResult::Err { reason } => json!({ "ok": false, "reason": reason }),
-        _ => unreachable!("a new kind of answer"),
-    }
 }
 
 /// A lane worktree with commits, staged, unstaged and untracked work, beside a main checkout that
@@ -322,7 +283,7 @@ fn a_review_reads_as_typescript_reads_it() {
     };
     for (folder, theirs) in folders.iter().zip(theirs.as_array().expect("answers")) {
         assert_eq!(
-            &result_json(&read_lane_review(&git, folder)),
+            &review_json(&read_lane_review(&git, folder)),
             theirs,
             "{folder}"
         );
@@ -422,4 +383,127 @@ fn notes_become_the_prompt_typescript_composes() {
             .expect("prompt")
             .contains("8 notes on 5 files")
     );
+}
+
+/// Answers as its case says and notes every call, as the TypeScript stubs below do.
+struct Stub<'a> {
+    case: &'a Value,
+    calls: RefCell<Vec<Value>>,
+}
+
+impl ReviewSendDeps for Stub<'_> {
+    fn scan(&self, text: &str) -> Result<ReviewScan, String> {
+        self.calls.borrow_mut().push(json!(["scan", text]));
+        if let Some(why) = self.case["throws"].as_str() {
+            return Err(why.to_owned());
+        }
+        Ok(ReviewScan {
+            block: self.case["verdict"]["block"] == true,
+            reason: self.case["verdict"]["reason"].as_str().map(str::to_owned),
+        })
+    }
+
+    fn enqueue(&self, lane_id: &str, text: String, stage_id: Option<&str>) -> Staged {
+        self.calls
+            .borrow_mut()
+            .push(json!(["enqueue", lane_id, text, stage_id]));
+        let answer = &self.case["staged"];
+        if let Some(why) = answer["reason"].as_str() {
+            return Staged::Refused(why.to_owned());
+        }
+        let queued = usize::try_from(answer["queued"].as_u64().expect("queued")).expect("small");
+        if answer["duplicate"] == true {
+            Staged::Duplicate(queued)
+        } else {
+            Staged::Queued(queued)
+        }
+    }
+
+    fn audit(&self, reason: &str) {
+        self.calls.borrow_mut().push(json!(["audit", reason]));
+    }
+}
+
+#[test]
+fn notes_are_sent_as_typescript_sends_them() {
+    let s = Scratch::new("lane-send");
+    let note = |text: &str, quoted: &str| json!({ "path": "a.ts", "rows": [{ "kind": "add", "old": null, "new": 9, "text": quoted }], "text": text });
+    let notes = json!([note("second", "b"), note("first", "a")]);
+    let queued = json!({ "ok": true, "queued": 1 });
+    let clean = json!({ "block": false });
+    let case = |notes: &Value, stage: Option<&str>, verdict: &Value, staged: &Value| json!({ "notes": notes, "stageId": stage, "verdict": verdict, "staged": staged });
+    let cases = vec![
+        case(&notes, Some("stage-abc"), &clean, &queued),
+        case(
+            &notes,
+            None,
+            &clean,
+            &json!({ "ok": true, "queued": 2, "duplicate": true }),
+        ),
+        case(
+            &notes,
+            None,
+            &clean,
+            &json!({ "ok": false, "reason": "queue is full (20)" }),
+        ),
+        case(
+            &notes,
+            None,
+            &json!({ "block": true, "reason": "bidi override" }),
+            &queued,
+        ),
+        case(&notes, None, &json!({ "block": true }), &queued),
+        case(
+            &notes,
+            None,
+            &json!({ "block": true, "reason": "" }),
+            &queued,
+        ),
+        case(
+            &notes,
+            None,
+            &json!({ "block": true, "reason": format!("x{}", "\u{1f600}".repeat(300)) }),
+            &queued,
+        ),
+        json!({ "notes": notes, "throws": "sidecar down", "staged": queued }),
+        case(&json!("nope"), None, &clean, &queued),
+        // Over the prompt's limit: refused before the scan.
+        case(
+            &Value::Array(vec![note(&"n".repeat(4000), "q"); 40]),
+            None,
+            &clean,
+            &queued,
+        ),
+    ];
+    let theirs = typescript(
+        &s,
+        r#"const out = [];
+for (const c of input) {
+  const calls = [];
+  const result = await ts.sendReviewNotes("lane-1", c.notes, c.stageId ?? undefined, {
+    scan: async (text) => { calls.push(["scan", text]); if (c.throws) throw new Error(c.throws); return c.verdict; },
+    enqueue: (lane, text, stage) => { calls.push(["enqueue", lane, text, stage ?? null]); return c.staged; },
+    audit: (reason) => { calls.push(["audit", reason]); },
+  });
+  out.push({ result, calls });
+}"#,
+        &Value::Array(cases.clone()),
+    );
+    let theirs = theirs.as_array().expect("answers");
+    assert_eq!(theirs.len(), cases.len());
+    for (case, theirs) in cases.iter().zip(theirs) {
+        let stub = Stub {
+            case,
+            calls: RefCell::new(Vec::new()),
+        };
+        let result = send_review_notes("lane-1", &case["notes"], case["stageId"].as_str(), &stub);
+        let ours = json!({ "result": result, "calls": stub.calls.into_inner() });
+        assert_eq!(&ours, theirs, "{case}");
+    }
+    // Both the blocked and the failing scan staged nothing and were audited.
+    for blocked in [&theirs[3], &theirs[7]] {
+        assert_eq!(blocked["calls"][1][0], "audit");
+        assert_eq!(blocked["calls"].as_array().map(Vec::len), Some(2));
+    }
+    assert_eq!(theirs[9]["calls"], json!([]));
 }

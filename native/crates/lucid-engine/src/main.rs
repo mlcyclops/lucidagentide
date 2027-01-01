@@ -52,6 +52,7 @@ use lucid_engine::creator_reads::CreatorReads;
 use lucid_engine::design_doc::DesignDoc;
 use lucid_engine::editor::Editor;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::fleet::{self, FleetGroup};
 use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
@@ -283,6 +284,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut whisper = None;
     // And so does the agent of the chat.
     let mut agent = None;
+    // The lanes are let go of with it.
+    let mut _lanes = None;
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
@@ -343,6 +346,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
             agent = Some(StopChat(Arc::clone(&chat)));
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
+            let launcher = chat.launcher();
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
@@ -358,6 +362,16 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 &own,
                 attachments,
             );
+            let fleet = fleet_group(
+                &group,
+                &command.folder,
+                &told,
+                launcher,
+                Arc::clone(&history),
+                Arc::clone(&workspaces),
+            );
+            _lanes = Some(StopFleet(Arc::clone(&fleet)));
+            locals.push(fleet);
             locals.push(workspaces);
             locals.push(sign_in);
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
@@ -564,7 +578,7 @@ fn workspace_group(
     link: SettingsLink,
     calls: InternalCalls,
     own: &SettingsGroup,
-) -> Arc<dyn Local> {
+) -> Arc<Workspaces> {
     let mut env = group.env.clone();
     env.extend(told.credentials.clone());
     let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
@@ -756,6 +770,34 @@ impl Drop for StopChat {
     fn drop(&mut self) {
         self.0.shut_down();
     }
+}
+
+/// Lets go of the lanes when the program ends.
+struct StopFleet(Arc<FleetGroup>);
+
+impl Drop for StopFleet {
+    fn drop(&mut self) {
+        self.0.shut_down();
+    }
+}
+
+/// The group `fleet`, for the engine installed in `folder`. Its lanes start as the chat does.
+fn fleet_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    launcher: Arc<Launcher>,
+    history: Arc<History>,
+    workspaces: Arc<Workspaces>,
+) -> Arc<FleetGroup> {
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = fleet::Config {
+        home: group.home.clone(),
+        folder: folder.to_path_buf(),
+        env,
+    };
+    Arc::new(FleetGroup::new(config, launcher, history, workspaces))
 }
 
 /// The group `chat` of the engine on `port`. Its settings are those of `settings`, which has looked where LUCID's files

@@ -31,6 +31,7 @@ use super::channel::{
     self, CHANNEL_ENV, ENDPOINT_ENV, LaneChannels, hex, hmac_sha256, random_hex,
     without_agent_token,
 };
+use super::update::InstallGate;
 
 const OUT: u8 = b'O';
 const ERR: u8 = b'E';
@@ -1090,9 +1091,18 @@ pub struct HolderPool {
     dir: PathBuf,
     binary: PathBuf,
     channels: Arc<LaneChannels>,
+    /// Closed once the person chose to install an update: every holder here runs from the install folder.
+    install: InstallGate,
 }
 
 impl HolderPool {
+    /// `commitInstall`: from now on no lane starts under a holder (`on`), or lanes start again. The starts still in
+    /// progress.
+    #[expect(clippy::fn_params_excessive_bools, reason = "the route's `on`")]
+    pub fn commit_install(&self, on: bool) -> usize {
+        self.install.commit(on)
+    }
+
     /// The pool over `dir` (created owner-only), starting holders from `binary`.
     ///
     /// # Errors
@@ -1113,6 +1123,7 @@ impl HolderPool {
             dir,
             binary: binary.into(),
             channels: Arc::new(LaneChannels::new()),
+            install: InstallGate::default(),
         })
     }
 
@@ -1153,6 +1164,12 @@ impl HolderPool {
         spawn: HeldSpawn,
         cwd: &Path,
     ) -> Result<LaunchedHolder, String> {
+        // Held until the holder runs, so that an install waits for it.
+        let _starting = self.install.start().ok_or_else(|| {
+            format!(
+                "agent \"{lane_id}\" did not start: an update is installing, and it would run from the install folder"
+            )
+        })?;
         let random = |n| random_hex(n).map_err(|e| e.to_string());
         let holder_id = format!("{lane_id}-{}", random(2)?);
         if !is_holder_id(&holder_id) {

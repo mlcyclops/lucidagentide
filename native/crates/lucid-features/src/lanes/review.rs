@@ -1,10 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! "Review changes" on a lane, the read half of `desktop/lane_review.ts`: what the lane changed in
-//! its folder's repository, and the one prompt a batch of notes becomes. The folder is written by an
+//! "Review changes" on a lane (`desktop/lane_review.ts`): what the lane changed in its folder's
+//! repository, the one prompt a batch of notes becomes, and sending it (scan, then stage). The folder is written by an
 //! agent, so every git call goes through [`HostGit`], and untracked files are read here, never
-//! through a link or out of the worktree. Staging the prompt on a lane is the manager's.
+//! through a link or out of the worktree. The scanner, the lane's queue and the audit log are the
+//! caller's ([`ReviewSendDeps`]).
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -21,7 +22,10 @@ use lucid_models::lane_review_model::{
 };
 use lucid_workspace::agent_folder::real_path;
 use lucid_workspace::host_git::{HostGit, HostGitOptions, HostGitResult};
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::view::Staged;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// On top of the forced config of [`HostGit`]: never take optional locks, and print paths as they are.
@@ -279,6 +283,49 @@ fn review(git: &HostGit, cwd: &str) -> Result<LaneReviewView, String> {
     })
 }
 
+fn row_json(r: &ReviewRow) -> Value {
+    let kind = match r.kind {
+        ReviewRowKind::Add => "add",
+        ReviewRowKind::Del => "del",
+        ReviewRowKind::Ctx => "ctx",
+    };
+    json!({ "kind": kind, "old": r.old, "new": r.new, "text": r.text })
+}
+
+fn file_json(f: &ReviewFile) -> Value {
+    let status = match f.status {
+        ReviewFileStatus::Modified => "modified",
+        ReviewFileStatus::Added => "added",
+        ReviewFileStatus::Deleted => "deleted",
+        ReviewFileStatus::Untracked => "untracked",
+    };
+    let hunks: Vec<Value> = f
+        .hunks
+        .iter()
+        .map(|h| json!({ "header": h.header, "rows": h.rows.iter().map(row_json).collect::<Vec<_>>() }))
+        .collect();
+    let mut out = json!({ "path": f.path, "status": status, "hunks": hunks });
+    if let Some(note) = &f.note {
+        out["note"] = json!(note);
+    }
+    out
+}
+
+/// The answer as the panel reads it.
+#[must_use]
+pub fn review_json(r: &LaneReviewResult) -> Value {
+    match r {
+        LaneReviewResult::Ok { review } => json!({ "ok": true, "review": {
+            "base": review.base,
+            "baseLabel": review.base_label,
+            "files": review.files.iter().map(file_json).collect::<Vec<_>>(),
+            "truncated": review.truncated,
+        } }),
+        LaneReviewResult::Err { reason } => json!({ "ok": false, "reason": reason }),
+        _ => json!({ "ok": false }),
+    }
+}
+
 /// What the lane in `cwd` changed, against its base: the commit its worktree branched from, or
 /// `HEAD` in the main checkout. Every refusal names why, in words the panel shows as they are.
 #[must_use]
@@ -431,4 +478,103 @@ pub fn compose_review_prompt(notes: &[ReviewNote]) -> String {
         ));
     }
     parts.join("\n\n")
+}
+
+/// What the scanner said of a prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewScan {
+    /// Nothing may be staged.
+    pub block: bool,
+    /// Why, when the scanner said.
+    pub reason: Option<String>,
+}
+
+/// What [`send_review_notes`] needs of its caller (`ReviewSendDeps`).
+pub trait ReviewSendDeps {
+    /// The Unicode scanner over the whole prompt.
+    ///
+    /// # Errors
+    /// Why there is no verdict to read; the send takes that for a block.
+    fn scan(&self, text: &str) -> Result<ReviewScan, String>;
+    /// Stage the prompt on the lane.
+    fn enqueue(&self, lane_id: &str, text: String, stage_id: Option<&str>) -> Staged;
+    /// A security event for a scan block.
+    fn audit(&self, reason: &str);
+}
+
+/// The answer to a send, in the shape the panel reads (`ReviewSendResult`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ReviewSendResult {
+    /// The prompt is on the lane.
+    pub ok: bool,
+    /// The queue's length now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued: Option<usize>,
+    /// Why it was not sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// This stage id was accepted before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duplicate: Option<bool>,
+    /// How many notes the prompt holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<usize>,
+}
+
+impl ReviewSendResult {
+    fn refused(reason: impl Into<String>) -> Self {
+        Self {
+            reason: Some(reason.into()),
+            ..Self::default()
+        }
+    }
+}
+
+/// Composes, scans (fail-closed) and stages the notes as one prompt on the lane. A blocked
+/// prompt is audited and nothing is staged.
+#[must_use]
+pub fn send_review_notes(
+    lane_id: &str,
+    raw: &Value,
+    stage_id: Option<&str>,
+    deps: &impl ReviewSendDeps,
+) -> ReviewSendResult {
+    let notes = match parse_review_notes(raw) {
+        Ok(notes) => notes,
+        Err(reason) => return ReviewSendResult::refused(reason),
+    };
+    let text = compose_review_prompt(&notes);
+    if units(&text) > REVIEW_PROMPT_MAX_CHARS {
+        return ReviewSendResult::refused(
+            "These notes quote too many lines for one prompt. Narrow some ranges or send fewer notes.",
+        );
+    }
+    let verdict = deps.scan(&text).unwrap_or_else(|why| ReviewScan {
+        block: true,
+        reason: Some(format!("fail-closed: the scan could not run ({why})")),
+    });
+    if verdict.block {
+        let reason = verdict
+            .reason
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| "blocked".into());
+        deps.audit(&reason);
+        let said: Vec<u16> = format!("The notes were blocked by the security scan: {reason}")
+            .encode_utf16()
+            .take(400)
+            .collect();
+        return ReviewSendResult::refused(String::from_utf16_lossy(&said));
+    }
+    let (queued, duplicate) = match deps.enqueue(lane_id, text, stage_id) {
+        Staged::Queued(queued) => (queued, None),
+        Staged::Duplicate(queued) => (queued, Some(true)),
+        Staged::Refused(reason) => return ReviewSendResult::refused(reason),
+    };
+    ReviewSendResult {
+        ok: true,
+        queued: Some(queued),
+        reason: None,
+        duplicate,
+        notes: Some(notes.len()),
+    }
 }

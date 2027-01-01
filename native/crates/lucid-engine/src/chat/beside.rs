@@ -88,7 +88,7 @@ fn last_refusal(lines: &str, since: u64) -> Option<(i64, String)> {
 }
 
 /// The file omp keeps `session` in. omp ends its name with the id.
-pub(super) fn session_file(home: &Path, session: &str) -> Option<PathBuf> {
+pub(crate) fn session_file(home: &Path, session: &str) -> Option<PathBuf> {
     if !is_session_id(session) {
         return None;
     }

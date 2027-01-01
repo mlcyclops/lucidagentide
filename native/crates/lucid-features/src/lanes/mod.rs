@@ -9,5 +9,6 @@ pub mod holder;
 pub mod manager;
 pub mod remote_policy;
 pub mod review;
+pub mod update;
 pub mod view;
 pub mod worktree;

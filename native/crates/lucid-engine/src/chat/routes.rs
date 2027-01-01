@@ -253,6 +253,12 @@ impl ChatGroup {
         &self.asker
     }
 
+    /// How the agent of the chat is started, for the lanes that start theirs the same way.
+    #[must_use]
+    pub fn launcher(&self) -> Arc<crate::chat::launch::Launcher> {
+        Arc::clone(&self.host.launcher)
+    }
+
     /// Ends the turn and the agent with everything it started. Blocks.
     pub fn shut_down(&self) {
         self.host.unlink();

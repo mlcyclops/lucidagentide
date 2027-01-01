@@ -259,7 +259,7 @@ impl Launcher {
     }
 
     /// The model used last, empty when unknown: what a new lane starts on.
-    pub(super) fn last_model(&self) -> String {
+    pub(crate) fn last_model(&self) -> String {
         self.now().map(|now| now.model).unwrap_or_default()
     }
 
@@ -285,7 +285,7 @@ impl Launcher {
         &self.open_work
     }
 
-    pub(super) fn calls(&self) -> &InternalCalls {
+    pub(crate) fn calls(&self) -> &InternalCalls {
         &self.calls
     }
 
@@ -492,17 +492,22 @@ impl Launcher {
     }
 
     /// The settings as they are now.
-    pub(super) fn values(&self) -> Result<Object, String> {
+    /// The repository the engine runs from.
+    pub(crate) fn repo_root(&self) -> std::path::PathBuf {
+        std::path::PathBuf::from(&self.config.repo.root)
+    }
+
+    pub(crate) fn values(&self) -> Result<Object, String> {
         values(&self.settings)
     }
 
     /// Changes settings that nothing has to follow.
-    pub(super) fn change(&self, edit: impl FnOnce(&mut Object)) -> Result<(), String> {
+    pub(crate) fn change(&self, edit: impl FnOnce(&mut Object)) -> Result<(), String> {
         self.settings.change(edit).map_err(|e| e.to_string())
     }
 
     /// The organization's policy, read now.
-    pub(super) fn policy(&self) -> LoadedPolicy {
+    pub(crate) fn policy(&self) -> LoadedPolicy {
         load_policy(&self.config.policy)
     }
 

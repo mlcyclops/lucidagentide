@@ -272,6 +272,27 @@ with a message and does not start: its engine finds a group in use that this pro
 engine still does, and the way there and back with the real engine. It does not show a second LUCID, an older release or
 `LUCID_ENGINE_DIRECT`.
 
+## The group `fleet`
+
+The lane routes of `desktop/dev.ts` over `lucid_features::lanes`: `status`, `spawn`, `prompt`, `retry`, `drain`,
+`watch`, `queue` and its four, `review`, `review/send`, `respawn`, `answer`, `auto`, `cancel`, `stop`, `remove`,
+`model`, `promote`, `demote`, `promoted`, `transcript`, `update-check`, `stop-for-update`, `commit-install`. The
+owner table gives the group to the TypeScript engine. The goal routes and `/api/session-health` are not in it.
+
+Not in the group yet, so it must not be switched: the lanes' channel at the front door and its endpoint file, write
+claims shared with `/api/checkout/write`, the lane writes of the TypeScript engine's own tools, goal, jobs and
+controller as requests to these routes, and the state files' claims in the owner table.
+
+Where this differs:
+
+- Nothing is read or started before the first request; that request takes back the held lanes. `status` never says
+  `restoring`.
+- The block of the staged files comes from the TypeScript engine's `/internal/chat/ask`, which also refuses a model
+  with no account and tells of guests who watch.
+- A dismissed controller lane is not forgotten by the controller.
+- A clone that git stops at a redirect is refused; the window is told to paste the new address.
+- Every holder here runs from the install folder, so a committed install refuses every held start.
+
 ## The group `fleet-boards`
 
 The built-in table gives it to this program. It answers the eight `/api/fleet/boards*` routes over

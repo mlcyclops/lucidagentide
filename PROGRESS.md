@@ -7389,3 +7389,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.4): the Rust lanes have the stall ladder, the health report and the watch over a call with no sign of life (with "Stop command"); the card says what was done last.
 - Stubbed: no route and no timer calls them yet; no progress ticker.
 - Next (P-FLEET-RS.5): lane routes in the engine behind the owner table, starting with the reads.
+- Shipped (P-FLEET-RS.5): the Rust engine answers the lane routes (spawn, turns, queue, cards, auto, review, promote, watch, update) as the group `fleet`, off in the owner table; a lane can start on a clone, a worktree or a recorded session.
+- Stubbed: the group must not be switched yet: no lane channel at the front door, write claims are not shared, the TypeScript tools, goal, jobs and controller still use their own lanes.
+- Next (P-FLEET-RS.6): the lanes' channel and endpoint file at the front door, then the TypeScript engine as a client of these routes.

@@ -22,7 +22,8 @@ commit in the last column, the one that brought the port in.
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/eval_metrics_log.ts` | `037ed091abf1e61d615bf2b35b6cab26335fd695` | `c7fbd4fe54` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
-| `desktop/lane_review.ts` | `dbd39876bffe359eb9594221717aa4304ea483be` | `28d76640b6` |
+| `desktop/lane_review.ts` | `dbd39876bffe359eb9594221717aa4304ea483be` | `ad78ff37e3` |
+| `desktop/update_lanes.ts` | `b6618fefbc336daedd2c032bb6545e6008a3add8` | `ad78ff37e3` |
 | `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
 | `desktop/lane_worktree.ts` | `6e226cf275fbed2adac230f7c760d93fd1beeffa` | `c5788a063b` |
 | `desktop/controller/remote_policy.ts` | `7c041530f73e9f731c03204f370b5839fd2bb2dd` | `c5788a063b` |
@@ -236,9 +237,10 @@ The lanes of the Fleet: open, prompt, watch, stop, close, promote and demote, an
 | `manager/health.rs` | `healthTick`, `healthReport`, `pulseTargets`, `observePulse` and `stopOpenCall` of `desktop/fleet_lanes.ts`, over `lucid_base::health_watch` and `call_pulse`; the caller sets the pace |
 | `worktree.rs` | `desktop/lane_worktree.ts`: a lane's own git worktree, made, snapshotted on close, removed |
 | `remote_policy.rs` | `desktop/controller/remote_policy.ts`: what a remote lane may do alone, and the check of a remote approval |
-| `review.rs` | `desktop/lane_review.ts`: what a lane changed, and the prompt its review notes become |
+| `review.rs` | `desktop/lane_review.ts`: what a lane changed, the prompt its review notes become, and the send |
+| `update.rs` | `desktop/update_lanes.ts`; the update routes of `desktop/dev.ts`; `commitInstall` of `desktop/lane_holder.ts` |
 
-Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`, `tests/lane_review.rs` (`review.rs` against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_view.rs` (the view and transcript of one scripted turn against `FleetLaneManager`, unix), `tests/lane_worktree.rs` (against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_remote_policy.rs` (against the TypeScript module, decisions signed with keys made in the test, unix), `lucid-engine/tests/chat_launch.rs` (a lane of the engine's host, taken back by a second manager).
+Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`, `tests/lane_review.rs` (`review.rs` against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_view.rs` (the view and transcript of one scripted turn against `FleetLaneManager`, unix), `tests/lane_worktree.rs` (against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_remote_policy.rs` (against the TypeScript module, decisions signed with keys made in the test, unix), `lucid-engine/tests/chat_launch.rs` (a lane of the engine's host, taken back by a second manager; the routes of the group `fleet` through the front door), `tests/lane_update.rs` (against the TypeScript module; needs Bun).
 
 ### Design
 
