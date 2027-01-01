@@ -26,9 +26,10 @@ interface Run { outcome: string; endedAt?: number; note?: string }
 interface Job { id: string; armed: boolean; history: Run[]; osTask?: { registered: boolean } }
 
 const L = await lucid((root) => {
-  const at = (name: string): string => join(root, name);
+  // In the home folder, which the sandbox of a lane leaves open.
+  const at = (name: string): string => join(root, "home", name);
   writeFileSync(at("steps.json"), JSON.stringify(STEPS));
-  const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: at("steps.json"), FAKE_ACP_TRACE: at("trace"), FAKE_ACP_DIR: root };
+  const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: at("steps.json"), FAKE_ACP_TRACE: at("trace"), FAKE_ACP_DIR: join(root, "home") };
   return `Object.assign(process.env, ${JSON.stringify(env)});`;
 });
 asPackage(L.root);
@@ -81,7 +82,7 @@ async function sideBySide(id: string): Promise<void> {
 await L.run(async () => {
   if (WINDOWS) return;
   // Both engines run agents under the holder, as an installed LUCID does, so an agent lives through a change of owner.
-  const holder = join(REPO, "native", "lucid-holder", "target", "release", "lucid-holder");
+  const holder = process.env.LUCID_TEST_HOLDER || join(REPO, "native", "lucid-holder", "target", "release", "lucid-holder");
   check("the holder is built (cargo build --release in native/lucid-holder)", existsSync(holder), holder);
   const door = await L.start(RUST, {}, { LUCID_HOLDER_BIN: holder, LUCID_JOB_OS_TASKS: "1", PATH: [slow, join(L.root, "bin"), dirname(process.execPath), process.env.PATH].join(delimiter) });
   const folder = (name: string): string => {
@@ -126,7 +127,7 @@ await L.run(async () => {
   await L.give(door, TS);
   await Bun.sleep(3000);
   check("the jobs wait for the run before they change hands", (await owner()) === "rust");
-  writeFileSync(join(L.root, "go"), "");
+  writeFileSync(join(L.root, "home", "go"), "");
   await until("the groups with typescript", async () => (await owner()) === "typescript");
   check("the record goes with the agents", !existsSync(record), published());
   const ended = (await job(held.id))?.history[0];
