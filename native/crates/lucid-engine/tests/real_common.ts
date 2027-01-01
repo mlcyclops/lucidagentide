@@ -15,7 +15,7 @@ import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fak
 export const REPO = join(import.meta.dir, "..", "..", "..", "..");
 export const WINDOWS = process.platform === "win32";
 /** The UI token of the start line. */
-const UI = "ui".padEnd(64, "0");
+export const UI = "ui".padEnd(64, "0");
 
 export const check = (what: string, ok: unknown, detail: unknown = ""): void => {
   if (!ok) throw new Error(`FAIL: ${what} ${JSON.stringify(detail)}`);
@@ -117,7 +117,7 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
       fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
 
     return {
-      root, data, home, ws, ask, port,
+      root, data, home, ws, ask, port, env,
       /** A request of a group. The front door sets no date on an answer of its own, the engine does. */
       async reply<T>(path: string, method = "GET", body?: unknown): Promise<Reply<T>> {
         const r = await ask(method, path, body);
