@@ -14,7 +14,7 @@ use std::error::Error as _;
 use std::io;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -488,8 +488,9 @@ impl FrontDoor {
 
     /// The way in which a group asks the engine: as the app does, with `token`, the UI token the group asks for,
     /// and marked as a request of this program, so that a route the table lends is answered. A route of the group
-    /// `settings` or `history` is answered here while that is this program's. That takes no [guard](Self::guard): the asker may
-    /// hold one, and a second one behind a change of owner that waits for the first would wait for ever.
+    /// `settings`, `history` or `fleet` is answered here while that is this program's. That takes no
+    /// [guard](Self::guard): the asker may hold one, and a second one behind a change of owner that waits for the
+    /// first would wait for ever.
     fn ask_engine(&self, token: &str) -> reports::AskEngine {
         let way = self.way();
         let host = format!("127.0.0.1:{}", self.public_port);
@@ -497,6 +498,9 @@ impl FrontDoor {
         let token: Arc<str> = token.into();
         let (settings, owners) = (self.settings.clone(), self.owners.clone());
         let history = self.history.clone();
+        // Weak: the group holds an asker made here.
+        let fleet = self.locals.iter().find(|local| local.group() == "fleet");
+        let fleet = fleet.map(Arc::downgrade);
         Box::new(move |method, path, body| {
             let here = |group: &str| {
                 let owners = owners.borrow();
@@ -525,6 +529,22 @@ impl FrontDoor {
                     });
                     let answer = answer.await.map_err(|e| Refusal::Broken(e.to_string()))?;
                     answer.ok_or(Refusal::NotServed)
+                });
+            }
+            // The lanes are this program's: the TypeScript engine has none to name.
+            if let Some(fleet) = fleet
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .filter(|_| here("fleet"))
+            {
+                return Box::pin(async move {
+                    let answer = tokio::task::spawn_blocking(move || {
+                        fleet.answer(&local::Asked::new(method.as_str(), path, None), &body)
+                    });
+                    match answer.await.map_err(|e| Refusal::Broken(e.to_string()))? {
+                        local::Outcome::Data(body) => Ok((StatusCode::OK, body)),
+                        _ => Err(Refusal::NotServed),
+                    }
                 });
             }
             let way = way.clone();

@@ -167,6 +167,10 @@ async function run(by: Owner): Promise<Seen[]> {
     writeFileSync(join(cwd, "a.txt"), "one\ntwo\n");
     writeFileSync(join(cwd, "new.txt"), "new\n");
     await get("the review of changes", `review?laneId=${tree}`);
+    // Answered by this program in both runs, with the folder of a lane that is the owner's of `fleet`.
+    const link = await L.ask("POST", "/api/chat/file-link", { href: "new.txt", laneId: tree });
+    const linked = await link.text();
+    check(`a file link is read in the folder of a lane of ${by}`, link.status === 200 && linked.includes(JSON.stringify(join(cwd, "new.txt")).slice(1, -1)), { status: link.status, linked });
     const noted = post("notes are sent", "review/send", { laneId: tree, notes: [{ file: "a.txt", line: 2, text: "say" }] });
     await noted;
     await idle(tree);
