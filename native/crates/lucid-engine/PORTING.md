@@ -868,7 +868,11 @@ Differences:
 - A cut of a long text drops a character that would be split; the original keeps half of it.
 - The image editor follows no redirect, refuses a linked image folder and reads no file over the output limit.
 - The short-answer process is started by code that repeats `src/chat/launch.rs`. To be shared.
+- An image provider that answers and closes while a large upload is still being sent reads "Could not reach OpenAI";
+  the TypeScript engine shows the provider's answer. Seen with a test server only.
 
+The short-answer process starts again after a restart of the TypeScript engine's agent. It is ended, and none starts,
+while `/api/agents/folder` is with that engine, and it is ended when neither `ask` nor `assist` is owned here.
 
 ## The group `browser`
 
@@ -878,6 +882,10 @@ knows for its own agents and held lanes, so `src/agent_sender.rs` asks it (`/int
 prove the answer to a lane (`prove`); the chat of this program is named by the front door. The list of processes stays
 there, so each change of the window's status is sent over (`status`). A `close` stays queued until the window takes it.
 Checked by `tests/real_browser.ts`.
+
+A change of owner from the TypeScript engine to this program forgets that a window is open: `/api/browser/close` then
+answers `closed: true` and queues nothing. The Rust app closes such a window by itself; the Electron app leaves it open
+until the user closes it or an agent opens a page.
 
 ## The group `preview-relay`
 
