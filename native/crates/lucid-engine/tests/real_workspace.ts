@@ -135,7 +135,8 @@ await L.run(async () => {
   console.log("\nthe settings in the engine's hands");
   await L.give(door, { settings: "typescript" });
   await until("the engine to have the settings", async () => {
-    const r = await ask("GET", "/api/headroom");
+    // Not a lent route: the engine answers it only once the group is its own.
+    const r = await ask("GET", "/api/ui/prefs");
     return r.ok && r.headers.has("date");
   });
   await restartsAfter("POST /api/workspace with the engine's settings", async () => {
