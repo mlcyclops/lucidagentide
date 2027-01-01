@@ -73,16 +73,30 @@ impl Inner {
             }
             return;
         }
-        let mut ended = None;
+        let (mut ended, mut wrote) = (None, None);
         {
             let mut pulse = locked(&self.pulse);
             let now = self.now();
             pulse.alive(now);
+            if let TurnEvent::Tool {
+                id: Some(id),
+                code: Some(code),
+                ..
+            } = &event
+                && !code.path.is_empty()
+            {
+                pulse.writes.insert(id.clone(), code.path.clone());
+            }
             if let TurnEvent::ToolEnded {
-                id, name, elapsed, ..
+                id,
+                name,
+                ok,
+                elapsed,
+                ..
             } = &mut event
             {
                 pulse.steps_done += 1;
+                wrote = pulse.writes.remove(id).filter(|_| *ok);
                 if let Some(own) = pulse.names.get(id) {
                     name.clone_from(own);
                 }
@@ -100,6 +114,9 @@ impl Inner {
             note_step_event(session.as_deref(), &step);
         }
         turn.tell(ChatEvent::Turn(event));
+        if let Some(path) = wrote {
+            self.app.file_written(&path);
+        }
         if let Some((name, took)) = ended.filter(|(_, took)| !took.is_zero()) {
             self.app.tool_ended(&name, took);
             self.tick(turn);

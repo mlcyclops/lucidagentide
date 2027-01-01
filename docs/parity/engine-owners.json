@@ -898,6 +898,7 @@
         "ANY /internal/chat/answer",
         "ANY /internal/chat/ask",
         "ANY /internal/chat/ended",
+        "ANY /internal/chat/wrote",
         "ANY /internal/chat/events",
         "ANY /internal/chat/sync",
         "ANY /internal/chat/handoff",

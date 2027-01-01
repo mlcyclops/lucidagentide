@@ -138,6 +138,9 @@ pub trait App: Send + Sync {
     /// The tool `name` ran for `took` in the turn.
     fn tool_ended(&self, _name: &str, _took: Duration) {}
 
+    /// A call of the turn wrote the file `path`, as the agent named it. One that failed is not told.
+    fn file_written(&self, _path: &str) {}
+
     /// A line omp wrote to stderr. Called on the thread that reads omp.
     fn wrote(&self, _session: Option<&str>, _line: &str, _say: &Say) {}
 
@@ -512,6 +515,8 @@ struct Pulse {
     made: Vec<Call>,
     /// The tools' own names by the ids of their calls.
     names: HashMap<String, String>,
+    /// The files that open calls write, by the ids of the calls.
+    writes: HashMap<String, String>,
     steps_done: u32,
     /// What LUCID did last about a silent turn, and when.
     acted: Option<(HealthAction, f64)>,
@@ -533,6 +538,7 @@ impl Pulse {
         self.of = None;
         self.compaction.reset();
         self.calls = OpenCalls::default();
+        self.writes.clear();
     }
 }
 
@@ -1016,6 +1022,7 @@ impl Chat {
                     calls: OpenCalls::default(),
                     made: Vec::new(),
                     names: HashMap::new(),
+                    writes: HashMap::new(),
                     steps_done: 0,
                     acted: None,
                     acted_why: String::new(),

@@ -36,6 +36,7 @@ export const CHAT_PREAMBLE = "/internal/chat/preamble";
 export const CHAT_ASK = "/internal/chat/ask";
 export const CHAT_MODEL = "/internal/chat/startup-model";
 export const CHAT_ENDED = "/internal/chat/ended";
+export const CHAT_WROTE = "/internal/chat/wrote";
 export const CHAT_LIMIT = "/internal/chat/usage-limit";
 export const CHAT_EVENTS = "/internal/chat/events";
 export const CHAT_ANSWER = "/internal/chat/answer";
@@ -105,6 +106,8 @@ export interface InternalCalls {
   /** The model a fresh session opens on, of those in its `configOptions`; "" leaves omp's. */
   chatStartupModel(configOptions: unknown[], remembered: string): string;
   chatEnded(turn: EndedTurn): void;
+  /** The chat's agent wrote this file, which is its own in the checkout registry now. */
+  chatWrote(path: string): void;
   /** What the agent's tools told this engine since the last call, for the turn of `session`; waits for the first. */
   chatEvents(session: string, got: number): Promise<{ n: number; events: unknown[] }>;
   /** Whether a call that was among those events may run. False when it does not wait (any more). */
@@ -284,6 +287,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_MODEL: run = ({ configOptions, remembered }) => Array.isArray(configOptions) && typeof remembered === "string"
       ? done({ model: calls.chatStartupModel(configOptions, remembered) }) : bad("no models"); break;
     case CHAT_ENDED: run = (body) => { const t = endedOf(body); if (!t) return bad("not a turn"); calls.chatEnded(t); return done(); }; break;
+    case CHAT_WROTE: run = ({ path: file }) => { if (typeof file !== "string" || !file) return bad("no file"); calls.chatWrote(file); return done(); }; break;
     case CHAT_LIMIT: run = ({ error }) => typeof error === "string" ? done({ limited: calls.isUsageLimit(error) }) : bad("no error"); break;
     case CHAT_EVENTS: run = async ({ session, got }) => typeof session === "string" && session && typeof got === "number" ? done(await calls.chatEvents(session, got)) : bad("not a turn"); break;
     case CHAT_ANSWER: run = ({ id, allow, reason, anySite }) => typeof id === "string" && typeof allow === "boolean" && typeof reason === "string"

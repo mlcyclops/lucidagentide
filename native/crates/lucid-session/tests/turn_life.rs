@@ -62,6 +62,8 @@ struct Told {
     ended: Vec<(String, Option<String>)>,
     /// How often a guest's words went to omp.
     guests: usize,
+    /// The files the calls wrote.
+    files: Vec<String>,
 }
 
 struct Around {
@@ -118,6 +120,9 @@ impl App for Around {
     }
     fn began(&self, _: &str, say: Say) {
         *self.say.lock().expect("say") = Some(say);
+    }
+    fn file_written(&self, path: &str) {
+        self.told.lock().expect("told").files.push(path.to_owned());
     }
     fn beside(&self, call: &Value) -> Vec<Value> {
         if !self.root.join("views").exists() {
@@ -1449,6 +1454,29 @@ fn another_session_leaves_the_last_turn_behind() {
     bench.chat.new_session();
     assert!(bench.chat.status(None, None).is_none());
     assert!(bench.chat.attach(None, None).is_none());
+}
+
+/// A write that failed, or that the turn ended under, is not told.
+#[test]
+fn the_app_is_told_of_the_files_that_calls_wrote() {
+    let start = |id: &str| {
+        let input = json!({ "path": format!("{id}.txt"), "content": "x" });
+        json!({ "update": { "sessionUpdate": "tool_call", "toolCallId": id, "title": "Write", "kind": "edit", "rawInput": input } })
+    };
+    let end = |id: &str, status: &str| json!({ "update": { "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status } });
+    let bench = Bench::new(
+        json!({ "prompts": { "go": [
+            start("done"), start("failed"), start("open"),
+            end("failed", "failed"), end("done", "completed"), { "chunk": "ok" },
+        ] } }),
+        Clocks::default(),
+    );
+    read_to(&bench.start("go"), |e| {
+        matches!(e, ChatEvent::Turn(TurnEvent::Token(_)))
+    });
+    let files = bench.told.lock().expect("told").files.clone();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].ends_with("done.txt"), "{files:?}");
 }
 
 #[test]

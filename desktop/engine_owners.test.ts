@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_FOLDER_GRANTED, CHAT_FOLDERS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_NOTE, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, MODEL_COMPLETE, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, WORKSPACE_CHANGED } from "./internal_routes.ts";
+import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_WROTE, CHAT_EVENTS, CHAT_FOLDER_GRANTED, CHAT_FOLDERS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_NOTE, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, MODEL_COMPLETE, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, WORKSPACE_CHANGED } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -532,13 +532,14 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF, CHAT_HELD, CHAT_NEEDED, CHAT_NOTE, CHAT_FOLDERS, CHAT_FOLDER_GRANTED, CHAT_SYNC, WORKSPACE_CHANGED, MODEL_COMPLETE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_WROTE, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF, CHAT_HELD, CHAT_NEEDED, CHAT_NOTE, CHAT_FOLDERS, CHAT_FOLDER_GRANTED, CHAT_SYNC, WORKSPACE_CHANGED, MODEL_COMPLETE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
 describe("internal calls", () => {
   test("an engine without the chat says of it what the other one says, and has that start it again", async () => {
-    const e = await boot(newHome(), { owners: without("chat") });
+    const h = newHome();
+    const e = await boot(h, { owners: without("chat") });
     const call = (path: string, body?: unknown): Promise<Reply> => ask(e, "POST", path, { [INTERNAL_HEADER]: e.internal }, body);
     const state = { sessionId: "rust-1", startedAt: 5, task: "fix it", model: "p/m", fullAuto: false, guestGoal: null };
     for (const bad of [{ state }, { state: {}, done: [] }, { state, done: [{ n: 1 }] }]) expect((await call(CHAT_SYNC, bad)).status).toBe(400);
@@ -551,7 +552,14 @@ describe("internal calls", () => {
     expect((await call(AGENT_RESTART)).json).toEqual({ ok: true, data: null });
     const wanted = (await open).json.data;
     expect(wanted).toEqual({ from: expect.any(String), wants: [{ n: 1, kind: "restart" }] });
-    void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [{ n: 1, ok: true }] }).catch(() => {});
+    // A file that turn edits is free for the others once it is over, also while the next one runs.
+    const lane = (await ui(e, "POST", "/api/fleet/spawn", { cwd: h.ws, name: "beside" })).json.data.lane.id as string;
+    const edits = async (target: string): Promise<boolean> => (await ui(e, "GET", `/api/checkout/write?target=${target}&cwd=${encodeURIComponent(h.ws)}&path=a.txt`)).json.data.block;
+    expect([await edits("master"), await edits(lane)]).toEqual([false, true]);
+    void call(CHAT_SYNC, { state: { ...state, startedAt: 9 }, done: [{ n: 1, ok: true }] }).catch(() => {});
+    await Bun.sleep(100);
+    expect(await edits(lane)).toBe(false);
+    void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [] }).catch(() => {});
     await Bun.sleep(100);
     expect((await call(CURRENT_SESSION)).json.data).toMatchObject({ sessionId: null });
   }, 120_000);
@@ -701,6 +709,13 @@ describe("internal calls", () => {
     const kept = (file: string): Record<string, unknown>[] => (jsonl(file) as Record<string, unknown>[]).filter((l) => String(l.sessionId ?? l.session_id).startsWith("rust-"));
     expect(kept("lucid-latency.jsonl")).toEqual([expect.objectContaining({ model: "p/m", ts: ran.startedAt, ttftMs: 200, totalMs: 900, ok: true, tokensIn: 7, sessionId: "rust-1" })]);
     expect(kept("lucid-turns.jsonl").length).toBe(4);
+    // A file its agent wrote is the main chat's for the others on that checkout.
+    for (const bad of [{}, { path: "" }, { path: 1 }]) expect((await call(CHAT_WROTE, bad)).status).toBe(400);
+    const tree = join(h.root, "tree");
+    git("init", "-q", tree);
+    for (const file of ["mine.txt", "other.txt"]) at(join(tree, file), "x");
+    expect((await call(CHAT_WROTE, { path: join(tree, "mine.txt") })).json).toEqual({ ok: true, data: null });
+    expect((await ask(e, "GET", `/api/checkout/peers?t=${agentToken}&target=x&cwd=${encodeURIComponent(tree)}`, {})).json.data.unowned).toEqual(["other.txt"]);
     expect((await call(CHAT_LIMIT, {})).status).toBe(400);
     expect((await call(CHAT_LIMIT, { error: "You have hit your usage limit" })).json.data).toEqual({ limited: true });
     expect((await call(CHAT_LIMIT, { error: "no route to host" })).json.data).toEqual({ limited: false });

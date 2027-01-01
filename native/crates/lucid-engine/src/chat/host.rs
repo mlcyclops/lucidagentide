@@ -163,6 +163,17 @@ impl App for Host {
         self.tool_took(name, took);
     }
 
+    fn file_written(&self, path: &str) {
+        let (calls, path) = (self.launcher.calls().clone(), path.to_owned());
+        self.launcher.runtime().spawn(async move {
+            if let Err(e) = calls.chat_wrote(&path).await {
+                log(format_args!(
+                    "chat: a file it wrote counts as nobody's: {e}"
+                ));
+            }
+        });
+    }
+
     fn wrote(&self, session: Option<&str>, line: &str, say: &Say) {
         self.stderr_line(session, line, say);
     }

@@ -189,7 +189,10 @@ async fn helper(
             "/internal/chat/needed" => {
                 json!({ "why": calls.lock().expect("not poisoned").needed })
             }
-            "/internal/chat/ended" | "/internal/chat/answer" | "/internal/security/event" => {
+            "/internal/chat/ended"
+            | "/internal/chat/answer"
+            | "/internal/chat/wrote"
+            | "/internal/security/event" => {
                 let mut calls = calls.lock().expect("not poisoned");
                 calls.told.push((path.to_owned(), body));
                 Value::Null
@@ -1089,6 +1092,25 @@ async fn a_command_runs_once_a_person_at_the_window_allowed_it() {
     let why = audit[1]["reason"].as_str().expect("a reason");
     assert!(why.starts_with("denied by you · "), "{why}");
     assert!(audit[1]["sessionId"].is_string(), "{audit:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_the_agent_wrote_is_told() {
+    let input = json!({ "path": "a.txt", "content": "x" });
+    let steps = json!({ "prompts": { "write": [
+        { "update": { "sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "edit", "title": "Write", "rawInput": input } },
+        { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed" } },
+        { "chunk": "ok" },
+    ] } });
+    let mut bench = Bench::with(&json!({}), None, steps);
+    let addr = front(&mut bench).await;
+    let mut window = Conn::open(addr).await;
+    let ask = json!({ "text": "write" });
+    window.send(post(addr, "/api/chat", TOKEN, &ask)).await;
+    to_the_end(&mut window).await;
+    let wrote = bench.calls("/internal/chat/wrote", 1).await;
+    let path = wrote[0]["path"].as_str().expect("a path");
+    assert!(Path::new(path).ends_with("a.txt"), "{path}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

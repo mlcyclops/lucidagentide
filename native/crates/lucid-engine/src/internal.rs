@@ -952,6 +952,18 @@ impl InternalCalls {
         Ok(built.ok_or_else(no_data)?.preamble)
     }
 
+    /// The chat's agent wrote the file `path`, which the other agents on that checkout leave alone.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_wrote(&self, path: &str) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Wrote<'a> {
+            path: &'a str,
+        }
+        self.done("/internal/chat/wrote", &Wrote { path }).await
+    }
+
     /// Hands a turn that is over to the profile, the turn log and the latency log.
     ///
     /// # Errors

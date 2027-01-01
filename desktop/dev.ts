@@ -2090,6 +2090,7 @@ backend.onAuthoredPath = (path) => checkouts.recordWrite({ id: "master", name: "
 if (!owns("chat")) backend.elsewhere = new OutsideChat((now, before) => {
   if (now.sessionId !== before.sessionId) publishOwnSessions();
   if (now.sessionId !== before.sessionId || now.model !== before.model) void backend.listsThere(); // for what is chosen from them here
+  if (before.startedAt !== null && now.startedAt !== before.startedAt) backend.writeClaims.endTurn("master"); // P-WAIT.1
   const goal = backend.goalThere(undefined);
   if (goal && now.guestGoal === goal.id) backend.guestSpoke();
   if (!collabManager.active) return;
@@ -3412,6 +3413,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   },
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
   chatEnded: (turn) => backend.turnEnded(turn),
+  chatWrote: (path) => backend.onAuthoredPath?.(path),
   chatEvents: (session, got) => backend.outside.next(session, got),
   chatAnswer: (id, answer) => backend.outside.answer(id, answer),
   chatSync: (state, done) => {
