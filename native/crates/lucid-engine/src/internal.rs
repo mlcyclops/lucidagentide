@@ -33,6 +33,7 @@ use crate::engine::{Engine, EngineState, Identity, NOT_IT};
 use crate::health;
 use crate::link::{self, Stream};
 use crate::log::log;
+use crate::settings::{SignInPlan, SignInSeen};
 
 const HEADER: &str = "x-lucid-internal";
 /// Longer than [`BUSY_WAIT`], so that one that takes no connection counts as silent there.
@@ -1162,6 +1163,34 @@ impl InternalCalls {
     pub(crate) async fn open_chat(&self) -> Result<OpenChat, CallError> {
         let open = self.data("/internal/session", &Nothing {}, ANSWER_MAX);
         open.await?.ok_or_else(no_data)
+    }
+
+    /// Whether the sign-in or sign-out (`verb`) of `body` may start, and how its program is started.
+    ///
+    /// # Errors
+    /// See [`CallError`]. Then nothing may be started.
+    pub(crate) async fn auth_broker(
+        &self,
+        verb: &str,
+        body: &serde_json::Value,
+    ) -> Result<SignInPlan, CallError> {
+        #[derive(Serialize)]
+        struct Broker<'a> {
+            verb: &'a str,
+            body: &'a serde_json::Value,
+        }
+        let sign_in = Broker { verb, body };
+        let plan = self.data("/internal/auth/broker", &sign_in, SKILLS_MAX);
+        plan.await?.ok_or_else(no_data)
+    }
+
+    /// The models the user is on and the version that ran before, which `GET /api/auth` needs.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub(crate) async fn auth_seen(&self) -> Result<SignInSeen, CallError> {
+        let seen = self.data("/internal/auth/seen", &Nothing {}, ANSWER_MAX);
+        seen.await?.ok_or_else(no_data)
     }
 
     /// Which sessions the main chat and the lanes hold.

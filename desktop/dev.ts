@@ -169,7 +169,7 @@ import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesOpenSessions, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, rekeySessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
-import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, signedInToOmp, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
+import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, RISK_GATED_LOGINS, signedInToOmp, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
@@ -665,7 +665,7 @@ import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { OutsideChat } from "./outside_chat.ts";
-import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
+import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type BrokerPlan, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
 import { takePersonalDoor } from "./personal_door.ts";
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
@@ -3218,6 +3218,38 @@ const oauthBrokers = new Map<string, ReturnType<typeof Bun.spawn>>();
 // github.com) and BLOCKS on stdin before it ever prints the device URL. So for github-copilot we must feed
 // that first line up front, or the login hangs at the prompt and no URL surfaces. `promptAnswer` is that
 // line (the GHE domain, or "" for github.com); it's written to stdin immediately after spawn.
+/** What is checked before the program of a sign-in starts, also for the one the Rust engine starts: the lockdown, and
+ *  the acceptance a risk-gated login needs. Gives the answer to omp's first prompt. */
+async function oauthLoginGate(id: string, body: { promptAnswer?: unknown; acceptRisk?: unknown }): Promise<{ error: string } | { answer: string | undefined }> {
+  // P-ULTRA.1 (ADR-0808): a login CUI lockdown refuses (the Google AI Ultra plan) never starts under the
+  // lock, whatever the body says; the refusal is audited like any lockdown egress block.
+  const lockRefusal = lockdownLoginRefusal(id, asksageOnly() || managedAsksageOnly());
+  if (lockRefusal) {
+    emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "oauth-cui-lockdown", reason: `sign-in ${id} refused under CUI lockdown`.slice(0, 200) });
+    return { error: lockRefusal };
+  }
+  const resolved = await resolveOauthPromptAnswer(id, body);
+  return resolved.ok ? { answer: resolved.answer } : { error: resolved.error };
+}
+
+/** How the Rust engine starts the program of a sign-in or sign-out, which it then runs itself. */
+async function brokerPlan(verb: "login" | "logout", body: Record<string, unknown>): Promise<BrokerPlan> {
+  const oauthId = String(body.oauthId);
+  let answer: string | undefined;
+  if (verb === "login") {
+    const gate = await oauthLoginGate(oauthId, body);
+    if ("error" in gate) return { oauthId, refused: gate.error };
+    answer = gate.answer;
+  }
+  try {
+    const argv = [...ompLaunch(ompBin()), "auth-broker", verb, oauthId];
+    return { oauthId, argv, ...lucidStart(), answer: answer ?? null, riskGated: isRiskGatedLogin(oauthId), urlHost: RISK_GATED_LOGINS[oauthId]?.urlHost ?? null, developerMode: !!loadSettings().developerMode };
+  } catch (e) {
+    console.error(`[oauth] broker start failed for ${oauthId}:`, e);
+    return { oauthId, failed: e instanceof StartFolderError ? e.message : "could not start login" };
+  }
+}
+
 function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ started: boolean; url: string; output: string; code?: string }> {
   // P-PROV.3: a login ALIAS (`openai-codex-device`) files its credential under its target provider
   // (`openai-codex`), so every vault read and the failure note use the stored id; otherwise a successful
@@ -3320,7 +3352,8 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
     const urlRe = loginUrlPattern(oauthId);
     const scan = () => {
       if (riskAnswer !== undefined && /Type "yes"/.test(out + "\n" + err)) { writeAnswer(riskAnswer); riskAnswer = undefined; }
-      const m = (out + "\n" + err).match(urlRe);
+      // Each stream on its own: joined, the end of one would pass for the end of an address cut by a chunk.
+      const m = out.match(urlRe) ?? err.match(urlRe);
       if (!m?.[1]) return;
       if (!codes) { finish(m[1]); return; }
       if (codes.code) { finish(m[1]); return; }
@@ -3376,6 +3409,11 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   workspaceChanged,
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
+  authBroker: brokerPlan,
+  authSeen: () => ({
+    current: [chosenModel(), lastChatModel()],
+    ...(PREVIOUS_RUN_VERSION && PREVIOUS_RUN_VERSION !== APP_VERSION ? { upgradedFrom: PREVIOUS_RUN_VERSION } : {}),
+  }),
   securityEvent: emitSecurityEvent,
   goalBlocked: (b) => backend.goalBlocked(b),
   pdfText: pdfTextReply,
@@ -6719,18 +6757,11 @@ return Bun.serve({
         // it so the device URL surfaces. Other providers don't read a leading prompt, so leave it undefined.
         // Issue #722: a risk-gated login (Antigravity CLI) starts ONLY with the user's explicit `acceptRisk`
         // from the visible warning; then the broker's `Type "yes"` prompt is answered with exactly that.
-        // P-ULTRA.1 (ADR-0808): a login CUI lockdown refuses (the Google AI Ultra plan) never starts under the
-        // lock, whatever the body says; the refusal is audited like any lockdown egress block.
-        const lockRefusal = lockdownLoginRefusal(id, asksageOnly() || managedAsksageOnly());
-        if (lockRefusal) {
-          emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "oauth-cui-lockdown", reason: `sign-in ${id} refused under CUI lockdown`.slice(0, 200) });
-          return json({ ok: false, error: lockRefusal });
-        }
-        const resolved = await resolveOauthPromptAnswer(id, body);
-        if (!resolved.ok) return json({ ok: false, error: resolved.error });
+        const gate = await oauthLoginGate(id, body);
+        if ("error" in gate) return json({ ok: false, error: gate.error });
         if (isRiskGatedLogin(id)) srv.timeout(req, 0); // the first run fetches Google's agy CLI; can outlast the 60 s idle limit
         // omp owns the secure OAuth flow; the broker stays alive + drained until the callback lands.
-        return json({ ok: true, data: await startOauthBroker(id, resolved.answer) });
+        return json({ ok: true, data: await startOauthBroker(id, gate.answer) });
       }
       // Issue #722: the exact account-risk warning a risk-gated sign-in will ask the user to accept, read from
       // omp (`loginRiskWarning`), or LUCID's fixed copy flagged `source: "fallback"` when omp's text is unreadable.

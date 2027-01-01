@@ -6,8 +6,15 @@
 //! group `settings` and passes its requests on otherwise. The provider table is `sign_in_providers.json`, which the
 //! tests hold against `desktop/auth_status.ts`.
 //!
-//! Removing and switching an account, signing in and out at a provider and `GET /api/auth` stay with the TypeScript
-//! engine: they need the running agent or what that engine holds in memory.
+//! Signing in and out at a provider and `GET /api/auth` are the group `provider-sign-in` ([`ProviderSignIns`]).
+//! Removing and switching an account stay with the TypeScript engine: they need the running agent.
+
+mod broker;
+mod provider;
+
+pub(crate) use broker::Plan;
+pub use provider::ProviderSignIns;
+pub(crate) use provider::Seen;
 
 use std::fmt;
 use std::sync::{Arc, LazyLock};

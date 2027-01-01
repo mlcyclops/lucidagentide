@@ -667,6 +667,19 @@
       "files": []
     },
     {
+      "name": "provider-sign-in",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/auth",
+        "POST /api/auth/logout",
+        "POST /api/auth/oauth",
+        "POST /api/auth/oauth-code"
+      ],
+      "lent": ["GET /api/auth", "POST /api/auth", "POST /api/auth/logout", "POST /api/auth/oauth", "POST /api/auth/oauth-code"],
+      "files": []
+    },
+    {
       "name": "agent-builder",
       "step": 4,
       "owner": "rust",
@@ -715,11 +728,7 @@
         "ANY /api/attention",
         "ANY /api/attention/ack",
         "ANY /api/audit",
-        "ANY /api/auth",
         "ANY /api/auth/login-warning",
-        "POST /api/auth/logout",
-        "POST /api/auth/oauth",
-        "POST /api/auth/oauth-code",
         "GET /api/automations",
         "POST /api/automations",
         "POST /api/automations/delete",
@@ -894,6 +903,8 @@
         "ANY /internal/agent/prepare",
         "ANY /internal/agent/restart",
         "ANY /internal/attachments/pdf",
+        "ANY /internal/auth/broker",
+        "ANY /internal/auth/seen",
         "ANY /internal/busy",
         "ANY /internal/chat/answer",
         "ANY /internal/chat/ask",

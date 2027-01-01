@@ -437,15 +437,32 @@ own lock holds them apart, and both wait 2 s for it. `src/settings/sign_in_provi
 `auth_status.ts`; the differential tests compare every row.
 
 Staying with the TypeScript engine (group `center`): `/api/accounts/remove` and `switch`, which must ask the running
-agent whether it is busy and change the credential in the same step, then restart it in its session; `/api/auth`, which
-tells what that engine holds in memory about failed sign-ins and updates; `/api/auth/oauth`, `oauth-code` and
-`login-warning`, which run omp or read its modules; `/api/auth/logout`, which runs `omp auth-broker logout`.
+agent whether it is busy and change the credential in the same step, then restart it in its session;
+`/api/auth/login-warning`, whose words come from omp's modules.
 
 Differences: clearing a key whose variable the engine was started with is passed to the engine, which also removes the
 variable from itself; a later answer of this program still shows that variable until the next start. A new key under a
 name no provider has and the engine reserves is stored but not put into the environment. A new account's key is named
 in the vault `account:<id>@<random>` and the file says so (`keyRef`), where the TypeScript owner keeps the implied name;
 both engines read both. A save that fails says "Nothing was saved: ..." as in the group `settings`.
+
+## The group `provider-sign-in`
+
+The built-in table gives it to this program (`src/settings/sign_in/provider.rs`, `broker.rs`). It answers
+`GET /api/auth`, `/api/auth/oauth`, `oauth-code` and `logout`. It writes the settings, so all its routes are lent as
+those of `sign-in`. It runs `omp auth-broker login <id>` itself and keeps in memory the programs that run and why the
+last sign-in of a provider failed, so a change of the owner of `settings` in the middle of a sign-in leaves the
+TypeScript engine without them. The programs end with this one.
+
+Two things come from the TypeScript engine, which is asked per request. `/internal/auth/broker` says whether a sign-in
+may start (CUI lockdown, which it audits, and the acceptance of a risk-gated login) and gives the program, its folder
+and its environment as that engine would start it. `/internal/auth/seen` gives the model chosen, the model used last
+and the version that ran before; without an answer `GET /api/auth` notes no lost sign-in this time.
+
+Differences: a program that ended is noticed by looking every 20 ms; the output of a program that it started and that
+holds its pipes open is waited for 500 ms. Of each stream the last 256 KiB are kept, where the TypeScript engine keeps
+all. A logout whose omp cannot be started still removes the credential, in both. `GET /api/auth` looks once for the
+sign-ins when asked; the look at the start of the program stays with the TypeScript engine, which makes it too.
 
 ## The group `workspace`
 

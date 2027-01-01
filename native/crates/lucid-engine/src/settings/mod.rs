@@ -67,7 +67,8 @@ use crate::log::log;
 use crate::usage::{git_exe, js};
 use crate::workspace::Workspace;
 use agent::{Agent, Internal, Reminder};
-pub use sign_in::SignIn;
+pub(crate) use sign_in::{Plan as SignInPlan, Seen as SignInSeen};
+pub use sign_in::{ProviderSignIns, SignIn};
 
 /// What the group is given at the start.
 #[expect(

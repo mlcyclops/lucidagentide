@@ -50,6 +50,8 @@ export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
 export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
+export const AUTH_BROKER = "/internal/auth/broker";
+export const AUTH_SEEN = "/internal/auth/seen";
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
@@ -130,7 +132,23 @@ export interface InternalCalls {
   /** One completion of the model, under the same pin, lockdown and fallbacks as this engine's own. "" on any failure.
    *  `signal` aborts it: the caller closed the connection. */
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
+  /** Whether a sign-in or sign-out at a provider may start, and how its program is started. */
+  authBroker(verb: "login" | "logout", body: Record<string, unknown>): Promise<BrokerPlan>;
+  /** What `GET /api/auth` of the Rust engine cannot know: the models the user is on (chosen, then last used) and the
+   *  version that ran before this one. */
+  authSeen(): { current: string[]; upgradedFrom?: string };
 }
+/** A refusal, why the program could not be made ready, or the program: its argv, folder and environment. */
+export type BrokerPlan = { oauthId: string } & (
+  | { refused: string }
+  | { failed: string }
+  | { argv: string[]; cwd: string; env: Record<string, string | undefined>; answer: string | null; riskGated: boolean; urlHost: string | null; developerMode: boolean }
+);
+function authBroker(calls: InternalCalls, { verb, body }: Record<string, unknown>): Promise<Response> | Response {
+  if ((verb !== "login" && verb !== "logout") || typeof body !== "object" || body === null) return bad("not a sign-in");
+  return calls.authBroker(verb, body as Record<string, unknown>).then(done);
+}
+
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
@@ -295,6 +313,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_FOLDERS: run = ({ rx, rw }) => isTexts(rx) && isTexts(rw) ? done(calls.chatFolders({ rx, rw })) : bad("no folders"); break;
     case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;
+    case AUTH_BROKER: run = (body) => authBroker(calls, body); break;
+    case AUTH_SEEN: run = () => done(calls.authSeen()); break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;

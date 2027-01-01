@@ -75,7 +75,7 @@ use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
-use lucid_engine::settings::{self, SettingsGroup, SignIn};
+use lucid_engine::settings::{self, ProviderSignIns, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
@@ -287,6 +287,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
+    // Ended when this function ends.
+    let mut _sign_ins = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -346,6 +348,12 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
+            let provider_sign_ins = Arc::new(ProviderSignIns::new(
+                Arc::clone(&own),
+                served.clone(),
+                calls.clone(),
+            ));
+            _sign_ins = Some(StopSignIns(Arc::clone(&provider_sign_ins)));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
@@ -361,6 +369,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             );
             locals.push(workspaces);
             locals.push(sign_in);
+            locals.push(provider_sign_ins);
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door
@@ -748,6 +757,15 @@ struct StopWhisper(Arc<Voice>);
 impl Drop for StopWhisper {
     fn drop(&mut self) {
         self.0.stop_whisper();
+    }
+}
+
+/// Ends the sign-in programs of the group `provider-sign-in` when dropped.
+struct StopSignIns(Arc<ProviderSignIns>);
+
+impl Drop for StopSignIns {
+    fn drop(&mut self) {
+        self.0.shut_down();
     }
 }
 
