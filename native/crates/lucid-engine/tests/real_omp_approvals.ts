@@ -8,7 +8,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, lucid, REPO, until, type Door } from "./real_common.ts";
+import { check, lucid, REPO, type Door } from "./real_common.ts";
 import { model, no, order, say as talk, useModel, yes, type Answer, type Call, type Turn } from "./real_model.ts";
 
 type Owner = "rust" | "typescript";
@@ -196,7 +196,7 @@ await L.run(async () => {
   for (const owner of ["typescript", "rust"] satisfies Owner[]) {
     console.log(`\n${owner}`);
     await L.give(door, { chat: owner });
-    await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
+    await L.chatWith(owner);
     for (const part of (PART ? [kinds, own, rules, tools] : [kinds, programs, shown, long, own, rules, tools, guests])) await part().catch((e: unknown) => {
       failed.push(`${owner}: ${e}`.slice(0, 3000));
       console.log(failed.at(-1));

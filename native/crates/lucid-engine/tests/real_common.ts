@@ -154,6 +154,13 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
         door.stdin.write("owners\n");
         await door.stdin.flush();
       },
+      /** Waits until `owner` answers for the chat. During a change of owner the front door refuses, also without a date. */
+      async chatWith(owner: "rust" | "typescript"): Promise<void> {
+        await until(`the ${owner} engine to have the chat`, async () => {
+          const status = await ask("GET", "/api/chat/status");
+          return status.ok && status.headers.has("date") === (owner === "typescript");
+        });
+      },
       /** Asks the engine itself, past the front door. */
       direct(path: string): Promise<Response> {
         const { socket }: { socket: string } = JSON.parse(readFileSync(join(data, `lucid-front-door-${port}.json`), "utf8"));

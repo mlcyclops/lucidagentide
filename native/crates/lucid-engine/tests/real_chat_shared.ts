@@ -257,7 +257,7 @@ async function leaveNote(text: string): Promise<void> {
 async function give(door: Door, owner: Owner): Promise<void> {
   await L.give(door, { chat: owner });
   // Only an answer of the engine has a date.
-  await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
+  await L.chatWith(owner);
   await until("the engine", async () => (await L.ask("GET", "/api/health")).ok);
 }
 

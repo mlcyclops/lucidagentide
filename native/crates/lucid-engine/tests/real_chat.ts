@@ -408,8 +408,7 @@ await L.run(async () => {
   const kept: Partial<Record<Owner, { said: Record<string, unknown>; sent: unknown[] }>> = {};
   for (const owner of ["typescript", "rust"] satisfies Owner[]) {
     await L.give(door, { chat: owner });
-    // Only an answer of the engine has a date.
-    await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
+    await L.chatWith(owner);
     kept[owner] = await scenario(owner);
   }
   const [theirs, ours] = [kept.typescript!, kept.rust!];
