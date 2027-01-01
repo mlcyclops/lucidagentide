@@ -101,7 +101,22 @@ jobs:
       - name: ShellCheck
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
       # Every test target: the binary's unit tests, tests/ (console assets, deploy scripts, release scans).
-      - run: cargo test --locked
+      # Cargo only notes down the test programs; `xtask test-queue` runs them, one at a time as cargo would,
+      # and runs a failed one once more: one that passes there is named as unsteady in the job's summary.
+      # Doc tests run at once, as always.
+      - name: choose the test runner
+        id: tests
+        run: cargo run -q --locked --manifest-path ../Cargo.toml -p xtask -- affected
+      - name: cargo test
+        shell: bash
+        env:
+          RUNNER_CONFIG: ${{ steps.tests.outputs.config }}
+          QUEUE: ${{ steps.tests.outputs.queue }}
+        run: |
+          built=0
+          cargo --config "$RUNNER_CONFIG" test --locked --no-fail-fast || built=$?
+          cargo run -q --locked --manifest-path ../Cargo.toml -p xtask -- test-queue "$QUEUE" 1
+          exit "$built"
       # The release tool's offline checks (the native drill needs a release build and runs in release-check).
       - run: python3 -B -m unittest discover -s deploy -p 'test_meet_release.py'
       - run: cargo build --locked --bin lucid-relay --features dev-license

@@ -414,13 +414,14 @@ async fn the_rust_parts_answer_as_the_typescript_ones() {
         .collect();
     assert_eq!(json!(policies), ts["csp"]);
 
-    let canonical = std::fs::canonicalize(&web_root).expect("the web root");
     for (path, theirs) in paths.iter().zip(ts["web"].as_array().expect("a list")) {
-        let ours = resolve_web_file(&package, &web_root, "index.html", path).map(|file| {
-            let inside = file.strip_prefix(&canonical).expect("in the root");
-            inside.to_string_lossy().replace('\\', "/")
-        });
-        assert_eq!(&json!(ours), theirs, "{path:?}");
+        // The same file, not the same spelling: where case does not tell two names apart, TypeScript answers with the
+        // name as it was asked for and this engine with the file's own.
+        let theirs = theirs
+            .as_str()
+            .map(|name| std::fs::canonicalize(web_root.join(name)).expect("TypeScript's file"));
+        let ours = resolve_web_file(&package, &web_root, "index.html", path);
+        assert_eq!(ours, theirs, "{path:?}");
     }
 
     assert_eq!(json!(versions.map(is_dev_version)), ts["dev"]);

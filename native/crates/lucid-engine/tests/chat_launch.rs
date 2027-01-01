@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lucid_base::common_lock::group_lock;
 use lucid_base::processes::pid_alive;
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::session_args::{self, chat_session};
@@ -1597,9 +1598,14 @@ async fn a_session_kept_to_the_locked_routes_opens_no_public_site() {
     // The person marks this session as one that searches.
     let session = audit[0]["sessionId"].as_str().expect("an id");
     let kept = bench.root().join("data/lucid-gui.json");
+    // Under the lock of the file, as everybody who writes it: the chat writes down omp's lists in the background, and
+    // a save that is under way would put its older copy over the mark.
+    let writing = group_lock(&bench.root().join("data"), "settings-file", HANG);
+    let writing = writing.expect("a lock file").expect("the chat lets go");
     let mut now = file(kept.clone(), |_| true).await;
     now["sessionModes"] = json!({ session: "search" });
     fs::write(kept, now.to_string()).expect("written");
+    drop(writing);
     let visit = json!({ "text": "visit" });
     let (mut window, site) = card(addr, "/api/chat", &visit).await;
     assert!(choose(addr, &site, "egress:allow-once").await);
