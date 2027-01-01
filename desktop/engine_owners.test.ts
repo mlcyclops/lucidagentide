@@ -753,7 +753,8 @@ describe("internal calls", () => {
     const own = agents()[0]!.env;
     const links = Object.keys(own).filter((k) => /^LUCID_\w+_URL$/.test(k) && own[k]!.includes(agentToken));
     expect(links).toContain("LUCID_CHECKOUT_WRITE_URL");
-    expect(Object.fromEntries(Object.entries(prepared.env))).toEqual(Object.fromEntries([...links, "LUCID_IMG2THREEJS", "LUCID_SECRET_REQUEST_URL", "LUCID_SECRET_REQUEST_TOKEN"].map((k) => [k, own[k]!])));
+    expect(Object.fromEntries(Object.entries(prepared.env))).toEqual(Object.fromEntries([...links, "LUCID_IMG2THREEJS"].map((k) => [k, own[k]!])));
+    expect(own.LUCID_SECRET_REQUEST_TOKEN).toBeDefined(); // that token is for this engine's agent alone
     expect((await call(AGENT_PREPARE, { workspace: broken })).status).toBe(500);
 
     // Whether an agent has a session open, and why omp may not end.

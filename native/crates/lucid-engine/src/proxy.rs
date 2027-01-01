@@ -1223,7 +1223,7 @@ impl FrontDoor {
         let (Some(chat), Some(plan)) = (self.chat.as_ref(), plan) else {
             return Err(Refusal::NotServed);
         };
-        if !chat.opens(asked.token) {
+        if !chat.opens(plan, asked.token) {
             return Err(Refusal::Unauthorized);
         }
         Ok(self.answer_chat(chat, plan, request))

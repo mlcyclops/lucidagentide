@@ -275,6 +275,15 @@ function jobOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "exec", type, decision, severity, tool, reason };
 }
 
+/** What became of a wish of the Rust engine's chat for a secret: the event secret_intake.ts records for one of this
+ *  engine. Names only. */
+function secretOf(b: Record<string, unknown>): SecurityEventInput | null {
+  const { type, tool, decision, reason } = b;
+  if (type !== "secret_intake" || tool !== "request_secret" || !isReason(reason)) return null;
+  if (decision !== "allow" && decision !== "block" && decision !== "prompt") return null;
+  return { category: "approval", type, decision, severity: decision === "block" ? "low" : "info", tool, reason };
+}
+
 /** The preview panel of the Rust engine started an app at the user's click. */
 function launchOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, tool, reason } = b;
@@ -398,7 +407,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case SECURITY_EVENT: run = (body) => {
       const stopped = body.type === "loop_block" ? goalBlockOf(body) : null;
       if (stopped) { calls.goalBlocked(stopped); return done(); }
-      const one = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? jobOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId);
+      const one = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? jobOf(body) ?? secretOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId);
       const events = one ? [one] : reviewsOf(body);
       if (!events) return bad("not a security event");
       for (const e of events) calls.securityEvent(e);

@@ -23,6 +23,7 @@ use super::beside::Beside;
 use super::config::{Chosen, Lists};
 use super::launch::{Launcher, models_of};
 use super::link::Link;
+use super::secrets::Intake;
 use crate::internal::{CallError, ChatAsk, CreatorMode, EndedTurn, Ran};
 use crate::log::log;
 
@@ -36,6 +37,8 @@ pub struct Host {
     pub(super) beside: Arc<Beside>,
     pub(super) approvals: Arc<Approvals>,
     pub(super) link: Arc<Link>,
+    /// What the agent asks the user to type.
+    pub(super) secrets: Arc<Intake>,
 }
 
 impl fmt::Debug for Host {
@@ -56,6 +59,7 @@ impl Host {
             beside: Arc::default(),
             approvals: Arc::default(),
             link: Arc::default(),
+            secrets: Arc::default(),
         }
     }
 
@@ -148,6 +152,7 @@ impl App for Host {
     }
 
     fn began(&self, session: &str, say: Say) {
+        self.secrets.turn(say.clone());
         self.turn_began(session, say);
     }
 

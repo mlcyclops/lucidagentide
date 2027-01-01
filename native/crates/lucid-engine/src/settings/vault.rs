@@ -258,6 +258,43 @@ pub(super) fn put(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     })
 }
 
+/// What the dialog of a secret that an agent asks for needs of the vault (`desktop/secret_intake.ts`).
+impl SettingsGroup {
+    /// The ref a value for `env` or `label` lands under, in `workspace` or for every one.
+    pub(crate) fn secret_ref(
+        &self,
+        env: &str,
+        workspace: Option<&str>,
+        label: &str,
+    ) -> Result<String, String> {
+        derived(&self.vault, env, workspace, label)
+    }
+
+    /// The entry under `reference`, as it is named to a person: its label and how its value ends.
+    pub(crate) fn held_secret(&self, reference: &str) -> Option<String> {
+        let held = self
+            .vault
+            .list()
+            .into_iter()
+            .find(|m| m.reference == reference)?;
+        Some(match held.last4 {
+            Some(last4) if !last4.is_empty() => format!("{} (ends in {last4})", held.label),
+            _ => held.label,
+        })
+    }
+
+    /// Stores what the user typed into that dialog, and gives the entry without its value.
+    pub(crate) fn store_secret(&self, input: &VaultPut<'_>) -> Result<Value, String> {
+        self.listen();
+        let entry = stored(self.vault.put(input).map_err(|e| cut(&e, 200))?);
+        self.agent.reload_credentials();
+        Ok(json!({
+            "stored": true, "ref": entry.reference, "kind": entry.kind.as_str(), "label": entry.label,
+            "envName": entry.env_name, "last4": entry.last4,
+        }))
+    }
+}
+
 pub(super) fn rotate(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     if !asked.post() {
         return Err(other_method().into());

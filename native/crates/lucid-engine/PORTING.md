@@ -953,6 +953,15 @@ The agent's own tools have a token of this program, made anew at each start of t
 sent into a turn and say what omp still works on (`/api/agent/open-work`); their other calls go on to the TypeScript
 engine, marked as the chat's.
 
+`src/chat/secrets.rs` answers `/api/secret/*` but `manager`: `desktop/secret_intake.ts` (blob
+`cd3a021509253c6a7718bba52ca6e0a170690107`) and `desktop/secret_routes.ts` (blob `af13a0483ef67dcb4ea21901f9447f298aeea808`). Each start of the chat's agent gets a
+token of its own in `LUCID_SECRET_REQUEST_TOKEN`, which the extension takes out of its environment again; a lane gets
+none. The dialog is an event of the turn (`secret-request`), and a request ends with its turn. The value goes into the
+vault through `SettingsGroup`; the text-file fallback is `lucid_vault::secret_fallback`. The audit goes through
+`/internal/security/event` (`secret_intake`). `bun tests/real_secrets.ts` runs it with the real omp. On purpose
+different: a request ends with the turn that asked, also when the dialog is still open (TypeScript keeps it for up to
+10 minutes), and the token is new at each start of the agent (TypeScript: at each start of the engine).
+
 `src/chat/idle.rs` ends an omp that nobody needed for 10 minutes (`ompWork` and `turnEnded` of `desktop/lean_start.ts`,
 blob `15221f0935bc4073c669c736baa454239096122f`) and looks at the processes of a call that says nothing. Whatever it
 cannot learn keeps omp. The TypeScript engine says what only it knows (`/internal/chat/needed`): a guest, a goal, an
@@ -1082,8 +1091,7 @@ matters, and the two YAML readers differ on some files that are broken. The fold
 
 The dialog's question about another secrets manager (`src/settings/manager_question.rs`). It is of the group `settings`
 because a manager named with the enterprise add-on becomes a vault destination in the settings file. The other
-`/api/secret/*` routes stay with the TypeScript engine: a question that waits is held in its memory, the chat's turn
-shows the dialog, and the agent's request token is made by that engine when it starts the agent.
+`/api/secret/*` routes are of the group `chat` (see "The chat"): a question that waits belongs to the turn that asked.
 
 ## The groups `share-guest` and `share-host`
 

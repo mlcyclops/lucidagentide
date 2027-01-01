@@ -18,6 +18,7 @@ use super::config::{Fresh, NotMade};
 use super::host::Host;
 use super::idle::REPORT_MAX;
 use super::ownership::Whose;
+use super::secrets;
 use super::stream::Lines;
 use crate::internal::ChatAsk;
 use crate::local::Asker;
@@ -56,6 +57,8 @@ pub(crate) enum Plan {
     RecoveryState,
     Resume,
     Recover,
+    /// `/api/secret/*`.
+    Secret(secrets::Route, secrets::Method),
 }
 
 /// An answer, by how the TypeScript engine writes it.
@@ -199,6 +202,9 @@ impl ChatGroup {
 
     /// What a request of the group asks; `None` for one the group does not have.
     pub(crate) fn plan(method: &str, path: &str, query: Option<&str>) -> Option<Plan> {
+        if let Some(route) = secrets::Route::of(path) {
+            return Some(Plan::Secret(route, secrets::Method::of(method)));
+        }
         Some(match (method, path) {
             ("POST", "/api/chat") => Plan::Send,
             ("POST", "/api/chat/attach") => Plan::Attach,
@@ -232,8 +238,13 @@ impl ChatGroup {
         })
     }
 
-    /// Whether `token`, the request's `x-lucid-token`, opens the group's routes.
-    pub(crate) fn opens(&self, token: Option<&str>) -> bool {
+    /// Whether `token`, the request's `x-lucid-token`, opens the route of `plan`.
+    pub(crate) fn opens(&self, plan: Plan, token: Option<&str>) -> bool {
+        // Only the agent of the chat may ask for a secret: the token of the window does not, so that the card says who
+        // really asks.
+        if matches!(plan, Plan::Secret(secrets::Route::Request, _)) {
+            return self.host.launcher.may_ask_for_secrets(token);
+        }
         token_valid(token, &self.ui_token)
     }
 
@@ -268,6 +279,7 @@ impl ChatGroup {
     /// Ends the turn and the agent with everything it started. Blocks.
     pub fn shut_down(&self) {
         self.host.unlink();
+        self.host.secrets.end_all(&self.host.launcher);
         let chat = locked(&self.open).clone();
         if let Some(chat) = chat
             && !chat.shut_down()
@@ -293,6 +305,13 @@ impl ChatGroup {
             Plan::Resume => return self.resume(body),
             Plan::Recover => return self.recover(),
             Plan::OpenWork => return self.open_work(body),
+            Plan::Secret(route, method) => {
+                let asked = (route, method);
+                return self
+                    .host
+                    .secrets
+                    .answer(&self.host.launcher, chat, asked, body);
+            }
             Plan::NewSession if serde_json::from_slice::<Map<_, _>>(body).is_err() => {
                 return self.new_session(&Map::new());
             }
@@ -345,7 +364,8 @@ impl ChatGroup {
             | Plan::Health
             | Plan::RecoveryState
             | Plan::Resume
-            | Plan::Recover => Answer::internal_error(),
+            | Plan::Recover
+            | Plan::Secret(..) => Answer::internal_error(),
         }
     }
 

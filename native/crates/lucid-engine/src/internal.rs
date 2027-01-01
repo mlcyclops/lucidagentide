@@ -841,6 +841,35 @@ impl InternalCalls {
         self.record("/internal/security/event", what, &body).await
     }
 
+    /// Puts into the audit what became of the agent's wish for a secret: `prompt`, `allow` or `block`. `reason` has
+    /// names only.
+    pub(crate) async fn record_secret(
+        &self,
+        decision: &str,
+        reason: &str,
+    ) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Asked<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            tool: &'static str,
+            decision: &'a str,
+            reason: &'a str,
+        }
+        let body = Asked {
+            kind: "secret_intake",
+            tool: "request_secret",
+            decision,
+            reason,
+        };
+        self.record(
+            "/internal/security/event",
+            "a request for a secret".into(),
+            &body,
+        )
+        .await
+    }
+
     /// Puts a decision about a call of the agent into the audit. `Ok` as for [`Self::record_block`].
     pub(crate) async fn record_decision(&self, decision: &GateDecision) -> Result<(), CallError> {
         let what = format!("a decision about {}", decision.tool);

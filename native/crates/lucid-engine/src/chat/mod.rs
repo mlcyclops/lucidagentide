@@ -20,6 +20,7 @@ mod link;
 mod ownership;
 mod recovery;
 pub mod routes;
+mod secrets;
 pub mod stream;
 
 pub(crate) use beside::session_file;

@@ -204,7 +204,7 @@ import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 
 import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-UI.1 (ADR-0475): /api/vault/backup|restore
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
 import { handleMarketAuthRoutes } from "./market_auth_routes.ts"; // P-MARKET.AUTH2 (ADR-0684): /api/market/auth*, /api/market/receipts
-import { configureSecretRequestEndpoint, handleSecretRoutes, masterSecretRequestEnv, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
+import { configureSecretRequestEndpoint, handleSecretRoutes, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
 import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
 import { upsertVaultDestination } from "./vault_destinations.ts"; // ADR-0476 x ADR-0478: a remembered secrets manager becomes a destination
 import { vaultStartupCleanup } from "./vault_lifecycle.ts"; // security review: plaintext a dead engine left behind
@@ -3592,7 +3592,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     enforceOneActiveAccounts();
     const links = Object.entries(process.env).filter((e): e is [string, string] => /^LUCID_\w+_URL$/.test(e[0]) && !!e[1]?.includes(AGENT_TOKEN));
     const img = process.env.LUCID_IMG2THREEJS;
-    return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}), ...masterSecretRequestEnv() }, mcpServers: mcpServersForAcp() };
+    return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}) }, mcpServers: mcpServersForAcp() };
   },
   chatPreamble: async (session, creator) => {
     await recallFor(session);

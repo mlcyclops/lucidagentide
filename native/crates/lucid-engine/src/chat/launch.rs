@@ -55,6 +55,7 @@ use lucid_policy::lockdown_route::{EnclaveProviderRef, enclave_host_set};
 use lucid_policy::managed_config::{
     DangerKind, LoadedPolicy, PolicySources, danger_mode_allowed, load_policy, managed_asksage_only,
 };
+use lucid_session::util::slice_utf16;
 use lucid_settings::change::Object;
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::env_name_policy::may_hold_global_env;
@@ -62,12 +63,15 @@ use lucid_vault::meetings_hub::{
     HubRequest, HubResponse, HubTransport, HubTransportError, MeetingHub,
 };
 use lucid_vault::secret_fallback::HostEnv;
+use lucid_vault::vault_store::VaultPut;
 use lucid_vault::vault_store::VaultStore;
+use lucid_vault::vault_types::{VaultKind, VaultSource};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::runtime::Handle;
 
 use super::idle::{OPEN_WORK_SPAWN, OpenWork};
+use super::secrets;
 use crate::engine::TOKENS;
 use crate::internal::{Folders, InternalCalls, PreparedAgent};
 use crate::log::log;
@@ -148,6 +152,8 @@ pub struct Launcher {
     runtime: Handle,
     /// Opens this program's routes for the agent of the chat, and for nobody else.
     agent_token: Option<Secret>,
+    /// Lets the agent that was started last ask the user for a secret, and no other: not a lane.
+    secret_token: Mutex<Option<Secret>>,
     open_work: OpenWork,
     /// `<data root>/engine-chat`: the folder of the starts and the settings files written for them.
     folder: PathBuf,
@@ -260,6 +266,7 @@ impl Launcher {
             calls,
             runtime,
             agent_token: Secret::new().ok(),
+            secret_token: Mutex::default(),
             folder,
             providers,
             secrets,
@@ -300,6 +307,71 @@ impl Launcher {
     pub(super) fn is_agent(&self, token: &str) -> bool {
         let own = self.agent_token.as_ref();
         own.is_some_and(|own| token_valid(Some(token), own.expose()))
+    }
+
+    /// Whether `token` is the one the agent of the chat may ask for a secret with.
+    pub(super) fn may_ask_for_secrets(&self, token: Option<&str>) -> bool {
+        let own = self
+            .secret_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        own.as_ref()
+            .is_some_and(|own| token_valid(token, own.expose()))
+    }
+
+    /// The folder the user works in now.
+    pub(super) fn workspace(&self) -> Option<PathBuf> {
+        self.config.workspace.current().ok()
+    }
+
+    pub(super) fn host_env(&self) -> HostEnv {
+        HostEnv {
+            env: self.config.env.clone(),
+            ..HostEnv::current()
+        }
+    }
+
+    pub(super) fn secret_ref(
+        &self,
+        env: &str,
+        workspace: Option<&str>,
+        label: &str,
+    ) -> Result<String, String> {
+        self.settings.secret_ref(env, workspace, label)
+    }
+
+    pub(super) fn held_secret(&self, reference: &str) -> Option<String> {
+        self.settings.held_secret(reference)
+    }
+
+    /// Puts a value that the user gave into the vault.
+    pub(super) fn store_secret(
+        &self,
+        reference: &str,
+        value: &str,
+        kind: VaultKind,
+        label: &str,
+        workspace: Option<&str>,
+        env: Option<&str>,
+    ) -> Result<Value, String> {
+        self.settings.store_secret(&VaultPut {
+            label: Some(label),
+            workspace,
+            env_name: env,
+            ..VaultPut::new(reference, value, kind, VaultSource::AgentRequest)
+        })
+    }
+
+    /// A line of the audit: names, never values.
+    pub(super) fn audit_secret(&self, decision: &'static str, reason: &str) {
+        let (calls, reason) = (self.calls.clone(), slice_utf16(reason, 200).to_owned());
+        self.runtime.spawn(async move {
+            if let Err(e) = calls.record_secret(decision, &reason).await {
+                log(format_args!(
+                    "chat: a secret request is not in the audit: {e}"
+                ));
+            }
+        });
     }
 
     pub(super) fn home(&self) -> &Path {
@@ -822,6 +894,19 @@ impl Launcher {
         );
         if is_on(&now.values, "developerMode") {
             out.insert("LUCID_ASKSAGE_DEBUG".into(), "1".into());
+        }
+        if lane.is_none()
+            && let Some(own) = secrets::token()
+        {
+            out.insert(
+                "LUCID_SECRET_REQUEST_URL".into(),
+                format!("http://127.0.0.1:{port}/api/secret/request"),
+            );
+            out.insert("LUCID_SECRET_REQUEST_TOKEN".into(), own.expose().to_owned());
+            *self
+                .secret_token
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(own);
         }
         Ok(out)
     }
