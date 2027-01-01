@@ -4247,12 +4247,9 @@
    "replies": []
   }
  },
- "omp refuses both models": {
+ "omp refuses both models: its own answers, as nothing restricts the choice": {
   "case": {
-   "name": "omp refuses both models",
-   "ends": [
-    "Refused"
-   ],
+   "name": "omp refuses both models: its own answers, as nothing restricts the choice",
    "agent": {
     "refuse": [
      "p/new",
@@ -4273,66 +4270,7 @@
      "model": "p/new",
      "fallback": "p/old"
     }
-   ],
-   "differs": {
-    "why": "the model omp has set does not stand in for one that was asked for; here the answer is none",
-    "sent": [
-     {
-      "process": 0,
-      "method": "initialize",
-      "params": {
-       "protocolVersion": 1,
-       "clientCapabilities": {
-        "fs": {
-         "readTextFile": false,
-         "writeTextFile": false
-        }
-       }
-      }
-     },
-     {
-      "process": 0,
-      "method": "session/new",
-      "params": {
-       "cwd": "<root>/ws",
-       "mcpServers": []
-      }
-     },
-     {
-      "process": 0,
-      "method": "session/set_config_option",
-      "params": {
-       "sessionId": "s1",
-       "configId": "model",
-       "value": "p/new"
-      }
-     },
-     {
-      "process": 0,
-      "method": "session/set_config_option",
-      "params": {
-       "sessionId": "s1",
-       "configId": "model",
-       "value": "p/old"
-      }
-     },
-     {
-      "process": 0,
-      "method": "session/close",
-      "params": {
-       "sessionId": "s1"
-      }
-     }
-    ],
-    "answers": [
-     {
-      "text": "",
-      "phases": [
-       "starting"
-      ]
-     }
-    ]
-   }
+   ]
   },
   "ts": {
    "answers": [
@@ -4351,18 +4289,26 @@
     {
      "args": [
       "acp",
-      "-e",
+      "--cwd",
+      "<root>/ws",
+      "--trusted-extension",
       "<repo>/harness/omp/security_extension.ts",
-      "-e",
-      "<repo>/harness/omp/asksage_extension.ts",
-      "-e",
-      "<repo>/harness/omp/azure_entra_extension.ts",
-      "-e",
-      "<repo>/harness/omp/preview_extension.ts",
-      "-e",
+      "--trusted-extension",
+      "<repo>/harness/omp/convenience_extensions.ts",
+      "--trusted-extension",
       "<repo>/harness/omp/vault_redact_extension.ts",
+      "--trusted-extension",
+      "<repo>/harness/omp/session_guard_extension.ts",
+      "--lucid-extensions",
+      "asksage_extension,azure_entra_extension",
+      "--config",
+      "<root>/home/.omp/lucid-bash-rules-2721c175dbbf9646.json",
       "--config",
       "<repo>/harness/omp/acp_config.yml",
+      "--config",
+      "<repo>/harness/omp/cache_config.yml",
+      "--config",
+      "<repo>/harness/omp/browser_approval.yml",
       "--config",
       "<root>/home/.omp/lucid-judgment.yml",
       "--config",
@@ -4372,9 +4318,11 @@
       "--config",
       "<root>/home/.omp/lucid-per-call-model.yml",
       "--config",
-      "<root>/home/.omp/lucid-shopping.json"
+      "<root>/home/.omp/lucid-shopping.json",
+      "--config",
+      "<repo>/harness/omp/session_config.yml"
      ],
-     "cwd": "<root>/ws",
+     "cwd": "<root>/home/.config/LucidAgentIDE/omp-start",
      "env": {
       "LUCID_MODEL": "p/chat",
       "LUCID_IDENTITY": "<host>",
@@ -4424,6 +4372,146 @@
       "sessionId": "s1",
       "configId": "model",
       "value": "p/old"
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/prompt",
+     "params": {
+      "sessionId": "s1",
+      "prompt": [
+       {
+        "type": "text",
+        "text": "SYSTEM\n\nQ"
+       }
+      ]
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/close",
+     "params": {
+      "sessionId": "s1"
+     }
+    }
+   ],
+   "replies": []
+  }
+ },
+ "omp refuses the model and there is no fallback": {
+  "case": {
+   "name": "omp refuses the model and there is no fallback",
+   "agent": {
+    "refuse": [
+     "p/new"
+    ]
+   },
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "ok"
+     }
+    ]
+   },
+   "run": [
+    {
+     "ask": "Q",
+     "text_only": true,
+     "model": "p/new"
+    }
+   ]
+  },
+  "ts": {
+   "answers": [
+    {
+     "text": "ok",
+     "phases": [
+      "starting",
+      {
+       "model": null
+      },
+      "writing"
+     ]
+    }
+   ],
+   "starts": [
+    {
+     "args": [
+      "acp",
+      "--cwd",
+      "<root>/ws",
+      "--trusted-extension",
+      "<repo>/harness/omp/security_extension.ts",
+      "--trusted-extension",
+      "<repo>/harness/omp/convenience_extensions.ts",
+      "--trusted-extension",
+      "<repo>/harness/omp/vault_redact_extension.ts",
+      "--trusted-extension",
+      "<repo>/harness/omp/session_guard_extension.ts",
+      "--lucid-extensions",
+      "asksage_extension,azure_entra_extension",
+      "--config",
+      "<root>/home/.omp/lucid-bash-rules-3f03eb53b6049b9f.json",
+      "--config",
+      "<repo>/harness/omp/acp_config.yml",
+      "--config",
+      "<repo>/harness/omp/cache_config.yml",
+      "--config",
+      "<repo>/harness/omp/browser_approval.yml",
+      "--config",
+      "<root>/home/.omp/lucid-judgment.yml",
+      "--config",
+      "<root>/home/.omp/lucid-model-roles.yml",
+      "--config",
+      "<root>/home/.omp/lucid-result-window.yml",
+      "--config",
+      "<root>/home/.omp/lucid-per-call-model.yml",
+      "--config",
+      "<root>/home/.omp/lucid-shopping.json",
+      "--config",
+      "<repo>/harness/omp/session_config.yml"
+     ],
+     "cwd": "<root>/home/.config/LucidAgentIDE/omp-start",
+     "env": {
+      "LUCID_MODEL": "p/chat",
+      "LUCID_IDENTITY": "<host>",
+      "LUCID_IDENTITY_SOURCE": "workstation",
+      "LUCID_REPO": "<root>/ws",
+      "LUCID_JUDGE_LOCAL_PROVIDERS": "",
+      "LUCID_JUDGE_BANS": "",
+      "LUCID_VAULT_REDACT_NAMES": ""
+     }
+    }
+   ],
+   "sent": [
+    {
+     "process": 0,
+     "method": "initialize",
+     "params": {
+      "protocolVersion": 1,
+      "clientCapabilities": {
+       "fs": {
+        "readTextFile": false,
+        "writeTextFile": false
+       }
+      }
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/new",
+     "params": {
+      "cwd": "<root>/ws",
+      "mcpServers": []
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/set_config_option",
+     "params": {
+      "sessionId": "s1",
+      "configId": "model",
+      "value": "p/new"
      }
     },
     {

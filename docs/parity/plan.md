@@ -141,7 +141,7 @@ Waves run in order; everything inside a wave runs at once. U2 to U4 start after 
 | Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts`, `engine_boot.ts`, `gpu_watchdog.ts`, `renderer_watchdog.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
 | OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu, the credential vault handlers `lucid:credStore`, `lucid:credStoreFile`, `lucid:credRotate`, `lucid:credRotateFile`, `lucid:credList`, `lucid:credDelete`, `lucid:credEncryptionAvailable` over `safeStorage`, and the device unlock handlers `lucid:kgDeviceStatus`, `lucid:kgDeviceEnroll`, `lucid:kgDeviceUnlock`, `lucid:kgDeviceAuto`, `lucid:kgDeviceForget`; kg_device_unlock.ts itself is a `lucid-vault` row in modules.md), `preload.ts`, `attention_notifier.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
 | Spike: web content | preview iframe, plugin tab, agent browser window (`app.ts:826`, `:19069`, `main.ts:1172`) | | `lucid-webview/`; report becomes ADR-R002 | r630 (Linux, Windows runner), Mac (WKWebView) |
-| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts`, `preview_mute.ts` | | `lucid-webview/` | r630, after ADR-R002 |
+| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts`, `preview_mute.ts`, `preview_serve.ts` | | `lucid-webview/` | r630, after ADR-R002 |
 | Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
 | Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | none: ADR-R010 keeps both views | |
 | Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |
@@ -207,6 +207,7 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 
 ## Where the Rust code differs
 
+- The TypeScript app gives up a session start after 38 s (`SESSION_START_MS`). On a heavily loaded machine a start that slow may name no part of omp as the cause; that is accepted.
 - A sub-agent's shell command. The TypeScript engine's security gate sends it to the engine, which asks the user. The
   chat of the Rust engine has the same route. An agent card (lane) that Rust starts has none yet, and omp, which can ask
   nobody in a sub-agent, refuses the command. What

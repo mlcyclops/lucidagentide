@@ -233,7 +233,9 @@ export interface SignalFrame { t: "signal"; signal: SignalMessage }
  *  discipline as `WelcomeFrame.transcript`, so the phone folds it with the code it already has. */
 export interface LaneSyncFrame { t: "lane-sync"; lane: string; transcript: CollabTranscriptTurn[] }
 
-export type HostFrame = WelcomeFrame | EventFrame | StateFrame | OptionsFrame | UserTurnFrame | ByeFrame | ErrorFrame | LaneSyncFrame;
+/** The host does not know the guest on this connection: it says hello again. */
+export interface RejoinFrame { t: "rejoin" }
+export type HostFrame = WelcomeFrame | EventFrame | StateFrame | OptionsFrame | UserTurnFrame | ByeFrame | ErrorFrame | LaneSyncFrame | RejoinFrame;
 export type GuestFrame = HelloFrame | PromptFrame | AbortFrame | SetModelFrame | SetWorkspaceFrame | FleetPromptFrame | FleetStopFrame | FleetAnswerFrame | InterjectFrame | WatchFrame;
 export type LucidCollabFrame = HostFrame | GuestFrame | SignalFrame;
 

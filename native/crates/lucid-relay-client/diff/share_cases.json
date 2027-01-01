@@ -8,11 +8,11 @@
   ],
   "rules": [
     "Remembering: an IV is remembered only after its message decrypted. The check and the entry are one step across the relay and every direct channel: where decryption is asynchronous, check once more when it is done. A repeat does nothing.",
-    "The host remembers a hello with the right token, in a full set too, and every write. It remembers a refused write only below refusedSeenMessages. It remembers no hello without the token, no watch and no signal. A hello without the token does not lower the rights of a number that has them. The guest remembers every message.",
+    "The host remembers a hello with the right token, in a full set too, and every write. It remembers a refused write only below refusedSeenMessages. It remembers no hello without the token, no watch and no signal. Each hello says anew what a number may do, with the token or without. The guest remembers every message.",
     "Full set of the host: the stop and lane stop of an edit guest still work, other writes are refused with `message limit`, and the host's user is told once. Full set of a guest: it joins again.",
     "Every share needs a fresh room key. A host never takes one it, or an earlier run, has used.",
     "wid: each write carries a random `wid` of at most widLength characters; a longer one counts as absent. A refusal for missing rights names the `wid` if the write was remembered. The guest sends the write it names again after its next welcome: only a prompt, stop or lane stop, only once, only when it is not older than writeAgainWithinMs. It shows every other refusal.",
-    "A new relay connection, a planned one too: the host forgets numbers, rights, watched lanes, pipes and held messages, then broadcasts `rejoin`. A write of a number it does not know gets the refusal `join again` and then a `rejoin`. So does a number at its failedFramesUntilLeft-th frame that does not decrypt, which counts as left and keeps its limits.",
+    "A new relay connection, a planned one too: the host forgets numbers, rights, watched lanes, pipes and held messages, then broadcasts `rejoin`. A relay that kept the room names the guests it kept (`peer-joined`) before it answers the first ping; each one named is back with its number, right and watched lane, and the rest are gone. A write of a number it does not know gets the refusal `join again` and then a `rejoin`. So does a number at its failedFramesUntilLeft-th frame that does not decrypt, which counts as left and keeps its limits.",
     "rejoin at a guest: over the relay, first close the direct channel and make a new one, then say hello over the relay. Over the direct channel, say hello there. A hello without a welcome is repeated after each of helloAgainMs, counted from the hello before it.",
     "Planned replacement: before the new socket takes over, read the old one until it has nothing more, for at most the rest of this pump and one whole further one. Those messages count in the old room. What comes later on the old socket or an old direct channel is not even decrypted.",
     "A guest that was welcomed and got no `bye` dials again after 4001 and 4004, with the usual waits, until hostReturnMs after the first of them. Any other guest stops.",
@@ -155,12 +155,12 @@
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
       {"do": "expect", "prompts": ["x"], "watched": true, "limitTold": 0}
     ]},
-    {"name": "a hello without the token never lowers what the number has", "rule": 1, "role": "host", "steps": [
+    {"name": "each hello says anew what a number may do", "rule": 1, "role": "host", "steps": [
       {"do": "open"},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
-      {"do": "expect", "prompts": ["x"], "guests": [[1, "edit"]], "welcomes": 2}
+      {"do": "expect", "prompts": [], "guests": [[1, "view"]], "welcomes": 2}
     ]},
     {"name": "the start of a message does not keep the message out", "rule": 1, "role": "host", "steps": [
       {"do": "open"},

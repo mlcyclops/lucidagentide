@@ -17,7 +17,8 @@
 //! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`, [`attachments`] the
 //! group `attachments`, [`agents`] the group `agent-builder`. [`design_doc`] is the group `design-doc`, [`kgw_reads`] the
 //! group `kgw-reads`, [`creator_reads`] the group `creator-reads` and [`meetings`] the group `meetings`. [`personal`] is
-//! the group `personal`: the personal knowledge graph, whose keys never leave this program.
+//! the group `personal`: the personal knowledge graph, whose keys never leave this program. [`browser_relay`] is the
+//! group `browser-relay`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -32,11 +33,16 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod agent_sender;
 pub mod agents;
+pub mod app_facts;
 pub mod attachments;
 pub mod boards;
+pub mod browser;
+pub mod browser_relay;
 pub mod bundled;
 pub mod chat;
+pub mod chat_files;
 pub mod codegraph;
 pub mod compare;
 pub mod controller;
@@ -47,16 +53,19 @@ pub mod engine;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
+pub mod file_body;
 pub mod fleet;
 pub mod folders;
 pub mod git_ai;
 pub mod goals;
 mod health;
 pub mod history;
+pub mod image_edit;
 pub mod incidents;
 pub mod internal;
 pub mod jobs;
 pub mod kgw_reads;
+pub mod left_out;
 mod line;
 pub mod link;
 pub mod local;
@@ -70,12 +79,17 @@ pub mod owner_switch;
 pub mod owners;
 pub mod parent;
 pub mod personal;
+pub mod plugins;
 pub mod preview_files;
+pub mod preview_relay;
 pub mod proof;
 pub mod proxy;
 pub mod reports;
+pub mod security_review;
 pub mod settings;
 pub mod settings_link;
+pub mod share;
+pub mod side;
 pub mod skills;
 pub mod start_line;
 pub mod system;
@@ -83,5 +97,8 @@ pub mod usage;
 pub mod voice;
 pub mod workspace;
 pub mod workspaces;
+
+/// As long as `desktop/dev.ts` gives its scanner for one text.
+pub(crate) const SCAN_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 use log::log;

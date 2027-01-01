@@ -19,7 +19,7 @@ A source checkout, a preview (the channel `parts.json` names, on whatever port `
 `updateChannel: managed` start no update loop at all, so they make no request and About has no button.
 
 `cargo xtask package --release` writes the word into each package: `LucidAgent-Setup.exe` (`nsis`),
-`LucidAgent-win-x64.msi` (`msi`), `LucidAgent-mac-arm64.zip` (`mac-zip`), `LucidAgent-x86_64.AppImage`
+`LucidAgent-<version>-x64.msi` (`msi`), `LucidAgent-mac-arm64.zip` (`mac-zip`), `LucidAgent-x86_64.AppImage`
 (`appimage`), the `.deb` and the `.rpm`. The test
 `every_package_updates_itself_or_says_where_to_get_the_new_version` runs each of them against the feed that
 command's own writer makes.

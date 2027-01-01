@@ -276,6 +276,47 @@ async fn every_read_is_that_of_typescript() {
 }
 
 #[tokio::test]
+async fn the_frame_alone_takes_the_token_in_its_address() {
+    let home = Folder::new();
+    lay(&home.0);
+    let door = front(&home.0).await;
+    let page = escaped(home.0.join("ws/a.html").to_str().expect("text"));
+    let serve = format!("/api/preview/serve?path={page}");
+
+    let (status, headers, body) = Conn::open(door.addr)
+        .await
+        .ask(format!(
+            "GET {serve}&t={TOKEN} HTTP/1.1\r\nHost: {}\r\n\r\n",
+            door.addr
+        ))
+        .await;
+    assert_eq!(status, 200);
+    let head = format!("{headers:?}").to_ascii_lowercase();
+    assert!(
+        head.contains("connect-src 'none'") && head.contains("nosniff"),
+        "{head}"
+    );
+    assert!(String::from_utf8_lossy(&body).contains("<p>hi</p>"));
+
+    assert_eq!(send(&door, "GET", &serve, "", "").await.0, 403);
+    assert_eq!(
+        send(&door, "GET", &format!("{serve}&t=other"), "", "")
+            .await
+            .0,
+        403
+    );
+    let probe = format!("/api/preview/probe?path={page}&t={TOKEN}");
+    assert_eq!(send(&door, "GET", &probe, "", "").await.0, 403);
+
+    // A ticket and a markdown file go to the engine, of which none listens here.
+    let ticketed = format!("{serve}&k={}", "0".repeat(32));
+    assert_eq!(send(&door, "GET", &ticketed, "", "").await.0, 503);
+    let report = escaped(home.0.join("ws/n.MD").to_str().expect("text"));
+    let markdown = format!("/api/preview/serve?path={report}");
+    assert_eq!(send(&door, "GET", &markdown, TOKEN, "").await.0, 503);
+}
+
+#[tokio::test]
 async fn an_image_page_is_the_one_typescript_writes() {
     let home = Folder::new();
     let ws = home.0.join("ws");

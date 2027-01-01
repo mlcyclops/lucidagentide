@@ -117,13 +117,19 @@ fn text(p: &Path) -> &str {
     p.to_str().expect("text")
 }
 
+/// A module as Bun loads it: Windows' `canonicalize` answers in the `\\?\` form, which Bun cannot.
+fn bun_path(module: &Path) -> String {
+    let real = fs::canonicalize(module).expect("module");
+    lucid_workspace::agent_folder::plain(real.to_str().expect("text").to_owned())
+}
+
 /// What the TypeScript module answers: `script` sees `input` and `ts`.
 fn typescript(scratch: &Scratch, script: &str, input: &Value) -> Value {
     let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/lane_worktree.ts");
     let file = scratch.0.join("ask.ts");
     let head = format!(
         "const ts = await import({});\nconst input = JSON.parse(await Bun.file({}).text());\n",
-        json!(fs::canonicalize(module).expect("module")),
+        json!(bun_path(&module)),
         json!(scratch.0.join("input.json")),
     );
     fs::write(scratch.0.join("input.json"), input.to_string()).expect("input");
@@ -299,9 +305,15 @@ impl Side {
     fn told(&self) -> Value {
         let mut told = serde_json::to_string(&self.seen).expect("json");
         let base = text(&self.scratch.0);
-        told = told.replace(base, "BASE");
-        // The record's paths are written with backslashes on every platform.
-        told = told.replace(&base.replace('/', "\\\\"), "BASE");
+        // git answers with forward slashes and the record's paths are written with backslashes, on every platform.
+        for spelling in [
+            base.to_owned(),
+            base.replace('\\', "/"),
+            base.replace('/', "\\"),
+        ] {
+            let in_json = serde_json::to_string(&spelling).expect("json");
+            told = told.replace(&in_json[1..in_json.len() - 1], "BASE");
+        }
         for (i, chance) in self.chance.iter().enumerate() {
             told = told.replace(chance, &format!("CHANCE{i}"));
         }
@@ -538,7 +550,9 @@ fn kept_worktrees(side: &mut Side) {
 #[test]
 fn the_same_plans() {
     let scratch = Scratch::new("wt-plan");
-    let root = "/work/My Repo";
+    // A folder of Windows has a drive; a path without one gets the drive of this process there.
+    let drive = if cfg!(windows) { "C:" } else { "" };
+    let root = &format!("{drive}/work/My Repo");
     let names = [
         "UI polish",
         "Fix: the ../../ login bug!",
@@ -557,9 +571,9 @@ fn the_same_plans() {
         format!("{root}/..cache"),
         format!("{root}/a/.."),
         format!("{root}-sibling"),
-        "/work".to_owned(),
-        "/elsewhere/x".to_owned(),
-        "/work/my repo/src".to_owned(),
+        format!("{drive}/work"),
+        format!("{drive}/elsewhere/x"),
+        format!("{drive}/work/my repo/src"),
     ];
     let mut inputs = Vec::new();
     for (i, name) in names.iter().enumerate() {

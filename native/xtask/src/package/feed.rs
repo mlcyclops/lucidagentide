@@ -20,7 +20,19 @@ use sha2::{Digest as _, Sha512};
 use super::Result;
 
 /// Writes into `work` the feed file of each system that has a file among `files`.
-pub(super) fn write(work: &Path, files: &[PathBuf], version: &str, now: SystemTime) -> Result<()> {
+pub(crate) fn write(work: &Path, files: &[PathBuf], version: &str, now: SystemTime) -> Result<()> {
+    for (feed, text) in texts(files, version, now)? {
+        std::fs::write(work.join(feed), text).map_err(|e| format!("{feed}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The name and text of each feed file `files` give; `release-check` holds a finished set against them.
+pub(crate) fn texts(
+    files: &[PathBuf],
+    version: &str,
+    now: SystemTime,
+) -> Result<Vec<(&'static str, String)>> {
     let named = |ends: &str| {
         files
             .iter()
@@ -28,6 +40,7 @@ pub(super) fn write(work: &Path, files: &[PathBuf], version: &str, now: SystemTi
             .find(|(_, name)| name.ends_with(ends))
     };
     // What each system's updater downloads: never the MSI, never the tar.gz. The first is the one `path` names.
+    let mut out = Vec::new();
     for (feed, names, apart) in [
         ("latest.yml", &["LucidAgent-Setup.exe"][..], None),
         ("latest-mac.yml", &["LucidAgent-mac-arm64.zip"], None),
@@ -35,11 +48,10 @@ pub(super) fn write(work: &Path, files: &[PathBuf], version: &str, now: SystemTi
     ] {
         let listed: Vec<_> = names.iter().filter_map(|n| named(n)).collect();
         if !listed.is_empty() || apart.is_some() {
-            let text = render(&listed, apart, version, now)?;
-            std::fs::write(work.join(feed), text).map_err(|e| format!("{feed}: {e}"))?;
+            out.push((feed, render(&listed, apart, version, now)?));
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 /// The feed file of `listed`, each a file and its name, and of the `AppImage` if there is one.

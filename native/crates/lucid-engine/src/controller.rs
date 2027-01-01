@@ -183,7 +183,7 @@ impl Local for ControllerGroup {
             None => None,
             Some(token) => match self.controller.verify(Some(token)) {
                 Some(pairing) => Some(pairing),
-                None => return Outcome::Text(StatusCode::FORBIDDEN, "forbidden"),
+                None => return Outcome::Words(StatusCode::FORBIDDEN, "forbidden"),
             },
         };
         let request = Request {
@@ -198,7 +198,7 @@ impl Local for ControllerGroup {
                 value.to_string().into(),
             ),
             Reply::Schema(text) => Outcome::Unstored(StatusCode::OK, text.into()),
-            Reply::Forbidden => Outcome::Text(StatusCode::FORBIDDEN, "forbidden"),
+            Reply::Forbidden => Outcome::Words(StatusCode::FORBIDDEN, "forbidden"),
         }
     }
 }

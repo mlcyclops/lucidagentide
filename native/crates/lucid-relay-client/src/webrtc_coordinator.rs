@@ -362,6 +362,8 @@ pub fn webrtc_guest_coordinator(
             socket.send(frame, HOST_PEER);
         }
     });
+    let lost = socket.downgrade();
+    transport.set_room_lost(move || lost.upgrade().is_some_and(|socket| socket.room_lost()));
     let peer = Rc::new(RefCell::new(first));
     let guest = CollabGuest::new(transport.clone(), guest, hooks);
     guest.start();

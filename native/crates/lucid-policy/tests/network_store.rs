@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_policy::egress_policy::{
@@ -35,9 +36,17 @@ fn an_authority_over_1024_characters_has_no_host_and_a_long_path_or_query_does_n
     assert_eq!(normalize_host(&format!("example.com?q={b}")), host);
 }
 
+/// The saves of one process wait for each other. The test with hundreds of them and the one that dates a lock
+/// would otherwise run together, and on a busy machine the lock would go stale before its save had its turn.
+fn no_other_saves() -> MutexGuard<'static, ()> {
+    static SAVES: Mutex<()> = Mutex::new(());
+    SAVES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[test]
 fn answers_given_at_the_same_time_are_all_saved() {
     const EACH: usize = 40;
+    let _saves = no_other_saves();
     let dir = std::env::temp_dir().join(format!("lucid-answers-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("a folder");
     let (egress, whitelist) = (dir.join("egress.json"), dir.join("netwl.json"));
@@ -80,17 +89,29 @@ fn long_input_is_read_in_one_pass() {
         format!("{labels}:/x"),
         format!("https:{labels}"),
     ];
-    let start = Instant::now();
+    let start = thread_time();
     for t in &inputs {
         assert_eq!(normalize_host(t), None);
         let _ = parse_host_entry(t);
     }
-    // Read again from every character, this takes minutes; the room above 5 s is for a busy machine.
-    assert!(
-        start.elapsed() < Duration::from_secs(20),
-        "{:?}",
-        start.elapsed()
-    );
+    // Read again from every character, this takes minutes.
+    let spent = thread_time().saturating_sub(start);
+    assert!(spent < Duration::from_secs(20), "{spent:?}");
+}
+
+/// The time this thread has had a processor: a loaded machine does not count against the reading. Without
+/// Linux's counter it is the time of day.
+fn thread_time() -> Duration {
+    let ran = fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|s| s.split(' ').next()?.parse().ok());
+    ran.map_or_else(
+        || {
+            static ZERO: LazyLock<Instant> = LazyLock::new(Instant::now);
+            ZERO.elapsed()
+        },
+        Duration::from_nanos,
+    )
 }
 
 fn asks(url: &str, store: &EgressStore) -> bool {
@@ -578,6 +599,7 @@ fn a_lock_older_than_five_seconds_or_dated_ahead_is_taken_over() {
 
 #[test]
 fn a_held_lock_is_waited_for_a_short_time_and_then_the_change_is_not_made() {
+    let _saves = no_other_saves();
     let t = Tmp::new("held");
     let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
     // Dated ahead within the five seconds: a busy machine then has nine before the lock counts as left behind.

@@ -86,8 +86,8 @@ async function scenario(by: "rust" | "typescript"): Promise<{ answers: [string, 
   await send("POST", "/api/agent/delete", { id: "one" });
   await send("GET", "/api/agent?id=one");
   await send("GET", "/api/agent/history?id=one");
-  // The push to a hosted n8n runs the add-on's connector: the engine's, whoever owns the files.
-  await send("POST", "/api/agent/n8n-push", { spec: { ...spec, nodes: [] } }, "typescript");
+  // The push to a hosted n8n writes the workflow and runs the add-on's connector.
+  await send("POST", "/api/agent/n8n-push", { spec: { ...spec, nodes: [] } });
   return { answers, written: files(join(ws, ".omp")).filter(([p]) => p.startsWith("agent")) };
 }
 

@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { IGNORES, parseJunit, reasonFor, testFiles, type LeftOut } from "./engine_tests.ts";
+import { again, FEW, IGNORES, parseJunit, reasonFor, testFiles, type Case, type LeftOut } from "./engine_tests.ts";
 
 const REPO = join(import.meta.dir, "..");
 
@@ -35,6 +35,25 @@ test("a junit report gives the seconds of each file, not of its describe blocks,
     { file: "desktop/a.test.ts", name: "only on Windows", state: "skipped" },
     { file: "harness/b.test.ts", name: "one", state: "passed" },
   ]);
+});
+
+test("a failed test that passes alone is unsteady; one that fails twice, looks for a race or is one of many stays red", async () => {
+  const fail = (file: string, name: string): Case => ({ file, name, state: "failed" });
+  const ran: string[] = [];
+  const run = (second: Case[], problems: string[] = []) => async (file: string) => {
+    ran.push(file);
+    return { cases: second.filter((c) => c.file === file), problems, log: "" };
+  };
+  const busy = fail("a.test.ts", "waits"), broken = fail("a.test.ts", "is wrong"), race = fail("a.test.ts", "two writers race"), traced = fail("trace.test.ts", "a trace");
+  const second: Case[] = [{ ...busy, state: "passed" }, broken, { ...race, state: "passed" }, { ...traced, state: "passed" }];
+  expect(await again([busy, broken, race, traced], run(second))).toEqual({ still: [race, broken], unsteady: [busy, traced] });
+  // A second run that did not go through, or that no longer has the test, proves nothing.
+  expect((await again([busy], run([{ ...busy, state: "passed" }], ["ended by SIGKILL"]))).still).toEqual([busy]);
+  expect((await again([busy], run([]))).still).toEqual([busy]);
+  ran.length = 0;
+  const many = Array.from({ length: FEW + 1 }, (_, i) => fail(`${i}.test.ts`, "waits"));
+  expect((await again(many, run([]))).still).toEqual(many);
+  expect(ran).toEqual([]);
 });
 
 test("a skip is accepted only by an entry for its file, and its test when the entry names one", () => {

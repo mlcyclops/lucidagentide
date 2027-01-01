@@ -312,6 +312,7 @@ pub fn run_to_text(argv: &[String], options: RunOptions<'_>) -> RunOutput {
         hold: false,
         stderr: true,
         group: false,
+        term: None,
     };
     match child::run(command, limits) {
         Ok(done) => RunOutput {

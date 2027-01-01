@@ -39,13 +39,18 @@ use std::time::Duration;
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::repo_root::resolved_repo;
+use lucid_engine::agent_sender::Senders;
 use lucid_engine::agents::AgentBuilder;
+use lucid_engine::app_facts::{BuildInfo, ReleaseNotice};
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
+use lucid_engine::browser::{Browser, Holds};
+use lucid_engine::browser_relay::BrowserRelay;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{self, Launcher};
 use lucid_engine::chat::routes::ChatGroup;
+use lucid_engine::chat_files::ChatFiles;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
 use lucid_engine::controller::ControllerGroup;
@@ -59,10 +64,12 @@ use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
 use lucid_engine::history::{self, History};
+use lucid_engine::image_edit::ImageEdit;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::jobs::{self, JobsGroup};
 use lucid_engine::kgw_reads::KgwReads;
+use lucid_engine::left_out::LeftOut;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
@@ -75,12 +82,17 @@ use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::personal::{self, Personal};
+use lucid_engine::plugins::{self, Plugins};
 use lucid_engine::preview_files::PreviewFiles;
+use lucid_engine::preview_relay::{self, PreviewRelay};
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
-use lucid_engine::settings::{self, SettingsGroup, SignIn};
+use lucid_engine::security_review::SecurityReview;
+use lucid_engine::settings::{self, ModelChoice, ProviderSignIns, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
+use lucid_engine::share::{ShareGuest, ShareHost};
+use lucid_engine::side::{self, Ask, Assist, Side};
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::system::System;
@@ -291,11 +303,17 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut whisper = None;
     // And so does the agent of the chat.
     let mut agent = None;
+    // And so do the running plugins.
+    let mut running = None;
     // The lanes are let go of with it.
     let mut _lanes = None;
+    // And the one that answers beside it.
+    let mut _side = None;
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
+    // Ended when this function ends.
+    let mut _sign_ins = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -342,6 +360,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             personal = Some(Arc::clone(&store));
             let voice = voice_group(&group, &command.folder, &told.main_token, link.clone());
             whisper = Some(StopWhisper(Arc::clone(&voice)));
+            let share_host = Arc::new(ShareHost::new(
+                link.clone(),
+                Arc::clone(&own),
+                calls.clone(),
+                Arc::clone(&voice),
+                served.clone(),
+            ));
             door = door
                 .with_usage(Arc::new(Usage::new(group.clone())))
                 .with_voice(voice)
@@ -352,16 +377,50 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
             agent = Some(StopChat(Arc::clone(&chat)));
-            let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
+            let plugins = Arc::new(Plugins::new(
+                plugins::Config {
+                    home: group.home.clone(),
+                    folder: command.folder.clone(),
+                    env: group.env.clone(),
+                    port,
+                },
+                calls.clone(),
+            ));
+            running = Some(StopPlugins(Arc::clone(&plugins)));
+            let history = history_group(
+                &group,
+                &command.folder,
+                &told.main_token,
+                calls.clone(),
+                link.clone(),
+            );
             let launcher = chat.launcher();
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
+            let provider_sign_ins = Arc::new(ProviderSignIns::new(
+                Arc::clone(&own),
+                served.clone(),
+                calls.clone(),
+            ));
+            _sign_ins = Some(StopSignIns(Arc::clone(&provider_sign_ins)));
+            tokio::spawn(Arc::clone(&provider_sign_ins).end_when_given_away());
+            let relay = relay_group(&group, calls.clone());
+            tokio::spawn(Arc::clone(&relay).register_when_up(
+                state.subscribe(),
+                served.clone(),
+                switch.guards(),
+            ));
+            let share_guest = Arc::new(ShareGuest::new(link.clone(), served.clone()));
             let task =
                 Arc::clone(&reports).clean_when_owned(served.clone(), switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
             let workspaces =
                 workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
+            let choice = Arc::new(ModelChoice::new(Arc::clone(&own), served.clone()));
+            let beside = side_process(&group, &told, Arc::clone(&own), calls.clone());
+            beside.follow(served.clone());
+            _side = Some(StopSide(Arc::clone(&beside)));
             let mut locals = local_groups(
                 &group,
                 &command.folder,
@@ -417,6 +476,34 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(fleet);
             locals.push(workspaces);
             locals.push(sign_in);
+            locals.push(choice);
+            let senders = Senders::new(calls.clone(), tokio::runtime::Handle::current());
+            locals.push(Arc::new(Browser::new(senders, Holds::default())));
+            let senders = Senders::new(calls.clone(), tokio::runtime::Handle::current());
+            locals.push(Arc::new(PreviewRelay::new(senders, preview_relay::HOLD)));
+            locals.push(Arc::new(Assist::new(Arc::clone(&beside))));
+            locals.push(Arc::new(Ask::new(beside)));
+            let mut env: HashMap<String, String> = group.env.clone().into_iter().collect();
+            env.extend(told.credentials.clone());
+            locals.push(Arc::new(ImageEdit::new(
+                &group.home,
+                &command.folder,
+                env,
+                settings_file(&group.home, &command.folder, |name| std::env::var_os(name)),
+                Arc::clone(&own),
+                None,
+                calls.clone(),
+            )));
+            locals.push(provider_sign_ins);
+            locals.push(Arc::new(SecurityReview::new(&group.home, calls.clone())));
+            locals.push(relay);
+            locals.push(Arc::new(BuildInfo::new(&group, port, |name| {
+                std::env::var_os(name)
+            })));
+            locals.push(Arc::new(ReleaseNotice::new(&group)));
+            locals.push(left_out_group(&group));
+            locals.push(share_guest);
+            locals.push(share_host);
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door
@@ -427,7 +514,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_history(history)
                 .with_reports(reports)
                 .with_personal(store)
-                .with_locals(told.main_token.clone(), locals);
+                .with_locals(told.main_token.clone(), locals)
+                .with_plugins(plugins);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -456,6 +544,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(settings) = &settings {
                 old = old.with_settings(Arc::clone(settings));
             }
+            if let Some(StopPlugins(plugins)) = &running {
+                old = old.with_plugins(Arc::clone(plugins));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -479,6 +570,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             // The server and the downloads end while `old` and `switch` still hold their locks.
             if let Some(StopWhisper(voice)) = &whisper {
                 let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
+            }
+            if let Some(StopPlugins(plugins)) = &running {
+                let _ = tokio::time::timeout(LAST_PLUGINS, plugins.runtime().stop_all()).await;
             }
             // Secrets that lie in plain text for a while do not outlast this program.
             if let Some(settings) = settings {
@@ -604,6 +698,20 @@ fn reports_group(
     Arc::new(Reports::new(config).with_engine(calls.clone(), link))
 }
 
+/// The group `browser-relay`, which asks the TypeScript engine for its omp and launcher command.
+fn relay_group(group: &Config, calls: InternalCalls) -> Arc<BrowserRelay> {
+    let ask = Box::new(move |omp| Handle::current().block_on(calls.relay_host(omp)));
+    // Its omp is started with this program's variables, which hold no token any more.
+    let env = group.env.clone().into_iter().collect();
+    Arc::new(BrowserRelay::new(
+        &group.home,
+        &group.folder,
+        env,
+        PolicySources::from_process(),
+        ask,
+    ))
+}
+
 /// The commit panel's decisions go to the audit of the TypeScript engine, in the order they were made.
 fn commit_audit(calls: InternalCalls) -> git_ai::Audit {
     Box::new(move |decision, reason| {
@@ -660,6 +768,7 @@ fn local_groups(
         .map_or("", String::as_str);
     vec![
         Arc::new(FleetBoards::new(&group.home, folder, data_root)),
+        Arc::new(ChatFiles::new(&group.home, folder, settings.clone())),
         Arc::new(Folders::new(
             group.home.clone(),
             folder,
@@ -807,6 +916,55 @@ impl Drop for StopWhisper {
     }
 }
 
+/// Ends the process trees of the plugins when dropped, waiting for nothing.
+struct StopPlugins(Arc<Plugins>);
+
+impl Drop for StopPlugins {
+    fn drop(&mut self) {
+        self.0.runtime().end_all_now();
+    }
+}
+
+/// Ends the process of the short answers when dropped.
+struct StopSide(Arc<Side>);
+
+impl Drop for StopSide {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// The process that answers beside the chat. Its settings are those of `settings`.
+fn side_process(
+    group: &Config,
+    told: &Told,
+    settings: Arc<SettingsGroup>,
+    calls: InternalCalls,
+) -> Arc<Side> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = side::Config {
+        home: group.home.clone(),
+        repo: resolved_repo().clone(),
+        env,
+        workspace: Workspace::new(group.home.clone(), group.folder.clone(), file),
+        policy: PolicySources::from_process(),
+        idle: launch::idle_time(told.omp_idle_ms),
+    };
+    Side::new(config, vault_of(group), settings, calls, Handle::current())
+}
+
+/// Ends the sign-in programs of the group `provider-sign-in` when dropped.
+struct StopSignIns(Arc<ProviderSignIns>);
+
+impl Drop for StopSignIns {
+    fn drop(&mut self) {
+        self.0.shut_down();
+    }
+}
+
 /// Ends the agent of the group `chat` when dropped.
 struct StopChat(Arc<ChatGroup>);
 
@@ -896,6 +1054,14 @@ fn chat_group(
     ))
 }
 
+/// The group `left-out`.
+fn left_out_group(group: &Config) -> Arc<LeftOut> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let workspace = Workspace::new(group.home.clone(), group.folder.clone(), file);
+    Arc::new(LeftOut::new(group, workspace, var))
+}
+
 /// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine
 /// and changes them there through `link`.
 fn voice_group(group: &Config, folder: &Path, ui_token: &str, link: SettingsLink) -> Arc<Voice> {
@@ -914,6 +1080,7 @@ fn history_group(
     folder: &Path,
     ui_token: &str,
     calls: InternalCalls,
+    link: SettingsLink,
 ) -> Arc<History> {
     let config = history::Config {
         env: group.env.clone(),
@@ -922,7 +1089,7 @@ fn history_group(
         settings: settings_file(&group.home, folder, |name| std::env::var_os(name)),
         ui_token: ui_token.to_owned(),
     };
-    Arc::new(History::new(config, calls))
+    Arc::new(History::new(config, calls).with_settings(link))
 }
 
 /// The group `skills`, for the engine installed in `folder`.
@@ -952,6 +1119,9 @@ fn environment() -> HashMap<String, String> {
 
 /// How long the end of this program waits for the server and the downloads of the group `voice` to end.
 const LAST_VOICE: Duration = Duration::from_secs(5);
+
+/// How long the end of this program waits for the plugins to end.
+const LAST_PLUGINS: Duration = Duration::from_secs(5);
 
 /// How long the end of this program waits for its secrets to be taken out of the user's files.
 const LAST_CLEANUP: Duration = Duration::from_secs(5);

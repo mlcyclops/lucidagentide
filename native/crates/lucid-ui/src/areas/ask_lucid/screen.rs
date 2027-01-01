@@ -19,7 +19,7 @@ use egui::{
     Color32, ColorImage, Context, FullOutput, Id, Order, Pos2, Rect, Shape, Vec2, ViewportCommand,
     ViewportId, pos2,
 };
-use lucid_features::ask_lucid_screen::{SCREEN_LIMITS, ScreenDigest, normalize_screen};
+use lucid_features::ask_lucid_screen::{ScreenDigest, normalize_screen};
 use serde_json::{Value as Json, json};
 
 use super::attach::base64;
@@ -459,9 +459,8 @@ fn digest(
         {
             continue;
         }
-        if let Some(i) = surfaces.iter().position(|s| s.rect.contains(c))
-            && texts[i].len() < SCREEN_LIMITS.text + 200
-        {
+        // All of it: `normalize_screen` cuts after it has looked.
+        if let Some(i) = surfaces.iter().position(|s| s.rect.contains(c)) {
             texts[i].push_str(&line.text);
             texts[i].push('\n');
         }

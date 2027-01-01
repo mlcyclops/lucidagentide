@@ -956,6 +956,7 @@ export type CollabGuestFrame =
   | { kind: "event"; event: ChatEvent }
   | { kind: "state"; participants: CollabParticipantView[]; model: string; contextPct: number | null }
   | { kind: "error"; message: string }
+  | { kind: "notice"; message: string; redialing: boolean }
   | { kind: "end"; reason: string };
 
 export interface CollabShareStatus {

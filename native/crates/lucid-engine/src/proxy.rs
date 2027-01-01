@@ -43,17 +43,19 @@ use crate::chat::routes::{self, ChatGroup};
 use crate::chat::stream::Lines;
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
+use crate::file_body::{Pieces, Slice};
 use crate::history::{self, History};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::jobs::{self, JobsGroup};
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
-use crate::local::{self, Local, Outcome};
+use crate::local::{self, Feed, Local, Outcome};
 use crate::log;
 use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::personal::{DOOR_PATH, DOOR_REQUEST_MAX, Personal};
+use crate::plugins::Plugins;
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
 use crate::settings::{self, SettingsGroup};
@@ -183,6 +185,8 @@ pub struct FrontDoor {
     skills: Option<Arc<Skills>>,
     /// The group `history`, for when the table gives it to this program.
     history: Option<Arc<History>>,
+    /// The group `plugins`, whose running programs live as long as the front door.
+    plugins: Option<Arc<Plugins>>,
     /// The group `chat`, for when the table gives it to this program.
     chat: Option<Arc<ChatGroup>>,
     /// The group `settings`, for when the table gives it to this program.
@@ -230,6 +234,7 @@ impl FrontDoor {
             voice: None,
             skills: None,
             history: None,
+            plugins: None,
             settings: None,
             chat: None,
             locals: Vec::new(),
@@ -307,6 +312,15 @@ impl FrontDoor {
             Box::pin(chat_status(way.clone(), host.clone(), Arc::clone(&token)))
         }));
         self.skills = Some(skills);
+        self
+    }
+
+    /// Runs the plugins and answers the routes of the group `plugins` while the table gives the group to this
+    /// program. Call it after [`Self::with_locals`], which replaces the list of groups.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<Plugins>) -> Self {
+        self.plugins = Some(Arc::clone(&plugins));
+        self.locals.push(plugins);
         self
     }
 
@@ -410,7 +424,15 @@ impl FrontDoor {
             door.once_up(move || skills.engine_is_up());
         }
         if let Some(history) = door.history.clone() {
-            door.once_up(move || history.engine_is_up());
+            let owners = door.owners.clone();
+            let ours = move || owners.borrow().is_ours("history");
+            door.once_up(move || {
+                history.engine_is_up();
+                tokio::spawn(history.keep_archiving(ours));
+            });
+        }
+        if let Some(plugins) = door.plugins.clone() {
+            tokio::spawn(plugins.run(door.owners.clone(), door.engine.clone()));
         }
         if let Some(reports) = door.reports.clone() {
             reports.ask_with(door.ask_engine(reports.ui_token()));
@@ -741,7 +763,32 @@ impl FrontDoor {
                 _ => {}
             }
         }
-        self.pass_on(request, &path, label, talk)
+        self.pass_folder_change(request, &path, label, talk)
+    }
+
+    /// Passes on what no group took. A change of an agent's folder can move the chat's: the process of the short questions works in that one,
+    /// and Windows will not rename a folder then: it is ended, and none starts, until the TypeScript engine is through
+    /// (`holdForFolderChange` does the same for its own).
+    fn pass_folder_change(
+        &self,
+        request: Request<Incoming>,
+        path: &str,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Started, Refusal> {
+        let moves = request.method() == Method::POST && path == "/api/agents/folder";
+        let side = moves
+            .then(|| self.locals.iter().find_map(|l| l.works_in_folder()))
+            .flatten();
+        let Some(side) = side else {
+            return self.pass_on(request, path, label, talk);
+        };
+        let delivery = self.delivery(label)?;
+        let request = self.outgoing(request, talk);
+        Ok(Started::Own(tokio::spawn(async move {
+            let _held = side.hold().await;
+            delivery.send(request).reply().await
+        })))
     }
 
     /// Passes a request on, once it has what it needs of the group `voice` where that is this program's.
@@ -1021,16 +1068,24 @@ impl FrontDoor {
         if group.engine_token(&asked) {
             return self.pass_on(request, &path, label, talk);
         }
+        let in_query = group
+            .query_token(&asked)
+            .then(|| asked.param("t"))
+            .flatten();
+        let header = ui_token(request.headers());
         // A token that is not the UI's goes on only to a route whose group says it checks it.
-        let token = ui_token(request.headers());
-        let other = if token_valid(token, &self.ui_token) {
-            None
+        let sender = if token_valid(header, &self.ui_token)
+            || token_valid(in_query.as_deref(), &self.ui_token)
+        {
+            Caller::Ui
+        } else if group.agent_route(&asked) {
+            Caller::Agent
         } else {
-            let token = token.filter(|_| group.opens_to_others(&asked));
-            Some(token.ok_or(Refusal::Unauthorized)?.to_owned())
+            let token = header.filter(|_| group.opens_to_others(&asked));
+            Caller::Other(token.ok_or(Refusal::Unauthorized)?.to_owned())
         };
         if group.takes(&asked) {
-            self.start_local(group, request, path, label, other)
+            self.start_local(group, request, path, label, sender)
                 .map(Started::Own)
         } else {
             self.pass_on(request, &path, label, talk)
@@ -1043,7 +1098,7 @@ impl FrontDoor {
         request: Request<Incoming>,
         path: String,
         label: &Arc<str>,
-        other: Option<String>,
+        caller: Caller,
     ) -> Result<Own, Refusal> {
         if group.needs_workspace()
             && let EngineState::Down(reason) = &*self.engine.borrow()
@@ -1105,13 +1160,26 @@ impl FrontDoor {
             let method = parts.method.clone();
             let query = parts.uri.query().map(str::to_owned);
             let sent = body.clone();
+            let range = parts
+                .headers
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let agent = (caller == Caller::Agent).then(|| parts.headers.clone());
             // This task is not given up, so the guard is held to the end of the work.
             let answered = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
-                let asked = local::Asked::new(method.as_str(), &path, query.as_deref());
+                let mut asked = local::Asked::new(method.as_str(), &path, query.as_deref());
+                asked.range = range.as_deref();
+                if let Some(headers) = agent {
+                    return Ok(group.answer_agent(&asked, &headers, &body));
+                }
+                if let Caller::Other(token) = caller {
+                    return Ok(group.answer_for(&asked, &body, Some(&token)));
+                }
                 match group.lines(&asked, &body) {
                     Some(lines) => Err(lines),
-                    None => Ok(group.answer_for(&asked, &body, other.as_deref())),
+                    None => Ok(group.answer(&asked, &body)),
                 }
             })
             .await
@@ -1704,11 +1772,82 @@ async fn outcome_reply(
         }
         // `Response.json` of the engine.
         Outcome::Status(status, body) => Ok(reply(status, "application/json;charset=utf-8", body)),
-        Outcome::Text(status, body) => {
-            Ok(reply(status, "text/plain;charset=utf-8", body.to_owned()))
+        Outcome::Words(status, text) => {
+            Ok(reply(status, "text/plain;charset=utf-8", text.to_owned()))
         }
         Outcome::Pass => ask_engine(delivery, parts, sent).await,
+        Outcome::Raw {
+            status,
+            headers,
+            body,
+        } => raw_reply(status, headers, body).await,
+        Outcome::Stream(feed) => {
+            let mut response = data_reply(Bytes::new());
+            *response.body_mut() = Either::Right(Either::Right(Either::Right(Either::Right(feed))));
+            let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
+            response.headers_mut().insert(header::CONTENT_TYPE, kind);
+            Ok(response)
+        }
+        Outcome::File {
+            status,
+            headers,
+            body,
+        } => Ok(file_reply(status, headers, body)),
     }
+}
+
+/// The reply of [`Outcome::File`].
+fn file_reply(
+    status: StatusCode,
+    headers: Vec<(HeaderName, String)>,
+    body: Bytes,
+) -> Response<Reply> {
+    let mut response = Response::new(Either::Left(Full::new(body)));
+    *response.status_mut() = status;
+    for (name, value) in headers {
+        let Ok(value) = HeaderValue::try_from(value) else {
+            log::log(format_args!("a reply's header {name} has no valid value"));
+            return reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "application/json;charset=utf-8",
+                r#"{"ok":false,"error":"internal error"}"#.to_owned(),
+            );
+        };
+        response.headers_mut().insert(name, value);
+    }
+    response
+}
+
+/// A reply of [`Outcome::Raw`]. A file that cannot be opened any more is not found.
+async fn raw_reply(
+    status: StatusCode,
+    headers: Vec<(&'static str, String)>,
+    body: Option<Slice>,
+) -> Result<Response<Reply>, Refusal> {
+    let opened = match body {
+        Some(slice) => Pieces::open(slice).await.map(Some),
+        None => Ok(None),
+    };
+    let (status, headers, body) = match opened {
+        Ok(Some(pieces)) => (
+            status,
+            headers,
+            Either::Right(Either::Right(Either::Right(Either::Left(pieces)))),
+        ),
+        Ok(None) => (status, headers, Either::Left(Full::default())),
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Vec::new(),
+            Either::Left(Full::default()),
+        ),
+    };
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    for (name, value) in headers {
+        let value = HeaderValue::from_str(&value).map_err(|e| Refusal::Broken(e.to_string()))?;
+        response.headers_mut().insert(name, value);
+    }
+    Ok(response)
 }
 
 /// Sends a request on to the engine with its body as read, and gives the reply.
@@ -1822,7 +1961,7 @@ fn group_reply(answer: skills::Answer, engine: &watch::Receiver<EngineState>) ->
 /// A stream of events, as `ndjsonStream` of the engine answers.
 fn lines_reply(lines: Lines) -> Response<Reply> {
     let mut response = data_reply(Bytes::new());
-    *response.body_mut() = Either::Right(Either::Right(lines));
+    *response.body_mut() = Either::Right(Either::Right(Either::Left(lines)));
     let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
     response.headers_mut().insert(header::CONTENT_TYPE, kind);
     response
@@ -1867,6 +2006,15 @@ impl Way {
             kept: self.kept,
         })
     }
+}
+
+/// Who a request of a group comes from: the window with the UI token, or one the group itself still has to check.
+#[derive(Debug, PartialEq, Eq)]
+enum Caller {
+    Ui,
+    Agent,
+    /// A token that is not the UI's, which the route's group checks.
+    Other(String),
 }
 
 /// `GET /api/chat/status` as the app asks it, with the UI token: the status and body of the answer, `None` without
@@ -2583,7 +2731,7 @@ impl Body for Upload {
 }
 
 /// The body of a reply: the front door's own, or the engine's.
-type Reply = Either<Full<Bytes>, Either<Passed, Lines>>;
+type Reply = Either<Full<Bytes>, Either<Passed, Either<Lines, Either<Pieces, Feed>>>>;
 
 /// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]

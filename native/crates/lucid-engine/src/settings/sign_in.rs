@@ -6,8 +6,15 @@
 //! group `settings` and passes its requests on otherwise. The provider table is `sign_in_providers.json`, which the
 //! tests hold against `desktop/auth_status.ts`.
 //!
-//! Removing and switching an account, signing in and out at a provider and `GET /api/auth` stay with the TypeScript
-//! engine: they need the running agent or what that engine holds in memory.
+//! Signing in and out at a provider and `GET /api/auth` are the group `provider-sign-in` ([`ProviderSignIns`]).
+//! Removing and switching an account stay with the TypeScript engine: they need the running agent.
+
+mod broker;
+mod provider;
+
+pub(crate) use broker::Plan;
+pub use provider::ProviderSignIns;
+pub(crate) use provider::Seen;
 
 use std::fmt;
 use std::sync::{Arc, LazyLock};
@@ -420,6 +427,7 @@ pub(super) fn rename(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
 
 pub(super) fn relogin_restored(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let oauth = js_string(asked.members()?.get("oauthId"));
+    let _memory = group.oauth_memory();
     group.update(|values| {
         let memory = values.get("oauthMemory");
         let Some(Value::Object(displaced)) = memory.and_then(|m| m.get("displaced")) else {
@@ -467,6 +475,7 @@ pub(super) fn key(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
 const SIGN_OUT_FAILED: &str = "Could not sign out: the credential store did not take the change. Close other programs that use it and try again.";
 
 pub(super) fn logout_all(group: &SettingsGroup, _: &Asked<'_>) -> Routed {
+    let memory = group.oauth_memory();
     let removed = match credentials(group).delete_oauth(OauthDelete::All) {
         Ok(removed) => removed,
         Err(StoreError::NotFound) => 0,
@@ -481,6 +490,7 @@ pub(super) fn logout_all(group: &SettingsGroup, _: &Asked<'_>) -> Routed {
         let none = json!({ "seen": [], "displaced": {} });
         values.insert("oauthMemory".to_owned(), none);
     })?;
+    drop(memory);
     let data = provider_auth(group)?;
     Ok(json_answer(
         &json!({ "ok": true, "data": data, "removed": removed }),

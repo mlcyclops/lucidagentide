@@ -104,13 +104,19 @@ fn write(dir: &Path, rel: &str, bytes: &[u8]) {
     fs::write(path, bytes).expect("written");
 }
 
+/// A module as Bun loads it: Windows' `canonicalize` answers in the `\\?\` form, which Bun cannot.
+fn bun_path(module: &Path) -> String {
+    let real = fs::canonicalize(module).expect("module");
+    lucid_workspace::agent_folder::plain(real.to_str().expect("text").to_owned())
+}
+
 /// What the TypeScript module answers: `script` sees `input` and `ts` (the module's URL).
 fn typescript(scratch: &Scratch, script: &str, input: &Value) -> Value {
     let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/lane_review.ts");
     let file = scratch.0.join("ask.ts");
     let head = format!(
         "const ts = await import({});\nconst input = JSON.parse(await Bun.file({}).text());\n",
-        json!(fs::canonicalize(module).expect("module")),
+        json!(bun_path(&module)),
         json!(scratch.0.join("input.json")),
     );
     fs::write(scratch.0.join("input.json"), input.to_string()).expect("input");
@@ -302,7 +308,9 @@ fn a_review_reads_as_typescript_reads_it() {
         ]
     );
     let lane = theirs[0]["review"]["files"].as_array().expect("files");
-    assert!(lane.len() >= 13, "{lane:?}");
+    // The two links of the worktree are made where a link needs no right: not on Windows.
+    let fewest = if cfg!(unix) { 14 } else { 12 };
+    assert!(lane.len() >= fewest, "{lane:?}");
     assert!(!theirs[0].to_string().contains("OUTSIDE THE WORKTREE"));
     assert!(!marker.exists(), "a filter of the submodule ran");
 }

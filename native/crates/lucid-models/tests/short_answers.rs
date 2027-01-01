@@ -564,6 +564,24 @@ fn a_question_canceled_in_the_queue_does_not_wait_for_the_one_before() {
     assert_eq!(bench.count("session/new"), 1);
 }
 
+/// The lock has its case in the table; a list of the organization holds the same way.
+#[test]
+fn a_listed_model_that_omp_refuses_is_not_replaced_by_its_own() {
+    let bench = Bench::new(
+        &json!({ "refuse": ["p/new"] }),
+        &json!({ "Q": [{ "chunk": "never" }] }),
+    );
+    let engine = bench.engine(Limits::default(), |host| {
+        let listed = json!({ "models": { "allowed": ["p/new"] } });
+        host.rule = Ok(rule(&listed, Lockdown::Off, &["p/new"], None));
+    });
+    let mut asked = question("Q");
+    asked.model = Some("p/new".into());
+    let end = engine.ask(&asked, |_| {}).end;
+    assert!(matches!(end, End::Refused(_)), "{end:?}");
+    assert_eq!(bench.count("session/prompt"), 0);
+}
+
 #[test]
 fn without_a_model_list_nothing_starts_and_the_refusal_is_reported() {
     let bench = Bench::new(&json!({}), &json!({}));

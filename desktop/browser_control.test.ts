@@ -64,6 +64,13 @@ describe("command queue", () => {
     expect(r.error).toBe("browser closed by user");
   });
 
+  test("a close the window has not taken yet stays queued through the kill switch", () => {
+    enqueueBrowserCommand({ id: "x1", op: "capture" });
+    enqueueBrowserCommand({ id: "x2", op: "close" });
+    failAllBrowserCommands("browser window closed");
+    expect(drainBrowserCommands().map((c) => c.id)).toEqual(["x2"]);
+  });
+
   test("wait registered before complete resolves with the executor's result", async () => {
     enqueueBrowserCommand({ id: "w1", op: "capture" });
     drainBrowserCommands(); // main took it
@@ -99,6 +106,17 @@ describe("command queue", () => {
     expect((await w1).error).toBe("browser closed by user");
     expect((await w2).error).toBe("browser closed by user");
     expect(drainBrowserCommands()).toEqual([]); // nothing left for a dead window
+  });
+});
+
+describe("a command nobody answered in time", () => {
+  test("is not handed to the window later, so a retry runs once", async () => {
+    enqueueBrowserCommand({ id: "slow", op: "click", x: 1, y: 2 });
+    enqueueBrowserCommand({ id: "shut", op: "close" });
+    expect((await waitBrowserResult("slow", 1)).ok).toBe(false);
+    expect((await waitBrowserResult("shut", 1)).ok).toBe(false);
+    // A close stays: a window that was too busy to take it must still get it.
+    expect(drainBrowserCommands().map((c) => c.id)).toEqual(["shut"]);
   });
 });
 

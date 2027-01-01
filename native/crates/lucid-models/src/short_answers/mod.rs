@@ -684,7 +684,8 @@ impl Inner {
     }
 
     /// Put the session on the first model omp takes. Ok(None): omp's own, for a question that names
-    /// none. It never stands in for a model that was asked for.
+    /// none, or when omp takes none of those asked for and no lock or list restricts the choice
+    /// (`pinSessionModel`).
     fn pin_model(
         self: &Arc<Self>,
         session: &Session<'_>,
@@ -699,7 +700,10 @@ impl Inner {
                 Err(error) => return Err(self.failed(session.side, &error, clock)),
             }
         }
-        Err(End::Refused("omp does not take the model".into()))
+        if self.rule()?.restricts() {
+            return Err(End::Refused("omp does not take the model".into()));
+        }
+        Ok(None)
     }
 
     fn rule(&self) -> Result<ModelRule, End> {

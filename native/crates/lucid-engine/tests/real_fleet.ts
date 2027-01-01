@@ -54,9 +54,10 @@ async function lines(r: Response, stays: boolean): Promise<unknown[]> {
 
 async function run(by: Owner): Promise<Seen[]> {
   const L = await lucid((root) => {
-    const at = (name: string): string => join(root, name);
+    // In the home folder, which the sandbox of a lane leaves open.
+    const at = (name: string): string => join(root, "home", name);
     writeFileSync(at("steps.json"), JSON.stringify(STEPS));
-    const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: at("steps.json"), FAKE_ACP_TRACE: at("trace"), FAKE_ACP_DIR: root };
+    const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: at("steps.json"), FAKE_ACP_TRACE: at("trace"), FAKE_ACP_DIR: join(root, "home") };
     return `Object.assign(process.env, ${JSON.stringify(env)});`;
   });
   asPackage(L.root);

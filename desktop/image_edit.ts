@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { sniffImage } from "../harness/creator/design/sniff.ts";
+import { mustOwn } from "./engine_owners.ts";
 
 export type ImageProvider = "openai" | "google" | "xai";
 export type ImageKeyEnv = "OPENAI_API_KEY" | "GEMINI_API_KEY" | "XAI_API_KEY";
@@ -422,6 +423,7 @@ const pad = (n: number): string => String(n).padStart(2, "0");
 /** Writes <root>/ask-lucid/images/<YYYY-MM-DD>/<id>.<ext> and <id>.json beside it. The record holds hashes,
  *  never the prompt text or a key. A failure removes what was written. */
 export async function saveEditedImage(out: ImageEditOk, meta: { prompt: string }, deps: ImageSaveDeps): Promise<ImageSaveResult> {
+  mustOwn("image-edit");
   if (!deps.root || !isAbsolute(deps.root)) return { ok: false, error: "The image folder is not set." };
   const id = deps.id();
   if (!SAFE_ID.test(id)) return { ok: false, error: "The edited image could not be named." };

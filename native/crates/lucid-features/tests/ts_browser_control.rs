@@ -115,6 +115,15 @@ fn ts_queue_the_kill_switch_fails_a_queued_type_command() {
 }
 
 #[test]
+fn ts_queue_a_close_stays_queued_through_the_kill_switch() {
+    let c = BrowserControl::default();
+    c.enqueue(command("x1", BrowserOp::Capture));
+    c.enqueue(command("x2", BrowserOp::Close));
+    c.fail_all("browser window closed");
+    assert_eq!(ids(&c.drain()), ["x2"]);
+}
+
+#[test]
 fn ts_queue_wait_before_complete_gets_the_executors_result() {
     let c = Arc::new(BrowserControl::default());
     c.enqueue(command("w1", BrowserOp::Capture));
@@ -172,6 +181,18 @@ fn ts_queue_times_out_cleanly_and_a_late_complete_is_parked() {
     );
     c.complete("slow", ok());
     assert!(c.wait_result("slow").wait(SECOND).ok);
+}
+
+#[test]
+fn ts_queue_a_command_nobody_answered_in_time_is_not_handed_out_later() {
+    let c = BrowserControl::default();
+    c.enqueue(command("slow", BrowserOp::Click));
+    c.enqueue(command("shut", BrowserOp::Close));
+    for id in ["slow", "shut"] {
+        assert!(!c.wait_result(id).wait(Duration::from_millis(1)).ok);
+    }
+    // A close stays: a window that was too busy to take it must still get it.
+    assert_eq!(ids(&c.drain()), ["shut"]);
 }
 
 #[test]

@@ -41,7 +41,11 @@ pub struct ConnectorStatus {
 
 /// Probe for a named connector under `<addon>/connectors/<name>` (must carry package.json and src/cli.ts).
 pub fn connector_status(name: &str) -> ConnectorStatus {
-    let dir = host::join(&[&addon_dir(), "connectors", name]);
+    connector_status_in(&addon_dir(), name)
+}
+
+fn connector_status_in(addon: &str, name: &str) -> ConnectorStatus {
+    let dir = host::join(&[addon, "connectors", name]);
     let entry = host::join(&[&dir, "src", "cli.ts"]);
     if !Path::new(&host::join(&[&dir, "package.json"])).exists() || !Path::new(&entry).exists() {
         return ConnectorStatus {
@@ -140,6 +144,7 @@ fn run_bun(
         hold: true,
         stderr: true,
         group: false,
+        term: None,
     };
     let done = child::run(command, limits).map_err(|e| match e.kind() {
         ErrorKind::FileTooLarge => {
@@ -181,7 +186,18 @@ pub fn run_connector(
     artifact_file: &str,
     timeout: Duration,
 ) -> ConnectorResult {
-    let st = connector_status(name);
+    run_connector_in(&addon_dir(), name, verb, artifact_file, timeout)
+}
+
+/// [`run_connector`] with the add-on at `addon`.
+pub fn run_connector_in(
+    addon: &str,
+    name: &str,
+    verb: &str,
+    artifact_file: &str,
+    timeout: Duration,
+) -> ConnectorResult {
+    let st = connector_status_in(addon, name);
     let Some(dir) = st.dir.filter(|_| st.installed) else {
         return fail(st.note);
     };

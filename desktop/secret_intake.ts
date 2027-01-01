@@ -36,6 +36,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { scanTextsForSecrets } from "../harness/agent/secret_guard.ts";
 import { writeAtomic } from "./atomic_file.ts";
+import { mustOwn } from "./engine_owners.ts";
 import { emitSecurityEvent, type SecurityDecision } from "./audit_export.ts";
 import { isEnvName, VAULT_KINDS, type VaultKind } from "./engine_vault.ts";
 import { isReservedEnvName, providerKeyEnvs } from "./env_name_policy.ts";
@@ -374,6 +375,7 @@ export function recordSecretManager(raw: unknown, deps: SecretManagerDeps): Secr
   }
   let recorded = true;
   try {
+    mustOwn("settings"); // the Rust engine answers this route with the group it owns
     writeAtomic(deps.file, `${JSON.stringify({ v: 1, secretManager: { answer, name, recordedAt: deps.now } }, null, 2)}\n`);
   } catch {
     recorded = false;

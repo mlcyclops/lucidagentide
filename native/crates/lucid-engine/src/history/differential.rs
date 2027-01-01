@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use super::archive::{Pass, Policy};
 use super::index::Index;
 use super::list::{self, Folder, SpokeFilter};
 use super::text::EXTRACT_SYSTEM;
@@ -359,6 +360,127 @@ fn without_damaged(mut answer: Value) -> Value {
         }
     }
     answer
+}
+
+/// The same sessions put away, removed and aged out by both.
+const TIDY: &str = r#"
+Bun.plugin({ name: "no-duckdb", setup(b) { b.module("@duckdb/node-api", () => ({ exports: { DuckDBInstance: {} }, loader: "object" })); } });
+const { readFileSync, writeFileSync } = await import("node:fs");
+const { join } = await import("node:path");
+const s = await import(join(process.env.REPO, "desktop/sessions.ts"));
+const i = JSON.parse(readFileSync(process.env.INPUT, "utf8"));
+s.__setSessionIndexStore(null);
+const keep = new Set(i.keep);
+const spokes = new Map(i.spokes.map((id) => [id, id]));
+const opts = (dryRun) => ({ root: i.root, now: i.now, dryRun });
+const out = [];
+for (const p of i.policies) out.push([s.archivePolicy(p), await s.autoArchive(s.archivePolicy(p), keep, spokes, opts(true))]);
+for (const id of i.archive) out.push([id, s.archiveSession(id, { cwd: i.cwd, root: i.root })]);
+for (const id of i.remove) out.push([id, s.deleteSession(id, i.cwd, i.root)]);
+out.push(await s.autoArchive(s.archivePolicy(i.policies[0]), keep, spokes, opts(false)));
+writeFileSync(process.env.OUTPUT, JSON.stringify(out));
+process.exit(0);
+"#;
+
+#[test]
+fn archive_delete_and_the_age_rule_match_typescript() {
+    let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
+    let scratch = |name: &str| {
+        let dir = std::env::temp_dir().join(format!("lucid-tidy-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("made");
+        Home(fs::canonicalize(&dir).expect("there"))
+    };
+    let (theirs, ours) = (scratch("ts"), scratch("rs"));
+    let (there, here) = (generate(&theirs.0), generate(&ours.0));
+    let some = |ids: &[String], step: usize| -> Vec<String> {
+        ids.iter()
+            .step_by(step)
+            .cloned()
+            .chain(["s-nope".to_owned(), String::new()])
+            .collect()
+    };
+    let (archive, remove) = (some(&here.ids, 5), some(&here.ids, 7));
+    let keep: Vec<String> = here.ids.iter().step_by(11).cloned().collect();
+    let spokes: Vec<String> = here.ids.iter().step_by(4).cloned().collect();
+    // Between the oldest and the newest file, thirty days on.
+    let now: u64 = 1_700_000_000_000 + 30 * 86_400_000 + 5_000_000;
+    let policies = json!([
+        { "auto": true },
+        null,
+        { "days": 1, "spokeDays": 1 },
+        { "days": 30.4, "spokeDays": 30.5 },
+        { "days": 0, "spokeDays": 9999, "auto": 1 },
+        { "days": "3" },
+        [],
+    ]);
+    let input = json!({
+        "root": there.root, "cwd": there.workspace, "now": now, "keep": keep, "spokes": spokes,
+        "policies": policies, "archive": archive, "remove": remove,
+    });
+    let input_path = theirs.0.join("input.json");
+    let output_path = theirs.0.join("output.json");
+    fs::write(&input_path, input.to_string()).expect("written");
+    let ran = Command::new(bun)
+        .args(["-e", TIDY])
+        .env("HOME", &theirs.0)
+        .env("USERPROFILE", &theirs.0)
+        .env("REPO", REPO)
+        .env("INPUT", &input_path)
+        .env("OUTPUT", &output_path)
+        .output()
+        .expect("bun runs");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let expected: Value =
+        serde_json::from_str(&fs::read_to_string(&output_path).expect("written")).expect("JSON");
+
+    let index = Index::default();
+    let keep: HashSet<String> = keep.into_iter().collect();
+    let spokes: HashSet<String> = spokes.into_iter().collect();
+    let cwd = here.workspace.to_string_lossy().into_owned();
+    let pass = |policy, how| {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_precision_loss,
+            reason = "a timestamp in ms"
+        )]
+        let now = now as f64;
+        super::archive::pass(&index, &here.root, policy, &keep, &spokes, now, how).value(None)
+    };
+    let policies: Vec<Value> = policies.as_array().expect("a list").clone();
+    let mut got = Vec::new();
+    for asked in &policies {
+        let policy = Policy::of(Some(asked));
+        got.push(json!([policy.value(), pass(policy, Pass::DryRun)]));
+    }
+    for id in &archive {
+        got.push(json!([
+            id,
+            super::archive::archive(&index, &here.root, id, &cwd)
+        ]));
+    }
+    for id in &remove {
+        got.push(json!([
+            id,
+            super::archive::delete(&index, &here.root, id, &cwd)
+        ]));
+    }
+    got.push(pass(Policy::of(Some(&policies[0])), Pass::Move));
+    let expected = expected.as_array().expect("a list");
+    assert_eq!(expected.len(), got.len());
+    for (ts, rust) in expected.iter().zip(&got) {
+        assert_eq!(ts, rust);
+    }
+    let left = |home: &Path| {
+        let mut out = Vec::new();
+        files(&home.join(".omp/agent"), home, &mut out);
+        out
+    };
+    assert_eq!(left(&theirs.0), left(&ours.0));
 }
 
 const TIMING: &str = r#"
