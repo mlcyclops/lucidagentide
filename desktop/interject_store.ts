@@ -29,6 +29,8 @@ const MAX_NOTES_PER_TARGET = 8;
 const MAX_NOTE_CHARS = 4000;
 
 const queues = new Map<string, string[]>();
+/** The targets with a waiting note of a guest. */
+const fromGuest = new Set<string>();
 
 /** Why a note was not queued. The renderer maps each to what happened to the user's text. */
 export type InterjectRefusal = "no-target" | "empty" | "too-long" | "cap" | "unknown-target" | "idle";
@@ -38,8 +40,8 @@ export type InterjectRefusal = "no-target" | "empty" | "too-long" | "cap" | "unk
  *  `state` (ADR-0414) is the caller's view of the target: `running: null` means no such session (always
  *  refused), `false` means no turn is running, which refuses only a `live` push (the user's own). A note
  *  that is not live (the harness's attach / release / probe notes) is queued for the next tool result
- *  or the next prompt, whichever comes first. */
-export function addInterject(target: string, text: string, state?: { running: boolean | null; live: boolean }): { ok: boolean; code?: InterjectRefusal; reason?: string } {
+ *  or the next prompt, whichever comes first. `guest`: it came over the edit link of a shared session. */
+export function addInterject(target: string, text: string, state?: { running: boolean | null; live: boolean }, guest = false): { ok: boolean; code?: InterjectRefusal; reason?: string } {
   const t = (target ?? "").trim();
   if (!t) return { ok: false, code: "no-target", reason: "target required" };
   const note = (text ?? "").trim();
@@ -51,7 +53,14 @@ export function addInterject(target: string, text: string, state?: { running: bo
   if (q.length >= MAX_NOTES_PER_TARGET) return { ok: false, code: "cap", reason: `${MAX_NOTES_PER_TARGET} earlier notes are still waiting for the agent's next tool step` };
   q.push(note);
   queues.set(t, q);
+  if (guest) fromGuest.add(t);
   return { ok: true };
+}
+
+/** Whether one of the notes that wait for `target` is a guest's: the turn that carries it stands under the rule for
+ *  guests (ADR-0865). */
+export function guestNoteWaits(target: string): boolean {
+  return fromGuest.has((target ?? "").trim());
 }
 
 /** The marker a carried note opens with. Operator origin like the tool-result MARKER in
@@ -87,6 +96,7 @@ export function drainInterjects(target: string): string[] {
   const q = queues.get(t);
   if (!q || q.length === 0) return [];
   queues.delete(t);
+  fromGuest.delete(t);
   return q;
 }
 
@@ -173,4 +183,4 @@ export function awaitPeerReply(target: string, from: string, timeoutMs: number):
 }
 
 // Test-only: reset the module-scope state between cases (same pattern as import_job.ts).
-export function __resetInterjects(): void { queues.clear(); peerQueues.clear(); peerWaiters.clear(); }
+export function __resetInterjects(): void { queues.clear(); fromGuest.clear(); peerQueues.clear(); peerWaiters.clear(); }

@@ -59,7 +59,7 @@ import { resolvePerCallModel, writePerCallModelOverlay, type PerCallModelView } 
 import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type ResolvedJudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5 (ADR-0416)
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
-import { dangerModeAllowed, managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
+import { dangerModeAllowed, managedAsksageOnly, managedConfig, managedPolicyNow, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
 import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, installFolders, loopbackExempted, pinnedShell, prepareOmpDaemon, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
 import { START_ENV } from "../harness/omp/loaded_marks.ts";
@@ -121,7 +121,7 @@ import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-IN
 import { gateDenyReason } from "./gate_audit.ts";
 import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
 import { TOOL_APPROVAL_ENV } from "../harness/omp/call_gate.ts";
-import { type WebTarget } from "../harness/omp/web_targets.ts";
+import { isRuled, type WebTarget } from "../harness/omp/web_targets.ts";
 import { AnnouncedTools, ASK_ALL_ARGS, cardApproval, isAllowed, planApproval, questionAbout, type ToolApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { browserPermission } from "./browser_permission.ts";
 import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
@@ -1083,7 +1083,7 @@ class Backend {
     this.guestSpeaks = true;
   }
   private dialFrom(set: LoopDial): LoopDial {
-    const max = managedConfig().config?.security?.loop?.maxAutoTier;
+    const max = managedPolicyNow().config?.security?.loop?.maxAutoTier;
     return Object.fromEntries(DIAL_TYPES.map((row) => [row, clampDialRow(set[row] ?? DIAL_DEFAULT[row], max)]));
   }
   /** dev.ts: the choice of the last run. */
@@ -1430,7 +1430,7 @@ class Backend {
           setSandboxState(refused);
           throw new Error(`The agent was not started: ${refused.execBlocked}`);
         }
-        const requireIso = managedRequireIsolation(managedConfig().config);
+        const requireIso = managedRequireIsolation(managedPolicyNow().config);
         console.error(`[sandbox] the AppContainer is available but ${verdict.reason} - ${requireIso ? "exec is BLOCKED (managed policy requires isolation)" : "this session runs as the disclosed passthrough"} (ADR-0387).`);
         this.sandboxExecBlock = requireIso ? `managed policy requires runtime isolation, but ${verdict.reason}` : null;
         const runtimeFallback: SandboxFallback = { kind: "runtime-probe", detail: `the agent could not start inside the ${res.backend.name === "mxc" ? "MXC container" : "AppContainer"}: ${verdict.reason}` };
@@ -1695,7 +1695,7 @@ class Backend {
             // not a standing site grant for the string "browser browser". Keep lockdown and the /goal dial.
             if (browser && browser.kind !== "site") {
               if (lockdownBlocks(null, this.sessionId) || this.dialStops("web-fetch", "browser")) return { outcome: { outcome: "cancelled" } };
-              if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return this.permitByMode(params, opts);
+              if (browser.kind === "inspect" && !managedPolicyNow().config?.security?.egress) return this.permitByMode(params, opts);
               return this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
             }
             const target = browser?.kind === "site" ? browser.url : egressTarget(tc);
@@ -1775,7 +1775,7 @@ class Backend {
               // Some opens do more than navigate. A site decision must not approve the extra operation.
               const confirmBrowser = browser?.confirm === true;
               const askBrowser = () => this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
-              if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedConfig().config?.security?.egress)) {
+              if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedPolicyNow().config?.security?.egress)) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "allow(full-auto)" });
                 if (confirmBrowser) return askBrowser();
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
@@ -2164,7 +2164,7 @@ class Backend {
       if (r.verdict === "block") { diag(t, "block(rule)"); audit(`${t.url}: ${r.reason}`, "high"); }
       if (r.verdict === "block") return r;
       if (this.dialStops("web-fetch", tool)) return { verdict: "block", reason: "this goal may not open web pages (its dial for Web fetch)" };
-      if (this.fullAuto && fullAutoEgress(t.url, managedConfig().config?.security?.egress)) { diag(t, "allow(full-auto)"); return { ...r, verdict: "allow" }; }
+      if (this.fullAuto && fullAutoEgress(t.url, managedPolicyNow().config?.security?.egress)) { diag(t, "allow(full-auto)"); return { ...r, verdict: "allow" }; }
       if (r.verdict === "ask") return r;
       if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
       diag(t, "allow(standing)");
@@ -2177,7 +2177,7 @@ class Backend {
       const allow = { optionId: "allow", kind: "allow_once" };
       const reply = await this.askEgress({ toolCall: { kind: tool } }, [allow, { optionId: "reject", kind: "reject_once" }], t.url);
       return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
-    }, signal).then((a) => (a.allow && this.fullAuto && !cuiLocked(this.sessionId) && !managedConfig().config?.security?.egress ? { ...a, anySite: true } : a));
+    }, signal).then((a) => (a.allow && this.fullAuto && !cuiLocked(this.sessionId) && !managedPolicyNow().config?.security?.egress ? { ...a, anySite: true } : a));
   }
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
@@ -2186,7 +2186,7 @@ class Backend {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
     const row = dialRow(tool, "", input);
-    if (mine && (row === "edit" || row === "delete" || row === "subagent")) {
+    if (mine && !isRuled(tool, input) && (row === "edit" || row === "delete" || row === "subagent")) {
       return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
     const ask = mine ? this.acp?.onRequest : undefined;
@@ -2294,7 +2294,7 @@ class Backend {
       });
       // Shown last, so an answer given while the listener runs finds the ask it answers.
       this.emit({
-        type: "permission", id, tool: "exec", detail: String(params?.detail ?? command), exec: true,
+        type: "permission", id, tool: "exec", detail: command, exec: true,
         program: cls.key ?? undefined, reason: cls.reason, danger: cls.alwaysPrompt,
         options: limited ? EXEC_OPTIONS_LIMITED : EXEC_OPTIONS_FULL,
       });
