@@ -151,6 +151,12 @@ function commitOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "exec", type, decision, severity: "medium", tool, reason };
 }
 
+function folderGranted(calls: InternalCalls, { path, mode, reason }: Record<string, unknown>): Response {
+  if (typeof path !== "string" || !path || (mode !== "rx" && mode !== "rw") || typeof reason !== "string") return bad("no folder");
+  calls.chatFolderGranted(path, mode, reason);
+  return done();
+}
+
 function commandEvent(calls: InternalCalls, b: Record<string, unknown>): Response {
   const { event, name, mode, reason } = b;
   if (typeof name !== "string" || (name !== "" && !COMMAND_NAME_RE.test(name))) return bad("not a command event");
@@ -237,11 +243,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_HELD: run = ({ sessionId }) => typeof sessionId === "string" ? done({ held: calls.sessionHeld(sessionId) }) : bad("no session"); break;
     case CHAT_NEEDED: run = () => done({ why: calls.chatNeeded() }); break;
     case CHAT_FOLDERS: run = ({ rx, rw }) => isTexts(rx) && isTexts(rw) ? done(calls.chatFolders({ rx, rw })) : bad("no folders"); break;
-    case CHAT_FOLDER_GRANTED: run = ({ path, mode, reason }) => {
-      if (typeof path !== "string" || !path || (mode !== "rx" && mode !== "rw") || typeof reason !== "string") return bad("no folder");
-      calls.chatFolderGranted(path, mode, reason);
-      return done();
-    }; break;
+    case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;

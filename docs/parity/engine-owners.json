@@ -786,6 +786,8 @@
         "ANY /internal/chat/events",
         "ANY /internal/chat/sync",
         "ANY /internal/chat/handoff",
+        "ANY /internal/chat/folder-granted",
+        "ANY /internal/chat/folders",
         "ANY /internal/chat/held",
         "ANY /internal/chat/needed",
         "ANY /internal/chat/preamble",
