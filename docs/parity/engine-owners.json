@@ -917,6 +917,7 @@
         "ANY /internal/security/block",
         "ANY /internal/security/event",
         "ANY /internal/session",
+        "ANY /internal/side/view",
         "ANY /internal/skills/discover",
         "ANY /internal/workspace/changed",
         "ANY /internal/workspace/clone",

@@ -665,7 +665,7 @@ import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { OutsideChat } from "./outside_chat.ts";
-import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
+import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls, type SideView } from "./internal_routes.ts";
 import { takePersonalDoor } from "./personal_door.ts";
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
@@ -3369,6 +3369,26 @@ import { discoverRaw, skillNamesInUse } from "./skills_data.ts";
 import { emitCommandEvent } from "./user_commands.ts";
 /** The session of the Rust engine's chat that the recall block was read for. */
 let recalledFor = "";
+/** For the routes of the Rust engine that ask a model beside the chat: each view is what the route of this engine
+ *  reads for the same call (/api/ask-lucid, /api/buddy/suggest, /api/skill-studio/analyze). */
+async function sideView(view: SideView, arg: string): Promise<unknown> {
+  switch (view) {
+    case "session": return backend.currentSessionId() ?? null;
+    case "models": {
+      await backend.listsThere();
+      const info = backend.checkerModelInfo();
+      return { ...info, buddy: recommendBuddyModel(info.options, info.current)?.value ?? "" };
+    }
+    case "status": return fleet.status();
+    case "goal": return fleetGoal.snapshot();
+    case "knowledge": return (await retrieveKnowledge({ query: arg, mode: "compiled", k: 4, compiled: { store: await kbStore() } })).items;
+    case "sessions": return (await listSessions(undefined, undefined, { spokes: laneSessionNames(), show: true })).sessions;
+    case "tail": return sessionMessages(arg, 8);
+    case "buddy-tail": return sessionMessages(arg, 6);
+    case "transcript": return fleet.laneTranscript(arg);
+    case "work": return gatherWorkDigest(arg === "today" ? "today" : "week");
+  }
+}
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
@@ -3380,6 +3400,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   goalBlocked: (b) => backend.goalBlocked(b),
   pdfText: pdfTextReply,
   complete: (system, user, signal) => backend.complete(system, user, { signal }),
+  sideView,
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,

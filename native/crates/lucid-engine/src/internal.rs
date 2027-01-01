@@ -692,6 +692,26 @@ impl InternalCalls {
         Ok(completion.ok_or_else(no_data)?.text)
     }
 
+    /// What that engine holds for a question asked beside the chat (`sideView` of `desktop/dev.ts`). `arg` is the
+    /// query, the session, the lane or the window the view is about.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn side_view(&self, view: &str, arg: &str) -> Result<serde_json::Value, CallError> {
+        #[derive(Serialize)]
+        struct View<'a> {
+            view: &'a str,
+            arg: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Seen {
+            view: serde_json::Value,
+        }
+        let asked = View { view, arg };
+        let found: Option<Seen> = self.data("/internal/side/view", &asked, SKILLS_MAX).await?;
+        Ok(found.ok_or_else(no_data)?.view)
+    }
+
     /// Restarts the agent program, so that it starts with what is stored now.
     ///
     /// # Errors

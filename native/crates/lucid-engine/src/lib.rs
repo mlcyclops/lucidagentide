@@ -73,6 +73,7 @@ pub mod proxy;
 pub mod reports;
 pub mod settings;
 pub mod settings_link;
+pub mod side;
 pub mod skills;
 pub mod start_line;
 pub mod system;

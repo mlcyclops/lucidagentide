@@ -50,6 +50,10 @@ export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
 export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
+export const SIDE_VIEW = "/internal/side/view";
+/** What the routes of the Rust engine that ask a model beside the chat read from this one. */
+export const SIDE_VIEWS = ["session", "models", "status", "goal", "knowledge", "sessions", "tail", "buddy-tail", "transcript", "work"] as const;
+export type SideView = (typeof SIDE_VIEWS)[number];
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
@@ -130,6 +134,9 @@ export interface InternalCalls {
   /** One completion of the model, under the same pin, lockdown and fallbacks as this engine's own. "" on any failure.
    *  `signal` aborts it: the caller closed the connection. */
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
+  /** One of the views, as the route of this engine reads it for its own model call. `arg` is the query, the session,
+   *  the lane or the window it is about. */
+  sideView(view: SideView, arg: string): Promise<unknown>;
 }
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
@@ -276,6 +283,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
+    case SIDE_VIEW: run = async ({ view, arg }) => (SIDE_VIEWS.includes(view as SideView) && typeof arg === "string" ? done({ view: await calls.sideView(view as SideView, arg) }) : bad("not a view")); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case AGENT_PREPARE: run = (body) => prepare(calls, body); break;
