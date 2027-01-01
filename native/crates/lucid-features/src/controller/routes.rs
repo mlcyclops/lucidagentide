@@ -719,9 +719,8 @@ impl Controller {
                 let mut data = Map::new();
                 data.insert("allow".into(), json!(approval.allow));
                 data.insert("approver".into(), json!(approval.approver));
-                if let Some(presence) = approval.presence {
-                    data.insert("presence".into(), json!(presence.as_str()));
-                }
+                let presence = approval.presence.map(|kind| kind.as_str());
+                data.insert("presence".into(), json!(presence));
                 Ok(ok(Value::Object(data)))
             }
         }
