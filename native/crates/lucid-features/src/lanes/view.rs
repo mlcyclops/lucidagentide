@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Number, Value, json};
 
 use super::holder::LaneTurnRecord;
+use crate::turn_progress::ProgressView;
 
 /// Everything a lane's light can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -380,6 +381,12 @@ pub struct LaneView {
     pub promoted: bool,
     /// Tool calls that wait for their result.
     pub open_calls: usize,
+    /// The repository it works on and where its commits go; absent until the host knows one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<Value>,
+    /// Elapsed time, last signal, steps, liveness and estimate, while a turn runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ProgressView>,
     /// Its last measured context accounting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<UsageView>,

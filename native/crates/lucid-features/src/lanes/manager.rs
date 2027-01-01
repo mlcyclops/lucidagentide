@@ -48,11 +48,14 @@ use lucid_models::acp::{AcpClient, AcpError, HeldIo, Pending, RequestOpts, Trim}
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready, remove_held_folder};
 use lucid_policy::managed_config::{DangerKind, danger_mode_allowed, managed_policy_now};
+use lucid_relay_client::answer_chips::{ChipCode, ToolOutcome, tool_chip};
+use lucid_relay_client::linediff::DiffStat;
 use lucid_session::agent_turn::{
     CHANGES_SETTINGS, Command, Decision, Judge, Limits, MAY_CHANGE_SETTINGS, Meaning, Prompt,
     Question, Request, TurnEvent, Turns, Verdict,
 };
 use lucid_session::session_owner::{OwnerLane, lane_holds_session};
+use lucid_session::tool_code::ToolCode;
 use lucid_workspace::fleet_resources::{PressureSample, lane_admission, push_sample};
 use lucid_workspace::write_claims::{WaitView, WriteClaims};
 use serde::{Deserialize, Serialize};
@@ -70,7 +73,7 @@ use super::view::{
     StagedPrompt, ToolStatus, UsageView,
 };
 use crate::aos::AosLaneInput;
-use crate::turn_progress::DurationHistory;
+use crate::turn_progress::{DurationHistory, ProgressInput, progress_view};
 
 /// A question nobody answered is refused after this long.
 const APPROVAL_TIMEOUT: Duration = Duration::from_mins(10);
@@ -207,6 +210,12 @@ pub trait LaneHost: Send + Sync {
     }
     /// A write of this lane to `path` completed.
     fn on_write(&self, _lane: &LaneRef, _path: &str) {}
+    /// A tool call of a lane, as omp sent it, for the tracker of the repository it works on.
+    fn observe_call(&self, _session_id: Option<&str>, _call: &Value, _cwd: &str) {}
+    /// What that tracker has cached for a lane. Read for every view, so it must not wait.
+    fn repo(&self, _session_id: Option<&str>, _cwd: &str) -> Option<Value> {
+        None
+    }
     /// A reading of the machine, when one is to be had now.
     fn pressure(&self) -> Option<PressureSample> {
         None
@@ -520,6 +529,8 @@ struct State {
     live_thinking: String,
     live_tool_records: Vec<Value>,
     open_calls: usize,
+    /// Calls of this turn that ended.
+    steps_done: u32,
     /// Writes named by an open call: the call's id and the path.
     writes: Vec<(String, String)>,
     last_prompt: Option<String>,
@@ -1273,6 +1284,7 @@ impl Inner {
             state.live_thinking.clear();
             state.live_tool_records.clear();
             state.open_calls = 0;
+            state.steps_done = 0;
             state.writes.clear();
             state.turn_started_at = Some(self.host.now());
             if record_user {
@@ -1567,6 +1579,11 @@ impl Inner {
                     if let Value::Object(fields) = &mut record {
                         fields.shift_remove("type");
                         fields.shift_remove("status");
+                        // The lines the call adds and removes, counted as the window counts them.
+                        if let Some(stat) = line_counts(name, detail, code.as_ref()) {
+                            fields.insert("add".into(), json!(stat.add));
+                            fields.insert("del".into(), json!(stat.del));
+                        }
                     }
                     state.live_tool_records.push(record);
                 }
@@ -1584,6 +1601,7 @@ impl Inner {
                     let mut state = lane.state();
                     state.last_activity_at = now;
                     state.open_calls = state.open_calls.saturating_sub(1);
+                    state.steps_done += 1;
                     let record = state.live_tool_records.iter_mut().find(|r| r["id"] == **id);
                     let detail = record.map(|record| {
                         record["ok"] = json!(ok);
@@ -1618,6 +1636,14 @@ impl Inner {
                     }),
                     elapsed_ms: Some(ms),
                 })
+            }
+            TurnEvent::Called(call) => {
+                let session = lane.state().session_id.clone();
+                let observed = AssertUnwindSafe(|| {
+                    self.host.observe_call(session.as_deref(), call, &lane.cwd);
+                });
+                let _ = catch_unwind(observed);
+                None
             }
             TurnEvent::Usage(usage) => {
                 let view = UsageView {
@@ -1785,9 +1811,31 @@ impl Inner {
 
     // ── Views ──────────────────────────────────────────────────────────────────────────────────
 
-    fn view(lane: &Lane) -> LaneView {
+    fn view(&self, lane: &Lane) -> LaneView {
         let pending_approval = lane.turns.waiting().first().map(approval_of);
+        let steps_open = lane.turns.open_calls();
+        let session = lane.state().session_id.clone();
+        let repo = self.host.repo(session.as_deref(), &lane.cwd);
         let state = lane.state();
+        let progress = state.busy.then(|| {
+            let history = locked(&self.history);
+            progress_view(&ProgressInput {
+                busy: true,
+                compacting: false,
+                dead: false,
+                started_at: state.turn_started_at.map(ms_f64),
+                last_activity_at: ms_f64(state.last_activity_at),
+                steps_done: f64::from(state.steps_done),
+                steps_open: &steps_open,
+                last_health: None,
+                model: &state.model,
+                scope: Some(state.session_id.as_deref().unwrap_or("")),
+                history: &history,
+                tool_name_of: None,
+                pulse: None,
+                now: ms_f64(self.host.now()),
+            })
+        });
         LaneView {
             id: lane.id.clone(),
             name: state.name.clone(),
@@ -1831,6 +1879,8 @@ impl Inner {
             },
             promoted: state.promoted,
             open_calls: state.open_calls,
+            repo,
+            progress,
             usage: state.last_usage.clone(),
             pending_approval,
             waiting: state.waiting.clone(),
@@ -1938,6 +1988,16 @@ fn record(transcript: &mut Vec<LaneTurnRecord>, turn: LaneTurnRecord) {
     });
     let over = transcript.len().saturating_sub(TRANSCRIPT_MAX_TURNS);
     transcript.drain(..over);
+}
+
+fn line_counts(name: &str, detail: &str, code: Option<&ToolCode>) -> Option<DiffStat> {
+    let code = code.map(|c| ChipCode {
+        content: c.content.as_deref(),
+        old_text: c.old_text.as_deref(),
+        new_text: c.new_text.as_deref(),
+        patch: c.patch.as_deref(),
+    });
+    tool_chip(name, detail, code.as_ref(), ToolOutcome::Ran).diffstat
 }
 
 /// Fold the streaming turn (its text, its tool titles, any error) into the transcript.
@@ -2069,6 +2129,7 @@ impl LaneManager {
             live_thinking: String::new(),
             live_tool_records: Vec::new(),
             open_calls: 0,
+            steps_done: 0,
             writes: Vec::new(),
             last_prompt: None,
             last_images: Vec::new(),
@@ -2202,7 +2263,7 @@ impl LaneManager {
             Ok(()) => {
                 inner.set_status(&lane, LaneStatus::AwaitingInput);
                 inner.plan_park(&lane);
-                Ok(Inner::view(&lane))
+                Ok(self.inner.view(&lane))
             }
             Err(error) => {
                 let confirmed = Inner::stop_client(&lane);
@@ -2259,7 +2320,7 @@ impl LaneManager {
                 continue;
             }
             let lane = self.adopt_parked(record);
-            back.push((id, Ok(Inner::view(&lane))));
+            back.push((id, Ok(self.inner.view(&lane))));
         }
         back
     }
@@ -2323,7 +2384,7 @@ impl LaneManager {
         self.inner
             .host
             .log(&format!("[fleet] lane {}: {why}; it is parked", lane.id));
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     /// Bring back a lane whose omp a holder kept running while no engine was attached. It comes
@@ -2464,7 +2525,7 @@ impl LaneManager {
             inner.plan_park(&lane);
         }
         inner.ledger(&lane, "reattach", false);
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     /// Wait for the end of the turn a reattach resumed on `lane_id`. False when it has none.
@@ -2724,7 +2785,7 @@ impl LaneManager {
             return Err("agent is mid-turn - cancel it first".into());
         }
         self.inner.recover(&lane)?;
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     /// Answer the lane's open question, named by the id its view carries: allow this call, or
@@ -2824,7 +2885,7 @@ impl LaneManager {
             return Err("a controller agent stays supervised - auto needs the controller consent (P-CTRL.4)".into());
         }
         self.apply_auto(&lane, on);
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     fn apply_auto(&self, lane: &Lane, on: bool) {
@@ -3015,7 +3076,7 @@ impl LaneManager {
         self.inner
             .all()
             .iter()
-            .map(|lane| Inner::view(lane))
+            .map(|lane| self.inner.view(lane))
             .collect()
     }
 
@@ -3120,7 +3181,7 @@ impl LaneManager {
         lane.state().idle_mark += 1;
         inner.set_promoted(&lane, true);
         Ok(Promoted {
-            lane: Inner::view(&lane),
+            lane: self.inner.view(&lane),
             transcript: self.lane_transcript(lane_id),
             live: self.lane_live_turn(lane_id),
         })
@@ -3138,7 +3199,7 @@ impl LaneManager {
             inner.set_promoted(&lane, false);
             inner.plan_park(&lane);
         }
-        Some(Inner::view(&lane))
+        Some(self.inner.view(&lane))
     }
 
     /// The lane the composer is attached to.
@@ -3148,7 +3209,7 @@ impl LaneManager {
             .all()
             .into_iter()
             .find(|lane| lane.state().promoted)?;
-        Some(Inner::view(&lane))
+        Some(self.inner.view(&lane))
     }
 
     /// Every lane that is not stopped, as the checkout register reads it.

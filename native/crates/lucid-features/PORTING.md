@@ -233,7 +233,7 @@ The lanes of the Fleet: open, prompt, watch, stop, close, promote and demote, an
 | `manager.rs`, `view.rs` | `FleetLaneManager` of `desktop/fleet_lanes.ts`; of `desktop/tool_approval.ts`, `shownPart` |
 | `review.rs` | `desktop/lane_review.ts`: what a lane changed, and the prompt its review notes become |
 
-Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`, `tests/lane_review.rs` (`review.rs` against the TypeScript module on made-up repositories; needs Bun and git).
+Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`, `tests/lane_review.rs` (`review.rs` against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_view.rs` (the view and transcript of one scripted turn against `FleetLaneManager`, unix).
 
 ### Design
 
@@ -282,7 +282,8 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - Observers are kept by the manager and hear every lane; the per-lane wrappers are gone.
 - The request's target is parsed as a URL before it is signed or matched (`ChannelTarget`), as `new URL(req.url)` does.
 - A held lane's start is contained by `omp_start` before the holder gets it, so `HolderPool::launch` takes no sandbox step. Lane runtime copies are not used here: every held lane reports `heldRuntime: "install"`.
-- The view carries no `progress`, `lastHealth` and `repo`, and the transcript's tool records no `add` and `del`. Not ported from `fleet_lanes.ts`: the progress ticker and view, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), the repo tracker, remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the host gives the readings).
+- The view's `progress` is there while a turn runs, without `lastHealth`, compaction and the open call evidence (the health piece); an idle lane whose omp ended shows none. No `progress` events are sent yet, and the view carries no `lastHealth`. `repo` is what `LaneHost::repo` answers; the tracker itself (`repo_probe.ts`) is the host's.
+- Not ported from `fleet_lanes.ts`: the progress ticker, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the host gives the readings).
 - Stricter than the original: a session grant covers one tool and one kind of call; the original keys a request by its kind and a form by its tool.
 - As in the original, a form that is no tool approval is declined. Stricter than the original: the judge decides every tool approval; the original answers one for a tool without a rule (`RULED_TOOLS`) with yes by itself.
 - `pendingApproval.kind` and `sessionAllow` hold the tool's name, when omp gives one, where the original has the kind of a permission request.

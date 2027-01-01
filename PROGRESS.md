@@ -7380,3 +7380,6 @@ next: the Windows run and pull request of personal; then the sign-in remainder.
 shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
 stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
 next: pull request of personal; release note: quit the old version before starting the new one.
+- Shipped (P-FLEET-RS.2): a Rust lane's view now carries its folder's repository context, the lines each edit added and removed, and the turn's steps, as `desktop/fleet_lanes.ts` shows them (differential on a scripted and a real omp).
+- Stubbed: no `progress` ticker events, and the lane routes still answer from TypeScript.
+- Next (P-FLEET-RS.3): the lane host in the engine and the start preparation door, with a restart test on a real `lucid-holder` and omp.
