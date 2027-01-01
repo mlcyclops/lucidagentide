@@ -10,7 +10,7 @@
 // in the GUI settings store.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { groupLock } from "./common_lock.ts";
@@ -344,17 +344,16 @@ export async function cloneWithToken(url: string, tokenOverride?: string, parent
   if (!lock) return { ok: false, error: "Another clone into this folder is still running. Try again when it has finished." };
   try {
     if (existsSync(join(dest, ".git"))) return { ok: true, path: dest }; // already cloned → reuse
-    // A prior clone that failed after creating the dir (or a Windows trailing-dot desync) leaves a non-empty,
-    // .git-less folder that makes every future clone fail with "already exists and is not empty". Clear it,
-    // unless it is a folder LUCID works in.
-    if (existsSync(dest)) {
-      if (dest === join(CLONE_ROOT(), "default") || dest === currentWorkspace()) return { ok: false, error: `This folder is a LUCID workspace, so a clone does not replace it: ${dest}` };
-      try { rmSync(dest, { recursive: true, force: true }); } catch { /* best-effort */ }
-    }
+    // What holds something and is no repository may be the user's: a clone never removes it. git takes an empty folder.
+    if (existsSync(dest) && !isEmptyFolder(dest)) return { ok: false, error: `This folder already exists and is not a git repository, so a clone does not replace it: ${dest}. Move or delete it, then clone again.` };
     const r = await spawnClone(url, dest, resolveCloneToken(url, tokenOverride), false);
     const note = r.ok || tokenOverride ? "" : savedTokenNote(url);
     return note ? { ...r, error: `${note} ${r.error ?? ""}`.trim() } : r;
   } finally { lock.release(); }
+}
+
+function isEmptyFolder(path: string): boolean {
+  try { return readdirSync(path).length === 0; } catch { return false; }
 }
 
 /** How long a clone into a folder waits for another one into it. */

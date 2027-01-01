@@ -47,7 +47,8 @@ impl Git<'_> {
         let (args, added) = clone_command(url, self.dest, self.token, &self.base);
         let mut git = Command::new(&self.program);
         git.args(args)
-            // The credentials of the app's start line included, as the engine's git has them.
+            // The credentials of the app's start line included, as the engine's git has them; its tokens are not.
+            .env_clear()
             .envs(self.env)
             .envs(added)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -102,13 +103,12 @@ fn lock_name(root: &Path, name: &str) -> String {
     format!("clone-{:016x}", u64::from_be_bytes(first))
 }
 
-/// Clones what `plan` names, or finds it already there. `current` is the current workspace, which is never taken away.
+/// Clones what `plan` names, or finds it already there.
 ///
 /// # Errors
 /// git, or the lock, cannot be used at all.
 pub(super) fn run(
     home: &Path,
-    current: &str,
     env: &HashMap<String, String>,
     plan: &ClonePlan,
 ) -> Result<Cloned, String> {
@@ -131,14 +131,12 @@ pub(super) fn run(
     if folder.join(".git").exists() {
         return Ok(Cloned::Folder(dest.to_owned()));
     }
-    if folder.exists() {
-        if dest == current || folder == root.join("default") {
-            return Ok(Cloned::Failed(format!(
-                "This folder is a LUCID workspace, so a clone does not replace it: {dest}"
-            )));
-        }
-        // What is left of a clone that failed after it made the folder.
-        remove(&folder);
+    // What holds something and is no repository may be the user's: a clone never removes it. git takes an empty folder.
+    if folder.exists() && std::fs::read_dir(&folder).map_or(true, |mut held| held.next().is_some())
+    {
+        return Ok(Cloned::Failed(format!(
+            "This folder already exists and is not a git repository, so a clone does not replace it: {dest}. Move or delete it, then clone again."
+        )));
     }
     let token = plan.token.token.as_deref();
     let git = Git {

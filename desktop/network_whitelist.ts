@@ -467,22 +467,28 @@ export function loadWhitelist(): WhitelistStore {
 
 /** Run `fn` under the lock of the whitelist file, which every writer in both engines takes (the Rust `store_lock`).
  *  Not reentrant. Throws when the lock cannot be had. */
-export function withWhitelistLock<T>(fn: () => T): T {
+export function withWhitelistLock<T>(fn: (stillOurs: () => boolean) => T): T {
   mkdirSync(dirname(WHITELIST_FILE), { recursive: true });
   return withFileLock(`${WHITELIST_FILE}.lock`, fn, { timeoutMs: 1500, staleMs: 5000 });
 }
 
+/** Put `store` in place, unless the lock was taken over while this process stood still. */
+function writeWhitelist(store: WhitelistStore, stillOurs: () => boolean): void {
+  if (!stillOurs()) throw new Error("the lock of the network rules was taken over; nothing was saved");
+  writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(store), unreadable: store.unreadable });
+}
+
 /** Replace the whole store, best effort. To change what is there use `editWhitelist`, which loads under the lock. */
 export function saveWhitelist(store: WhitelistStore): void {
-  try { withWhitelistLock(() => writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(store), unreadable: store.unreadable })); } catch { /* never break a turn */ }
+  try { withWhitelistLock((stillOurs) => writeWhitelist(store, stillOurs)); } catch { /* never break a turn */ }
 }
 
 /** Load, change and save a change the user made, under the lock; returns what was saved. Work nobody asked for must
  *  not save a store marked `unreadable`. Throws when it was not saved. */
 export function editWhitelist(change: (store: WhitelistStore) => WhitelistStore): WhitelistStore {
-  return withWhitelistLock(() => {
+  return withWhitelistLock((stillOurs) => {
     const next = change(loadWhitelist());
-    writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(next), unreadable: next.unreadable });
+    writeWhitelist(next, stillOurs);
     return next;
   });
 }

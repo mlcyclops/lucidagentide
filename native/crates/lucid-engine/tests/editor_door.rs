@@ -181,12 +181,22 @@ async fn a_pipe_is_no_file_and_holds_nothing_up() {
         return;
     }
     let door = front(&home.0, environment()).await;
-    let (status, body) = send(&door, "/api/editor/file", TOKEN, r#"{"path":"pipe"}"#).await;
-    let body: Value = serde_json::from_slice(&body).expect("JSON");
-    assert_eq!(
-        (status, &body["data"]["error"]),
-        (200, &json!("That path is not a file."))
-    );
+    for (path, body) in [
+        ("/api/editor/file", r#"{"path":"pipe"}"#),
+        ("/api/editor/save", r#"{"path":"pipe","content":"x"}"#),
+        (
+            "/api/editor/save",
+            r#"{"path":"pipe","content":"x","overwrite":true}"#,
+        ),
+    ] {
+        let (status, answer) = send(&door, path, TOKEN, body).await;
+        let answer: Value = serde_json::from_slice(&answer).expect("JSON");
+        assert_eq!(
+            (status, &answer["data"]["error"]),
+            (200, &json!("That path is not a file.")),
+            "{body}"
+        );
+    }
 }
 
 #[tokio::test]

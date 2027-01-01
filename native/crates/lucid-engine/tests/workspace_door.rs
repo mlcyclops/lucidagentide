@@ -754,9 +754,9 @@ async fn clones_and_their_refusals_are_those_of_typescript() {
         assert!(!ours.to_string().contains("made-up-general"), "{case}");
     }
 
-    // A folder left without a repository is replaced, one that has a repository is used as it is.
+    // A folder that has a repository is used as it is, an empty one is taken.
     let clones = front.home.join(".omp").join("lucid-workspaces");
-    write(&clones.join("left").join("half"), "x");
+    std::fs::create_dir_all(clones.join("left")).expect("made");
     for name in ["repo", "left", "repo"] {
         let got = front
             .json(
@@ -769,10 +769,9 @@ async fn clones_and_their_refusals_are_those_of_typescript() {
         assert_eq!(got["data"]["current"], text(&clones.join(name)));
         assert_eq!(got["data"].get("error"), None);
     }
-    assert!(!clones.join("left").join("half").exists());
     assert_eq!(front.settings()["workspace"], text(&clones.join("repo")));
 
-    // LUCID's own folders are not replaced, here and there.
+    // A folder that holds something and is no repository is never replaced, here or there.
     for home in [&front.home, &theirs_home] {
         write(
             &home
@@ -786,19 +785,20 @@ async fn clones_and_their_refusals_are_those_of_typescript() {
     let case = json!({ "url": "https://git.invalid/default.git" });
     let ours = front.json("POST", "/api/workspace/clone", &case).await;
     let theirs = typescript(&theirs_home, &theirs_file, &env, &json!([["clone", case]]));
+    assert_eq!(ours["ok"], false, "{ours}");
     assert_eq!(
         ours["data"]["error"],
         moved(&theirs[0]["error"], &text(&theirs_home), &text(&front.home))
     );
-    assert!(clones.join("default").join("kept").exists());
-    assert!(
-        theirs_home
-            .join(".omp")
-            .join("lucid-workspaces")
-            .join("default")
-            .join("kept")
-            .exists()
-    );
+    for home in [&front.home, &theirs_home] {
+        assert!(
+            home.join(".omp")
+                .join("lucid-workspaces")
+                .join("default")
+                .join("kept")
+                .exists()
+        );
+    }
 }
 
 #[tokio::test]

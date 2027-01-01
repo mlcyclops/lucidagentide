@@ -221,8 +221,7 @@ impl Workspaces {
         let env = self.token_env(&self.values()?);
         let cloned = match clone_plan(&url, pat, &env) {
             Ok(plan) => {
-                let current = self.current()?;
-                clone::run(&self.home, &current, &self.env, &plan).map_err(|e| broke(&e))?
+                clone::run(&self.home, &self.env, &plan).map_err(|e| broke(&e))?
             }
             Err(refused) => clone::Cloned::Failed(refused),
         };

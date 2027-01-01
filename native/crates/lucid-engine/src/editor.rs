@@ -23,8 +23,8 @@ use crate::local::{Asked, Local, Outcome, body_json, js_string, number, truthy};
 
 /// The editor is for source files.
 const MAX_BYTES: u64 = 5_000_000;
-/// The file on disk is read whole to tell whether it changed.
-const ANY_SIZE: u64 = 1 << 40;
+/// The largest file on disk that a save compares with what the editor opened; a larger one is a conflict as it is.
+const COMPARED: u64 = 32 * 1024 * 1024;
 
 const UNSCANNED: &str = "The scanner is unavailable, so the save was blocked (fail-closed).";
 
@@ -92,23 +92,30 @@ impl Editor {
         if u64::try_from(content.len()).unwrap_or(u64::MAX) > MAX_BYTES {
             return refused("That file is too large to save from the editor.");
         }
+        // Writing to a pipe or a device would wait for its other end.
+        if std::fs::metadata(&path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
+            return refused("That path is not a file.");
+        }
         // A file that changed since the editor opened it, or one it never opened, is not replaced without a yes. One
         // that cannot be read is not checked.
-        if !truthy(body.get("overwrite"))
-            && let Ok(on_disk) = read_bytes(&path, ANY_SIZE)
-        {
-            let current = sha256(&String::from_utf8_lossy(&on_disk));
-            let base = body.get("baseSha").filter(|v| !v.is_null());
-            let base = js_string(base);
+        if !truthy(body.get("overwrite")) {
+            let base = js_string(body.get("baseSha").filter(|v| !v.is_null()));
             let why = if base.is_empty() {
-                Some("A file already exists there.")
-            } else if base != current {
-                Some("This file changed on disk since you opened it.")
+                "A file already exists there."
             } else {
-                None
+                "This file changed on disk since you opened it."
             };
-            if let Some(why) = why {
-                return json!({ "ok": false, "conflict": true, "error": why, "currentSha": current });
+            match read_bytes(&path, COMPARED) {
+                Ok(on_disk) => {
+                    let current = sha256(&String::from_utf8_lossy(&on_disk));
+                    if base != current {
+                        return json!({ "ok": false, "conflict": true, "error": why, "currentSha": current });
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::FileTooLarge => {
+                    return json!({ "ok": false, "conflict": true, "error": why });
+                }
+                Err(_) => {}
             }
         }
         let decision = scan_and_decide(&self.scanner, &content, &GatePolicy::default());

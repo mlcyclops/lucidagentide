@@ -22,6 +22,8 @@ import { scanAndDecide } from "../harness/security/gate.ts";
 
 const sha256 = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
 const MAX_BYTES = 5_000_000; // the editor is for source files, not multi-MB blobs
+/** The largest file on disk that a save compares with what the editor opened. */
+const MAX_COMPARED = 32 * 1024 * 1024;
 
 let scanner: ScannerClient | null = null;
 function getScanner(): ScannerClient { if (!scanner) { scanner = new ScannerClient(); scanner.start(); } return scanner; }
@@ -79,7 +81,13 @@ export async function saveEditorFile(input: EditorSaveInput, deps: { scanner?: S
   // land on a file the editor never opened (no baseSha). Don't clobber without confirmation. Read
   // DIRECTLY (no existsSync check-then-read; js/file-system-race, ADR-0025): ENOENT just means the
   // file isn't there yet → no conflict; any other read error → skip the check and let the write try.
+  // Writing to a pipe or a device would wait for its other end.
+  let held: { size: number; isFile(): boolean; isDirectory(): boolean } | undefined;
+  try { held = statSync(safe, { throwIfNoEntry: false }); } catch { /* the read or the write says why */ }
+  if (held && !held.isFile() && !held.isDirectory()) return { ok: false, error: "That path is not a file." };
   if (!input.overwrite) {
+    // A file too large to compare is a conflict as it is.
+    if (held?.isFile() && held.size > MAX_COMPARED) return { ok: false, conflict: true, error: input.baseSha ? "This file changed on disk since you opened it." : "A file already exists there." };
     let onDisk: string | undefined;
     try { onDisk = readFileSync(safe, "utf8"); } catch { /* missing or unreadable → no conflict check */ }
     if (onDisk !== undefined) {
