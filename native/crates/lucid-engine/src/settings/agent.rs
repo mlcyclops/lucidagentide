@@ -18,6 +18,9 @@ pub(crate) trait Agent: Send + Sync {
     /// Restarts the agent program, so that it starts with what is stored now.
     fn restart(&self);
 
+    /// The same without ending the open chat.
+    fn restart_keeping(&self);
+
     /// Makes the TypeScript engine read the stored credentials again, for itself and what it starts.
     fn reload_credentials(&self);
 
@@ -42,10 +45,12 @@ pub(crate) trait Calls: Send + Sync + 'static {
     fn call(&self, what: What) -> Result<(), CallError>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Owed ones go out in this order: keys first, since an agent that restarts gets them from the engine, and a restart
+/// that ends the chat last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum What {
-    /// First, since an agent that restarts gets its keys from the engine.
     Reload,
+    RestartKeeping,
     Restart,
 }
 
@@ -65,6 +70,7 @@ impl Calls for Internal {
         self.1.block_on(async {
             match what {
                 What::Reload => self.0.reload_credentials().await,
+                What::RestartKeeping => self.0.restart_agent_keeping().await,
                 What::Restart => self.0.restart_agent().await,
             }
         })
@@ -131,6 +137,10 @@ impl<C: Calls> Agent for Reminder<C> {
         self.ask(What::Restart);
     }
 
+    fn restart_keeping(&self) {
+        self.ask(What::RestartKeeping);
+    }
+
     fn reload_credentials(&self) {
         self.ask(What::Reload);
     }
@@ -176,7 +186,7 @@ impl<C: Calls> Shared<C> {
                 if up.is_some() && owed.run.is_some() && !same(owed.run.as_ref(), up.as_ref()) {
                     owed.what.clear();
                 }
-                let Some(next) = owed.what.iter().min_by_key(|w| **w == What::Restart) else {
+                let Some(next) = owed.what.iter().min() else {
                     *owed = Owed {
                         times: owed.times,
                         ..Owed::default()

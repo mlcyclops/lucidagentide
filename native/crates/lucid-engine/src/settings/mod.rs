@@ -472,6 +472,8 @@ impl SettingsGroup {
             (_, "/api/accounts") => sign_in::accounts,
             ("POST", "/api/accounts/add") => sign_in::add,
             ("POST", "/api/accounts/after-limit") => sign_in::after_limit,
+            ("POST", "/api/accounts/remove") => sign_in::remove,
+            ("POST", "/api/accounts/switch") => sign_in::switch,
             ("POST", "/api/accounts/rename") => sign_in::rename,
             ("POST", "/api/auth/key") => sign_in::key,
             ("POST", "/api/auth/logout-all") => sign_in::logout_all,

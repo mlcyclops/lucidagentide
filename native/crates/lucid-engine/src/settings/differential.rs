@@ -93,12 +93,17 @@ impl Drop for Lucid {
 pub(super) struct Counted {
     pub(super) restarts: AtomicUsize,
     pub(super) reloads: AtomicUsize,
+    pub(super) keeps: AtomicUsize,
     pub(super) behind: AtomicBool,
 }
 
 impl Agent for Arc<Counted> {
     fn restart(&self) {
         self.restarts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn restart_keeping(&self) {
+        self.keeps.fetch_add(1, Ordering::Relaxed);
     }
 
     fn reload_credentials(&self) {

@@ -776,12 +776,14 @@
         "ANY /api/accounts",
         "POST /api/accounts/add",
         "POST /api/accounts/after-limit",
+        "POST /api/accounts/remove",
         "POST /api/accounts/rename",
+        "POST /api/accounts/switch",
         "POST /api/auth/key",
         "POST /api/auth/logout-all",
         "POST /api/auth/relogin-restored"
       ],
-      "lent": ["GET /api/accounts", "POST /api/accounts", "POST /api/accounts/add", "POST /api/accounts/after-limit", "POST /api/accounts/rename", "POST /api/auth/key", "POST /api/auth/logout-all", "POST /api/auth/relogin-restored"],
+      "lent": ["GET /api/accounts", "POST /api/accounts", "POST /api/accounts/add", "POST /api/accounts/after-limit", "POST /api/accounts/remove", "POST /api/accounts/rename", "POST /api/accounts/switch", "POST /api/auth/key", "POST /api/auth/logout-all", "POST /api/auth/relogin-restored"],
       "files": []
     },
     {
@@ -955,8 +957,6 @@
       "step": 4,
       "owner": "typescript",
       "routes": [
-        "POST /api/accounts/remove",
-        "POST /api/accounts/switch",
         "POST /api/agent-talk",
         "POST /api/agent/beat",
         "ANY /api/cli/attach",

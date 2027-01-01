@@ -3553,7 +3553,7 @@ async function browserAndPreview(said: Record<string, unknown>): Promise<unknown
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
-  restartAgent: () => backend.restart(),
+  restartAgent: (keep) => keep ? backend.restartKeepingSession() : backend.restart(),
   laneChannel: (laneId, key, drop) => fleet.channels.mirrored(laneId, key, drop), // P-FLEET-RS.6: the Rust engine's lanes
   workspaceChanged,
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },

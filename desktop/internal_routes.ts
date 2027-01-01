@@ -110,7 +110,8 @@ export interface ShareContext {
 }
 export interface InternalCalls {
   token: string;
-  restartAgent(): void;
+  /** `keep` restarts without ending the open chat, as after a change of the account in use. */
+  restartAgent(keep: boolean): void;
   /** A lane of the Rust engine: accept `key` for the calls it signs, or with `drop` refuse it again. False: the key
    *  is not taken. */
   laneChannel(laneId: string, key: string, drop: boolean): boolean;
@@ -382,7 +383,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   if (!calls) return null;
   let run: (body: Record<string, unknown>) => Response | Promise<Response>;
   switch (path) {
-    case AGENT_RESTART: run = () => { calls.restartAgent(); return done(); }; break;
+    case AGENT_RESTART: run = ({ keep }) => { calls.restartAgent(keep === true); return done(); }; break;
     case WORKSPACE_CHANGED: run = () => { calls.workspaceChanged(); return done(); }; break;
     case CREDENTIALS_RELOAD: run = () => { calls.reloadCredentials(); return done(); }; break;
     case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;

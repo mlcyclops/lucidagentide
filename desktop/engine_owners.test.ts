@@ -552,7 +552,9 @@ describe("internal calls", () => {
     expect((await call(AGENT_RESTART)).json).toEqual({ ok: true, data: null });
     const wanted = (await open).json.data;
     expect(wanted).toEqual({ from: expect.any(String), wants: [{ n: 1, kind: "restart" }] });
-    void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [{ n: 1, ok: true }] }).catch(() => {});
+    expect((await call(AGENT_RESTART, { keep: true })).json).toEqual({ ok: true, data: null }); // the account in use changed
+    expect((await call(CHAT_SYNC, { state, done: [{ n: 1, ok: true }] })).json.data.wants).toEqual([{ n: 2, kind: "keep" }]);
+    void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [{ n: 2, ok: true }] }).catch(() => {});
     await Bun.sleep(100);
     expect((await call(CURRENT_SESSION)).json.data).toMatchObject({ sessionId: null });
   }, 120_000);
