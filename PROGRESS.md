@@ -7359,3 +7359,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** on `feat/center-engine`, review fixes in both engines (agent spec text scan, clone, editor save by replacing the file, sign-out report, app launch variables) and one command for all live tests (`bun tools/live_tests.ts`); full Windows run green at 5a2c411c1.
 - **stubbed:** the other sign-in routes stay in TypeScript; nothing in CI runs the live tests.
 - **next:** the head opens the pull request into `staging/rust-integration` and runs `bun tools/live_tests.ts` before the merge.
+- [CenterEngine t-3] shipped: RevCenter2 fixes in both engines (links with .., second names, ACLs and attributes on save; clone login as typed; credential names kept from launched apps); Preview starts apps again.
+- [CenterEngine t-3] stubbed: macOS ACL check is compiled and linted only, not run.
+- [CenterEngine t-3] next: part 2 on feat/center-engine-2 (agent import history, lent route methods, knowledge, personal, assist and sharing routes).
