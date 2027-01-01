@@ -158,7 +158,7 @@ import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsB
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
-import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
+import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, jobsFile } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, editResigns, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
 import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, startupWake, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
@@ -2305,6 +2305,7 @@ const osTaskDeps: OsTaskDeps = {
   policy: externalWake,
   launcher: wakeLauncher,
   owner: JOB_TASK_OWNER,
+  removalsFile: `${jobsFile()}.removals`,
   apply: (plan, action) => applyWakeTask(plan, action),
   onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
@@ -9271,6 +9272,7 @@ if (!CLI_SPAWNED) backend.startAutomationScheduler();
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
 async function startJobs(): Promise<void> {
+  if (owns("jobs")) osTasks.retryRemovals(loadJobs());
   if (owns("jobs") && loadJobs().length) {
     // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
     keyVaultStatus();

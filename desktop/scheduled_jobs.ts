@@ -201,7 +201,7 @@ export function withRun(job: ScheduledJob, run: JobRun, fireAt: number): Schedul
 
 // ── the store ────────────────────────────────────────────────────────────────────────────────────
 
-function storeFile(): string {
+export function jobsFile(): string {
   return process.env.LUCID_SCHEDULED_JOBS_FILE || join(homedir(), ".omp", "lucid-scheduled-jobs.json");
 }
 
@@ -221,7 +221,7 @@ function isJob(v: unknown): v is ScheduledJob {
 /** Read the store; any read or parse error is "no jobs" (never a throw into the scheduler's timer). */
 export function loadJobs(): ScheduledJob[] {
   try {
-    const raw: unknown = JSON.parse(readFileSync(storeFile(), "utf8"));
+    const raw: unknown = JSON.parse(readFileSync(jobsFile(), "utf8"));
     let list: unknown[] = [];
     if (Array.isArray(raw)) list = raw;
     else if (raw && typeof raw === "object" && "jobs" in raw && Array.isArray(raw.jobs)) list = raw.jobs;
@@ -231,7 +231,7 @@ export function loadJobs(): ScheduledJob[] {
 
 export function saveJobs(jobs: ScheduledJob[]): void {
   mustOwn("jobs");
-  const file = storeFile();
+  const file = jobsFile();
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   const fd = openSync(file, "w", 0o600); // created private: the store holds each armed job's wake nonce
   try {
@@ -255,7 +255,7 @@ const pidAlive = (pid: number): boolean => {
  *  a fire the other engine already acted on is not owed any more. */
 export function claimFire(jobId: string, now: number = Date.now()): (() => void) | null {
   if (!owns("jobs")) return null; // the program that owns the jobs fires them
-  const file = `${storeFile()}.fire-${jobId.replace(/[^A-Za-z0-9_-]/g, "_")}.claim`;
+  const file = `${jobsFile()}.fire-${jobId.replace(/[^A-Za-z0-9_-]/g, "_")}.claim`;
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   // The body is `<pid>:<nonce>`: release removes only this claim, never one that took over after it went stale.
   const token = `${process.pid}:${randomBytes(8).toString("hex")}`;

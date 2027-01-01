@@ -8,6 +8,8 @@
 // longer be planned still loses its task. A register the planner refuses removes the task the job had, so it never
 // keeps firing on the old times. Managed `jobs.enabled: false` or `jobs.allowExternalWake: false` never registers.
 
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { ScheduleRefusedError, wakeTaskPlan, wakeTaskRemovalPlan, type Platform, type WakeTaskAction, type WakeTaskControl, type WakeTaskPlan } from "./os_schedule.ts";
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 
@@ -48,6 +50,8 @@ export interface OsTaskDeps {
   owner?: string;
   /** Told about every failure (dev.ts: a scheduled_job security event). */
   onFailure?: (job: ScheduledJob, action: WakeTaskAction, reason: string) => void;
+  /** Where the ids of tasks the OS refused to switch off or remove wait for the next start. */
+  removalsFile?: string;
 }
 
 /** The `reason` every unregistered state ends with, so the Jobs sheet can show it as is. */
@@ -182,8 +186,43 @@ export function changeRefusal(job: ScheduledJob, owner: string | undefined): str
  *  `wake` itself (startupWake): undefined there leaves registered tasks alone. `sync` leaves a task
  *  another install registered as it is when it is asked to register (a changed Agent's folder signs the job again): the
  *  task names only the job, so it stays right, and a refused registration here would remove it. */
-export function jobOsTasks(deps: OsTaskDeps): { sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; refusal: (job: ScheduledJob) => string | null; reconcile: (jobs: readonly ScheduledJob[], o?: { wake?: ExternalWakeState; register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
-  const sync = (job: ScheduledJob, action: WakeTaskAction): OsTaskState =>
-    action === "register" && job.osTask && changeRefusal(job, deps.owner) ? job.osTask : syncJobOsTask(job, action, deps);
-  return { sync, refusal: (job) => changeRefusal(job, deps.owner), reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { wake: "wake" in o ? o.wake : deps.policy(), register: o.register, ...("launcher" in o ? { launcher: o.launcher } : {}), sync, owner: deps.owner }) };
+/** The ids that wait; none when there is no file or it does not parse. */
+function waiting(file: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
+  } catch { return []; }
+}
+function keepWaiting(file: string | undefined, id: string, wait: boolean): void {
+  if (!file) return;
+  const ids = waiting(file);
+  if (ids.includes(id) === wait) return;
+  const left = wait ? [...ids, id] : ids.filter((x) => x !== id);
+  try {
+    if (!left.length) return rmSync(file, { force: true });
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(left));
+  } catch (e) { console.error(`[jobs] the OS task of ${id} is not noted for another try: ${e instanceof Error ? e.message : String(e)}`); }
+}
+
+export function jobOsTasks(deps: OsTaskDeps): { /** Tries the switch-offs and removals the OS refused once more. */ retryRemovals: (jobs: readonly ScheduledJob[]) => void; sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; refusal: (job: ScheduledJob) => string | null; reconcile: (jobs: readonly ScheduledJob[], o?: { wake?: ExternalWakeState; register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
+  const sync = (job: ScheduledJob, action: WakeTaskAction): OsTaskState => {
+    if (action === "register" && job.osTask && changeRefusal(job, deps.owner)) return job.osTask;
+    const state = syncJobOsTask(job, action, deps);
+    // A task that may still be there and was to go is tried again; one that is gone or registered anew waits no more.
+    if (action === "register") { if (state.registered) keepWaiting(deps.removalsFile, job.id, false); }
+    else if (!state.reason) keepWaiting(deps.removalsFile, job.id, false);
+    else if (job.osTask?.registered) keepWaiting(deps.removalsFile, job.id, true);
+    return state;
+  };
+  const retryRemovals = (jobs: readonly ScheduledJob[]): void => {
+    for (const id of deps.removalsFile ? waiting(deps.removalsFile) : []) {
+      const job = jobs.find((j) => j.id === id);
+      if (!job?.armed || job.suspended) {
+        try { if (!deps.apply(wakeTaskRemovalPlan({ platform: deps.platform, jobId: id }), job ? "disable" : "remove").ok) continue; } catch { /* an unsafe id has no task */ }
+      }
+      keepWaiting(deps.removalsFile, id, false);
+    }
+  };
+  return { retryRemovals, sync, refusal: (job) => changeRefusal(job, deps.owner), reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { wake: "wake" in o ? o.wake : deps.policy(), register: o.register, ...("launcher" in o ? { launcher: o.launcher } : {}), sync, owner: deps.owner }) };
 }

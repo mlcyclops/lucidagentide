@@ -4,7 +4,7 @@
 //! The OS task of a job: what [`lucid_jobs::scheduled::os_task`] needs of this engine (the
 //! `osTaskDeps`, `externalWake` and `wakeLauncher` of `desktop/dev.ts`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lucid_jobs::scheduled::os_schedule::{
     ApplyDeps, ApplyResult, Platform, SystemRunner, TaskPlan, WakeTaskAction, apply_wake_task,
@@ -162,6 +162,12 @@ impl EngineHost {
 }
 
 impl OsTaskDeps for EngineHost {
+    fn removals_file(&self) -> Option<PathBuf> {
+        let mut name = self.jobs_file().into_os_string();
+        name.push(".removals");
+        Some(name.into())
+    }
+
     fn platform(&self) -> Platform {
         Platform::current()
     }
@@ -219,6 +225,7 @@ impl JobsGroup {
     pub(super) fn reconcile_at_start(&self) {
         let _one = self.changing();
         let host = self.host();
+        host.tasks().retry_removals(&self.jobs());
         if self.jobs().is_empty() {
             return;
         }

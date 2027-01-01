@@ -8,6 +8,9 @@
 //! longer be planned still loses its task. A register the planner refuses removes the task the job
 //! had, so it never keeps firing on the old times.
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -175,6 +178,44 @@ pub trait OsTaskDeps {
     }
     /// Told about every failure.
     fn on_failure(&self, _job: &Job, _action: WakeTaskAction, _reason: &str) {}
+    /// Where the ids of tasks the OS refused to switch off or remove wait for the next start.
+    fn removals_file(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// The ids that wait; none when there is no file or it does not parse.
+fn waiting(file: &Path) -> Vec<String> {
+    fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+#[expect(clippy::fn_params_excessive_bools, reason = "one fact about one id")]
+fn keep_waiting(deps: &dyn OsTaskDeps, job: &Job, action: WakeTaskAction, id: &str, wait: bool) {
+    let Some(file) = deps.removals_file() else {
+        return;
+    };
+    let mut ids = waiting(&file);
+    if ids.iter().any(|kept| kept == id) == wait {
+        return;
+    }
+    if wait {
+        ids.push(id.to_owned());
+    } else {
+        ids.retain(|kept| kept != id);
+    }
+    let written = if ids.is_empty() {
+        fs::remove_file(&file)
+    } else {
+        let folder = file.parent().map_or(Ok(()), fs::create_dir_all);
+        folder.and_then(|()| fs::write(&file, serde_json::to_string(&ids)?))
+    };
+    if let Err(e) = written {
+        let why = format!("the task is not noted for another try: {e}");
+        deps.on_failure(job, action, &why);
+    }
 }
 
 /// Registers, disables or removes a job's OS task. The result is stored on the job (`osTask`).
@@ -520,7 +561,45 @@ impl JobOsTasks<'_> {
         {
             return OsTaskState(kept.clone());
         }
-        sync_job_os_task(job, action, self.deps)
+        let state = sync_job_os_task(job, action, self.deps);
+        // A task that may still be there and was to go is tried again; one that is gone or registered anew waits no
+        // more.
+        let keep = |wait| keep_waiting(self.deps, job, action, job.id(), wait);
+        let gone = if action == WakeTaskAction::Register {
+            state.registered()
+        } else {
+            state.reason().is_none()
+        };
+        if gone {
+            keep(false);
+        } else if action != WakeTaskAction::Register && truthy(os_task(job, "registered")) {
+            keep(true);
+        }
+        state
+    }
+
+    /// Tries the switch-offs and removals the OS refused once more. `jobs`: the list as it is.
+    pub fn retry_removals(&self, jobs: &[Job]) {
+        let Some(file) = self.deps.removals_file() else {
+            return;
+        };
+        for id in waiting(&file) {
+            let job = jobs.iter().find(|j| j.id() == id);
+            let action = if job.is_some() {
+                WakeTaskAction::Disable
+            } else {
+                WakeTaskAction::Remove
+            };
+            if !job.is_some_and(|j| j.armed() && j.suspended().is_none())
+                // An unsafe id has no task.
+                && let Ok(plan) = wake_task_removal_plan(self.deps.platform(), &id, None)
+                && !self.deps.apply(&TaskPlan::Control(plan), action).ok
+            {
+                continue;
+            }
+            let about = job.cloned().unwrap_or_else(|| Job(Map::new()));
+            keep_waiting(self.deps, &about, action, &id, false);
+        }
     }
 
     /// [`change_refusal`] for this install.
