@@ -706,7 +706,7 @@ import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): rea
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
-import { dangerModeAllowed, isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
+import { dangerModeAllowed, isRiskTier, managedPolicyNow, managedWorkspaceRoots } from "./managed_config.ts";
 import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_guard.ts";
 
 /** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
@@ -2446,7 +2446,7 @@ function imageEditEgress(url: string): { allow: boolean; reason?: string } {
       verdict: egressDecisionDetailed(url, { project: currentWorkspace() }).verdict,
       locked,
       exempt: locked && lockdownEgressExempt(url, enclaveHostSet(listLocalProviders(), managed)),
-      managed: managedConfig().config?.security?.egress ?? null,
+      managed: managedPolicyNow().config?.security?.egress ?? null,
     });
   } catch {
     v = { allow: false, reason: "The network policy could not be read." };
