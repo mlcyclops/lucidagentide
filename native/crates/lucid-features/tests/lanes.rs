@@ -94,6 +94,15 @@ const PROMPTS: &str = r#"{
   "folder": [{ "permission": { "name": "sandbox_grant_dir", "kind": "other", "rawInput": { "path": "/srv/sample", "mode": "ro" } } }],
   "intent": [{ "permission": { "title": "Count the lines", "kind": "execute", "rawInput": { "command": "wc -l notes.txt", "i": "Count the lines" } } }],
   "bash-other": [{ "permission": { "name": "bash", "kind": "other", "rawInput": { "command": "ls" } } }],
+  "moves-away": [
+    { "update": { "sessionUpdate": "tool_call", "toolCallId": "m1", "name": "edit", "title": "edit a.txt", "kind": "edit", "status": "pending", "rawInput": { "path": "a.txt" } } },
+    { "permission": { "toolCallId": "m1", "title": "Move a.txt", "rawInput": { "path": "a.txt" }, "locations": [{ "path": "a.txt" }, { "path": "/srv/elsewhere/x" }] } }
+  ],
+  "removes": [
+    { "update": { "sessionUpdate": "tool_call", "toolCallId": "d1", "name": "edit", "title": "edit a.txt", "kind": "edit", "status": "pending", "rawInput": { "path": "a.txt" } } },
+    { "permission": { "toolCallId": "d1", "title": "Delete a.txt", "rawInput": { "path": "a.txt" }, "locations": [{ "path": "a.txt" }] } }
+  ],
+  "reads-away": [{ "permission": { "title": "Read notes.txt", "kind": "read", "rawInput": { "path": "notes.txt" }, "locations": [{ "path": "/srv/elsewhere/y" }] } }],
   "two-commands": [{ "permission": { "name": "bash", "kind": "execute", "rawInput": { "cmd": "echo aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa", "command": "wc -l notes.txt" } } }],
   "card-read": [
     { "update": { "sessionUpdate": "tool_call", "toolCallId": "r1", "name": "read", "title": "read notes.txt", "kind": "read", "status": "pending", "rawInput": { "path": "notes.txt" } } },
@@ -2027,6 +2036,33 @@ fn a_remote_lane_runs_what_its_policy_allows_and_parks_the_rest_for_its_pairing(
     assert!(fleet.manager.answer_ask(&id, &ask.id, false));
     turn.join().expect("the turn");
     assert_eq!(lines_of(&fleet)[2..], ["off_task T0", "parked T0"]);
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+/// The request itself is classified: every path it names, by its `locations` too, and only the kind it says
+/// (omp sends none for an edit that moves or deletes, though it announced the call as an edit).
+#[test]
+fn a_remote_lane_classifies_the_request_as_it_came() {
+    let fleet = fleet("remote-as-sent", false);
+    let policy = RemotePolicy {
+        off_task: false,
+        ..HOURS
+    };
+    let (id, turn, _) = remote_turn(&fleet, policy, "moves-away");
+    let mut turn = Some(turn);
+    for text in ["moves-away", "removes", "reads-away"] {
+        let turn = turn.take().unwrap_or_else(|| start(&fleet, &id, text).0);
+        until("the parked ask", || {
+            fleet.manager.pending_ask(&id).is_some() || turn.is_finished()
+        });
+        let ask = fleet.manager.pending_ask(&id);
+        let ask = ask.unwrap_or_else(|| panic!("{text} ran alone: {:?}", lines_of(&fleet)));
+        assert_eq!(ask.tier.as_str(), "T2", "{text}");
+        assert!(fleet.manager.answer_ask(&id, &ask.id, false));
+        turn.join().expect("the turn");
+    }
+    assert_eq!(lines_of(&fleet), vec!["parked T2"; 3]);
     fleet.manager.shutdown();
     let _ = fs::remove_dir_all(&fleet.root);
 }

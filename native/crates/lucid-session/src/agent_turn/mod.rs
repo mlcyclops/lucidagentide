@@ -99,6 +99,9 @@ pub struct Request<'a> {
     pub plan: bool,
     /// Set when omp tells the call in its own words only: a form, or a card with no title or kind of the call.
     pub worded: Option<Words>,
+    /// The tool call as the permission request carries it, with nothing filled in from its announcement: for a
+    /// rule that classifies the request itself, by its own kind and every path it names. None for a form.
+    pub call: Option<&'a Value>,
 }
 
 /// Whether the words omp asks with are all there.
@@ -125,6 +128,7 @@ impl<'a> Request<'a> {
             description: None,
             plan: false,
             worded: None,
+            call: None,
         }
     }
 }
@@ -764,6 +768,7 @@ impl Inner {
             agents_title: asked.title.as_deref(),
             description: asked.description.as_deref(),
             plan: asked.is_plan(),
+            call: asked.call.as_ref(),
             worded: asked.worded.then(|| {
                 if asked.description.as_deref().is_some_and(asked::is_elided) {
                     Words::Cut

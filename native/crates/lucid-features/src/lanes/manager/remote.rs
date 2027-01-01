@@ -66,14 +66,15 @@ pub(super) fn judge(
         let said = said.or(request.kind).or(request.tool);
         let title = shown_part(said.unwrap_or("a privileged action"), 300);
         let arguments = request.arguments.unwrap_or(&Value::Null);
-        let call =
-            json!({ "kind": request.kind, "rawInput": arguments, "title": request.agents_title });
-        let kind = request.kind.or(request.tool).unwrap_or("action");
+        // The request as it came: its `locations` name paths its arguments may not, and a kind it does not say
+        // is not taken from the announcement.
+        let call = request.call.unwrap_or(&Value::Null);
+        let kind = call["kind"].as_str().or(request.tool).unwrap_or("action");
         Judged {
             kind: head16(kind, 80).to_owned(),
             input: canonical(arguments),
             title,
-            class: classify_ask(&call, &lane.cwd),
+            class: classify_ask(call, &lane.cwd),
         }
     };
     let refused = |reason: &str| Verdict::Refuse {

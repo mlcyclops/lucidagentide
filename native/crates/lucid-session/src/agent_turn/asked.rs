@@ -118,6 +118,8 @@ pub(super) struct Asked {
     pub(super) description: Option<String>,
     /// omp tells the call in its own words only ([`super::Request::worded`]).
     pub(super) worded: bool,
+    /// [`super::Request::call`].
+    pub(super) call: Option<Value>,
     /// The sub-agent whose call it is, by its name.
     pub(super) agent: Option<String>,
 }
@@ -316,6 +318,7 @@ impl Asked {
             arguments,
             description,
             worded,
+            call: Some(call.clone()),
             agent: params["lucidAgent"].as_str().map(str::to_owned),
         })
     }
@@ -340,6 +343,7 @@ impl Asked {
                 arguments: None,
                 description: Some(message.to_owned()),
                 worded: false,
+                call: None,
                 agent: None,
             });
         }
@@ -379,6 +383,7 @@ impl Asked {
             arguments: call.map(|c| c.arguments.clone()).filter(|a| !a.is_null()),
             description,
             worded: true,
+            call: None,
             agent: None,
         })
     }
