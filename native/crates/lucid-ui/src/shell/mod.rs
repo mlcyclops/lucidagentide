@@ -1140,6 +1140,13 @@ impl Shell {
         for t in self.requests.take_toasts() {
             self.toasts.push(t);
         }
+        for note in self.engine.take_notes() {
+            const KEY: &str = "saved-note";
+            self.toasts.dismiss_key(KEY);
+            let toast = ToastOpts::new("Saved, but not in use yet", note);
+            let toast = toast.key(KEY).tone(ToastTone::Warn).timeout(9000.0);
+            self.toasts.push(toast);
+        }
         if let Some(id) = self.requests.take_theme() {
             self.saved_theme.settle();
             self.keep_theme(&id);

@@ -856,6 +856,38 @@ test.skip("a program that is started without an environment of its own does not 
 });
 
 describe("two processes", () => {
+  test("neither has a role and both save: none of 600 settings is lost", async () => {
+    const file = scratch({ kept: "yes" });
+    const [a, b] = [await child("alone", file), await child("alone", file)];
+    expect(await Promise.all([a.tell("write a 300"), b.tell("write b 300")])).toEqual(["wrote 300 failed 0", "wrote 300 failed 0"]);
+    expect(Object.keys(onDisk(file)).length).toBe(601);
+  }, 60_000);
+
+  test("a key and a setting saved from settings that were loaded before the other's", async () => {
+    const file = scratch({});
+    const mine = load(), theirs = load();
+    mine.keys = { OPENAI_API_KEY: "secret-made-up" };
+    save(mine);
+    theirs.theme = "dark";
+    save(theirs);
+    expect(load()).toMatchObject({ theme: "dark", keys: { OPENAI_API_KEY: "secret-made-up" } });
+    delete mine.keys;
+    save(mine);
+    expect(load()).toEqual({ theme: "dark" });
+  });
+
+  test("while another program holds the file it is read and not written", async () => {
+    const file = scratch({ theme: "dark" });
+    const holder = Bun.spawn([process.execPath, "-e", `const { groupLockSync } = await import(${JSON.stringify(new URL("./common_lock.ts", import.meta.url).href)}); groupLockSync(${JSON.stringify(dirname(file))}, "settings-file", 1000); console.log("held"); setInterval(() => {}, 1000);`], { stdout: "pipe" });
+    cleanup.push(async () => { holder.kill("SIGKILL"); await holder.exited; });
+    await holder.stdout.getReader().read();
+    const s = load();
+    expect(s.theme).toBe("dark");
+    s.theme = "light";
+    expect(() => save(s)).toThrow("were not saved");
+    expect(onDisk(file)).toEqual({ theme: "dark" });
+  }, 20_000);
+
   test("1,000 changes each to different settings: none is lost", async () => {
     const file = scratch({ kept: "yes" });
     const owner = await child("owner", file);

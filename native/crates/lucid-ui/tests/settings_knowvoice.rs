@@ -298,6 +298,51 @@ fn embeddings_cloud_key_is_vaulted_then_saved_with_its_ref() {
     );
 }
 
+const ASKS: &str = r#"{"ok":true,"data":{"config":null,"active":false,"error":"confirm https://new.example first: why","confirm":{"origin":"https://new.example","vaultRef":"embeddings_key","reasons":["why"]}}}"#;
+
+#[test]
+fn embeddings_a_second_save_says_yes_to_the_host() {
+    let e = emb_engine("embeddings-needs-key.json").post("/api/embeddings-config", ASKS);
+    let mut h = open(lucid_dark(), WIDE, e, "knowledge", "embeddings");
+    h.get_by_label("Save").click();
+    h.run();
+    h.run();
+    let t = toasts(&h);
+    assert_eq!(t[0].0, "Not saved yet: confirm the host");
+    assert!(t[0].1.contains("https://new.example"), "{}", t[0].1);
+    assert_eq!(posts(&h, "/api/embeddings-config").len(), 1);
+    h.get_by_label("Save").click();
+    h.run();
+    h.run();
+    let sent = posts(&h, "/api/embeddings-config");
+    assert_eq!(sent.len(), 2);
+    let sent: Vec<serde_json::Value> = sent
+        .iter()
+        .map(|c| serde_json::from_str(c.body.as_deref().expect("a body")).expect("json"))
+        .collect();
+    assert!(sent[0].get("confirmOrigin").is_none());
+    assert_eq!(sent[1]["confirmOrigin"], "https://new.example");
+    assert_eq!(sent[1]["confirmVaultRef"], "embeddings_key");
+}
+
+#[test]
+fn embeddings_a_key_typed_beside_the_address_says_yes_once() {
+    let e = emb_engine("embeddings-needs-key.json")
+        .post("/api/vault/put", &kv("vault-put.json"))
+        .post("/api/embeddings-config", ASKS);
+    let mut h = open(lucid_dark(), WIDE, e, "knowledge", "embeddings");
+    h.get_by_label("Embeddings API key").click();
+    h.get_by_label("Embeddings API key").type_text("sk-test");
+    h.run();
+    h.get_by_label("Save").click();
+    for _ in 0..5 {
+        h.run();
+    }
+    assert_eq!(posts(&h, "/api/embeddings-config").len(), 2);
+    let b = body(&h, "/api/embeddings-config");
+    assert_eq!(b["confirmOrigin"], "https://new.example");
+}
+
 #[test]
 fn embeddings_key_the_vault_refuses_saves_nothing() {
     let e = emb_engine("embeddings-needs-key.json").fail(

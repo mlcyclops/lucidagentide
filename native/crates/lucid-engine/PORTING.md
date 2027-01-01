@@ -207,7 +207,7 @@ TypeScript engine:
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
 | Whether a chat turn runs | `GET /api/chat/status` with the UI token; 503 `engine_down` without an answer, and an answer that says neither counts as a running turn |
 
-The TypeScript engine copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
+While the TypeScript engine owns the settings it copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
 has come up once in this run, a route that works on the current workspace answers as a request to an engine that is
 starting (503, `engine_down`).
 
@@ -298,7 +298,7 @@ The built-in table gives it to this program. It answers the store sign-in and wo
 `POST /api/market/auth/renew` is lent to the TypeScript engine, which has the HTTPS client.
 
 When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
-the TypeScript engine.
+the TypeScript engine. The vault is that of the group `settings`, opened once for both.
 
 ## The group `git-ai`
 
@@ -497,3 +497,62 @@ the same owners.
 TypeScript replace the DuckDB module with an empty one. The ignored tests start the real engine and need the packages:
 `tests/voice_live.rs` runs a clip through it, `tests/skills_live.rs` compares the group `skills` with `desktop/dev.ts`;
 the head of each says how to run it.
+
+## The group `history`
+
+`src/history/` answers the routes that read, search, restore, tidy, export and import saved sessions, as
+`desktop/dev.ts` does. Archive and delete stay with the TypeScript engine.
+
+Where it differs:
+
+- A session file that holds no chat is listed as "Damaged session file", and one that cannot be read right now as
+  "Session file can't be read right now", with its last title if this run has read it. The TypeScript engine lists
+  neither. Both windows say why such a row does not open, and an export names what it left out.
+- A value nested more than 100 deep in a transcript is replaced by "[nested too deeply to keep]", and a number too
+  large for JSON by null. The rest of the line is kept, and an export says so. The TypeScript engine keeps the deep value.
+
+`cargo test --release -p lucid-engine --lib history::differential::speed -- --ignored --nocapture` compares the two on
+18,000 sessions.
+
+## The group `settings`
+
+`src/settings/` answers the routes of the group, and `src/settings/differential.rs` compares them with the TypeScript
+modules, bun beside Rust, on the same files. Who writes the file and what the engine behind this program does is in
+[settings-path.md](../../../docs/parity/settings-path.md). Headroom, the AskSage lists, the persona, the limits probe and the test and search
+of own model servers stay with TypeScript for now (`lent` in the owner table).
+
+What differs on purpose:
+
+- A save that fails says that nothing was saved, and why in the log; the TypeScript engine says `internal error`.
+- `/api/settings` writes all its changes at once.
+- An agents or chat background file that cannot be read is left as it is, and the change is refused. TypeScript takes a
+  damaged agents file for an empty one and replaces it.
+- A list of favorite voices that is no list is refused, and so is a vault name `key:` with a name that no environment
+  variable can have.
+- The files of the voice mailbox are read in the order of their names.
+- After an endpoint for the search is saved, the new key counts at once.
+- The view of the search endpoint writes no lockdown event. The engine still writes one when the endpoint is used.
+- A key store that does not answer within a second is asked on in the background, up to a minute, and the vault is
+  unreadable until then. TypeScript waits only at its start; both keep no key in plain text meanwhile.
+
+- `savedNote` beside `data`: a change is saved, but the TypeScript engine does not answer, so the running agent still has
+  the old setting. The restart is sent once that engine answers (`src/settings/agent.rs`) and dropped when a new one has
+  started. Both windows show the note as a toast.
+
+The same on both sides:
+
+- One lock for each change of the settings file, `locks/settings-file.lock` beside it, keeps several LUCIDs from writing
+  at once ([common-lock.md](../../../docs/parity/common-lock.md)). Whoever does not get it within 5 s saves nothing and says so.
+- A new address for the search endpoint with a stored key is saved after the same yes as an own model server's
+  (`confirm` in the answer, `confirmOrigin` and `confirmVaultRef` in the next request).
+- Secrets stay in the settings file only where there is no key store at all: `secret-tool` or `security` is not installed, or
+  no program offers the Secret Service. When a key store refuses or is silent, a new secret is not saved and the
+  answer says so. Everything else is, and secrets the file holds already stay there.
+- The first copy of an older settings file never replaces a file that is there.
+
+Good to know:
+
+- `/api/asksage/datasets`, `personas` and `tokens` are lent for `GET` alone. No client in this repository sends a `POST` to
+  them; it gets 501.
+- The journal of filled `.env` files belongs to all LUCIDs on the folder: one that starts or ends blanks the values another one filled in.
+- A keyring prompt that nobody answers for a minute can come up again at the next read.

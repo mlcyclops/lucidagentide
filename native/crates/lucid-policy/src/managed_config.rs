@@ -847,26 +847,10 @@ pub fn attachment_retention_days(policy: &Policy) -> Option<u32> {
     }
 }
 
-/// The same value for `lucid-base`, which reads `serde_json`.
-fn to_serde(v: &Value) -> serde_json::Value {
-    match v {
-        Value::Null => serde_json::Value::Null,
-        Value::Bool(b) => serde_json::Value::Bool(*b),
-        // A non-finite number (`1e999`) has no JSON form; no catalog field reads a number.
-        Value::Number(n) => serde_json::Number::from_f64(*n)
-            .map_or(serde_json::Value::Null, serde_json::Value::Number),
-        Value::String(s) => serde_json::Value::String(s.clone()),
-        Value::Array(a) => serde_json::Value::Array(a.iter().map(to_serde).collect()),
-        Value::Object(m) => {
-            serde_json::Value::Object(m.iter().map(|(k, v)| (k.clone(), to_serde(v))).collect())
-        }
-    }
-}
-
 /// The org's MCP catalog, normalized (ADR-0616).
 pub fn managed_mcp_catalog(mc: Option<&ManagedConfig>) -> Vec<McpCatalogEntry> {
     mc.and_then(|m| m.get(&["mcpCatalog"]))
-        .map(|c| normalize_org_catalog(&to_serde(c)))
+        .map(|c| normalize_org_catalog(&c.into()))
         .unwrap_or_default()
 }
 

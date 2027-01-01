@@ -8,7 +8,15 @@
 
 import type { ToastOpts } from "./ui.ts";
 
-export function openSessionWithConsent(s: { id: string; imported?: true }, open: (id: string) => void, toast: (o: ToastOpts) => unknown): void {
+/** Why a listed file cannot be opened; null for a session that can. */
+export function whyClosed(s: { damaged?: true; unreadable?: true }): string | null {
+  if (s.unreadable) return "Can't be read right now. It is tried again the next time the list loads.";
+  return s.damaged ? "Holds no readable chat, so there is nothing to open." : null;
+}
+
+export function openSessionWithConsent(s: { id: string; imported?: true; damaged?: true; unreadable?: true }, open: (id: string) => void, toast: (o: ToastOpts) => unknown): void {
+  const why = whyClosed(s);
+  if (why) { toast({ tone: "warn", title: "This session can't be opened", desc: why, actions: [{ label: "OK" }], timeout: 8000 }); return; }
   if (!s.imported) { open(s.id); return; }
   toast({
     tone: "warn",

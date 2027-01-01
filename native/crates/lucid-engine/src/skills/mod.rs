@@ -166,7 +166,7 @@ pub(crate) enum Answer {
 
 impl Answer {
     /// What the engine says to a request its handler throws on.
-    fn internal_error() -> Self {
+    pub(crate) fn internal_error() -> Self {
         Self::Json(r#"{"ok":false,"error":"internal error"}"#.to_owned())
     }
 }

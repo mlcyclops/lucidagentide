@@ -6,7 +6,7 @@
 //!
 //! The settings are only read, their owner repairs a damaged file. Until then the copy read last counts, at the first
 //! read the file's `.bak`, and without one the read is refused. Nor is the file copied out of `~/.omp` here
-//! (`migrateLegacySettings`), which the app and the TypeScript engine do when they start.
+//! (`migrateLegacySettings`), which the app and the owner of the settings do when they start.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

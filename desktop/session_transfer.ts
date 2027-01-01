@@ -255,6 +255,13 @@ export function sessionToHistory(content: string, fallbackId: string, opts: { in
 
 // ── the scanner ─────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Every key and string of a JSON value, in order. */
+function decodedStrings(v: unknown, out: string[]): void {
+  if (typeof v === "string") out.push(v);
+  else if (Array.isArray(v)) for (const x of v) decodedStrings(x, out);
+  else if (isObj(v)) for (const [k, x] of Object.entries(v)) { out.push(k); decodedStrings(x, out); }
+}
+
 /** Every text of a session the scanner reads (image data is checked by its base64 alphabet instead). */
 export function historyTexts(s: HistorySession): string[] {
   const out = [s.id, s.title, s.model, s.created_at];
@@ -264,7 +271,11 @@ export function historyTexts(s: HistorySession): string[] {
     if (m.role === "tool_result") out.push(m.tool_call_id, m.tool_name);
     for (const p of m.parts) {
       if (p.type === "text" || p.type === "thinking") out.push(p.text);
-      else if (p.type === "tool_call") out.push(p.id, p.name, p.arguments);
+      else if (p.type === "tool_call") {
+        out.push(p.id, p.name, p.arguments);
+        // What the arguments say once read: an escape in them is its character there.
+        decodedStrings(JSON.parse(p.arguments), out);
+      }
       else if (p.type === "image") out.push(p.mime);
     }
   }
@@ -317,7 +328,7 @@ export interface ExportOptions {
   home?: string;
   platform?: string;
 }
-export interface ExportRow { id: string; title: string; status: "exported" | "blocked" | "skipped"; reason?: string }
+export interface ExportRow { id: string; title: string; status: "exported" | "blocked" | "skipped" | "left_out"; reason?: string }
 export interface ExportResult {
   ok: boolean;
   error?: string;
@@ -594,6 +605,17 @@ export async function importHistory(text: string, opts: ImportOptions): Promise<
   if (sha256(asciiJson(file.sessions)) !== man.payload_sha256) {
     record({ tool: "session_import", severity: "high", findings: "integrity", reason: "History import refused: the payload hash does not match" });
     return refuse("integrity", "The sessions do not match the payload hash in the manifest: the file was changed after it was exported.");
+  }
+  // What the manifest says in free text goes into the answer and every imported transcript.
+  const said = await scanTexts([man.project, man.app, man.app_version], opts.decide);
+  if (!said.ok) {
+    delete out.project; // what was refused is not handed on
+    if (said.unavailable) {
+      record({ tool: "session_import", severity: "high", findings: "scanner-unavailable", reason: "History import stopped: scanner unavailable" });
+      return refuse("scanner", `Nothing was imported: ${said.reason}`);
+    }
+    record({ tool: "session_import", severity: "high", findings: String(said.findings), reason: `History import refused the manifest: ${said.reason}` });
+    return refuse("scanner", `Nothing was imported: hidden or deceptive characters in the manifest (${said.reason}).`);
   }
   // Every session is scanned before any is written: an unreachable scanner imports nothing.
   const clean: { s: HistorySession; sha: string }[] = [];

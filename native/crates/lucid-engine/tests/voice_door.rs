@@ -484,9 +484,6 @@ async fn whisper_is_answered_here_with_the_ui_token_and_the_rest_goes_on() {
 
     for (method, target) in [
         ("GET", "/api/voices"),
-        ("GET", "/api/voice-settings"),
-        ("POST", "/api/voice-settings"),
-        ("GET", "/api/voice/endpoints"),
         ("POST", "/api/transcribe"),
         ("POST", "/api/tts/speak"),
     ] {

@@ -253,8 +253,8 @@ impl Reports {
         })
     }
 
-    /// The names of the keys the user saved in the vault, which only the engine that owns the settings reads. The outer
-    /// error: it did not answer. The inner one: it did not name them, and then no git runs.
+    /// The names of the keys the user saved in the vault, from whoever owns the group `settings`. The outer error: it
+    /// did not answer. The inner one: it did not name them, and then no git runs.
     pub(super) async fn saved_key_names(&self) -> Result<Result<Vec<String>, String>, Refusal> {
         let asked = self.ask(Method::GET, "/api/vault/list", Bytes::new());
         let (status, body) = timeout(NAMES_WAIT, asked)

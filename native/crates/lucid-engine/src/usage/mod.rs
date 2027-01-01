@@ -19,7 +19,7 @@ mod budgets;
 #[cfg(test)]
 mod differential;
 pub(crate) mod git_exe;
-mod js;
+pub(crate) mod js;
 mod ledger;
 mod memory;
 mod meter;

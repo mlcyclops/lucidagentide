@@ -567,3 +567,28 @@ fn the_same_setting_from_every_side_in_both_languages() {
         the_same_setting_from_every_side(owner, &[Rust, TypeScript]);
     }
 }
+
+/// Two LUCIDs that both write the file themselves, as two installed versions on one data folder do.
+fn two_writers(a: In, b: In) {
+    let scratch = Scratch::new();
+    let (mut a, _) = Peer::owner(a, &scratch, 0, Disk::Large);
+    let (mut b, _) = Peer::owner(b, &scratch, 0, Disk::Large);
+    a.say("write a 300");
+    b.say("write b 300");
+    assert_eq!(a.result(), (0, String::new()));
+    assert_eq!(b.result(), (0, String::new()));
+    let settings = on_disk(&scratch);
+    holds(&settings, "a", 300);
+    holds(&settings, "b", 300);
+}
+
+#[test]
+fn two_writers_in_rust() {
+    two_writers(Rust, Rust);
+}
+
+#[test]
+#[ignore = "needs bun"]
+fn two_writers_in_both_languages() {
+    two_writers(Rust, TypeScript);
+}
