@@ -65,6 +65,10 @@ fn answered(outcome: Outcome) -> Value {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario against the TypeScript module"
+)]
 fn links_and_media_match_typescript() {
     let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
     let scratch = std::env::temp_dir().join(format!("lucid-chat-link-{}", std::process::id()));
@@ -192,10 +196,7 @@ fn links_and_media_match_typescript() {
             }
             asked.push((query, *range));
         }
-        asked.push((
-            vec![("href", href.clone()), ("path", "/other".to_owned())],
-            None,
-        ));
+        asked.push((vec![("href", href), ("path", "/other".to_owned())], None));
     }
 
     let input = json!({

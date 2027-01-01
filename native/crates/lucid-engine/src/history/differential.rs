@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::archive::Policy;
+use super::archive::{Pass, Policy};
 use super::index::Index;
 use super::list::{self, Folder, SpokeFilter};
 use super::text::EXTRACT_SYSTEM;
@@ -442,17 +442,20 @@ fn archive_delete_and_the_age_rule_match_typescript() {
     let keep: HashSet<String> = keep.into_iter().collect();
     let spokes: HashSet<String> = spokes.into_iter().collect();
     let cwd = here.workspace.to_string_lossy().into_owned();
-    let pass = |policy, dry_run| {
-        super::archive::pass(
-            &index, &here.root, policy, &keep, &spokes, now as f64, dry_run,
-        )
-        .value(None)
+    let pass = |policy, how| {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_precision_loss,
+            reason = "a timestamp in ms"
+        )]
+        let now = now as f64;
+        super::archive::pass(&index, &here.root, policy, &keep, &spokes, now, how).value(None)
     };
     let policies: Vec<Value> = policies.as_array().expect("a list").clone();
     let mut got = Vec::new();
     for asked in &policies {
         let policy = Policy::of(Some(asked));
-        got.push(json!([policy.value(), pass(policy, true)]));
+        got.push(json!([policy.value(), pass(policy, Pass::DryRun)]));
     }
     for id in &archive {
         got.push(json!([
@@ -466,7 +469,7 @@ fn archive_delete_and_the_age_rule_match_typescript() {
             super::archive::delete(&index, &here.root, id, &cwd)
         ]));
     }
-    got.push(pass(Policy::of(Some(&policies[0])), false));
+    got.push(pass(Policy::of(Some(&policies[0])), Pass::Move));
     let expected = expected.as_array().expect("a list");
     assert_eq!(expected.len(), got.len());
     for (ts, rust) in expected.iter().zip(&got) {

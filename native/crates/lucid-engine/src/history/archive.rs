@@ -165,6 +165,13 @@ pub(super) fn delete_steps(dir: &Path, id: &str) {
     let _ = fs::remove_file(dir.join(format!("{safe}.jsonl")));
 }
 
+/// Whether a pass moves what is old or only counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pass {
+    DryRun,
+    Move,
+}
+
 /// `autoArchive`: every session of every folder that is older than its rule. `keep` are the held sessions, which are
 /// never moved, `spokes` those an agent ran.
 pub(super) fn pass(
@@ -174,7 +181,7 @@ pub(super) fn pass(
     keep: &HashSet<String>,
     spokes: &HashSet<String>,
     now_ms: f64,
-    dry_run: bool,
+    how: Pass,
 ) -> Run {
     let mut run = Run::default();
     let archive = archive_root(root);
@@ -196,7 +203,7 @@ pub(super) fn pass(
             continue;
         }
         run.candidates += 1;
-        if dry_run {
+        if how == Pass::DryRun {
             continue;
         }
         if moved(root, &archive, &file.path).is_ok() {

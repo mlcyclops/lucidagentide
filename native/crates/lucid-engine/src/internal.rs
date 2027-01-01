@@ -1180,8 +1180,11 @@ impl InternalCalls {
     ///
     /// # Errors
     /// See [`CallError`].
-    pub async fn held_sessions(&self, id: &str, release: bool) -> Result<Held, CallError> {
-        let asked = AskHeld { id, release };
+    pub async fn held_sessions(&self, id: &str, release: Release) -> Result<Held, CallError> {
+        let asked = AskHeld {
+            id,
+            release: release == Release::Main,
+        };
         let answer = self.ask(
             "/internal/history/held",
             &asked,
@@ -1558,6 +1561,16 @@ fn no_data() -> CallError {
 fn encoded(body: &impl Serialize) -> Result<Bytes, CallError> {
     let body = serde_json::to_vec(body).map_err(|e| CallError::NotSent(e.to_string()))?;
     Ok(body.into())
+}
+
+/// What the main chat lets go of before it says which sessions are held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "one of two")]
+pub enum Release {
+    /// Nothing.
+    Nothing,
+    /// The named session, if it is the one it has open, by opening a new one.
+    Main,
 }
 
 #[derive(Serialize)]

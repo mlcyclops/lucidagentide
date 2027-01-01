@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
 use tokio::time::sleep;
@@ -399,9 +399,7 @@ impl History {
                 self.delete(&id_of(&body), cwd)
             }
             (Plan::Policy(save), _) => self.policy(save.then_some(body)),
-            (Plan::ArchiveNow, _) => self
-                .archive_now()
-                .map_or_else(|refusal| refusal, |run| data(run)),
+            (Plan::ArchiveNow, _) => self.archive_now().map_or_else(|refusal| refusal, data),
             (Plan::Session, _) => self.session(query, |id, users| {
                 Handle::current().block_on(self.calls.session_steps(id, users))
             }),
@@ -425,8 +423,8 @@ impl History {
         }
     }
 
-    /// Which sessions are held. With `release`, the main chat first lets go of `id` by opening a new session.
-    fn held(&self, id: &str, release: bool) -> Result<internal::Held, Answer> {
+    /// Which sessions are held.
+    fn held(&self, id: &str, release: internal::Release) -> Result<internal::Held, Answer> {
         Handle::current()
             .block_on(self.calls.held_sessions(id, release))
             .map_err(|e| Answer::Unasked(e.to_string()))
@@ -434,7 +432,7 @@ impl History {
 
     /// `/api/session/archive`. A session a chat holds stays where it is.
     fn archive(&self, id: &str, cwd: &Path) -> Answer {
-        let held = match self.held(id, false) {
+        let held = match self.held(id, internal::Release::Nothing) {
             Ok(held) => held,
             Err(refusal) => return refusal,
         };
@@ -455,7 +453,12 @@ impl History {
 
     /// `/api/session/delete`. An agent's session is not taken from it; the main chat's is let go of first.
     fn delete(&self, id: &str, cwd: &Path) -> Answer {
-        let held = match self.held(id, !id.is_empty()) {
+        let release = if id.is_empty() {
+            internal::Release::Nothing
+        } else {
+            internal::Release::Main
+        };
+        let held = match self.held(id, release) {
             Ok(held) => held,
             Err(refusal) => return refusal,
         };
@@ -484,8 +487,8 @@ impl History {
     }
 
     /// One pass of `policy` over every folder's sessions.
-    fn pass(&self, policy: Policy, dry_run: bool) -> Result<archive::Run, Answer> {
-        let held = self.held("", false)?;
+    fn pass(&self, policy: Policy, how: archive::Pass) -> Result<archive::Run, Answer> {
+        let held = self.held("", internal::Release::Nothing)?;
         let keep = held.own.into_iter().chain(held.elsewhere).collect();
         let spokes = held.spokes.into_iter().collect();
         Ok(archive::pass(
@@ -494,16 +497,20 @@ impl History {
             policy,
             &keep,
             &spokes,
-            js::now_ms() as f64,
-            dry_run,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64()
+                * 1000.0,
+            how,
         ))
     }
 
     /// A pass by the stored rule, remembered for the panel.
     fn archive_now(&self) -> Result<Value, Answer> {
-        let run = self.pass(self.stored_policy()?, false)?;
+        let run = self.pass(self.stored_policy()?, archive::Pass::Move)?;
         let at = js::now_ms();
-        let value = run.value(Some(at as u64));
+        let value = run.value(u64::try_from(at).ok());
         *self.last_run.lock().unwrap_or_else(PoisonError::into_inner) = Some(value.clone());
         Ok(value)
     }
@@ -531,7 +538,7 @@ impl History {
             Ok(policy) => policy,
             Err(refusal) => return refusal,
         };
-        match self.pass(policy, true) {
+        match self.pass(policy, archive::Pass::DryRun) {
             Ok(would) => {
                 let last = self.last_run.lock().unwrap_or_else(PoisonError::into_inner);
                 data(json!({
