@@ -297,7 +297,7 @@ pub trait Local: Send + Sync + fmt::Debug {
 /// # Errors
 /// When the body is no JSON, for which the engine's handler throws.
 pub fn body_json(body: &[u8]) -> Result<Value, Outcome> {
-    serde_json::from_slice(body).map_err(|e| Outcome::failed(&e))
+    lucid_base::json::from_slice(body).map_err(|e| Outcome::failed(&e))
 }
 
 /// `!!value`.
@@ -325,5 +325,20 @@ pub fn js_string(value: Option<&Value>) -> String {
             .join(","),
         Some(Value::Object(_)) => "[object Object]".to_owned(),
         Some(other) => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `desktop/ask_lucid_screen.ts` cuts by UTF-16 unit, so a body may end an emoji half way.
+    #[test]
+    fn a_body_with_half_an_emoji_reads_as_json_parse_reads_it() {
+        let body = body_json(br#"{"command":"ls \ud83d"}"#).ok();
+        assert_eq!(
+            body.and_then(|b| b["command"].as_str().map(str::to_owned)),
+            Some("ls \u{fffd}".to_owned())
+        );
     }
 }
