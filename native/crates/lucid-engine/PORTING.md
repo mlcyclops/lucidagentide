@@ -695,7 +695,7 @@ The same on both sides:
 
 Good to know:
 
-- `/api/asksage/datasets`, `personas` and `tokens` are lent for `GET` alone. No client in this repository sends a `POST` to
-  them; it gets 501.
+- `/api/asksage/datasets`, `personas` and `tokens` are lent for `GET` and `POST`: the TypeScript engine answers every
+  method there, and checks the token.
 - The journal of filled `.env` files belongs to all LUCIDs on the folder: one that starts or ends blanks the values another one filled in.
 - A keyring prompt that nobody answers for a minute can come up again at the next read.

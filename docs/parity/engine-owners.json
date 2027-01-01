@@ -367,9 +367,12 @@
       ],
       "lent": [
         "GET /api/asksage/datasets",
+        "POST /api/asksage/datasets",
         "POST /api/asksage/persona",
         "GET /api/asksage/personas",
+        "POST /api/asksage/personas",
         "GET /api/asksage/tokens",
+        "POST /api/asksage/tokens",
         "GET /api/headroom",
         "POST /api/headroom",
         "POST /api/local-providers/discover",
