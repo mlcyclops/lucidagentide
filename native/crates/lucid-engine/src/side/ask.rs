@@ -3,8 +3,8 @@
 
 //! The group `ask`: Ask Lucid and the buddy's ideas (`/api/ask-lucid`, `/warm` and `/api/buddy/suggest` of
 //! `desktop/dev.ts`). The prompts and the scan of each block are those of [`lucid_features`]; what the fleet, the
-//! stored sessions and the knowledge graph hold comes from the TypeScript engine. A question with attached files goes
-//! on to that engine, which builds their block.
+//! stored sessions and the knowledge graph hold comes from the TypeScript engine. So does the block of a
+//! question's attached files.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -99,11 +99,41 @@ impl Inner {
         self.side.warm(Some(newest).filter(|m| !m.is_empty()));
     }
 
+    /// The block of the files staged under `ids`, or why the question is refused. Without an answer from the
+    /// engine that builds and scans it, the question is refused.
+    fn attached(&self, ids: &Value) -> Result<String, String> {
+        if ids.is_null() || ids.as_array().is_some_and(Vec::is_empty) {
+            return Ok(String::new());
+        }
+        let seen = self.side.view("attached", &ids.to_string());
+        let seen = seen.map_err(|why| {
+            crate::log::log(format_args!(
+                "side: the attached files cannot be read: {why}"
+            ));
+            "The attached files could not be read.".to_owned()
+        })?;
+        match (seen["block"].as_str(), seen["refused"].as_str()) {
+            (Some(block), _) => Ok(block.to_owned()),
+            (_, why) => Err(why
+                .unwrap_or("The attached files could not be read.")
+                .to_owned()),
+        }
+    }
+
     /// Answers one question. `say` gets the phases, for a window that shows them.
-    fn answer(&self, body: &Value, question: &str, say: &dyn Fn(Value)) -> AskReply {
+    fn answer(
+        &self,
+        body: &Value,
+        question: &str,
+        attached: &str,
+        say: &dyn Fn(Value),
+    ) -> AskReply {
         let models = self.side.models();
         let history = sanitize_history(&body["history"]);
-        let extras = AskExtras::from_body(body);
+        let extras = AskExtras {
+            attached_files: attached,
+            ..AskExtras::from_body(body)
+        };
         thread::scope(|scope| {
             // The three slow reads run side by side, as in the original.
             let deps = Deps {
@@ -337,15 +367,6 @@ impl BuddyDeps for Buddy<'_> {
     }
 }
 
-/// Whether the body brings files whose block only the TypeScript engine builds.
-fn brings_files(body: &Value) -> bool {
-    match &body["attachments"] {
-        Value::Null => false,
-        Value::Array(files) => !files.is_empty(),
-        _ => true,
-    }
-}
-
 impl Ask {
     /// Nothing is started before the first question.
     #[must_use]
@@ -360,16 +381,17 @@ impl Ask {
     }
 
     fn ask(&self, body: Value) -> Outcome {
-        if brings_files(&body) {
-            return Outcome::Pass;
-        }
         let question = match parse_question(&body["text"]) {
             Ok(question) => question.to_owned(),
             Err(why) => return Outcome::json(&envelope(&AskReply::refused(why))),
         };
+        let attached = match self.inner.attached(&body["attachments"]) {
+            Ok(attached) => attached,
+            Err(why) => return Outcome::json(&envelope(&AskReply::refused(&why))),
+        };
         let inner = Arc::clone(&self.inner);
         if body["stream"] != true {
-            let reply = inner.answer(&body, &question, &|_| {});
+            let reply = inner.answer(&body, &question, &attached, &|_| {});
             thread::spawn(move || inner.warm());
             return Outcome::json(&envelope(&reply));
         }
@@ -378,7 +400,7 @@ impl Ask {
         let label = "ask-lucid".to_owned();
         let run = move |writer: Writer| {
             let say = |event: Value| writer.line(&event);
-            let reply = inner.answer(&body, &question, &say);
+            let reply = inner.answer(&body, &question, &attached, &say);
             say(json!({ "type": "reply", "data": reply }));
             drop(writer);
             inner.warm();

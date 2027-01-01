@@ -14,11 +14,13 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use lucid_features::ask_lucid::{ask_lucid_system, parse_question, sanitize_history};
+use lucid_features::ask_lucid::{
+    AskBlock, AskBlockName, ask_lucid_system, ask_lucid_user, parse_question, sanitize_history,
+};
 use lucid_features::ask_lucid_service::{
     AskDeps, AskExtras, AskImage, AskPhase, CompletionFailed, ReadFailed, ScanFailed, ScanVerdict,
     USER_IMAGES_NOTE, answer_ask_lucid, editable_image_count, normalize_user_images,
-    provider_error_status,
+    provider_error_status, with_attached_files,
 };
 use lucid_features::ask_lucid_shot::{SHOT_NOTE, ShotDecisionInput, normalize_shot, shot_decision};
 use serde_json::{Value, json};
@@ -1021,4 +1023,28 @@ fn the_pure_rules_agree() {
             "images {i}"
         );
     }
+}
+
+/// `desktop/attachments.test.ts`, "Ask Lucid's attached-files section".
+#[test]
+fn ts_attach_the_files_section_lands_right_after_the_question() {
+    let blocks = [AskBlock {
+        name: AskBlockName::Screen,
+        text: "the screen".to_owned(),
+        withheld: None,
+    }];
+    let question = "What is in the file?";
+    let user = with_attached_files(
+        ask_lucid_user(question, &blocks, ""),
+        question,
+        "FILES BLOCK",
+    );
+    assert!(
+        user.starts_with(
+            "The user asks:\nWhat is in the file?\n\n## Files the user attached\nFILES BLOCK\n\n## "
+        ),
+        "{user}"
+    );
+    let bare = ask_lucid_user("hi", &[], "");
+    assert_eq!(with_attached_files(bare.clone(), "hi", "  "), bare);
 }

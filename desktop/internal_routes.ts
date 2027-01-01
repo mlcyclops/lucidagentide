@@ -54,7 +54,7 @@ export const SIDE_VIEW = "/internal/side/view";
 /** The sender of a browser or preview request of the Rust engine, and the state it leaves here. */
 export const BROWSER_SAID = "/internal/browser";
 /** What the routes of the Rust engine that ask a model beside the chat read from this one. */
-export const SIDE_VIEWS = ["session", "models", "status", "goal", "knowledge", "sessions", "tail", "buddy-tail", "transcript", "work"] as const;
+export const SIDE_VIEWS = ["session", "models", "status", "goal", "knowledge", "sessions", "tail", "buddy-tail", "transcript", "work", "attached"] as const;
 export type SideView = (typeof SIDE_VIEWS)[number];
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */

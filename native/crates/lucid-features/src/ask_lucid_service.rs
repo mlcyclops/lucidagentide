@@ -10,10 +10,6 @@
 //!
 //! NO ACTIONS ARE RUN. The reply is text plus a list of proposed actions.
 //!
-//! ATTACHED FILES ARE NOT HERE. TS `AskExtras.attachedFiles` and `withAttachedFiles` (P-ATTACH.1) have no
-//! counterpart: [`AskExtras`] has no such field, and the caller sends a question with attached files on to
-//! the TypeScript engine. Pasted images ([`AskExtras::images`]) are handled.
-//!
 //! Differences from the TypeScript:
 //! - A picture of the screen goes only when the posted screen held a digest. TS also sends it beside the
 //!   "could not be read" line, which no scan and no key check has looked at.
@@ -212,8 +208,8 @@ pub trait AskDeps {
 
 static NULL: Value = Value::Null;
 
-/// What arrives with a question besides its text, all untrusted and parsed again here. There is no
-/// `attachedFiles` (see the module doc). `Debug` prints no content.
+/// What arrives with a question besides its text. All but [`AskExtras::attached_files`] is untrusted and parsed
+/// again here. `Debug` prints no content.
 #[derive(Clone, Copy)]
 pub struct AskExtras<'a> {
     /// The renderer's reading of the screen.
@@ -228,6 +224,9 @@ pub struct AskExtras<'a> {
     pub shot: &'a Value,
     /// Images the user pasted or dropped into the panel, as data URLs.
     pub images: &'a Value,
+    /// The block of the files attached to this question, already fenced and scanned by whoever built it. Never
+    /// taken from the request body.
+    pub attached_files: &'a str,
 }
 
 impl Default for AskExtras<'_> {
@@ -239,6 +238,7 @@ impl Default for AskExtras<'_> {
             unused_features: &NULL,
             shot: &NULL,
             images: &NULL,
+            attached_files: "",
         }
     }
 }
@@ -254,6 +254,7 @@ impl<'a> AskExtras<'a> {
             unused_features: field("unusedFeatures"),
             shot: field("shot"),
             images: field("images"),
+            attached_files: "",
         }
     }
 }
@@ -642,6 +643,21 @@ fn call(
     }
 }
 
+/// The user turn with the attached files' section right after the question (`withAttachedFiles`), before the
+/// first view, so that no view's bound or the history clamp can drop it.
+pub fn with_attached_files(user: String, question: &str, attached_files: &str) -> String {
+    let files = js_trim(attached_files);
+    if files.is_empty() {
+        return user;
+    }
+    let section = format!("## Files the user attached\n{files}");
+    let head = ask_lucid_user(question, &[], "");
+    match user.strip_prefix(head.as_str()) {
+        Some(rest) => format!("{head}\n\n{section}{rest}"),
+        None => format!("{user}\n\n{section}"),
+    }
+}
+
 fn failed(reply: &str) -> bool {
     reply.is_empty() || provider_error_status(reply).is_some()
 }
@@ -705,7 +721,11 @@ fn ask(
 
     let first = call(
         deps,
-        &ask_lucid_user(question, &v.blocks, &note),
+        &with_attached_files(
+            ask_lucid_user(question, &v.blocks, &note),
+            question,
+            extras.attached_files,
+        ),
         model,
         &images,
     );
@@ -720,8 +740,17 @@ fn ask(
     if !images.is_empty() && failed(&asked.reply) {
         // The model may not read pictures. Ask again with the text alone. Only when THAT works is the model
         // remembered as refusing them: a provider that is down or mis-keyed fails both ways.
-        let again =
-            call(deps, &ask_lucid_user(question, &v.blocks, ""), model, &[]).unwrap_or_default();
+        let again = call(
+            deps,
+            &with_attached_files(
+                ask_lucid_user(question, &v.blocks, ""),
+                question,
+                extras.attached_files,
+            ),
+            model,
+            &[],
+        )
+        .unwrap_or_default();
         if !failed(&again) {
             deps.note_vision_refused(model);
             if send.is_some() {

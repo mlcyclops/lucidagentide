@@ -861,7 +861,8 @@ sessions, the work of the last week) is read with `/internal/side/view`, one nam
 
 Differences:
 
-- A question to Ask Lucid with attached files goes on to the TypeScript engine, which builds their block.
+- The block of a question's attached files is built and scanned by the TypeScript engine (the side view `attached`).
+  Without it the question is refused.
 - The organization's list of models also counts for the keyed request that explains a command.
 - A screen that gives no readable summary sends no picture of it.
 - A cut of a long text drops a character that would be split; the original keeps half of it.

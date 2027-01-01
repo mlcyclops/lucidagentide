@@ -3388,6 +3388,11 @@ async function sideView(view: SideView, arg: string): Promise<unknown> {
     case "buddy-tail": return sessionMessages(arg, 6);
     case "transcript": return fleet.laneTranscript(arg);
     case "work": return gatherWorkDigest(arg === "today" ? "today" : "week");
+    // The block of a question's attached files, or why the question is refused: built and scanned here.
+    case "attached": {
+      const files = await promptWithAttachments("", JSON.parse(arg));
+      return files.ok ? { block: files.block } : { refused: files.error };
+    }
   }
 }
 /** LH-03: the held lane `req` authenticated as, or null. P-TUI.1: a dead TUI's MACs are refused. */

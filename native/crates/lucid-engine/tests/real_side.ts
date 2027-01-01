@@ -54,9 +54,17 @@ async function run(by: Owner): Promise<Map<string, Seen>> {
     check(`${what}: answered by ${by}`, answer.by === by, answer);
     out.set(what, answer);
   }
+  // A question about a file: the prompt holds its block, under an id and a path of its own each run.
+  const staged = await L.ask("POST", "/api/attachments", { name: "notes.txt", dataBase64: Buffer.from("The launch is on Tuesday.").toString("base64") });
+  const { data } = await staged.json() as { data: { attachment: { id: string } } }; // the route's own answer
+  for (const [what, attachments] of [["a question about a file", [data.attachment.id]], ["a file that is not there", ["att_0000000000000000"]]] as const) {
+    const answer = await seen("POST", "/api/ask-lucid", { text: "What is in this file?", attachments });
+    check(`${what}: answered by ${by}`, answer.by === by, answer);
+    const own = JSON.stringify(answer.body).replaceAll(data.attachment.id, "ID").replace(/\d{4}-\d{2}-\d{2}(?=\/)/g, "DAY");
+    out.set(what, { ...answer, body: JSON.parse(own) });
+  }
+  check("the file's words reach the model", JSON.stringify(out.get("a question about a file")!.body).includes("The launch is on Tuesday."), out.get("a question about a file"));
   if (by === "rust") {
-    const files = await seen("POST", "/api/ask-lucid", { text: "What is in this file?", attachments: ["att_none"] });
-    check("a question with files goes on to TypeScript", files.by === "typescript", files);
     for (const path of ["/api/explain", "/api/ask-lucid", "/api/model/chosen"]) {
       const r = await fetch(`http://127.0.0.1:${L.port}${path}`, { method: "POST", body: "{}", signal: AbortSignal.timeout(60_000) });
       check(`${path} needs the token`, r.status === 401 || r.status === 403, r.status);
@@ -69,7 +77,7 @@ async function run(by: Owner): Promise<Map<string, Seen>> {
 await L.run(async () => {
   const before = await run("typescript");
   const after = await run("rust");
-  for (const [what] of REQUESTS) {
+  for (const what of before.keys()) {
     const [a, b] = [before.get(what)!, after.get(what)!];
     // How long a step took is not the same twice.
     const [was, is] = [a, b].map((seen) => JSON.stringify([seen.status, seen.body], (key, value) => key.endsWith("Ms") ? 0 : value));
