@@ -102,6 +102,13 @@ await L.run(async () => {
   const made = await (await L.ask("POST", "/api/fleet/spawn", { cwd: folder("keeper"), name: "keeper" })).json() as { data: { lane: { id: string } } }; // the fleet answers { ok, data: { ok, lane } }
   const keeper = made.data.lane.id;
   check("the agent answers", (await answer(keeper, "say")).includes("Hello there."));
+  // Another LUCID on this home learns from this file which sessions the Rust agents have open.
+  const record = join(L.home, ".omp", "agent", "lucid-live-sessions", `engine-${door.pid}.json`);
+  const session = async (): Promise<string | undefined> => (await (await L.ask("GET", "/api/fleet/status")).json() as { data: { lanes: { id: string; sessionId: string | null }[] } }).data.lanes.find((l) => l.id === keeper)?.sessionId ?? undefined;
+  const open = await until("the agent's session", session);
+  const published = (): string[] => (existsSync(record) ? (JSON.parse(readFileSync(record, "utf8")) as { ids: string[] }).ids : []);
+  await until("the agent's session to be published", async () => published().includes(open));
+  check("the sessions of Rust agents are published", published().includes(open), published());
   const held = await post<Job>("/api/jobs", { ...spec, armed: false, name: "held", prompt: "held", target: { name: "keeper", cwd: join(L.home, "keeper") } });
   await post("/api/jobs/run", { id: held.id });
   await until("the run", async () => (await job(held.id))?.history[0]?.note === "running");
@@ -110,6 +117,7 @@ await L.run(async () => {
   check("the jobs wait for the run before they change hands", (await owner()) === "rust");
   writeFileSync(join(L.root, "go"), "");
   await until("the groups with typescript", async () => (await owner()) === "typescript");
+  check("the record goes with the agents", !existsSync(record), published());
   const ended = (await job(held.id))?.history[0];
   check("the run ended as itself", ended?.outcome === "ok" && ended.endedAt !== undefined, ended);
 
