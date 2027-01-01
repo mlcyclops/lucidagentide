@@ -87,7 +87,7 @@ import {
   closeLeftJobs, createJob, finishJob, jobStats, listJobs, recordJobArtifact, requestJobCancel, startJob,
   type CreatorJobKind, type JobAdmissionSnapshot, type JobIo,
 } from "./creator_jobs.ts"; // CREATOR-1 (ADR-0292): the durable job ledger
-import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, exportDir, shareStem } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
+import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, saveImportedSpec, loadSpecTrust, listSpecHistory, loadSpecRevision, exportDir, shareStem } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
 import { validateSpec } from "../harness/agent/spec.ts"; // P-AGENT.1: fail-closed Agent Spec validation
 import { buildAgent } from "../harness/agent/compiler.ts"; // P-AGENT.3: spec -> AgentBundle
 import { exportBundle, writeExportPackage, EXPORT_TARGETS, type ExportTarget } from "../harness/agent/export.ts"; // P-AGENT.6: enterprise export
@@ -3148,8 +3148,7 @@ async function gatedAgentImport(specJson: string, notes: string[]): Promise<Gate
       const msg = r.errors.join("; ") || r.reason;
       return { ok: false, error: msg, data: { error: msg } };
     }
-    saveSpecFile(currentWorkspace(), r.spec);
-    saveSpecTrust(currentWorkspace(), r.spec.spec_id, { trustLabel: r.trustLabel, reason: r.reason });
+    saveImportedSpec(currentWorkspace(), r.spec, { trustLabel: r.trustLabel, reason: r.reason });
     return { ok: true, data: { spec: r.spec, trustLabel: r.trustLabel, canRun: r.canRun, reason: r.reason, findings: r.findings.length, setup: setupInstructions(r.spec), notes } };
   } catch (e) {
     const msg = clientError(e, "could not import the agent");

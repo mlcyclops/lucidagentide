@@ -15,7 +15,8 @@
 //! changes hands. A group whose answers need nothing the front door holds is a [`local::Local`]: [`boards`] is the group
 //! `fleet-boards`, [`folders`] the group `folders`, [`goals`] the group `goal-reads`, [`codegraph`] the group `code-graph` and
 //! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`, [`attachments`] the
-//! group `attachments`, [`agents`] the group `agent-builder`.
+//! group `attachments`, [`agents`] the group `agent-builder`. [`design_doc`] is the group `design-doc`, [`kgw_reads`] the
+//! group `kgw-reads`, [`creator_reads`] the group `creator-reads` and [`meetings`] the group `meetings`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -36,6 +37,8 @@ pub mod bundled;
 pub mod chat;
 pub mod codegraph;
 pub mod compare;
+pub mod creator_reads;
+pub mod design_doc;
 pub mod editor;
 pub mod engine;
 #[cfg(all(test, unix))]
@@ -48,11 +51,13 @@ mod health;
 pub mod history;
 pub mod incidents;
 pub mod internal;
+pub mod kgw_reads;
 mod line;
 pub mod link;
 pub mod local;
 pub mod log;
 pub mod market;
+pub mod meetings;
 pub mod network_rules;
 pub mod old_engine;
 pub mod owner_switch;
