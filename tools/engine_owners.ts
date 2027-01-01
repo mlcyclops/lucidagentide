@@ -511,7 +511,7 @@ export function firstWrite(ts: Token[]): string | null {
       continue;
     }
     if (dotted && INJECTED_WRITES.has(t.v)) return hit;
-    if (!dotted && (t.v === "writeAtomic" || t.v === "writeFileAtomic")) return hit;
+    if (!dotted && (t.v === "writeAtomic" || t.v === "writeFileAtomic" || t.v === "replaceFile")) return hit;
     if (dotted && ((object === "Bun" && t.v === "write") || t.v === "writer" || (object === "Db" && t.v === "open") || (object === "DuckDBInstance" && t.v === "create"))) return hit;
     if (!dotted && is(ts[i - 1], "new") && (t.v === "Database" || t.v === "Telemetry")) return hit;
   }

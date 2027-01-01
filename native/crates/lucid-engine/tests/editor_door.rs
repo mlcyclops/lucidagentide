@@ -154,6 +154,19 @@ async fn save(door: &Door, body: &Value) -> Value {
     serde_json::from_slice::<Value>(&answer).expect("JSON")["data"].take()
 }
 
+#[tokio::test]
+async fn a_file_that_is_not_utf8_is_not_opened() {
+    let home = Folder::new();
+    lay(&home.0);
+    let door = front(&home.0, environment()).await;
+    let body = json!({ "path": home.0.join("work/bytes.bin") }).to_string();
+    let (_, answer) = send(&door, "/api/editor/file", TOKEN, &body).await;
+    let answer: Value = serde_json::from_slice(&answer).expect("JSON");
+    assert_eq!(answer["data"]["ok"], false, "{answer}");
+    let why = answer["data"]["error"].as_str().expect("a reason");
+    assert!(why.contains("not UTF-8"), "{why}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_save_puts_a_new_file_in_the_place_of_the_old_one_and_keeps_its_link_and_mode() {
