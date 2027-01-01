@@ -1426,7 +1426,7 @@ class Backend {
    *  whose window is gone has nobody to ask, so the call is refused. */
   private permitByMode(params: any, opts: any[]): Promise<any> {
     const tc = params?.toolCall ?? params?.tool_call ?? {};
-    if (changesSettings(tc.rawInput, currentWorkspace())) return this.settingsAsk(() => this.askUser(params, opts, CHANGES_SETTINGS));
+    if (changesSettings(String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), tc.rawInput, currentWorkspace())) return this.settingsAsk(() => this.askUser(params, opts, CHANGES_SETTINGS));
     const row = dialRow(String(params?.tool ?? tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput) ?? dialRow(String(tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput);
     if (row && this.dialStops(row, String(params?.tool ?? tc.kind ?? row))) return Promise.resolve({ outcome: { outcome: "cancelled" } });
     if (this.permissionMode === "ask" && this.askActive) {
@@ -1455,7 +1455,7 @@ class Backend {
    *  question takes no reason back, so a refusal that needs no question says it here. */
   precheckCall(tool: string, input: unknown): WebAnswer {
     const call = questionAbout(tool, input).toolCall;
-    const reason = settingsCall(classifyExecAsk(call, tool), input, currentWorkspace(), this.fullAuto) ? this.settingsRefusal() : null;
+    const reason = settingsCall(tool, classifyExecAsk(call, tool), input, currentWorkspace(), this.fullAuto) ? this.settingsRefusal() : null;
     return { allow: reason === null, reason: reason ?? "" };
   }
 
@@ -1825,8 +1825,9 @@ class Backend {
               }
               const cls: ExecClass = exec.cls;
               // The places count whatever the command is rated: a harmless `command` beside a `path` hides nothing.
-              if (settingsCall(exec, tc.rawInput, currentWorkspace(), this.fullAuto)) {
-                return this.settingsAsk(() => changesSettings(tc.rawInput, currentWorkspace())
+              const called = String(params?.tool ?? tc.toolName ?? tc.kind ?? "");
+              if (settingsCall(called, exec, tc.rawInput, currentWorkspace(), this.fullAuto)) {
+                return this.settingsAsk(() => changesSettings(called, tc.rawInput, currentWorkspace())
                   ? this.askUser(params, opts, CHANGES_SETTINGS)
                   : this.askExec(params, opts, { ...cls, key: null, alwaysPrompt: true, reason: CHANGES_SETTINGS }, exec.shown));
               }
@@ -2310,7 +2311,7 @@ class Backend {
   async approveCall(tool: string, input: unknown, mine: boolean, agent?: string, signal?: AbortSignal, fromChat = false): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
-    const row = dialRow(tool, "", input), settings = row !== "subagent" && changesSettings(input, currentWorkspace());
+    const row = dialRow(tool, "", input), settings = row !== "subagent" && changesSettings(tool, input, currentWorkspace());
     if (mine && !settings && !isRuled(tool, input) && (row === "edit" || row === "delete" || row === "subagent")) {
       return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }

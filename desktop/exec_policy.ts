@@ -1132,7 +1132,7 @@ export const allowedForTurn = (turn: ReadonlySet<string>, toolCall: unknown, cls
 export const debuggerEnds = (turn: Set<string>): void => { for (const scope of turn) if (scope.startsWith(DEBUGGER_SCOPE)) turn.delete(scope); };
 /** Text a debugger runs as a program: its `shell`, `!`, `|`, `pipe`, `platform shell`, `python` and other commands that
  *  run one or start the debuggee again, and a call that starts one from inside it. Over-asks for a variable so named. */
-const DEBUGGER_RUNS = /(?:^|[\s;(])(?:[!|](?!=)|(?:she\w*|pip\w*|py\w*|pi|make|guile|gu|platform|script|source|interpreter-exec|run|r|start\w*)(?![\w.\[\]]))|\b(?:system|popen|exec[lv]\w*|posix_spawn\w*|spawn\w*|subprocess|__import__|child_process)\b/i;
+const DEBUGGER_RUNS = /(?:^|[\s;(])(?:[!|](?!=)|(?:she\w*|pip\w*|py\w*|pi|make|guile|gu|platform|script|source|eval|interpreter-exec|run|r|start\w*)(?![\w.\[\]]))|\$_\w*shell\w*|\b(?:system|popen|exec[lv]\w*|posix_spawn\w*|spawn\w*|subprocess|__import__|child_process)\b/i;
 /** Whether a call in a debugger's session may start a program: it is then asked about, whatever was allowed of the
  *  session. A request of the adapter's own can do anything. */
 const debuggerStarts = (input: Record<string, unknown>): boolean =>

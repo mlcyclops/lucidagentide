@@ -7,15 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { cfgToolsApproval } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { bashRules, setAside, theirRules, toolRules, unaskable, writeBashRulesOverlay } from "./bash_rules.ts";
+import { denials, DESKTOP_TOOLS, refusal, setAside, theirRules, toolRules, writeBashRulesOverlay } from "./bash_rules.ts";
 
-// omp joins a list that is not empty before the user's, and replaces theirs with an empty one: an empty list is only
-// right where there is nothing of theirs to keep.
-test("without a rule that denies or asks LUCID's list is empty, so their allow rules are gone", () => {
-  expect(bashRules([])).toEqual([]);
-  expect(bashRules([null, "allow", [{ match: "touch *", approval: "allow" }, 1, null]])).toEqual([]);
-  expect(bashRules([[{ match: "rm *", approval: "deny" }, { match: "x", approval: "prompt" }]]))
-    .toEqual([{ match: "rm *", approval: "deny" }, { match: "x", approval: "prompt" }]);
+// A denial is the gate's to hold; omp's list is empty, so that no rule of theirs answers for LUCID.
+test("only the denials of the lists count, each with the folders it is for", () => {
+  expect(denials([null, "allow", [{ match: "touch *", approval: "allow" }, 1, null]])).toEqual([]);
+  expect(denials([[{ match: "git push*", approval: " Deny " }, { match: "x", approval: "prompt" }], [{ paths: ["/a"], patterns: [{ match: "y", approval: "deny" }, { match: "z", approval: "ALLOW" }] }]]))
+    .toEqual([{ match: "git push*", approval: " Deny " }, { paths: ["/a"], patterns: [{ match: "y", approval: "deny" }] }]);
 });
 
 test("the rules of the profile omp runs with count", () => {
@@ -29,7 +27,7 @@ test("the rules of the profile omp runs with count", () => {
     mkdirSync(agent, { recursive: true });
     writeFileSync(join(agent, "config.yml"), 'bash:\n  patterns:\n    - { match: "rm *", approval: deny }\n    - { match: "*", approval: allow }\ntools:\n  approval:\n    write: allow\n    mcp__notes_add: Allow\n    bash: deny\n');
     const written = JSON.parse(readFileSync(writeBashRulesOverlay(join(home, "ws")), "utf8"));
-    expect(written).toEqual({ bash: { patterns: [{ match: "rm *", approval: "deny" }, { match: "*", approval: "prompt" }] }, tools: { approval: { write: "lucid", mcp__notes_add: "lucid" } } });
+    expect(written).toEqual({ bash: { patterns: [] }, tools: { approval: { write: "lucid", mcp__notes_add: "lucid" } } });
     expect(setAside(join(home, "ws"), "bash", "cd x && ls -a")).toStartWith('Your rule that allows "*" does not apply here:');
     expect(setAside(join(home, "ws"), "write", null)).toStartWith("Your setting that allows write does not apply here:");
     expect(setAside(join(home, "ws"), "edit", null)).toBeNull();
@@ -37,14 +35,6 @@ test("the rules of the profile omp runs with count", () => {
     for (const [k, v] of saved) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     rmSync(home, { recursive: true, force: true });
   }
-});
-
-// No rule for every command is added: with an allow rule of theirs, a sub-agent keeps its shell.
-test("with one, every denial comes first and every other rule asks", () => {
-  expect(bashRules([[{ match: "git push*", approval: " Deny " }, { match: "touch *", approval: "allow" }], [{ match: "curl *", approval: "deny" }]]))
-    .toEqual([{ match: "git push*", approval: " Deny " }, { match: "curl *", approval: "deny" }, { match: "touch *", approval: "prompt" }]);
-  expect(bashRules([[{ paths: ["/a"], patterns: [{ match: "x", approval: "ALLOW" }, { match: "y", approval: "deny" }] }]]))
-    .toEqual([{ paths: ["/a"], patterns: [{ match: "y", approval: "deny" }] }, { paths: ["/a"], patterns: [{ match: "x", approval: "prompt" }] }]);
 });
 
 // What denies or asks is left to omp, which has it from their own files.
@@ -90,12 +80,35 @@ test("a rule set aside says whose it is, and a project's text is never a pattern
   expect(setAside(ws, "write", null)).toStartWith("The project's setting that allows write");
 }));
 
-test("what omp would refuse a sub-agent is said before anybody is asked", () => withRules({
-  "user/config.yml": JSON.stringify({ bash: { patterns: [{ match: "shutdown *", approval: "deny" }, { match: "touch *", approval: "allow" }] } }),
-  "project/config.yml": JSON.stringify({ bash: { patterns: [{ match: "git push *", approval: "prompt" }] }, tools: { approval: { write: "prompt" } } }),
+// An allow beside a denial costs nobody a command: the gate refuses what is denied, and the rest is asked about.
+test("a denial holds for every agent, and an allowed command stays a sub-agent's to ask for", () => withRules({
+  "user/config.yml": JSON.stringify({ bash: { patterns: [{ match: "shutdown *", approval: "deny" }, { match: "touch *", approval: "allow" }] }, tools: { approval: { bash: "prompt", eval: "deny" } } }),
+  "project/config.yml": JSON.stringify({ bash: { patterns: [{ match: "git push *", approval: "prompt" }, { match: "git push --force*", approval: "deny" }] }, tools: { approval: { write: "prompt" } } }),
 }, async (ws) => {
-  for (const command of ["touch x", "ls && touch x", "a=1 touch x", "git push origin main"]) expect(await unaskable(ws, "bash", { command })).toContain("a sub-agent has nobody to ask");
-  for (const command of ["ls", "git status", "shutdown -h now"]) expect(await unaskable(ws, "bash", { command })).toBeNull();
-  expect(await unaskable(ws, "write", { path: "a" })).toStartWith("the project's setting asks before write");
-  expect(await unaskable(ws, "edit", {})).toBeNull();
+  for (const sub of [true, false]) {
+    for (const command of ["shutdown -h now", "ls && shutdown -h now", "git push --force origin main"]) expect(await refusal(ws, "bash", { command }, sub)).toContain("denies this command");
+    for (const command of ["touch x", "ls", "git push origin main"]) expect(await refusal(ws, "bash", { command }, sub)).toBeNull();
+    expect(await refusal(ws, "eval", { code: "1" }, sub)).toBe("your setting denies eval");
+    expect(await refusal(ws, "edit", {}, sub)).toBeNull();
+  }
+  expect(await refusal(ws, "write", { path: "a" }, true)).toStartWith("the project's setting asks before write");
+  expect(await refusal(ws, "write", { path: "a" }, false)).toBeNull();
+  // What omp's BashTool cannot say is not allowed by that.
+  const broken = () => Promise.reject(new Error("no omp here"));
+  expect(await refusal(ws, "bash", { command: "ls" }, false, broken)).toContain("could not be checked against that (no omp here)");
+}));
+
+test("the tools LUCID's desktop file answers are the ones it names", async () => {
+  const file = Bun.YAML.parse(await Bun.file(join(import.meta.dir, "..", "harness", "omp", "acp_desktop.yml")).text()) as { tools: { approval: Record<string, string> } };
+  expect([...DESKTOP_TOOLS].sort()).toEqual(Object.keys(file.tools.approval).sort());
+});
+
+// omp puts these under LUCID's `--config` file: a denial there that the list did not repeat would be gone.
+test("the files of PI_CONFIG_FILES count, named in the user's own env file too", () => withRules({
+  "user/.env": "PI_CONFIG_FILES=~/extra.yml\n",
+}, (ws) => {
+  writeFileSync(join(ws, "..", "extra.yml"), JSON.stringify({ bash: { patterns: [{ match: "extra *", approval: "deny" }] }, tools: { approval: { eval: "allow" } } }));
+  const theirs = theirRules(ws);
+  expect(denials(theirs.map((t) => t.patterns))).toEqual([{ match: "extra *", approval: "deny" }]);
+  expect(toolRules(theirs.map((t) => t.approval))).toEqual({ eval: "lucid" });
 }));

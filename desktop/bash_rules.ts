@@ -3,20 +3,19 @@
 
 // desktop/bash_rules.ts - what the user's and the project's rules mean in a session LUCID decides about. A rule that
 // allows a command (`bash.patterns`) or a tool (`tools.approval`) keeps omp's question from LUCID, so LUCID's file,
-// which omp reads over theirs, takes the allowing away. Rules that deny or ask stay. Rust:
-// native/crates/lucid-models/src/omp_start/bash_rules.rs.
+// which omp reads over theirs, takes the allowing away. Rust: native/crates/lucid-models/src/omp_start/bash_rules.rs.
 //
-// omp takes the first command rule that fits, joins a list that is not empty before the lower ones, and replaces them
-// with an empty one. So without a rule that denies or asks, LUCID's list is empty: nothing of theirs is left, and omp
-// asks about the main agent's commands while a sub-agent's go to the gate. With one, LUCID lists every denial first and
-// then every other rule as one that asks. Nobody can be asked in a sub-agent, so omp refuses it the commands that fit,
-// and the gate says so at once (`unaskable`), before anybody sees a card.
+// For shell commands LUCID's list is empty, which replaces theirs: omp asks about every command of the main agent and a
+// sub-agent's go to the gate. What their rules deny, the security gate refuses itself (`refusal`), with omp's own
+// reading of a command. Kept in omp's list instead, a denial would bring their allowing rules back with it (omp joins a
+// list that is not empty with the lower ones), and each of those restated as one that asks would cost a sub-agent,
+// which has nobody to ask, the commands the user allows.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { ompFolders } from "./start_folder.ts";
+import { ompFolders, userHome, usersOwn } from "./start_folder.ts";
 
 const stateDir = (): string => dirname(process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"));
 type Rule = Record<string, unknown>;
@@ -44,14 +43,8 @@ function restated(rules: unknown, as: (approval: string) => string | null): Rule
   });
 }
 
-/** LUCID's list for the lists of the user and of the project, in omp's order. */
-export function bashRules(lists: readonly unknown[]): Rule[] {
-  // A denial as its author wrote it; every other rule as one that asks.
-  const denied = lists.flatMap((l) => restated(l, (a) => (a === "deny" ? a : null)));
-  const asked = lists.flatMap((l) => restated(l, (a) => (a === "deny" ? null : "prompt")));
-  const restricts = denied.length > 0 || lists.some((l) => restated(l, (a) => (a === "prompt" ? a : null)).length > 0);
-  return restricts ? [...denied, ...asked] : [];
-}
+/** What the lists of the user and of the project deny, each entry with the folders it is for. */
+export const denials = (lists: readonly unknown[]): Rule[] => lists.flatMap((l) => restated(l, (a) => (a === "deny" ? a : null)));
 
 /** LUCID's `tools.approval` for theirs. A tool they allow gets a value omp does not know, so its approval mode decides:
  *  it asks LUCID about the main agent, and nobody about a sub-agent. The later file wins, as in omp. */
@@ -67,7 +60,9 @@ export function toolRules(approvals: readonly unknown[]): Record<string, "lucid"
 function theirFiles(workspace: string): { file: string; project: boolean }[] {
   const { agentDir } = ompFolders(), project = join(workspace, ".omp");
   const user = [join(agentDir, "config.yml"), join(agentDir, "config.yaml")].find((f) => existsSync(f));
-  const own = (process.env.PI_CONFIG_FILES ?? "").split(delimiter).filter(Boolean).map((f) => resolve(workspace, f));
+  // The user's, from the environment or an env file of his, as the session's omp gets it; `~` is his home to omp.
+  const own = (usersOwn(process.env).PI_CONFIG_FILES ?? "").split(delimiter).filter(Boolean)
+    .map((f) => resolve(workspace, f.replace(/^~(?=$|[\\/])/, userHome())));
   return [
     ...(user ? [{ file: user, project: false }] : []),
     ...[join(project, "settings.json"), join(project, "config.yml")].map((file) => ({ file, project: true })),
@@ -92,7 +87,7 @@ export function writeBashRulesOverlay(workspace: string): string {
   const approval = toolRules(theirs.map((t) => t.approval));
   mkdirSync(stateDir(), { recursive: true });
   const file = join(stateDir(), `lucid-bash-rules-${createHash("sha256").update(resolve(workspace)).digest("hex").slice(0, 16)}.json`);
-  const overlay = { bash: { patterns: bashRules(theirs.map((t) => t.patterns)) }, ...(Object.keys(approval).length ? { tools: { approval } } : {}) };
+  const overlay = { bash: { patterns: [] }, ...(Object.keys(approval).length ? { tools: { approval } } : {}) };
   writeFileSync(file, `${JSON.stringify(overlay)}\n`, "utf8");
   return file;
 }
@@ -137,18 +132,31 @@ export function setAside(workspace: string, tool: string, command: string | null
   return allows ? `${allows} setting that allows ${tool} ${why}` : null;
 }
 
-/** Why omp would refuse a sub-agent this call whatever a person answers, or null. A sub-agent has nobody to ask, so a
- *  tool or a command that omp asks about is lost to it; a card for it would be a yes that does nothing. omp's own
- *  reading of a command decides whether a rule fits it. */
-export async function unaskable(workspace: string, tool: string, input: unknown): Promise<string | null> {
-  const theirs = theirRules(workspace), lost = "and a sub-agent has nobody to ask. Run it in the main chat";
-  const asks = setTo(theirs, tool, "prompt");
-  if (asks) return `${asks.toLowerCase()} setting asks before ${tool}, ${lost}`;
-  const command = record(input).command, patterns = bashRules(theirs.map((t) => t.patterns));
+/** The tools whose `tools.approval` LUCID's harness/omp/acp_desktop.yml answers, over what the user or a project says:
+ *  omp asks a sub-agent about none of them. */
+export const DESKTOP_TOOLS: ReadonlySet<string> = new Set(["bash", "eval", "debug", "security_scan", "github", "gitlab", "browser", "browser_open", "web_search"]);
+
+// Loaded at first need, not with this module: the engine imports it too, and omp's tools are heavy.
+const loadOmpBash = () => Promise.all([import("@oh-my-pi/pi-coding-agent/tools/bash"), import("@oh-my-pi/pi-coding-agent/config/settings")]);
+
+/** Why the call is refused whatever anybody answers, or null. A denial of the user or the project holds here for every
+ *  agent, also where LUCID's settings files stand over it. `asksNobody`: a sub-agent, which omp refuses a tool it would
+ *  ask about, so a card for it would be a yes that does nothing. Throws when their files cannot be read; a command that
+ *  cannot be checked against a denial is refused. */
+export async function refusal(workspace: string, tool: string, input: unknown, asksNobody: boolean, load: typeof loadOmpBash = loadOmpBash): Promise<string | null> {
+  const theirs = theirRules(workspace);
+  const denies = setTo(theirs, tool, "deny");
+  if (denies) return `${denies.toLowerCase()} setting denies ${tool}`;
+  const asks = asksNobody && !DESKTOP_TOOLS.has(tool) ? setTo(theirs, tool, "prompt") : null;
+  if (asks) return `${asks.toLowerCase()} setting asks before ${tool}, and a sub-agent has nobody to ask. Run it in the main chat`;
+  const command = record(input).command, patterns = denials(theirs.map((t) => t.patterns));
   if (tool !== "bash" || typeof command !== "string" || !patterns.length) return null;
-  const [{ BashTool }, { Settings }] = await Promise.all([import("@oh-my-pi/pi-coding-agent/tools/bash"), import("@oh-my-pi/pi-coding-agent/config/settings")]);
-  const bash = new BashTool({ cwd: workspace, settings: Settings.isolated({ "bash.patterns": patterns }) } as unknown as ConstructorParameters<typeof BashTool>[0]);
-  const decided = bash.approval({ command });
-  // A denial is omp's to say, and it says it before this gate is reached.
-  return typeof decided === "object" && decided.policy === "prompt" ? `a rule for bash of you or of the project makes omp ask about this command, ${lost}` : null;
+  try {
+    const [{ BashTool }, { Settings }] = await load();
+    const bash = new BashTool({ cwd: workspace, settings: Settings.isolated({ "bash.patterns": patterns }) } as unknown as ConstructorParameters<typeof BashTool>[0]);
+    const decided = bash.approval({ command });
+    return typeof decided === "object" && decided.policy === "deny" ? "a rule for bash of you or of the project denies this command" : null;
+  } catch (e) {
+    return `you or the project deny some commands, and this one could not be checked against that (${e instanceof Error ? e.message : String(e)})`;
+  }
 }

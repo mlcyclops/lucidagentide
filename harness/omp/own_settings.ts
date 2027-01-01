@@ -7,8 +7,8 @@
 // here and is rated as any other. Rust: native/crates/lucid-session/src/agent_turn/own_settings.rs, with the same cases
 // (own_settings_cases.json).
 
-import { readlinkSync, statSync } from "node:fs";
-import { dirname, join, parse, resolve, sep } from "node:path";
+import { type Dirent, readdirSync, readlinkSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, parse, posix, resolve, sep } from "node:path";
 import { ompFolders, userHome } from "../../desktop/start_folder.ts";
 
 type Env = Record<string, string | undefined>;
@@ -38,7 +38,10 @@ function real(path: string): string {
   while (rest.length) {
     const next = join(done, rest.shift()!);
     let link: string | null = null;
-    try { link = readlinkSync(next); } catch { /* no link, or not there */ }
+    try { link = readlinkSync(next); } catch (e) {
+      const why = (e as NodeJS.ErrnoException).code;
+      if (why === "ENOENT" || why === "ENOTDIR") return join(next, ...rest); // nothing below what is not there is a link
+    }
     if (link === null || ++hops > 40) { done = next; continue; }
     const target = resolve(done, link);
     done = parse(target).root;
@@ -109,14 +112,16 @@ function leadsThere(written: string, many: boolean, folder: string, own: Places,
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(texts) : typeof v === "string" ? [v] : []);
 
 /** Whether a tool that changes files gets to one of them with these arguments. It works in `folder`. */
-export function changesSettings(input: unknown, folder: string, env: Env = process.env): boolean {
+export function changesSettings(tool: string, input: unknown, folder: string, env: Env = process.env): boolean {
   const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  // A call that only reads the file it names changes nothing.
-  const action = typeof args.action === "string" ? args.action : "";
-  if (LSP_READS.test(action) || (action === "code_actions" && args.apply !== true)) return false;
+  // Only of `lsp` does an argument say what a call does: omp hands on arguments a tool does not know and runs it, so on
+  // any other tool an `action` says nothing. A reading action of `lsp` leaves its `file` as it is; every other place
+  // of the call counts as always.
+  const action = tool === "lsp" && typeof args.action === "string" ? args.action : "";
+  const reads = LSP_READS.test(action) || (action === "code_actions" && args.apply !== true);
   // A folder that is renamed takes what is in it along, and brings it where it goes.
   const moved = action === "rename_file";
-  const named = PLACES.flatMap((k) => texts(args[k]).map((text) => ({ text, many: k === "paths" })));
+  const named = PLACES.filter((k) => !(reads && k === "file")).flatMap((k) => texts(args[k]).map((text) => ({ text, many: k === "paths" })));
   if (moved) {
     const from = typeof args.file === "string" ? args.file.trim() : "";
     let folderMoved = false;
@@ -131,26 +136,76 @@ export function changesSettings(input: unknown, folder: string, env: Env = proce
   return named.some(({ text, many }) => leadsThere(text, many, folder, own, moved && many));
 }
 
+/** How far one command is followed: the names of folders looked up on the disk, and the longest path the system takes.
+ *  Beyond either, the command counts as one that points there: the engine answers nobody while it looks, and a limit
+ *  must never mean "nothing found". */
+const MAX_WALK = 50_000, MAX_PATH = 4096;
+
 /** Whether a word of a command leads into the user's own folder: a path as written, read from the session's folder
  *  and from every folder the command `cd`s to. A project below the user's folder (a clone) is not the user's. */
 function wordsLeadThere(text: string, folder: string, own: Places): boolean {
   const here = resolve(folder);
-  // Split as a shell would, near enough: a path holds no quote and no operator.
-  const words = text.replaceAll(/\$\{?PWD\b\}?/g, here).replaceAll(/\$\{?HOME\b\}?/gi, own.home).split(/[\s;&|()<>"'`=,]+/).filter(Boolean).slice(0, 400);
-  const full = (base: string, word: string): string => (word === "~" || word.startsWith("~/") ? join(own.home, word.slice(2)) : resolve(base, word));
-  const bases = [here];
-  words.forEach((word, i) => { if (/^(?:cd|pushd|-C)$/.test(words[i - 1] ?? "")) bases.push(full(bases.at(-1)!, word)); });
   const home = slashed(own.home).replace(/\/+$/, "");
   const projects = own.folder.filter((f) => f.replace(/\/+$/, "") !== home && !own.users.includes(f));
-  return words.some((word) => !word.startsWith("-") && bases.some((base) => both(full(base, word)).some((path) =>
-    own.users.some((u) => inside(path, u)) && !projects.some((f) => inside(path, f)))));
+  let left = MAX_WALK;
+  const looked = new Map<string, { places: string[]; theirs: boolean }>();
+  /** A path as written and where it leads, each path looked up once; `theirs` also beyond the limit. */
+  const look = (path: string): { places: string[]; theirs: boolean } => {
+    let found = looked.get(path);
+    if (found) return found;
+    if (path.length > MAX_PATH || (left -= path.split(sep).length) < 0) return { places: [], theirs: true };
+    const places = both(path);
+    found = { places, theirs: places.some((p) => own.users.some((u) => inside(p, u)) && !projects.some((f) => inside(p, f))) };
+    looked.set(path, found);
+    return found;
+  };
+  // Split as a shell would, near enough: a path holds no quote and no operator.
+  const spelled = text.replaceAll(/\$\{?PWD\b\}?/g, here).replaceAll(/\$\{?HOME\b\}?/gi, own.home);
+  const commands = spelled.split(/[;&|()\r\n]+/).map((c) => c.split(/[\s<>"'`=,]+/).filter(Boolean));
+  const full = (base: string, word: string): string => (word === "~" || word.startsWith("~/") ? join(own.home, word.slice(2)) : resolve(base, word));
+
+  // The folders the command stands in, each once.
+  const folders = new Set([here]);
+  if (look(here).theirs) return true;
+  let at = here;
+  for (const words of commands) {
+    let flags = 0; // where the next word that is no flag is looked for: never twice over the same words
+    for (const [i, word] of words.entries()) {
+      if (word !== "cd" && word !== "pushd" && word !== "-C") continue;
+      for (flags = Math.max(flags, i + 1); words[flags]?.startsWith("-"); flags++);
+      const to = words[flags];
+      if (to === undefined && word !== "cd") continue;
+      at = to === undefined ? own.home : full(at, to); // `cd` alone goes home
+      if (look(at).theirs) return true;
+      folders.add(at);
+    }
+  }
+
+  // Every word, each once: a path may stand after any number of others.
+  const names = new Set<string>(), paths: string[] = [];
+  for (const word of new Set(commands.flat())) {
+    if (word.startsWith("-")) continue;
+    if (word === "~" || word.startsWith("~/") || isAbsolute(word)) { if (look(full(here, word)).theirs) return true; }
+    else if (word === "." || word === ".." || /[\\/]/.test(word)) paths.push(word);
+    else names.add(word.toLowerCase());
+  }
+  // A plain name leads there only when it is the user's folder itself, or a link: no name against every folder.
+  const stood = new Set([...folders].flatMap((f) => look(f).places));
+  if (own.users.some((u) => stood.has(posix.dirname(u)) && names.has(posix.basename(u)))) return true;
+  for (const base of folders) {
+    let entries: Dirent[];
+    try { entries = readdirSync(base, { withFileTypes: true }); } catch { continue; } // not there
+    if ((left -= 1 + (entries.length >> 4)) < 0) return true;
+    for (const e of entries) if (e.isSymbolicLink() && names.has(e.name.toLowerCase()) && look(join(base, e.name)).theirs) return true;
+  }
+  return paths.some((word) => [...folders].some((base) => look(resolve(base, word)).theirs));
 }
 
 /** Whether a call is a person's to decide as a change of the settings: the places it changes, or a command that names
  *  one. A command that only may (a commit message, a file of the project) is not held while full auto is on. `exec` is
  *  what the command rating made of the call. */
-export function settingsCall(exec: { cls: { risk: string }; shown: string } | null, input: unknown, folder: string, fullAuto: boolean): boolean {
-  if (changesSettings(input, folder)) return true;
+export function settingsCall(tool: string, exec: { cls: { risk: string }; shown: string } | null, input: unknown, folder: string, fullAuto: boolean): boolean {
+  if (changesSettings(tool, input, folder)) return true;
   if (!exec || exec.cls.risk === "safe") return false;
   const named = namesSettings(exec.shown, folder);
   return named === "points" || (named === "doubt" && !fullAuto);
@@ -167,7 +222,8 @@ export function namesSettings(text: string, folder: string, env: Env = process.e
   const one = /lucid-|gui\.json|settings\.json|config\.ya?ml|mcp\.json|models\.ya?ml|\.env\b/i.test(text);
   // By the folder's own name too: omp's folder need not be called `.omp`.
   if (one && (own.users.some((u) => flat.includes(`${u}/`)) || wordsLeadThere(text, folder, own))) return "points";
-  const pattern = /\.omp[^\s"']*[*?{]/i.test(text);
+  // Word by word: one expression over the whole text would take the square of its length.
+  const pattern = text.split(/[\s"']+/).some((word) => { const at = word.toLowerCase().indexOf(".omp"); return at >= 0 && /[*?{]/.test(word.slice(at)); });
   if (!/lucid-(?:exec|egress|whitelist|gui)\.json/i.test(text) && !pattern && !(one && /\.omp/i.test(text))) return null;
   if (own.users.some((u) => flat.includes(`${u}/`))) return "points";
   const fromHome = /(?:^|[\s"'=:(])~(?=$|[\s"';&|/])|\bHOME\b|\bdirname\b|USERPROFILE|homedir|expanduser|Path\.home|Dir\.home/.test(text)
