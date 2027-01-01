@@ -4,15 +4,16 @@
 // The group "controller" before the REAL engine (desktop/dev.ts): every route through the public port, once with the
 // TypeScript engine owning the group and once with this program owning it, each on temporary folders of its own. Both
 // must answer a controller and a person the same. Then one lane with a question open while the owner changes, there and
-// back. The agent is the house fake one. Needs native/lucid-holder/target/release/lucid-holder. Run by hand:
+// back. The agent is the house fake one. The part with the change of owner needs lucid-holder: LUCID_TEST_HOLDER (which
+// tools/live_tests.ts sets), or native/lucid-holder/target/release/lucid-holder. Run by hand:
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 600 bun native/crates/lucid-engine/tests/real_controller.ts BINARY'
 
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonical } from "../../../../desktop/controller/remote_policy.ts";
-import { asPackage, check, lucid, until } from "./real_common.ts";
+import { asPackage, check, lucid, REPO, until, WINDOWS } from "./real_common.ts";
 
 type Owner = "rust" | "typescript";
 const groups = (by: Owner) => ({ fleet: by, "fleet-goal": by, jobs: by, controller: by });
@@ -55,8 +56,10 @@ interface Seen { what: string; status: number; body: unknown }
 
 async function engine() {
   const L = await lucid((at) => {
-    writeFileSync(join(at, "steps.json"), JSON.stringify(STEPS));
-    const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: join(at, "steps.json"), FAKE_ACP_TRACE: join(at, "trace"), FAKE_ACP_DIR: at };
+    // In the home folder, which the sandbox of a lane leaves open.
+    const inHome = join(at, "home");
+    writeFileSync(join(inHome, "steps.json"), JSON.stringify(STEPS));
+    const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: join(inHome, "steps.json"), FAKE_ACP_TRACE: join(inHome, "trace"), FAKE_ACP_DIR: inHome };
     return `Object.assign(process.env, ${JSON.stringify(env)});`;
   });
   asPackage(L.root);
@@ -171,6 +174,7 @@ async function run(by: Owner): Promise<Seen[]> {
     const stored = JSON.parse(readFileSync(join(L.data, "controller-lanes.json"), "utf8")) as unknown;
     out.push({ what: "the lane records at the end", status: 0, body: stored });
     await L.stop(door);
+    await endLeftovers(L.root);
   });
   return same(out, L.root);
 }
@@ -179,9 +183,13 @@ async function run(by: Owner): Promise<Seen[]> {
  *  change, and after an end of the whole app in the middle of one, the other program has the lane and the question. */
 async function change(): Promise<void> {
   const L = await engine();
+  // Both programs run agents under the holder, as an installed LUCID does, so an agent lives through the change.
+  const holder = process.env.LUCID_TEST_HOLDER || join(REPO, "native", "lucid-holder", "target", "release", "lucid-holder");
+  const held = { LUCID_HOLDER_BIN: holder };
   await L.run(async () => {
+    check("the holder is built (cargo build --release in native/lucid-holder)", existsSync(holder), holder);
     let by: Owner = "typescript";
-    let door = await L.start(groups(by));
+    let door = await L.start(groups(by), {}, held);
     const { ask, look, parked, atRest } = caller(L, [], () => by);
     /** Who answers now; null while the group is between the two. */
     const owner = async (): Promise<Owner | null> => {
@@ -230,7 +238,7 @@ async function change(): Promise<void> {
       await ask(`a turn that asks over a restart to ${to}`, "POST", "prompt", token, { laneId: lane, text: "server" });
       await parked(lane, token);
       await L.stop(door);
-      door = await L.start(groups(to));
+      door = await L.start(groups(to), {}, held);
       by = to;
       await there(`after a restart into ${to}`);
       const waiting = await until(`the question after a restart into ${to}`, async () => (await look(`ask?laneId=${lane}`, token)).data?.ask);
@@ -238,7 +246,16 @@ async function change(): Promise<void> {
       await ended(`after a restart into ${to}`);
     }
     await L.stop(door);
+    await endLeftovers(L.root);
   });
+}
+
+/** Ends what a holder still runs of this test: it outlives the programs on purpose. */
+async function endLeftovers(base: string): Promise<void> {
+  if (WINDOWS) return;
+  for (const line of (await Bun.$`ps -eo pid=,args=`.text()).split("\n")) {
+    if (line.includes(base)) try { process.kill(Number.parseInt(line, 10), "SIGKILL"); } catch { /* gone by now */ }
+  }
 }
 
 /** What differs between two runs by chance gets one name. */
