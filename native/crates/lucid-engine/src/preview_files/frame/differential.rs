@@ -70,6 +70,7 @@ body{background:url( 'p.png' )} .b{background:url("https://cdn.example.com/bg.pn
 </body></HTML>"#;
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one folder of cases")]
 fn the_served_documents_match_typescript() {
     let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
     let scratch = std::env::temp_dir().join(format!("lucid-preview-frame-{}", std::process::id()));
