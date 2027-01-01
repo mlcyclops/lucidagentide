@@ -11,6 +11,7 @@
     reason = "held or not is the one switch of a test fleet"
 )]
 
+mod lanes_controller;
 #[path = "../../lucid-models/tests/support/omp.rs"]
 mod omp;
 

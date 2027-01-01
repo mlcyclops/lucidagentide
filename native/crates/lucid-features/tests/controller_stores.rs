@@ -166,3 +166,29 @@ fn changes_side_by_side_all_stay_and_a_held_lock_stops_the_write() {
     lanes.delete("lane-00000000").expect("written");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_description_and_the_event_names_are_those_of_the_typescript_engine() {
+    let root = folder("schema");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let said = typescript(
+        &root,
+        &format!(
+            "const {{ handleController }} = await import({routes});\n\
+             const {{ isEventName }} = await import({contracts});\n\
+             const url = 'http://localhost/api/controller/schema';\n\
+             const answer = await handleController(new Request(url), '/api/controller/schema', null, {{}});\n\
+             const named = ['controller_paired', 'controller_unpaired', 'controller_ruling', 'controller_turn_started', 'controller_turn_blocked'];\n\
+             console.log(JSON.stringify({{ schema: await answer.text(), named: named.every(isEventName) }}));",
+            routes = json!(repo.join("desktop/controller/routes.ts")),
+            contracts = json!(repo.join("harness/contracts.ts")),
+        ),
+    );
+    let ours = include_str!("../src/controller/openapi.json");
+    assert!(
+        said["schema"] == ours,
+        "src/controller/openapi.json is not what desktop/controller/openapi.ts answers"
+    );
+    assert_eq!(said["named"], json!(true));
+    let _ = fs::remove_dir_all(&root);
+}

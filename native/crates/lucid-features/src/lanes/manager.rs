@@ -2477,12 +2477,47 @@ impl LaneManager {
     /// that were parked. Call once, after the engine is bound and its port is published. The
     /// answer names each lane with its view, or why it did not come back.
     pub fn restore(&self) -> Vec<(String, LaneResult)> {
+        self.restore_where(|_| true)
+    }
+
+    /// [`restore`](Self::restore) of every lane but a controller's (`supervised`): those come back only with the
+    /// controller lanes ([`restore_supervised`](Self::restore_supervised)), under their pairing's policy.
+    pub fn restore_unsupervised(&self) -> Vec<(String, LaneResult)> {
+        self.restore_where(|supervised| !supervised)
+    }
+
+    /// Takes back the controller lanes whose omp a holder kept running. A parked one is not brought back from the
+    /// fleet's record: the controller's own record starts it again.
+    pub fn restore_supervised(&self) -> Vec<(String, LaneResult)> {
+        let Some(pool) = &self.inner.holders else {
+            return Vec::new();
+        };
+        pool.all()
+            .into_iter()
+            .filter(|record| record.supervised && self.inner.lane(&record.lane_id).is_none())
+            .map(|record| (record.lane_id.clone(), self.reattach(record)))
+            .collect()
+    }
+
+    /// Drops the record a parked lane of an earlier engine left, before its lane is started another way.
+    pub fn forget_parked(&self, lane_id: &str) {
+        if let (true, None, Some(path)) = (
+            is_lane_id(lane_id),
+            self.inner.lane(lane_id),
+            self.inner.parked_path(lane_id),
+        ) {
+            let _ = std::fs::remove_file(path); // no record is fine
+        }
+    }
+
+    fn restore_where(&self, wanted: impl Fn(bool) -> bool) -> Vec<(String, LaneResult)> {
         let Some(pool) = &self.inner.holders else {
             return Vec::new();
         };
         let mut back: Vec<(String, LaneResult)> = pool
             .all()
             .into_iter()
+            .filter(|record| wanted(record.supervised))
             .map(|record| (record.lane_id.clone(), self.reattach(record)))
             .collect();
         let names: Vec<String> = std::fs::read_dir(pool.dir())
@@ -2501,7 +2536,9 @@ impl LaneManager {
                         && is_lane_id(&r.lane_id)
                 });
             // An unreadable record is left for a human, as an unreadable holder record is.
-            let Some(record) = read else { continue };
+            let Some(record) = read.filter(|r| wanted(r.supervised)) else {
+                continue;
+            };
             let id = record.lane_id.clone();
             if let Some(lane) = self.inner.lane(&id) {
                 // Its holder was still there: the lane came back with its omp. One whose holder was
