@@ -54,10 +54,9 @@ tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "ne
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event", "process", "system"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
+# `getpgid` of the group `plugins`: a process may be in group 0, which rustix does not take.
 libc = "0.2"
+rustix = { version = "1", features = ["event", "process", "system"] }
 
 [target.'cfg(windows)'.dependencies]
 socket2 = "0.6"

@@ -12,7 +12,15 @@ commit in the last column, the one that brought the port in.
 |---|---|---|
 | `desktop/guides_manifest.ts` | `3d1353b3b17b0ba3e54b950933da22ea6ac3e866` | recorded above |
 | `desktop/kgw_url_fetch.ts` | `9899ff808c7ccf9595b47cebc7c917416c56b468` | e41333d41 |
-| `desktop/plugins/mcp.ts` | `6290f7ee317324e3298c77f4eb3d2f75dcd85b63` | recorded above |
+| `desktop/plugins/mcp.ts` | `1b5540b09f351fa40e79c4b509ad20cdf9eac2e8` | with the port |
+| `desktop/plugins/install.ts` | `464ce51ccca109693271dfd5674b2a5b43a3a2ab` | with the port |
+| `desktop/plugins/installed.ts` | `5ba9a020e36a6a3fcf8fa694bb57d7cedb31428b` | with the port |
+| `desktop/plugins/restore.ts` | `65a6bebcc539282bfff3cce6e5e0a61d5d79c790` | with the port |
+| `desktop/plugins/ledger.ts` | `d566059b92e8b5f418d0a2d5062ec3d4f2d037c8` | with the port |
+| `desktop/plugins/authenticode.ts` | `0dd1959e04f386104c3d1f2368efe0990c32fab2` | with the port |
+| `harness/plugins/package.ts` | `3644d776a614616a82bfd77d7e44294a1e678b4e` | with the port |
+| `harness/plugins/publisher_key.ts` | `dd670c799c17859e5dcb008731991dbf2cc48888` | with the port |
+| `desktop/renderer/plugin_catalog.ts` (`PREMIUM_PLUGINS`, the ids) | `934dcc3327647011445eda93d9b526e3778fc36a` | with the port |
 | `desktop/dev.ts` | `5fb01384c0d24c1e6666a501659524c8b92f6e40` | the handlers of the `skills` routes only |
 | `desktop/kgw_assets.ts` | `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07` | recorded above |
 | `desktop/skill_publish.ts` | `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5` | recorded above |
@@ -27,6 +35,23 @@ commit in the last column, the one that brought the port in.
 | `harness/commands/spec.ts` | `fd8e7cf8184c61f51ff48c22c5ca241eae76aaf9` | recorded above |
 | `harness/commands/file_store.ts` | `440ba43b1deebde9024fae6a8f599ec8fd52e690` | recorded above |
 | `harness/commands/builtins.ts` | `cca72ef693690db520907250540267237dec1019` | recorded above |
+
+## The installed plugins (`plugins`)
+
+`lucid_skills::plugins` is the package side of `desktop/plugins/`: the manifest and signature checks, install from a
+URL or a file, the install ledger, its self-heal and Agent Worlds. The engine around it is
+`install::InstallHost`. `tests/plugins_diff.rs` runs the TypeScript modules and compares replies, scanner calls,
+recorded blocks, log lines and the files left behind.
+
+Where it differs:
+
+- A `files` list is asked only for its own names; the TypeScript `in` also finds what every object inherits, so it
+  accepts an entry named `constructor` that the package does not carry.
+- One plugin's changes take a lock of that plugin, then of the ledger. TypeScript takes none.
+- A switch whose last rename fails puts the version of before back.
+- `current.json` is checked for the shape of a version before it is joined to a path.
+- Text for the scanner is never cut inside a character.
+- Damaged data, a redirect and an error of the file system are worded differently.
 
 ## Dependencies
 

@@ -27,6 +27,7 @@ use crate::health::{self, Asked, Identity};
 use crate::link::Place;
 use crate::log::log;
 use crate::owners::OwnerTable;
+use crate::plugins::Plugins;
 use crate::settings::SettingsGroup;
 use crate::voice::Voice;
 
@@ -101,6 +102,8 @@ pub struct DataFolder {
     settings: Option<Arc<SettingsGroup>>,
     /// The group `chat` of this program, which gives its session to that engine and takes it from there.
     chat: Option<Arc<ChatGroup>>,
+    /// The group `plugins` of this program, whose programs end before an engine runs them.
+    plugins: Option<Arc<Plugins>>,
     public_port: u16,
     nonce: String,
     /// Dropped last: whoever gets it next finds the others free.
@@ -136,6 +139,7 @@ impl DataFolder {
             voice: None,
             settings: None,
             chat: None,
+            plugins: None,
             public_port,
             nonce: nonce.to_owned(),
             lock: None,
@@ -161,6 +165,13 @@ impl DataFolder {
     #[must_use]
     pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
         self.chat = Some(chat);
+        self
+    }
+
+    /// Engines that own the group `plugins` start once `plugins` runs and writes nothing.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<Plugins>) -> Self {
+        self.plugins = Some(plugins);
         self
     }
 
@@ -289,7 +300,11 @@ impl OldEngine for DataFolder {
         let port = self.dictation_port();
         let (voice, chat, owners) = (self.voice.clone(), self.chat.clone(), owners.clone());
         let ours = self.settings.clone().filter(|_| owners.is_ours("settings"));
+        let plugins = self.plugins.clone().filter(|_| !owners.is_ours("plugins"));
         async move {
+            if let Some(plugins) = plugins {
+                plugins.hand_back().await;
+            }
             if let Some(settings) = ours {
                 let opened = tokio::task::spawn_blocking(move || settings.open());
                 // The next request tries again.

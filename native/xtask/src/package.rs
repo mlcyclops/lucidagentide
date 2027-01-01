@@ -9,9 +9,13 @@
 //! nothing. With it the package takes the released app's names and place, and is packed as installers
 //! ([`windows`], [`linux`], a zip on macOS) with their feed files ([`feed`]).
 //!
+//! `cargo xtask package --check-opens` runs one check of the build by itself, without building or downloading
+//! anything: that every file the engine opens by name is in the package ([`opens`]). It needs `bun` and an
+//! installed `node_modules`.
+//!
 //! On macOS the app gets the local signature that Apple silicon needs to run it.
 
-mod feed;
+pub(crate) mod feed;
 mod fetch;
 mod glibc;
 mod icons;
@@ -534,6 +538,47 @@ struct Build {
 }
 
 impl Build {
+    /// A package with nothing in it yet, in the folder `work` of the target folder, which is emptied first; and
+    /// the app's own folder in it.
+    fn empty(target: Target, channel: Channel, work: &str) -> Result<(Self, PathBuf)> {
+        let native = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or("no native folder")?
+            .to_owned();
+        let repo = native.parent().ok_or("no repository")?.to_owned();
+        let release = std::env::var_os("CARGO_TARGET_DIR")
+            .map_or_else(|| native.join("target"), PathBuf::from)
+            .join("release");
+        let work = release.with_file_name(work);
+        let _ = fs::remove_dir_all(&work);
+        let folder = work.join(channel.folder(target.os));
+        let resources = if target.os == "darwin" {
+            folder.join("Contents/Resources")
+        } else {
+            folder.join("resources")
+        };
+        let scratch = work.join("scratch");
+        for d in [&resources, &scratch] {
+            fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        let build = Self {
+            bun: repo.join(format!(
+                "desktop/runtimes/bun-{}-{}{}",
+                target.os, target.arch, target.exe
+            )),
+            target,
+            channel,
+            repo,
+            release,
+            scratch,
+            resources,
+            needs: BTreeMap::new(),
+            sizes: BTreeMap::new(),
+            bundled: BTreeSet::new(),
+        };
+        Ok((build, folder))
+    }
+
     /// What the build takes from outside, before anything is built.
     fn fetch(&self) -> Result<()> {
         // Refuses an omp that is not the locked one or has not passed the gate probe.
@@ -872,9 +917,28 @@ impl Build {
             .current_dir(self.resources.join("repo/scanner-sidecar")))
     }
 
-    /// Follows the imports of each program the package holds, and holds the package to every file that they and the
-    /// Rust engine open by name ([`opens`]). A TypeScript file started by its name is a program too.
-    fn check_opened(&self, list: &Value, start: &[String]) -> Result<()> {
+    /// A part as far as the check of opened files needs it: something at its place. What lies in `node_modules`
+    /// is copied, because the programs' imports are followed there; nothing is built or downloaded.
+    fn mark_part(&mut self, part: &Value) -> Result<()> {
+        let target = self.target;
+        let text = |k: &str| part[k].as_str().map(|s| target.fill(s));
+        if text("os").is_some_and(|os| os != target.os) {
+            return Ok(());
+        }
+        let to = text("to").ok_or("parts.json: a part without `to`")?;
+        if let Some(from) = text("from").filter(|from| from.starts_with("node_modules/")) {
+            return self.add("other packages", &self.repo.join(from), &to, &|_| true);
+        }
+        let at = self.resources.join(to);
+        if at.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))
+    }
+
+    /// Follows the imports of each program the package holds, with `bun`, and holds the package to every file that
+    /// they and the Rust engine open by name ([`opens`]). A TypeScript file started by its name is a program too.
+    fn check_opened(&self, bun: &Path, list: &Value, start: &[String]) -> Result<()> {
         let repo = self.resources.join("repo");
         let mut start = start.to_vec();
         let mut read = BTreeSet::new();
@@ -890,7 +954,7 @@ impl Build {
         let mut opened =
             opens::Opened::new(files.split_terminator('\0').map(str::to_owned).collect());
         loop {
-            let traced = trace(&self.bun_inside(), &repo, &start, &self.scratch)?;
+            let traced = trace(bun, &repo, &start, &self.scratch)?;
             let new: Vec<String> = traced
                 .files
                 .into_iter()
@@ -935,7 +999,7 @@ impl Build {
     /// Starts what the package holds, with nothing else to fall back on.
     fn check(&self, list: &Value, start: &[String]) -> Result<()> {
         let repo = self.resources.join("repo");
-        self.check_opened(list, start)?;
+        self.check_opened(&self.bun_inside(), list, start)?;
         for (path, what) in &self.needs {
             if !self.resources.join(path).exists() {
                 return Err(format!("{what} is missing: {path}"));
@@ -1252,47 +1316,36 @@ fn strip(path: &Path) -> Result<()> {
     }
 }
 
+/// `--check-opens`: only the check that every file the engine opens by name is in the package of a release. The
+/// engine and its packages are laid out from this checkout and its `node_modules`, and the `bun` on `PATH` follows
+/// the imports.
+#[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
+fn check_opens(target: Target) -> Result<()> {
+    let (mut b, _) = Build::empty(target, Channel::Release, "check-opens")?;
+    b.bun = PathBuf::from("bun");
+    let list = read_json(&b.repo.join("native/packaging/parts.json"))?;
+    let start = b.engine(&list)?;
+    for part in list["parts"].as_array().into_iter().flatten() {
+        b.mark_part(part)?;
+    }
+    b.check_opened(&b.bun, &list, &start)?;
+    println!("every file the engine opens by name is in the package");
+    let work = b.release.with_file_name("check-opens");
+    fs::remove_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))
+}
+
 #[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
 fn build(target: Target, channel: Channel) -> Result<()> {
-    let native = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or("no native folder")?
-        .to_owned();
-    let repo = native.parent().ok_or("no repository")?.to_owned();
-    let release = std::env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(|| native.join("target"), PathBuf::from)
-        .join("release");
-    let work = release.with_file_name("package");
-    let _ = fs::remove_dir_all(&work);
-    let folder = work.join(channel.folder(target.os));
-    let (program_dir, resources) = if target.os == "darwin" {
-        (
-            folder.join("Contents/MacOS"),
-            folder.join("Contents/Resources"),
-        )
+    let (mut b, folder) = Build::empty(target, channel, "package")?;
+    let work = b.release.with_file_name("package");
+    let native = b.repo.join("native");
+    let program_dir = if target.os == "darwin" {
+        folder.join("Contents/MacOS")
     } else {
-        (folder.clone(), folder.join("resources"))
+        folder.clone()
     };
-    let scratch = work.join("scratch");
-    for d in [&program_dir, &resources, &scratch] {
-        fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
+    fs::create_dir_all(&program_dir).map_err(|e| format!("{}: {e}", program_dir.display()))?;
     let list = read_json(&native.join("packaging/parts.json"))?;
-    let mut b = Build {
-        bun: repo.join(format!(
-            "desktop/runtimes/bun-{}-{}{}",
-            target.os, target.arch, target.exe
-        )),
-        target,
-        channel,
-        repo,
-        release,
-        scratch,
-        resources,
-        needs: BTreeMap::new(),
-        sizes: BTreeMap::new(),
-        bundled: BTreeSet::new(),
-    };
 
     b.fetch()?;
 
@@ -1369,19 +1422,29 @@ pub(crate) fn package(mut args: impl Iterator<Item = std::ffi::OsString>) -> Exi
     let name = std::env::consts::OS;
     let usage = || {
         eprintln!(
-            "usage: cargo xtask package {name} [--release] (a package is built on the system it is for)"
+            "usage: cargo xtask package {name} [--release] (a package is built on the system it is for)\n       cargo xtask package --check-opens"
         );
         ExitCode::from(2)
     };
-    if args.next().as_deref().and_then(OsStr::to_str) != Some(name) {
-        return usage();
-    }
-    let channel = match args.next().as_deref().map(OsStr::to_str) {
-        None => Channel::Preview,
-        Some(Some("--release")) => Channel::Release,
-        Some(_) => return usage(),
+    let first = args.next();
+    let first = first.as_deref().and_then(OsStr::to_str);
+    let done = if first == Some("--check-opens") {
+        if args.next().is_some() {
+            return usage();
+        }
+        check_opens(target)
+    } else {
+        if first != Some(name) {
+            return usage();
+        }
+        let channel = match args.next().as_deref().map(OsStr::to_str) {
+            None => Channel::Preview,
+            Some(Some("--release")) => Channel::Release,
+            Some(_) => return usage(),
+        };
+        build(target, channel)
     };
-    match build(target, channel) {
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("package: {e}");

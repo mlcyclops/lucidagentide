@@ -24,9 +24,9 @@ use lucid_skills::host::SkillsHost as Around;
 use lucid_skills::lock::Locks;
 use lucid_skills::registry_install::{TrustedKey, trusted_keys};
 use lucid_skills::routes::{
-    Companion, SkillsRoutes, skill_studio_draft, skills_import, skills_inspect, skills_list,
-    skills_overrides, skills_publish, skills_registry_install, skills_remove, skills_rescan,
-    skills_set, usercommand_create, usercommand_delete, usercommand_list,
+    Companion, SkillsRoutes, skill_activated, skill_studio_draft, skills_import, skills_inspect,
+    skills_list, skills_overrides, skills_publish, skills_registry_install, skills_remove,
+    skills_rescan, skills_set, usercommand_create, usercommand_delete, usercommand_list,
 };
 use lucid_skills::scan_log::ScanLog;
 use lucid_skills::skill_publish::{
@@ -34,12 +34,11 @@ use lucid_skills::skill_publish::{
 };
 use lucid_workspace::agent_folder::real_path;
 
-use self::host::{RequestHost, SkillsHost};
 use crate::internal::InternalCalls;
 use crate::log::log;
 use crate::workspace::Workspace;
 
-pub(crate) use host::ChatStatus;
+pub(crate) use host::{ChatStatus, RequestHost, SkillsHost};
 
 /// What the group is given at the start.
 #[derive(Clone)]
@@ -135,6 +134,7 @@ pub(crate) enum Plan {
     Install,
     Publish,
     Draft,
+    Activated,
     /// `GET /api/usercommand`.
     Commands,
     /// `POST /api/usercommand`.
@@ -146,7 +146,7 @@ pub(crate) enum Plan {
 impl Plan {
     /// Whether the answer depends on the current workspace.
     pub(crate) fn needs_workspace(self) -> bool {
-        !matches!(self, Self::Set | Self::Overrides)
+        !matches!(self, Self::Set | Self::Overrides | Self::Activated)
     }
 }
 
@@ -218,7 +218,12 @@ impl Skills {
             Some(v) if v == "1" => Companion::Yes,
             _ => Companion::No,
         };
-        let host = Arc::new(SkillsHost::new(env, &folder, calls));
+        let host = Arc::new(SkillsHost::new(
+            env,
+            &folder,
+            omp.join("lucid-events.ndjson"),
+            calls,
+        ));
         let shared = Shared {
             home: home.clone(),
             builtin_dir: folder.join("skills").join("builtin"),
@@ -252,6 +257,7 @@ impl Skills {
             ("POST", "/api/skills/registry/install") => Plan::Install,
             ("POST", "/api/skills/publish") => Plan::Publish,
             ("POST", "/api/skill-studio/draft") => Plan::Draft,
+            ("POST", "/api/skill/activated") => Plan::Activated,
             ("GET", "/api/usercommand") => Plan::Commands,
             ("POST", "/api/usercommand") => Plan::Create,
             ("POST", "/api/usercommand/delete") => Plan::Delete,
@@ -313,6 +319,7 @@ impl Skills {
             Plan::Install => skills_registry_install,
             Plan::Publish => skills_publish,
             Plan::Draft => skill_studio_draft,
+            Plan::Activated => skill_activated,
             Plan::Commands => usercommand_list,
             Plan::Create => usercommand_create,
             Plan::Delete => usercommand_delete,

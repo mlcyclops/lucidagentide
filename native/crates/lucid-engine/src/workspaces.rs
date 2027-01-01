@@ -209,6 +209,41 @@ impl Workspaces {
         env
     }
 
+    /// Clones `url` into a folder below `parent`, or where LUCID keeps its clones, or finds it there: the folder, or
+    /// what to tell the user (`cloneRepo`, and `cloneWithToken` with the sign-in of the GitHub CLI).
+    ///
+    /// # Errors
+    /// What the window is told.
+    pub(crate) fn clone_below(
+        &self,
+        url: &str,
+        typed: Option<&str>,
+        typed_host: Option<&str>,
+        parent: Option<&Path>,
+    ) -> Result<String, String> {
+        let values = self
+            .values()
+            .map_err(|_| "the settings cannot be read".to_owned())?;
+        let env = self.token_env(&values);
+        let mut plan = clone_plan(url, Pat::Typed(typed, typed_host), &env)?;
+        // A private repository the picker listed through the GitHub CLI clones with that sign-in.
+        let github = plan.url.to_lowercase().starts_with("https://github.com/");
+        if typed.is_none()
+            && github
+            && plan.token.login.is_none()
+            && let Some(token) = gh_token(&self.env)
+        {
+            plan = clone_plan(url, Pat::Typed(Some(&token), Some("github.com")), &env)?;
+        }
+        match clone::run(&self.home, &self.env, &plan, parent)? {
+            clone::Cloned::Folder(folder) => Ok(folder),
+            clone::Cloned::Failed(why) => Err(why),
+            clone::Cloned::Redirected => {
+                Err("This repository moved to another address. Paste the new address.".to_owned())
+            }
+        }
+    }
+
     fn clone_repo(&self, body: &[u8]) -> Result<Outcome, Outcome> {
         let body = object(body)?;
         let url = js_string(body.get("url"));
@@ -220,7 +255,7 @@ impl Workspaces {
         };
         let env = self.token_env(&self.values()?);
         let cloned = match clone_plan(&url, pat, &env) {
-            Ok(plan) => clone::run(&self.home, &self.env, &plan).map_err(|e| broke(&e))?,
+            Ok(plan) => clone::run(&self.home, &self.env, &plan, None).map_err(|e| broke(&e))?,
             Err(refused) => clone::Cloned::Failed(refused),
         };
         let (ok, error) = match cloned {
@@ -565,4 +600,16 @@ fn child_repos(folder: &Path) -> impl Iterator<Item = String> {
         let path = repo.to_str()?.to_owned();
         repo.join(".git").metadata().is_ok().then_some(path)
     })
+}
+
+/// The token the GitHub CLI is signed in with.
+fn gh_token(env: &HashMap<String, String>) -> Option<String> {
+    let mut gh = std::process::Command::new("gh");
+    gh.args(["auth", "token", "--hostname", "github.com"])
+        .envs(env)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let out = gh.output().ok().filter(|out| out.status.success())?;
+    let token = String::from_utf8(out.stdout).ok()?.trim().to_owned();
+    (!token.is_empty()).then_some(token)
 }

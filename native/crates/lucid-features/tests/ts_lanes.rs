@@ -340,8 +340,8 @@ fn ts_lane_channel_a_malformed_key_gives_the_lane_no_channel_and_knows_names_the
  {
     let channels = LaneChannels::new();
     let key = "ab".repeat(32);
-    channels.register("lane-a", "not a key");
-    channels.register("lane-b", &key);
+    assert!(channels.register("lane-a", "not a key").is_err());
+    channels.register("lane-b", &key).expect("registered");
     assert!(!channels.knows("lane-a", "not a key"));
     assert!(channels.knows("lane-b", &key));
     assert!(!channels.knows("lane-b", &"cd".repeat(32)));
@@ -354,7 +354,7 @@ fn ts_lane_channel_a_malformed_key_gives_the_lane_no_channel_and_knows_names_the
 fn a_full_cache_of_live_nonces_refuses_new_requests_and_forgets_none_early() {
     let channels = LaneChannels::new();
     let key = "ab".repeat(32);
-    channels.register("lane-a", &key);
+    channels.register("lane-a", &key).expect("registered");
     let target = ChannelTarget::parse("/api/fleet/status").expect("target");
     let now = 1_800_000_000_000_i64;
     let ask = |n: u32, at: i64, now: i64| {

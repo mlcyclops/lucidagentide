@@ -305,7 +305,8 @@ impl Personal {
             .filter(|d| !d.is_empty())
             .map_or_else(|| home.join(".omp"), |d| folder.join(d));
         let channel = LaneChannels::new();
-        channel.register(GROUP, &door_key);
+        // Refused only when malformed: then no lane has this door and every call is refused.
+        let _ = channel.register(GROUP, &door_key);
         // The channel keeps its own copy.
         wipe(&mut std::mem::take(&mut door_key).into_bytes());
         Arc::new_cyclic(|me| Self {
@@ -359,6 +360,14 @@ impl Personal {
     pub fn close(&self, wait: Duration) {
         self.stop_import(wait);
         self.lock_main();
+    }
+
+    /// Whether the scanner answers now. Blocks while its process starts. A message it has not answered for teaches
+    /// nothing and counts as blocked, so a test of an import asks this first.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn scanner_answers(&self) -> bool {
+        self.scanner.check("ready").is_ok()
     }
 
     fn keys(&self) -> MutexGuard<'_, Keys> {
