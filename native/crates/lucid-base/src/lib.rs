@@ -39,6 +39,7 @@ pub mod step_text;
 pub mod synced_path;
 pub mod system_profile;
 pub mod ui_pref_keys;
+pub mod untrusted;
 pub mod url_policy;
 pub mod util_conn;
 pub mod version;
