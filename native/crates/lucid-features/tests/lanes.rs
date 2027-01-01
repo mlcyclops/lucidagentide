@@ -118,6 +118,8 @@ struct Rule {
     ask: Arc<AtomicBool>,
     always: Arc<AtomicBool>,
     settings: Arc<AtomicBool>,
+    /// Keeping a note of a decision takes a while, so that what follows an answer gets a head start.
+    slow_note: Arc<AtomicBool>,
 }
 
 impl Judge for Rule {
@@ -148,7 +150,11 @@ impl Judge for Rule {
     fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
         Ok(())
     }
-    fn record(&self, _decision: &Decision) {}
+    fn record(&self, _decision: &Decision) {
+        if self.slow_note.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
 }
 
 struct Host {
@@ -156,6 +162,7 @@ struct Host {
     ask: Arc<AtomicBool>,
     always: Arc<AtomicBool>,
     settings: Arc<AtomicBool>,
+    slow_note: Arc<AtomicBool>,
     cap: Option<usize>,
     /// Refuse every start of an omp that does not run already.
     no_new_start: AtomicBool,
@@ -173,6 +180,7 @@ impl Host {
             ask: Arc::new(AtomicBool::new(false)),
             always: Arc::new(AtomicBool::new(false)),
             settings: Arc::new(AtomicBool::new(false)),
+            slow_note: Arc::new(AtomicBool::new(false)),
             cap: None,
             no_new_start: AtomicBool::new(false),
             main_session: Mutex::new(None),
@@ -220,6 +228,7 @@ impl LaneHost for Host {
             ask: Arc::clone(&self.ask),
             always: Arc::clone(&self.always),
             settings: Arc::clone(&self.settings),
+            slow_note: Arc::clone(&self.slow_note),
         })
     }
     fn master_model(&self) -> String {
@@ -1308,6 +1317,34 @@ fn an_engine_that_goes_away_leaves_its_held_lanes_to_the_next() {
             .iter()
             .all(|(_, holder, agent)| !alive(*holder) && !alive(*agent))
     });
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_window_hears_a_lane_work_again_before_it_hears_more_of_the_answered_turn() {
+    let root = bench("order");
+    let host = Host::new(&root);
+    host.ask.store(true, Ordering::SeqCst);
+    host.slow_note.store(true, Ordering::SeqCst);
+    let fleet = fleet_with(&root, host, false, None);
+    let id = fleet.open();
+    let (turn, heard) = start(&fleet, &id, "twice");
+    until("the question", || !fleet.open_question(&id).is_empty());
+    assert!(fleet.answer(&id, true, ApprovalScope::Once));
+    until("the next words", || text_of(&heard) == "a ");
+    let order: Vec<&str> = heard
+        .lock()
+        .expect("heard")
+        .iter()
+        .filter_map(|event| match event {
+            LaneEvent::Status(LaneStatus::Working) => Some("working"),
+            LaneEvent::Token(_) => Some("words"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["working", "working", "words"]);
+    fleet.manager.shutdown();
+    turn.join().expect("the turn's caller is let go");
     let _ = fs::remove_dir_all(&root);
 }
 

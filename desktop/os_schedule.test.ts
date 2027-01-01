@@ -61,13 +61,18 @@ describe("OS task shift", () => {
     expect(() => wakeTaskPlan({ platform: "win32", job: job("0 3 * * *"), exe: "C:\\100%\\lucid.exe" })).toThrow(ScheduleRefusedError);
     expect(() => wakeTaskPlan({ platform: "win32", job: job("0 3 * * *"), exe: "C:\\x\\lucid.exe", exeArgs: ['a"b'] })).toThrow(ScheduleRefusedError);
   });
-  test("systemd: % and $ in a path are escaped in ExecStart; a % or backslash path gets no cron line", () => {
-    const p = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/home/t & j/100% $HOME/lucid" });
-    expect(p.unitText).toContain('ExecStart="/home/t & j/100%% $$HOME/lucid" job wake job_x --trigger os');
+  test("systemd: % and $ are escaped in ExecStart; a % or backslash in the command gets no cron line", () => {
+    const p = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/home/t & j/100%/lucid", exeArgs: ["$HOME/a.ts"] });
+    expect(p.unitText).toContain('ExecStart="/home/t & j/100%%/lucid" $$HOME/a.ts job wake job_x --trigger os');
     expect(p.note).not.toContain("job wake job_x");
     expect(p.note).toContain("(none: the command path holds % or a backslash");
-    const b = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/home/a\\%b/lucid" });
+    const b = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/usr/bin/bun", exeArgs: ["/home/a\\%b/lucid.ts"] });
     expect(b.note).not.toContain("job wake job_x");
+  });
+  test("systemd: a launcher path it cannot run is refused, with the reason", () => {
+    for (const exe of ["/home/$USER/lucid", "/x/say \"hi\"/lucid", "/tmp/it's/lucid", "/a\\b/lucid"]) {
+      expect(() => wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe })).toThrow(`systemd cannot run a program whose path holds $, a quote or a backslash: ${JSON.stringify(exe)}`);
+    }
   });
   test("crontab: a plain path is printed verbatim, one line per slot", () => {
     const p = wakeTaskPlan({ platform: "linux", job: job("0 3 * * *"), exe: "/home/t & j/lucid" });

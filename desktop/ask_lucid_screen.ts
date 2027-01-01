@@ -83,9 +83,17 @@ const SECRET_SHAPES: readonly RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
 ];
-/** `password: hunter2`, `api_key=abc123`: the label stays, the value goes. */
-const LABELLED_SECRET = /\b(pass(?:word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|auth(?:orization)?)(\s*[:=]\s*)(?!\[redacted\])("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s,;]{6,})/gi;
+/** Values the text around them names: the group stays, what follows goes. The password of `scheme://user:pass@host`,
+ *  a Basic authorization header, and a secret in a link's query. */
+const SECRET_PLACES: readonly RegExp[] = [
+  /(\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/:@]*:)[^\s/]+(?=@)/g,
+  /(\bauthorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/=]{8,}/gi,
+  /([?&](?:[A-Za-z0-9_-]*[_-])?(?:token|secret|password|passwd|apikey|api_key|auth|signature|sig|key)=)[^&#\s"']{6,}/gi,
+];
+/** `password: hunter2`, `DB_PASSWORD=abc123`, `"token":"abc123"`: the label stays, the value goes. */
+const LABELLED_SECRET = /(?:\b|(?<=_))(pass(?:word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|auth(?:orization)?)(["']?\s*[:=]\s*)(?!\[redacted\])("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s,;]{6,})/gi;
 /** A long unbroken run of key-like characters. No slash in the class, so a file path is never one run. */
 const LONG_RUN = /[A-Za-z0-9+_=-]{32,}/g;
 const HEX_ONLY = /^[0-9a-fA-F]+$/;
@@ -96,6 +104,7 @@ const HEX_ONLY = /^[0-9a-fA-F]+$/;
 export function redactSecrets(text: string): string {
   let out = text;
   for (const shape of SECRET_SHAPES) out = out.replace(shape, REDACTED);
+  for (const place of SECRET_PLACES) out = out.replace(place, (_m, named: string) => `${named}${REDACTED}`);
   out = out.replace(LABELLED_SECRET, (_m, label: string, sep: string) => `${label}${sep}${REDACTED}`);
   out = out.replace(LONG_RUN, (run) => ((HEX_ONLY.test(run) && run.length >= 40) || (/[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run)) ? REDACTED : run));
   return out;

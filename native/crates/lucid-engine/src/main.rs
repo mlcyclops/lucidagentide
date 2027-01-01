@@ -66,6 +66,7 @@ use lucid_engine::history::{self, History};
 use lucid_engine::image_edit::ImageEdit;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
+use lucid_engine::jobs::{self, JobsGroup};
 use lucid_engine::kgw_reads::KgwReads;
 use lucid_engine::left_out::LeftOut;
 use lucid_engine::link::SocketFolder;
@@ -105,7 +106,7 @@ use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
 const EXIT_PORT_BUSY: u8 = 48;
@@ -275,10 +276,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let signal = stop_signal()?;
     // The app looks after omp's helper when it closes. When it was killed, nobody else is left to do that.
     let helpers = Cell::new(None);
+    // The TypeScript engine says so when it ends LUCID (`proxy::END_PATH`).
+    let told_to_end = Arc::new(Notify::new());
     let stop = async {
         tokio::select! {
             () = signal => {}
             () = parent::ended(parent::from_env()) => helpers.set(Some(look_at_helpers())),
+            () = told_to_end.notified() => {}
         }
     };
     // Known before the first request comes.
@@ -415,6 +419,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 &own,
                 attachments,
             );
+            let launcher_of_jobs = Arc::clone(&launcher);
             let fleet = fleet_group(
                 &group,
                 &command.folder,
@@ -424,7 +429,29 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 Arc::clone(&workspaces),
             );
             _lanes = Some(StopFleet(Arc::clone(&fleet)));
+            // Kept lanes would not see what the TypeScript engine does with them meanwhile.
+            let kept = Arc::clone(&fleet);
+            switch.on_leave("fleet", move || kept.shut_down());
             let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
+            let jobs_config = jobs_config(&group, &command, &told);
+            let jobs = JobsGroup::new(
+                jobs_config,
+                Arc::clone(&fleet),
+                launcher_of_jobs,
+                own.vault(),
+                served.clone(),
+                switch.guards(),
+                door.ui_seen(),
+            );
+            let running = Arc::clone(&jobs);
+            switch.guards().also_busy(move || {
+                (!running.running().is_empty()).then(|| "a scheduled job is running".to_owned())
+            });
+            jobs.start();
+            door = door
+                .with_calls_back(&internal, Arc::clone(&told_to_end))
+                .with_jobs_back(Arc::clone(&jobs));
+            locals.push(jobs);
             locals.push(Arc::new(goal));
             locals.push(fleet);
             locals.push(workspaces);
@@ -951,6 +978,26 @@ fn fleet_group(
         env,
     };
     Arc::new(FleetGroup::new(config, launcher, history, workspaces))
+}
+
+/// What the group `jobs` reads of the process: an OS task runs `bin/lucid`, else the Bun the
+/// engine runs on.
+fn jobs_config(group: &Config, command: &EngineCommand, told: &Told) -> jobs::Config {
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let bun = env.get("LUCID_BUN_BIN").map(PathBuf::from).or_else(|| {
+        let program = PathBuf::from(&command.program);
+        program
+            .file_stem()
+            .is_some_and(|s| s == "bun")
+            .then_some(program)
+    });
+    jobs::Config {
+        bun,
+        home: group.home.clone(),
+        env,
+        has_main: !told.main_token.is_empty(),
+    }
 }
 
 /// The group `chat` of the engine on `port`. Its settings are those of `settings`, which has looked where LUCID's files

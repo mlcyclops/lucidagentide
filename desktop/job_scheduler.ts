@@ -21,8 +21,10 @@
 // Runs are recorded in the job's history and as SecurityEvents (category exec, type scheduled_job), so
 // overnight work sits in the same audit as daytime work.
 
+import { owns } from "./engine_owners.ts";
 import { existsSync } from "node:fs";
 import { claimFire, dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
+import { redactSecrets } from "./ask_lucid_screen.ts";
 import { snapshotState, type SnapshotState } from "./job_wake.ts";
 import { ANSWER_MAX, reportInstructions } from "./job_report.ts";
 
@@ -75,6 +77,10 @@ export interface JobSchedulerDeps {
 }
 
 export const JOB_TICK_MS = 30_000;
+/** The note of a run whose end was never recorded (lucid-jobs `scheduler.rs` writes the same). */
+const CUT_OFF = "the run's end was not recorded: LUCID was restarted or the job changed hands while it ran";
+/** A history row of a run that is on, or was when its engine last wrote it. */
+const unended = (h: JobRun): boolean => h.note === "running" && h.endedAt === undefined;
 
 interface InFlight { jobId: string; laneId: string; startedAt: number; fireAt: number; restoreAuto: boolean | null; timer: Timer }
 
@@ -137,7 +143,9 @@ export class JobScheduler {
   }
   /** One tick: fire every job that is due. Overlapping ticks are refused, never queued. */
   async tick(now = this.#now()): Promise<void> {
-    if (this.#ticking || this.deps.enabled?.() === false) return;
+    if (this.#ticking || !owns("jobs")) return;
+    this.#closeCutOff(now);
+    if (this.deps.enabled?.() === false) return;
     this.#ticking = true;
     try {
       const jobs = this.#load();
@@ -171,6 +179,30 @@ export class JobScheduler {
     } finally { this.#ticking = false; }
   }
 
+  /** Closes the runs whose end was never recorded: their engine went, or the list changed hands under them. Nobody
+   *  holds the claim of such a run. */
+  #closeCutOff(now: number): void {
+    if (!this.#claim) return;
+    for (const job of this.#load().filter((j) => j.history.some(unended))) {
+      if (this.#firing.has(job.id) || this.#inFlight.has(job.id)) continue;
+      const release = this.#claim(job.id);
+      if (!release) continue;
+      let closed = false;
+      try {
+        this.#patch(job.id, (j) => ({
+          ...j,
+          ...(j.history[0] && unended(j.history[0]) ? { lastOutcome: "interrupted" as const } : {}),
+          history: j.history.map((h) => {
+            if (!unended(h)) return h;
+            closed = true;
+            return { ...h, endedAt: now, outcome: "interrupted" as const, note: CUT_OFF };
+          }),
+        }));
+      } finally { release(); }
+      if (closed) this.deps.audit({ jobId: job.id, name: job.name, outcome: "interrupted", note: CUT_OFF });
+    }
+  }
+
   /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). A job already firing is a no-op. */
   async fire(job: ScheduledJob, fireAt: number, now = this.#now(), manual = false): Promise<void> {
     if (this.#firing.has(job.id) || this.#inFlight.has(job.id) || this.deps.enabled?.() === false) return;
@@ -181,9 +213,15 @@ export class JobScheduler {
     if (!release) return;
     this.#firing.add(job.id); // synchronous claim, before the first await
     try {
-      // Compare after claiming: a fire the other engine already acted on (the cursor moved past it) is not owed.
-      const current = this.#claim && !manual ? this.#load().find((j) => j.id === job.id) : job;
-      if (current && (manual || (current.lastFireAt ?? -Infinity) < fireAt)) await this.#fire(job, fireAt, now, manual);
+      // Read again after claiming, and run what is there now: the tick that found the job may have run others for
+      // minutes since. One that was deleted, switched off or changed by hand meanwhile does not run, and a fire the
+      // other engine already acted on (the cursor moved past it) is not owed.
+      const current = this.#load().find((j) => j.id === job.id);
+      const owed = (j: ScheduledJob): boolean => {
+        if (!j.armed || j.suspended || (j.lastFireAt ?? -Infinity) >= fireAt) return false;
+        try { return snapshotState(j) === "ok"; } catch { return false; } // an unreadable key runs nothing
+      };
+      if (current && (manual || owed(current))) await this.#fire(current, fireAt, now, manual);
     } finally { this.#firing.delete(job.id); release(); }
   }
 
@@ -206,8 +244,9 @@ export class JobScheduler {
       if (hit.sessionId && this.deps.sessionElsewhere?.(hit.sessionId)) return this.#waiting(job, hit.laneId, "another LUCID has the agent's session open; the run starts when it is closed there", now, manual);
       const r = await this.deps.recover({ ...hit, model: job.model || (hit.model ?? target.model) });
       if (!r.ok || !r.lane) {
-        this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${r.reason ?? "unknown"}` }, fireAt));
-        this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", note: r.reason });
+        const reason = r.reason === undefined ? undefined : redactSecrets(r.reason);
+        this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${reason ?? "unknown"}` }, fireAt));
+        this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", note: reason });
         return;
       }
       lane = r.lane;
@@ -220,7 +259,7 @@ export class JobScheduler {
     if (switched) {
       const r = await this.deps.setModel(laneId, job.model!);
       if (!r.ok) {
-        const note = `could not switch the agent to ${job.model}: ${r.reason ?? "unknown"}`;
+        const note = `could not switch the agent to ${job.model}: ${redactSecrets(r.reason ?? "unknown")}`;
         this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", laneId, note }, fireAt));
         this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", laneId, note });
         if (broughtBack) this.deps.stopBroughtBack?.(laneId);
@@ -230,7 +269,7 @@ export class JobScheduler {
     const auto = job.autoApprove && this.deps.autoAllowed?.() !== false;
     const restoreAuto = lane.autoApprove === auto ? null : lane.autoApprove;
     if (restoreAuto !== null) this.deps.setAuto(laneId, auto);
-    const startedAt = now;
+    const startedAt = this.#now(); // not `now`: bringing the agent back may have taken a while
     this.#patch(job.id, (j) => withRun(j, { startedAt, outcome: "ok", laneId, note: "running" }, fireAt));
     this.deps.audit({ jobId: job.id, name: job.name, outcome: "started", laneId });
     const timer = setTimeout(() => { this.deps.cancel(laneId); }, job.maxMinutes * 60_000);
@@ -247,6 +286,8 @@ export class JobScheduler {
       });
     } catch (e) { sawError = true; error = e instanceof Error ? e.message : String(e); }
     finally {
+      // An agent's error may quote what it was given to work with; the history and the audit keep it masked.
+      if (error !== null) error = redactSecrets(error);
       clearTimeout(timer);
       this.#inFlight.delete(job.id);
       if (restoreAuto !== null) this.deps.setAuto(laneId, restoreAuto);
@@ -281,6 +322,7 @@ export class JobScheduler {
   #now(): number { return (this.deps.now ?? Date.now)(); }
   #load(): ScheduledJob[] { return (this.deps.load ?? loadJobs)(); }
   #patch(id: string, f: (j: ScheduledJob) => ScheduledJob): void {
+    if (!owns("jobs")) return; // the owner changed under a run: the list is the other program's now
     const jobs = this.#load();
     const i = jobs.findIndex((j) => j.id === id);
     if (i < 0) return;

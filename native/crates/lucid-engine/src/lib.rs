@@ -62,6 +62,7 @@ pub mod history;
 pub mod image_edit;
 pub mod incidents;
 pub mod internal;
+pub mod jobs;
 pub mod kgw_reads;
 pub mod left_out;
 mod line;

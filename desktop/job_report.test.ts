@@ -33,6 +33,14 @@ describe("reading the agent's block", () => {
 });
 
 describe("the page", () => {
+  test("a diagram too large to draw gives way to a line of text", () => {
+    const nodes = Array.from({ length: 200 }, (_, i) => `row ${i}`);
+    const edges = Array.from({ length: 400 }, (_, i) => [`row ${i % 200}`, `row ${(i * 7 + 1) % 200}`]);
+    const small = { heading: "Small", spec: { nodes: ["a", "b"], edges: [["a", "b"]] } };
+    const { html } = renderReport(run(), block({ headline: "h", diagrams: [{ heading: "Large", spec: { nodes, edges } }, small] }));
+    expect(html).toContain("This diagram is too large to draw here (more than 40 boxes or 80 links).");
+    expect(html.match(/<svg[^>]*class="sketch/g)?.length ?? html.split('<div class="draw">').length - 1).toBe(1);
+  }, 60_000);
   test("agent text is inert: no markup, no script URL, no secret", () => {
     const evil = `"><img src=x onerror=alert(1)><script>alert(2)</script>`;
     const { html } = renderReport(run({ agent: evil, jobName: evil, prompt: evil, folder: evil }), block({

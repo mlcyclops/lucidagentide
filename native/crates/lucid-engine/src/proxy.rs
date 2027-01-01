@@ -13,10 +13,10 @@
 use std::error::Error as _;
 use std::io;
 use std::pin::{Pin, pin};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http_body_util::{BodyExt as _, Either, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
@@ -33,6 +33,7 @@ use lucid_features::lanes::channel::{
 use lucid_settings::owner::{self, MAX_BODY, ROUTE, TOKEN_HEADER};
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Sleep, sleep, timeout};
@@ -46,6 +47,7 @@ use crate::file_body::{Pieces, Slice};
 use crate::history::{self, History};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
+use crate::jobs::{self, JobsGroup};
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
 use crate::local::{self, Feed, Local, Outcome};
@@ -60,6 +62,9 @@ use crate::settings::{self, SettingsGroup};
 use crate::skills::{self, Skills};
 use crate::usage::{self, Asked, Plan, Read, Usage};
 use crate::voice::{self, Action, InUse, Prepare, Voice};
+
+/// Where the TypeScript engine says that LUCID ends: this program, which would start it again, ends too.
+pub const END_PATH: &str = "/internal/engine/end";
 
 /// Tells the TypeScript engine, beside the internal token, that the agent of the chat sent a request (`AGENT_HEADER` of
 /// `desktop/internal_routes.ts`).
@@ -188,6 +193,14 @@ pub struct FrontDoor {
     settings: Option<Arc<SettingsGroup>>,
     /// The groups that answer on their own, for when the table gives them to this program.
     locals: Vec<Arc<dyn Local>>,
+    /// When a window last called, in milliseconds.
+    ui_seen: Arc<AtomicI64>,
+    /// The token of the calls the TypeScript engine makes to this program besides the settings and `personal`.
+    back: Box<str>,
+    /// Told when the TypeScript engine says that LUCID ends.
+    end: Arc<Notify>,
+    /// The group `jobs`, which the TypeScript engine asks to move jobs.
+    jobs_back: Option<Arc<JobsGroup>>,
     /// The group `personal`, whose door the TypeScript engine comes in by.
     personal: Option<Arc<Personal>>,
     /// Opens the routes of `locals`.
@@ -225,6 +238,10 @@ impl FrontDoor {
             settings: None,
             chat: None,
             locals: Vec::new(),
+            ui_seen: Arc::default(),
+            back: Box::default(),
+            end: Arc::default(),
+            jobs_back: None,
             personal: None,
             ui_token: String::new(),
             compare: None,
@@ -328,6 +345,43 @@ impl FrontDoor {
     #[must_use]
     pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
         self.chat = Some(chat);
+        self
+    }
+
+    /// When a window last called, in milliseconds since 1970; 0 for never.
+    #[must_use]
+    pub fn ui_seen(&self) -> Arc<AtomicI64> {
+        Arc::clone(&self.ui_seen)
+    }
+
+    /// Notes a window's call (`isUiHeartbeat`: its token, and not `lucid job wake` asking) and drops what only this
+    /// program says: who the agent is.
+    fn note_caller(&self, path: &str, headers: &mut HeaderMap) {
+        let wake = headers
+            .get("x-lucid-client")
+            .is_some_and(|c| c == "job-wake");
+        if path.starts_with("/api/") && !wake && token_valid(ui_token(headers), &self.ui_token) {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            self.ui_seen.store(now, Ordering::Relaxed);
+        }
+        headers.remove(AGENT);
+    }
+
+    /// Takes the calls the TypeScript engine, which holds `token`, makes back: at [`END_PATH`] that LUCID ends,
+    /// which `end` is then told.
+    #[must_use]
+    pub fn with_calls_back(mut self, token: &str, end: Arc<Notify>) -> Self {
+        self.back = token.into();
+        self.end = end;
+        self
+    }
+
+    /// Lets the TypeScript engine move the jobs of `jobs`, once [`Self::with_calls_back`] has its token.
+    #[must_use]
+    pub fn with_jobs_back(mut self, jobs: Arc<JobsGroup>) -> Self {
+        self.jobs_back = Some(jobs);
         self
     }
 
@@ -612,8 +666,7 @@ impl FrontDoor {
         if first == Some("internal") {
             return self.start_change(request, &path);
         }
-        // Only this program says who the agent is.
-        request.headers_mut().remove(AGENT);
+        self.note_caller(&path, request.headers_mut());
         if let Some(chat) = self.chat_of_agent(&request) {
             if let Some(plan) = ChatGroup::plan_of_agent(request.method().as_str(), &path) {
                 return Ok(self.answer_chat(chat, plan, request));
@@ -1292,6 +1345,16 @@ impl FrontDoor {
         if path.starts_with(DOOR_PATH) {
             return self.start_door(request, path);
         }
+        if path == END_PATH {
+            self.called_back(&request)?;
+            self.end.notify_one();
+            let answer = r#"{"ok":true}"#.into();
+            let answer = reply(StatusCode::OK, "application/json", answer);
+            return Ok(Started::Own(tokio::spawn(async move { Ok(answer) })));
+        }
+        if path == jobs::RETARGET_PATH {
+            return self.start_retarget(request);
+        }
         if path != ROUTE || !self.owners.borrow().is_ours("settings") {
             return Err(Refusal::Forbidden);
         }
@@ -1331,6 +1394,52 @@ impl FrontDoor {
 
     /// The TypeScript engine at the door of the group `personal`. Whether it is that engine, its signature says; a
     /// request without one learns nothing.
+    /// The TypeScript engine moves jobs with the folder it changes, with the token only the two engines know. As for
+    /// the settings this waits for no guard: the list's own hold refuses while its owner changes.
+    /// That the request is a `POST` with the token the two engines were given.
+    fn called_back(&self, request: &Request<Incoming>) -> Result<(), Refusal> {
+        let given = joined(request.headers(), crate::internal::HEADER);
+        let asked = request.method() == Method::POST && request.uri().query().is_none();
+        let known = !self.back.is_empty() && token_valid(given.as_deref(), &self.back);
+        if asked && known {
+            Ok(())
+        } else {
+            Err(Refusal::Forbidden)
+        }
+    }
+
+    fn start_retarget(&self, request: Request<Incoming>) -> Result<Started, Refusal> {
+        self.called_back(&request)?;
+        let jobs = self.jobs_back.as_ref().ok_or(Refusal::Forbidden)?;
+        if !self.owners.borrow().is_ours("jobs") {
+            return Err(Refusal::Forbidden);
+        }
+        let jobs = Arc::clone(jobs);
+        let body = request.into_body();
+        let upload = Upload {
+            sent: Arc::new(Sent::new(&body)),
+            body: Limited::new(body, MAX_BODY),
+            wait: self.limits.body_wait,
+            pause: None,
+        };
+        Ok(Started::Own(tokio::spawn(async move {
+            let limit = u64::try_from(MAX_BODY).unwrap_or(u64::MAX);
+            let body = upload.collect().await;
+            let body = body.map_err(|e| upload_refusal(&*e, limit))?.to_bytes();
+            let done = tokio::task::spawn_blocking(move || jobs.retarget(&body));
+            let done = done.await.map_err(|e| Refusal::Broken(e.to_string()))?;
+            let answer = match done {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            Ok(reply(
+                StatusCode::OK,
+                "application/json",
+                answer.to_string(),
+            ))
+        })))
+    }
+
     fn start_door(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
         let personal = self
             .personal

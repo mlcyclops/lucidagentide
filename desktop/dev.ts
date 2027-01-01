@@ -12,6 +12,7 @@
 //   bun run desktop:web        # http://localhost:5319
 
 import { join, dirname, basename } from "node:path";
+import { request as httpRequest } from "node:http";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
@@ -158,7 +159,7 @@ import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsB
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
-import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
+import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, jobsFile } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, editResigns, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
 import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, startupWake, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
@@ -2177,8 +2178,17 @@ const stopCliSpawned = (why: string): void => {
   if (!CLI_SPAWNED || cliStopping || cliClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
   cliStopping = true;
   console.log(`[cli] ${why}; stopping the engine the lucid CLI started`);
-  setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+  endEngine();
 };
+/** This engine is done: its lanes are stopped, and the Rust engine in front of it, which would start it again, ends too
+ *  and stops its own (lucid-engine `proxy::END_PATH`). Waits so the answer to whoever asked is away first. */
+function endEngine(): void {
+  setTimeout(async () => {
+    try { fleet.stopAll(); } catch { /* exiting anyway */ }
+    if (INTERNAL_CALLS) await askRust("/internal/engine/end", "");
+    process.exit(0);
+  }, 50);
+}
 const cliClients = new CliClients({
   channels: fleet.channels,
   pidAlive: ownPidAlive,
@@ -2297,6 +2307,7 @@ const osTaskDeps: OsTaskDeps = {
   policy: externalWake,
   launcher: wakeLauncher,
   owner: JOB_TASK_OWNER,
+  removalsFile: `${jobsFile()}.removals`,
   apply: (plan, action) => applyWakeTask(plan, action),
   onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
@@ -2354,7 +2365,7 @@ const jobScheduler = new JobScheduler({
   ownReport: newReportIn,
   cancel: (laneId) => { fleet.cancel(laneId); },
   audit: (e) => {
-    emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
+    emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "interrupted" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
   },
   enabled: () => managedJobsPolicy().enabled,
   wakeAllowed: () => externalWake().allowExternalWake,
@@ -2366,6 +2377,29 @@ const jobScheduler = new JobScheduler({
 // finished or undone from, and the audit. The route and the start-up recovery share it. The jobs are written through
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
+/** A call back to the Rust engine in front of this one, with the token the two share. Null once it has done it, else why
+ *  not. */
+function askRust(path: string, body: string): Promise<string | null> {
+  const port = HANDOFF?.publicPort, token = INTERNAL_CALLS?.token;
+  if (!port || !token) return Promise.resolve("the engine that owns them cannot be reached");
+  const { promise, resolve } = Promise.withResolvers<string | null>();
+  const call = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers: { [INTERNAL_HEADER]: token, "content-type": "application/json", "content-length": Buffer.byteLength(body) }, signal: AbortSignal.timeout(30_000) }, (res) => {
+    let text = "";
+    res.setEncoding("utf8").on("data", (d) => { text += d; });
+    res.on("end", () => {
+      let said: { ok?: unknown; error?: unknown } = {};
+      try { said = JSON.parse(text); } catch { /* not its answer */ }
+      resolve(res.statusCode === 200 && said.ok === true ? null : typeof said.error === "string" ? said.error : "the engine that owns them did not move them");
+    });
+  });
+  call.on("error", () => resolve("the engine that owns them cannot be reached"));
+  call.end(body);
+  return promise;
+}
+/** Move jobs with their folder where the Rust engine owns the list (lucid-engine `jobs::RETARGET_PATH`); with no moves,
+ *  only whether it can. */
+const rustJobs = (moves: { id: string; from: string; to: string }[]): Promise<string | null> =>
+  askRust("/internal/jobs/retarget", JSON.stringify({ moves }));
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   lanes: async () => (await fleet.status()).lanes,
   main: {
@@ -2380,8 +2414,17 @@ const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   // folder). A job that did not verify keeps its stale snapshot, so the tick still suspends it as edited.
   jobs: {
     load: loadJobs,
-    save: (next) => {
+    ready: async () => owns("jobs") ? null : rustJobs([]),
+    save: async (next) => {
       const before = new Map(loadJobs().map((j) => [j.id, j]));
+      if (!owns("jobs")) { // the list is the Rust engine's: it moves them, and signs them again
+        const no = await rustJobs(next.flatMap((j) => {
+          const from = before.get(j.id)?.target.cwd;
+          return from === undefined || from === j.target.cwd ? [] : [{ id: j.id, from, to: j.target.cwd }];
+        }));
+        if (no) throw new Error(no);
+        return;
+      }
       saveJobs(next.map((j) => {
         const was = before.get(j.id);
         if (!j.armed || j.suspended || !was || was.target?.cwd === j.target?.cwd || snapshotState(was) !== "ok") return j;
@@ -8084,7 +8127,7 @@ return Bun.serve({
         const refused = shutdownRefusal({ client: req.headers.get(CLI_CLIENT_HEADER), attached: uiAttachedAt(uiSeenAt, Date.now()), wakeSpawned: WAKE_SPAWNED });
         if (refused) return new Response(JSON.stringify({ ok: false, error: refused.error }), { status: refused.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: "engine shutdown requested by lucid job wake" });
-        setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+        endEngine();
         return json({ ok: true, data: { stopping: true } });
       }
       // P-WAKE.1 (ADR-0483 item 2): an OS or cloud trigger, through `lucid job wake`. UI token only. It fires only an
@@ -9362,7 +9405,8 @@ if (!CLI_SPAWNED) backend.startAutomationScheduler();
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
 async function startJobs(): Promise<void> {
-  if (loadJobs().length) {
+  if (owns("jobs")) osTasks.retryRemovals(loadJobs());
+  if (owns("jobs") && loadJobs().length) {
     // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
     keyVaultStatus();
     while (!(await keyringAnswered(keyVaultDir(), 60_000))) { /* asked again */ }

@@ -230,6 +230,14 @@ function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "egress", decision: "allow", severity: "info", type, tool, reason };
 }
 
+/** What the Rust engine's scheduler did with a job: the event dev.ts records for its own. */
+function jobOf(b: Record<string, unknown>): SecurityEventInput | null {
+  const { type, tool, reason, decision, severity } = b;
+  if (type !== "scheduled_job" || tool !== "scheduled_job" || !isReason(reason)) return null;
+  if ((decision !== "allow" && decision !== "block") || (severity !== "info" && severity !== "medium")) return null;
+  return { category: "exec", type, decision, severity, tool, reason };
+}
+
 /** The preview panel of the Rust engine started an app at the user's click. */
 function launchOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, tool, reason } = b;
@@ -353,7 +361,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case SECURITY_EVENT: run = (body) => {
       const stopped = body.type === "loop_block" ? goalBlockOf(body) : null;
       if (stopped) { calls.goalBlocked(stopped); return done(); }
-      const one = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId);
+      const one = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? jobOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId);
       const events = one ? [one] : reviewsOf(body);
       if (!events) return bad("not a security event");
       for (const e of events) calls.securityEvent(e);
