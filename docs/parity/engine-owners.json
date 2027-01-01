@@ -76,7 +76,8 @@
         "POST /api/skills/rescan",
         "GET /api/usercommand",
         "POST /api/usercommand",
-        "POST /api/usercommand/delete"
+        "POST /api/usercommand/delete",
+        "POST /api/skill/activated"
       ],
       "files": [
         { "file": "workspace:.omp/skills/**", "by": ["desktop/skills_import.ts", "desktop/skills_registry.ts", "desktop/skills_data.ts"] },
@@ -699,7 +700,8 @@
         "POST /api/agent/n8n-export",
         "POST /api/agent/share",
         "POST /api/agent/template-use",
-        "POST /api/agent/trust"
+        "POST /api/agent/trust",
+        "POST /api/agent/n8n-push"
       ],
       "files": [
         { "file": "workspace:.omp/agents/**", "by": ["harness/agent/file_store.ts"] },
@@ -719,7 +721,6 @@
         "ANY /api/tui/attach",
         "POST /api/agent/tool-approval",
         "POST /api/agent/web-read",
-        "POST /api/agent/n8n-push",
         "POST /api/agent/run",
         "POST /api/agent/run/approve",
         "ANY /api/agent/tools",
@@ -888,7 +889,6 @@
         "POST /api/security/sandbox/mode",
         "POST /api/session-health/tick",
         "POST /api/skill",
-        "POST /api/skill/activated",
         "ANY /api/subagents",
         "POST /api/tool/meta",
         "POST /api/viz/artifact",

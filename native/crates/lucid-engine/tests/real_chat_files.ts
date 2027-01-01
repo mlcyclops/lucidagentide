@@ -1,18 +1,18 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// The group chat-files, and the archive and delete routes of the group history, with the front door owning them as the
-// built-in table says, before the REAL engine (desktop/dev.ts). Then both groups go back to the engine. Run by hand
-// like real_engine.ts:
+// The group chat-files, the archive and delete routes of the group history, the record of a skill activation and the
+// push of an agent to n8n, with the front door owning them as the built-in table says, before the REAL engine
+// (desktop/dev.ts). Then their groups go back to the engine. Run by hand like real_engine.ts:
 //
 //   bun native/crates/lucid-engine/tests/real_chat_files.ts BINARY
 
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, lucid, until } from "./real_common.ts";
 
 const L = await lucid(() => "");
-const { home, ws, port, reply } = L;
+const { home, ws, port, ask, reply } = L;
 const UI = "ui".padEnd(64, "0");
 
 writeFileSync(join(ws, "notes.txt"), "hello");
@@ -78,7 +78,19 @@ await L.run(async () => {
   const after = await reply<Rule>("/api/sessions/archive-policy");
   check("the panel shows that pass", after.data.lastRun?.at === ran.data!.at && after.data.wouldArchive === 0, after);
 
-  await L.give(door, { "chat-files": "typescript", history: "typescript" });
+  const used = await reply<{ recorded: boolean }>("/api/skill/activated", "POST", { command: "/x", name: "a-skill", source: "project", secret: "not kept" });
+  const events = (): Record<string, string>[] => readFileSync(join(home, ".omp", "lucid-events.ndjson"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const activations = (): Record<string, string>[] => events().filter((e) => e.event === "skill_activated");
+  check("an activation is recorded by Rust", used.by === "rust" && activations().length === 1 && activations()[0]!.name === "a-skill" && !("secret" in activations()[0]!), activations());
+  const spec = { spec_version: 1, spec_id: "live", name: "Live agent", description: "d", mode: "build", selfEdit: "off", created_at: 1, updated_at: 1, tools: [], egress: [], secrets: [], nodes: [{ id: "n1", kind: "prompt", label: "T", prompt: "p" }], edges: [] };
+  const push = async (): Promise<{ by: string; body: unknown }> => {
+    const r = await ask("POST", "/api/agent/n8n-push", { spec });
+    return { by: r.headers.has("date") ? "typescript" : "rust", body: await r.json() };
+  };
+  const pushed = await push();
+  check("a push without the add-on is refused by Rust", pushed.by === "rust" && JSON.stringify(pushed.body).includes("enterprise add-on"), pushed);
+
+  await L.give(door, { "chat-files": "typescript", history: "typescript", skills: "typescript", "agent-builder": "typescript" });
   await until("the engine's turn", async () => (await reply("/api/sessions/archive-policy")).by === "typescript");
   const theirs = await reply<Rule>("/api/sessions/archive-policy");
   check("the engine reads the saved rule", theirs.data.policy.auto && theirs.data.policy.days === 100, theirs);
@@ -86,5 +98,10 @@ await L.run(async () => {
   check("the engine answers the link alike", link.by === "typescript" && Bun.deepEquals(link.data, clip.data), link);
   const again = await media({ href: "clip.mp4", path: clip.data.path! }, "bytes=2-4");
   check("and the same part", again.status === 206 && await again.text() === "234", again.status);
+  await reply("/api/skill/activated", "POST", { command: "/x", name: "a-skill", source: "project" });
+  const [ours, theirsEvent] = activations();
+  check("the engine writes the same event", activations().length === 2 && Bun.deepEquals(Object.keys(ours!), Object.keys(theirsEvent!)) && theirsEvent!.session_id === ours!.session_id, activations());
+  const theirPush = await push();
+  check("and answers the push alike", theirPush.by === "typescript" && Bun.deepEquals(theirPush.body, pushed.body), { theirPush, pushed });
   await L.stop(door);
 });

@@ -205,9 +205,9 @@ Where this differs from `desktop/dev.ts`:
 
 ## The group `skills`
 
-The built-in table gives it to this program. It answers its 13 routes, the Skill Studio draft among them, with the
+The built-in table gives it to this program. It answers its 14 routes, the Skill Studio draft and `/api/skill/activated` (a line of `~/.omp/lucid-events.ndjson`) among them, with the
 answers of `desktop/dev.ts`. The routes are `lucid_skills::routes`; `src/skills/` gives them what is around them. The
-UI token counts in the header only. `/api/skill/activated`, `/api/left-out` and `/api/skill` are of the group
+UI token counts in the header only. `/api/left-out` and `/api/skill` are of the group
 `center` and stay with the TypeScript engine.
 
 Every front door on a data folder may own the group at once: each write of it (the switches, a skill's folder, a
@@ -396,16 +396,17 @@ index lists nothing.
 The built-in table gives it to this program. It answers the file routes of the Agent Builder (`src/agents/`, as
 `harness/agent/file_store.ts`, `spec.ts`, `secret_guard.ts`, `portable.ts`, `compiler.ts`, `export.ts`, `n8n.ts`,
 `import_gate.ts` and their handlers in `desktop/dev.ts`): `/api/agent`, `delete`, `history`, `history/restore`,
-`templates`, `template-use`, `import`, `trust`, `traces`, `trace`, `export`, `share` and `n8n-export`. An imported spec
+`templates`, `template-use`, `import`, `trust`, `traces`, `trace`, `export`, `share`, `n8n-export` and `n8n-push`,
+which writes the workflow as an export does and runs the add-on's connector on it. An imported spec
 is scanned by the Python scanner first, and one it could not look at is saved as quarantined. `/api/agent/run`,
-`run/approve` and `tools` stay with the TypeScript engine (they start omp or ask MCP servers), and so does `n8n-push`,
-which runs the add-on's connector. Every front door on a data folder may own the group at once: each file is written
+`run/approve` and `tools` stay with the TypeScript engine (they start omp or ask MCP servers). Every front door on a data folder may own the group at once: each file is written
 beside its place and renamed, and a change holds the lock `agent-builder-write`. The TypeScript engine reads the specs
 to run an agent and writes the run traces.
 
 Differences:
 
 - A spec file that is a link is replaced, not written through.
+- `n8n-push` never overwrites the workflow file of another agent of the same name; the TypeScript engine does.
 - A number too large for a double, or a value nested more than 127 deep, is refused as no JSON. Half an emoji in a
   text reads as U+FFFD.
 - An import writes the trust label before the spec, so a spec from outside is never on disk without it.
