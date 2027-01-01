@@ -10,6 +10,7 @@ pub mod ask_lucid_briefing;
 pub mod ask_lucid_features;
 pub mod ask_lucid_followups;
 pub mod ask_lucid_screen;
+pub mod ask_lucid_service;
 pub mod ask_lucid_shot;
 pub mod attention;
 pub mod attention_center;
