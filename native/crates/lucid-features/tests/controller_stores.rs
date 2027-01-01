@@ -216,3 +216,39 @@ fn the_description_and_the_event_names_are_those_of_the_typescript_engine() {
     assert_eq!(said["named"], json!(true));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A copy an earlier run left behind is neither written through nor does it lend the file its rights.
+#[cfg(unix)]
+#[test]
+fn a_leftover_temporary_file_is_not_written_into() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = folder("leftover");
+    let other = root.join("other");
+    fs::write(&other, "kept").expect("a file of somebody's");
+    let pairings = root.join("controller-pairings.json");
+    let lanes = root.join("controller-lanes.json");
+    let leftover = |file: &Path| {
+        let mut tmp = file.as_os_str().to_owned();
+        tmp.push(format!(".tmp-{}", std::process::id()));
+        PathBuf::from(tmp)
+    };
+    std::os::unix::fs::symlink(&other, leftover(&pairings)).expect("a link");
+    fs::write(leftover(&lanes), "").expect("a leftover");
+    fs::set_permissions(leftover(&lanes), fs::Permissions::from_mode(0o644)).expect("rights");
+    Pairings::new(pairings.clone())
+        .pair("p", "/w", PairOptions::default())
+        .expect("paired");
+    LaneStore::new(lanes.clone())
+        .put(&lane("lane-1a2b3c4d"))
+        .expect("stored");
+    assert_eq!(fs::read_to_string(&other).expect("other"), "kept");
+    for file in [pairings, lanes] {
+        let mode = fs::symlink_metadata(&file)
+            .expect("stored")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o177_777, 0o100_600, "{}", file.display());
+    }
+    let _ = fs::remove_dir_all(&root);
+}

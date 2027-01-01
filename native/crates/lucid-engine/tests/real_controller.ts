@@ -255,6 +255,11 @@ async function change(): Promise<void> {
       await allow(`before the change to ${to}`, waiting);
       await until(`the group at ${to}`, async () => (await owner()) === to);
       by = to;
+      if (to === "rust") {
+        // A stranger's upload is not kept: the token is looked at only once the body is read.
+        const big = await L.ask("POST", "/api/controller/prompt", { text: "a".repeat(300_000) }, { "x-lucid-token": "nope" });
+        check("a body over the limit is refused unread", big.status === 413, big.status);
+      }
       await there(`at ${to}`);
       await ended(`at ${to}`);
     }

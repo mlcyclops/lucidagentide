@@ -613,7 +613,9 @@ impl PairingStore {
         let mut text = serde_json::to_string_pretty(&doc).map_err(std::io::Error::other)?;
         text.push('\n');
         let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        // Never into what an earlier run left under this name: its rights, or where a link there points, would stay.
+        let _ = std::fs::remove_file(&tmp); // none there is the rule
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         opts.open(&tmp)?.write_all(text.as_bytes())?;

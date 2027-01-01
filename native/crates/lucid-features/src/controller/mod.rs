@@ -101,6 +101,9 @@ pub struct Controller {
     opened: Condvar,
     /// Held by what counts or changes who may do what: spawn, unpair and a decision.
     writes: Mutex<()>,
+    /// Held while a pairing is revoked, and while something a pairing may do is done: one of the two is first. Taken
+    /// after `writes`, where both are.
+    revokes: Mutex<()>,
     /// Lanes with a turn this program started and has not seen end.
     starting: Arc<Mutex<HashSet<String>>>,
     restore_wait: Duration,

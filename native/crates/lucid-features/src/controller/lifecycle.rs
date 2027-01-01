@@ -61,6 +61,7 @@ impl Controller {
             }),
             opened: Condvar::new(),
             writes: Mutex::new(()),
+            revokes: Mutex::new(()),
             starting: Arc::default(),
             restore_wait: RESTORE_WAIT,
         })
@@ -223,7 +224,7 @@ impl Controller {
             }
             return Ok(Vec::new());
         }
-        let (mut back, mut kept) = (Vec::new(), Vec::new());
+        let (mut back, mut kept, mut ended) = (Vec::new(), Vec::new(), Vec::new());
         for record in self.records.all()? {
             if only.is_some_and(|only| !only.contains(&record.id)) {
                 continue;
@@ -232,19 +233,36 @@ impl Controller {
             if !self.holds_lanes() {
                 return Ok(back);
             }
-            match self.bring_back(&lanes, &record)? {
-                Brought::Back => back.push(record.id),
-                Brought::Later => kept.push(record.id),
-                Brought::Ended => {}
+            match self.bring_back(&lanes, &record) {
+                Ok(Brought::Back) => back.push(record.id),
+                Ok(Brought::Later) => kept.push(record.id),
+                Ok(Brought::Ended) => {}
+                // One lane's trouble is its own: nothing of it runs on unchecked, and the others still come. Its
+                // record stays for a later start.
+                Err(why) => {
+                    self.host
+                        .log(&format!("{} was not restored: {why}", record.id));
+                    if lanes.lane_running(&record.id).is_some() {
+                        let _ = lanes.remove(&record.id, Force::Yes);
+                    }
+                    ended.push(record.id);
+                }
             }
         }
         if only.is_none() {
             self.gate().waiting = kept.iter().cloned().collect();
             // Every other lane id a pairing held ended with the earlier engine.
-            let stay: HashSet<String> = back.iter().chain(&kept).cloned().collect();
+            let stay: HashSet<String> = back.iter().chain(&kept).chain(&ended).cloned().collect();
             self.pairings
                 .retain_lanes(&stay)
                 .map_err(|e| e.to_string())?;
+            // A held lane nothing recorded came back with the others: its controller would never see it.
+            for view in lanes.lane_views() {
+                let supervised = lanes.lane_policy(&view.id).is_some_and(|(is, _)| is);
+                if supervised && self.records.get(&view.id).is_none() {
+                    let _ = lanes.remove(&view.id, Force::Yes);
+                }
+            }
         }
         Ok(back)
     }

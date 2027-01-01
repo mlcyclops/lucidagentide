@@ -172,15 +172,17 @@ impl Inner {
             return;
         }
         // The check asks a model, so not on the thread that tells the turn's events.
-        let (Some(inner), Some(lane)) = Self::flags_of(lane) else {
+        let (Some(inner), Some(told)) = Self::flags_of(lane) else {
             return;
         };
-        let id = id.to_owned();
+        let asked = id.to_owned();
         let started = thread::Builder::new()
             .name("off-task check".into())
-            .spawn(move || inner.check_off_task(&lane, &id, &judged));
+            .spawn(move || inner.check_off_task(&told, &asked, &judged));
         if let Err(e) = started {
+            // Unchecked, and not for a person either: it does not run.
             self.host.log(&format!("fleet: no off-task check: {e}"));
+            self.answer_turn(lane, id, None);
         }
     }
 

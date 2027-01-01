@@ -6,10 +6,38 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use lucid_relay_client::store::{Crl, PairOptions, Paired, Pairing, PairingStore};
 
 use super::{StoreError, as_only_writer};
+
+/// A token check takes 64 MiB and a moment: this many run at once, the rest wait.
+const CHECKS_AT_ONCE: usize = 4;
+static CHECKS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// One of the places for a check, free again when dropped.
+struct Check;
+
+impl Check {
+    fn wait() -> Self {
+        let (running, free) = &CHECKS;
+        let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
+        while *running >= CHECKS_AT_ONCE {
+            running = free.wait(running).unwrap_or_else(PoisonError::into_inner);
+        }
+        *running += 1;
+        Self
+    }
+}
+
+impl Drop for Check {
+    fn drop(&mut self) {
+        let (running, free) = &CHECKS;
+        *running.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        free.notify_one();
+    }
+}
 
 /// Why no pairing was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +75,10 @@ impl Pairings {
     /// The live pairing a header token belongs to. The check takes a moment: a revoke meanwhile wins.
     #[must_use]
     pub fn verify(&self, token: Option<&str>) -> Option<Pairing> {
-        let found = self.read().verify(token)?;
+        let found = {
+            let _turn = Check::wait();
+            self.read().verify(token)?
+        };
         let now = self.read();
         let still = now.broken().is_none().then(|| now.by_id(&found.id))??;
         (still.hash == found.hash).then(|| still.clone())

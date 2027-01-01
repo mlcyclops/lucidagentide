@@ -30,6 +30,8 @@ use crate::log::log;
 use crate::owners::OwnerTable;
 
 const GROUP: &str = "controller";
+/// The longest prompt of a controller fits, each of its characters escaped.
+const BODY_MAX: u64 = 256 * 1024;
 /// How often the controller looks whether the lanes are its own to take.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
@@ -176,6 +178,12 @@ impl Local for ControllerGroup {
 
     fn opens_to_others(&self, asked: &Asked<'_>) -> bool {
         CONTROLLER_ROUTES.contains(&asked.path)
+    }
+
+    // The token is checked once the body is read, so a stranger's is kept small too.
+    fn body_max(&self, _asked: &Asked<'_>) -> Option<(u64, Outcome)> {
+        let over = Outcome::Words(StatusCode::PAYLOAD_TOO_LARGE, "payload too large");
+        Some((BODY_MAX, over))
     }
 
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome {

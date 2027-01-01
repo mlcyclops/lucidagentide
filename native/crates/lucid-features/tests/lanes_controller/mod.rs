@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use lucid_features::controller::pairings::Pairings;
 use lucid_features::controller::routes::{Reply, Request};
 use lucid_features::controller::{Controller, ControllerHost, Scanned};
 use lucid_features::lanes::manager::LaneManager;
@@ -26,14 +27,48 @@ struct Engine {
     /// The scan blocks every prompt.
     blocking: AtomicBool,
     log: Mutex<Vec<String>>,
+    /// A call of the named part waits while it is held.
+    hold_git: Hold,
+    hold_lanes: Hold,
+    hold_models: Hold,
+}
+
+/// A part of the engine that takes long, for as long as a test says.
+#[derive(Default)]
+struct Hold {
+    on: AtomicBool,
+    waiting: AtomicBool,
+}
+
+impl Hold {
+    fn pass(&self) {
+        while self.on.load(Ordering::SeqCst) {
+            self.waiting.store(true, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn set(&self) {
+        self.on.store(true, Ordering::SeqCst);
+    }
+
+    fn reached(&self) {
+        until("the held call", || self.waiting.load(Ordering::SeqCst));
+    }
+
+    fn lift(&self) {
+        self.on.store(false, Ordering::SeqCst);
+    }
 }
 
 impl ControllerHost for Engine {
     fn lanes(&self) -> LaneManager {
+        self.hold_lanes.pass();
         self.lanes.clone()
     }
 
     fn git(&self) -> HostGit {
+        self.hold_git.pass();
         HostGit {
             git: PathBuf::from("git"),
             env: std::env::vars().collect(),
@@ -53,6 +88,7 @@ impl ControllerHost for Engine {
     }
 
     fn models(&self) -> Result<Vec<String>, String> {
+        self.hold_models.pass();
         Ok(vec!["p/chat".to_owned()])
     }
 
@@ -81,6 +117,9 @@ fn world(name: &str) -> World {
         data: data.clone(),
         blocking: AtomicBool::new(false),
         log: Mutex::default(),
+        hold_git: Hold::default(),
+        hold_lanes: Hold::default(),
+        hold_models: Hold::default(),
     });
     let events = fleet.root.join("events.ndjson");
     let host: Arc<dyn ControllerHost> = Arc::<Engine>::clone(&engine);
@@ -399,6 +438,112 @@ fn a_turn_that_runs_when_the_lanes_are_let_go_stays_marked_for_who_takes_them() 
     thread::sleep(Duration::from_millis(500));
     let record = world.record(&lane);
     assert!(record["inFlight"]["runId"].is_string(), "{record}");
+    world.end();
+}
+
+#[test]
+fn a_revoke_does_not_wait_behind_a_spawn_and_ends_what_it_was_starting() {
+    let world = Arc::new(world("ctl-revoke"));
+    let token = world.pair("p", false);
+    world.engine.hold_git.set();
+    let starting = {
+        let world = Arc::clone(&world);
+        thread::spawn(move || world.post("spawn", &token, &json!({})))
+    };
+    world.engine.hold_git.reached();
+    let revoking = {
+        let world = Arc::clone(&world);
+        thread::spawn(move || world.ask("POST", "unpair", None, &json!({ "name": "p" })))
+    };
+    until("the revoke, with the spawn still at work", || {
+        revoking.is_finished()
+    });
+    assert_eq!(revoking.join().expect("unpair").0, 200);
+    world.engine.hold_git.lift();
+    assert_eq!(starting.join().expect("spawn").0, 403);
+    assert_eq!(world.fleet.manager.lane_views().len(), 0);
+    Arc::into_inner(world).expect("ours").end();
+}
+
+#[test]
+fn a_spawn_while_the_lanes_are_taken_over_is_refused() {
+    let world = Arc::new(world("ctl-take-over"));
+    let token = world.pair("p", false);
+    // A spawn that was let in, and is still at work, while another look takes the lanes over.
+    world.engine.hold_models.set();
+    let starting = {
+        let world = Arc::clone(&world);
+        let body = json!({ "model": "p/chat" });
+        thread::spawn(move || world.post("spawn", &token, &body))
+    };
+    world.engine.hold_models.reached();
+    world.controller.release();
+    world.engine.hold_lanes.set();
+    let taking = {
+        let controller = Arc::clone(&world.controller);
+        thread::spawn(move || controller.tick())
+    };
+    world.engine.hold_lanes.reached();
+    world.engine.hold_models.lift();
+    until("the spawn's answer", || starting.is_finished());
+    assert_eq!(starting.join().expect("spawn").0, 503);
+    world.engine.hold_lanes.lift();
+    taking.join().expect("the take-over");
+    assert_eq!(world.fleet.manager.lane_views().len(), 0);
+    Arc::into_inner(world).expect("ours").end();
+}
+
+#[test]
+fn an_event_log_that_cannot_be_written_leaves_no_half_done_pairing_or_question() {
+    let world = world("ctl-unlogged");
+    let token = world.pair("p", true);
+    let lanes = [world.spawn(&token), world.spawn(&token)];
+    for lane in &lanes {
+        world.asked(&token, lane, "server");
+    }
+    fs::remove_file(&world.events).expect("log");
+    fs::create_dir(&world.events).expect("log in the way");
+    // What the system said of it may name a folder: none of it goes to the caller.
+    let pair = json!({ "name": "q", "workspace": world.fleet.ws() });
+    let (status, said) = world.ask("POST", "pair", None, &pair);
+    assert_eq!(
+        (status, &said["error"]),
+        (500, &json!("internal error")),
+        "pair"
+    );
+    let (status, said) = world.ask("POST", "unpair", None, &json!({ "name": "q" }));
+    assert_eq!(status, 404, "nothing of the failed pairing stays: {said}");
+    assert_eq!(
+        world.ask("POST", "unpair", None, &json!({ "name": "p" })).0,
+        500
+    );
+    for lane in &lanes {
+        assert!(
+            world.fleet.manager.pending_ask(lane).is_none(),
+            "every question of the revoked pairing is refused"
+        );
+    }
+    world.end();
+}
+
+#[test]
+fn one_lane_the_restore_cannot_record_leaves_no_other_unchecked() {
+    let world = world("ctl-restore-each");
+    let token = world.pair("p", false);
+    let lanes = [world.spawn(&token), world.spawn(&token)];
+    world.controller.release();
+    // Revoked while the engine was down, and nothing can be written to the log.
+    let pairings = Pairings::new(world.engine.data.join("controller-pairings.json"));
+    pairings.unpair("p").expect("revoked");
+    let _ = fs::remove_file(&world.events);
+    fs::create_dir(&world.events).expect("log in the way");
+    let host: Arc<dyn ControllerHost> = Arc::<Engine>::clone(&world.engine);
+    let second = Controller::new(host, world.engine.data.clone(), world.events.clone());
+    second.tick();
+    for lane in &lanes {
+        assert_eq!(world.fleet.manager.lane_running(lane), None, "{lane}");
+    }
+    second.release();
     world.end();
 }
 
