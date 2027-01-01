@@ -121,7 +121,7 @@ impl Senders {
             "op": "sender", "method": asked.method, "target": target, "headers": headers,
             "body": STANDARD.encode(body),
         });
-        let forbidden = || Outcome::Status(StatusCode::FORBIDDEN, "forbidden".to_owned());
+        let forbidden = || Outcome::Words(StatusCode::FORBIDDEN, "forbidden");
         let known = self.tell(&said).map_err(|why| {
             log(format_args!("a sender cannot be checked: {why}"));
             forbidden()
