@@ -9,14 +9,27 @@
 #                                                scheduled jobs' tasks, the `lucid` command, links and the browser
 #                                                relay host that lead into the folder, and what an endpoint collector
 #                                                would take for an install. The data stays.
+#   cleanup.ps1 -InstallDir <folder> -From <new> takes away every link in the folder that lies where <new> has a
+#                                                folder, before Setup copies <new> there
 # It does what it can and never stops an installer.
 param(
   [Parameter(Mandatory = $true)] [string] $InstallDir,
-  [switch] $Uninstall
+  [switch] $Uninstall,
+  [string] $From = ''
 )
 $ErrorActionPreference = 'SilentlyContinue'
 $dir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
 function Test-Inside([string] $text) { $text -and $text.IndexOf($dir, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+
+if ($From) {
+  $new = [IO.Path]::GetFullPath($From).TrimEnd('\') + '\'
+  # A folder comes before what is in it, and with its link gone there is nothing in it.
+  Get-ChildItem -LiteralPath $new -Recurse -Directory -Force | ForEach-Object {
+    $at = Get-Item -LiteralPath ($dir + $_.FullName.Substring($new.Length)) -Force
+    if ($at.Attributes -band [IO.FileAttributes]::ReparsePoint) { $at.Delete() }
+  }
+  exit 0
+}
 
 $ours = @{}
 foreach ($name in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'programs.txt')) { if ($name) { $ours[$name] = $true } }
@@ -25,13 +38,18 @@ Get-CimInstance Win32_Process |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 if (-not $Uninstall) { exit 0 }
 
-# Each armed scheduled job has a task "LUCID Job <id>" that may wake the computer (ADR-0483).
-Get-ScheduledTask -TaskName 'LUCID Job *' | Unregister-ScheduledTask -Confirm:$false
+# Each armed scheduled job has a task "LUCID Job <id>" that may wake the computer (ADR-0483). Only those that start
+# something in this folder: the MSI removes as the system and sees every user's, and another install's stay.
+Get-ScheduledTask -TaskName 'LUCID Job *' |
+  Where-Object { Test-Inside (($_.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ') } |
+  Unregister-ScheduledTask -Confirm:$false
 
-# The `lucid` command the app writes (cli_forwarder), only with its marker on the second line.
+# The `lucid` command the app writes (cli_forwarder), with its marker on the second line, when it leads here.
 $forwarder = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\lucid.cmd'
 $second = @(Get-Content -LiteralPath $forwarder -TotalCount 2)[1]
-if ($second -and $second.StartsWith('rem LUCID-CLI-FORWARDER')) { Remove-Item -LiteralPath $forwarder -Force }
+if ($second -and $second.StartsWith('rem LUCID-CLI-FORWARDER') -and (Test-Inside (Get-Content -LiteralPath $forwarder -Raw))) {
+  Remove-Item -LiteralPath $forwarder -Force
+}
 
 # lucid:// links, when they lead here.
 $scheme = 'HKCU:\Software\Classes\lucid'

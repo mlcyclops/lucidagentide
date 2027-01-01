@@ -6,14 +6,15 @@
 ; second compile puts into the Setup in place of its own (SIGNED_UNINSTALLER).
 ;
 ; The new app is unpacked beside the install folder and takes its place only when it is whole and the old one could
-; be removed: a full disk, a held file or a Setup that was stopped leaves the installed app as it was.
+; be removed: a full disk or a held file leaves the installed app as it was. A Setup that is stopped after it began to
+; remove the old app is finished by a copy of itself at the next sign-in (RunOnce, --resume). One Setup runs at a time.
 ;
 ; It takes the place of the released Electron app, which electron-builder installed with the same registry keys,
 ; program name and shortcuts, and of an older version of itself. It runs the installed version's own uninstaller
 ; with `--updated`, as electron-builder's installer does, so the data, the scheduled jobs' tasks and the shortcuts
-; stay. electron-updater starts it with `--updated /S`, and `--force-run` to start the app afterwards; the app has
-; ended by then, so with `--force-run` every failure also starts the app that is still installed. Going back, the old
-; Setup runs this uninstaller the same way.
+; stay. electron-updater starts it with `--updated` and `--force-run` to start the app afterwards, from 2.8.4 without
+; `/S`: it shows no pages then either. The app has ended by then, so with `--force-run` every failure also starts the
+; app that is still installed. Going back, the old Setup runs this uninstaller the same way.
 
 Unicode true
 !include "MUI2.nsh"
@@ -33,8 +34,13 @@ Unicode true
 !define LINK "Lucid Agent.lnk"
 !define POWERSHELL "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
 !define RUN_SCRIPT '"${POWERSHELL}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File'
-; In the new folder while it is unpacked: a folder with it is Setup's own to remove.
+; Beside the folder that is being unpacked, which is Setup's own to remove while this file is there.
 !define MARKER ".lucid-setup"
+; What finishes a Setup that was stopped: a copy of it, and the folder it installs into.
+!define RESUME_KEY "Software\LucidAgentSetup"
+!define RESUME_EXE "$LOCALAPPDATA\LucidAgentIDE-resume-setup.exe"
+!define RUNONCE_KEY "Software\Microsoft\Windows\CurrentVersion\RunOnce"
+!define RUNONCE_NAME "!LucidAgentSetup"
 ${StrStr}
 
 Name "Lucid Agent"
@@ -77,6 +83,10 @@ Var OldUninstaller
 Var NewDir
 Var Held
 Var OwnUpdate
+Var Unattended
+Var Resume
+Var Shared
+Var Armed
 
 ; $R9 = "1" when the flag is among the arguments.
 !macro HasFlag FLAG OUT
@@ -105,8 +115,16 @@ Var OwnUpdate
   StrCpy ${OUT} ${OUT} $R0
 !macroend
 
+; A failure is told to whoever started Setup, also when it shows no pages; a /S run has nobody to read it.
+!macro Say TEXT
+  ${If} $Unattended != "1"
+    MessageBox MB_OK|MB_ICONSTOP "${TEXT}"
+  ${EndIf}
+!macroend
+
 ; A folder the user picked, on the folder page or with /D=, gets a folder of the app's own below it: sandboxes are
-; given the right to read the install folder, and what runs from it is ended.
+; given the right to read the install folder, and what runs from it is ended. A folder with the app's name is that
+; only when it is missing, empty or holds the uninstaller: else it is something of the user's with the same name.
 Function OwnFolder
   ${Do}
     StrCpy $R0 $INSTDIR 1 -1
@@ -115,10 +133,17 @@ Function OwnFolder
     ${EndIf}
     StrCpy $INSTDIR $INSTDIR -1
   ${Loop}
-  ${GetFileName} "$INSTDIR" $R0
-  ${If} $R0 != "LucidAgentIDE"
+  ${Do}
+    ${GetFileName} "$INSTDIR" $R0
+    ${If} $R0 == "LucidAgentIDE"
+      ${DirState} "$INSTDIR" $R0
+      ${If} $R0 <> 1
+      ${OrIf} ${FileExists} "$INSTDIR\${UNINSTALLER}"
+        ${ExitDo}
+      ${EndIf}
+    ${EndIf}
     StrCpy $INSTDIR "$INSTDIR\LucidAgentIDE"
-  ${EndIf}
+  ${Loop}
 FunctionEnd
 
 ; Where the app is installed already, it stays.
@@ -130,16 +155,40 @@ Function PickedFolder
 FunctionEnd
 
 Function .onInit
+  StrCpy $Unattended ""
+  ${If} ${Silent}
+    StrCpy $Unattended "1"
+  ${EndIf}
+  ; The released Setup's name for the same, so that an old and a new one exclude each other too.
+  System::Call 'kernel32::CreateMutex(i 0, i 1, t "${APP_GUID}") i .R0 ?e'
+  Pop $R0
+  ${If} $R0 = 183
+    !insertmacro Say "Lucid Agent Setup is already running."
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   !insertmacro HasFlag "--updated" $Updated
   !insertmacro HasFlag "--force-run" $ForceRun
+  !insertmacro HasFlag "--resume" $Resume
   SetShellVarContext current
-  ${If} $INSTDIR != ""
-    Call OwnFolder
+  ${If} $Resume == "1"
+    ReadRegStr $INSTDIR HKCU "${RESUME_KEY}" "Folder"
+    ${If} $INSTDIR == ""
+      Quit
+    ${EndIf}
+    StrCpy $Updated "1"
+  ${ElseIf} $INSTDIR != ""
+    Call PickedFolder
   ${Else}
     ReadRegStr $INSTDIR HKCU "${INSTALL_KEY}" "InstallLocation"
     ${If} $INSTDIR == ""
       StrCpy $INSTDIR "$LOCALAPPDATA\Programs\LucidAgentIDE"
     ${EndIf}
+  ${EndIf}
+  ; The update of 2.8.4 comes without /S.
+  ${If} $Updated == "1"
+  ${AndIf} $ForceRun == "1"
+    SetSilent silent
   ${EndIf}
 FunctionEnd
 
@@ -154,17 +203,51 @@ Function StartInstalled
   ${EndIf}
 FunctionEnd
 
-; The new folder, when it is one Setup made.
+; The new folder, when it is one Setup made. The marker stays as long as a part of the folder does.
 Function RemoveNewDir
   ${If} $NewDir != ""
-  ${AndIf} ${FileExists} "$NewDir\${MARKER}"
+  ${AndIf} ${FileExists} "$NewDir${MARKER}"
     SetOutPath "$PLUGINSDIR"
     RMDir /r "$NewDir"
+    ${IfNot} ${FileExists} "$NewDir\*.*"
+      Delete "$NewDir${MARKER}"
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
+; Should Setup be stopped from here on, the next sign-in runs a copy of it again. The copy, because the file that was
+; started may be gone by then (the updater's cache, Downloads).
+Function ArmResume
+  ${If} $EXEPATH != "${RESUME_EXE}"
+    ClearErrors
+    CopyFiles /SILENT "$EXEPATH" "${RESUME_EXE}"
+    ${If} ${Errors}
+      Return
+    ${EndIf}
+  ${EndIf}
+  WriteRegStr HKCU "${RESUME_KEY}" "Folder" "$INSTDIR"
+  StrCpy $R0 '"${RESUME_EXE}" /S --resume'
+  ${If} $ForceRun == "1"
+    StrCpy $R0 "$R0 --force-run"
+  ${EndIf}
+  WriteRegStr HKCU "${RUNONCE_KEY}" "${RUNONCE_NAME}" $R0
+  StrCpy $Armed "1"
+FunctionEnd
+
+; The copy cannot delete itself: the next Setup or the uninstaller does.
+!macro DisarmResume
+  DeleteRegValue HKCU "${RUNONCE_KEY}" "${RUNONCE_NAME}"
+  DeleteRegKey HKCU "${RESUME_KEY}"
+  Delete "${RESUME_EXE}"
+!macroend
+
 Function Fail
   Call RemoveNewDir
+  ; Nothing is to be finished while the old app is whole.
+  ${If} $Armed == "1"
+  ${AndIf} ${FileExists} "$OldDir\${EXE}"
+    !insertmacro DisarmResume
+  ${EndIf}
   Call StartInstalled
   SetErrorLevel 2
   Quit
@@ -194,7 +277,7 @@ FunctionEnd
     ${Next}
     ${If} $R2 != ""
       SetRegView default
-      MessageBox MB_OK|MB_ICONSTOP "The version of Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again." /SD IDOK
+      !insertmacro Say "The version of Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again."
       Call Fail
     ${EndIf}
   ${EndIf}
@@ -202,9 +285,8 @@ FunctionEnd
 !macroend
 
 ; The MSI, the Electron app's or ours, installs for the whole computer too; only Windows Installer removes it,
-; elevated. Its entry is keyed by a product code, found by name.
-!macro RemoveMsiIn VIEW
-  SetRegView ${VIEW}
+; elevated. Its entry is keyed by a product code, found by name: $R2 is the code, or empty.
+Function FindMsi
   StrCpy $R4 0
   ${Do}
     EnumRegKey $R2 HKLM "${UNINSTALL_ROOT}" $R4
@@ -215,29 +297,62 @@ FunctionEnd
     ReadRegDWORD $R5 HKLM "${UNINSTALL_ROOT}\$R2" "WindowsInstaller"
     ${If} $R3 == "LucidAgentIDE"
     ${AndIf} $R5 == 1
-      StrCpy $OldDir "$PROGRAMFILES64\LucidAgentIDE"
-      nsExec::ExecToLog '${RUN_SCRIPT} "$PLUGINSDIR\cleanup.ps1" -InstallDir "$OldDir"'
-      Pop $R0
-      ExecShellWait "runas" "$SYSDIR\msiexec.exe" "/x $R2 /qn /norestart" SW_HIDE
-      ReadRegStr $R3 HKLM "${UNINSTALL_ROOT}\$R2" "DisplayName"
-      ${If} $R3 != ""
-        SetRegView default
-        MessageBox MB_OK|MB_ICONSTOP "The Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again." /SD IDOK
-        Call Fail
-      ${EndIf}
       ${ExitDo}
     ${EndIf}
     IntOp $R4 $R4 + 1
   ${Loop}
+FunctionEnd
+
+!macro RemoveMsiIn VIEW
+  SetRegView ${VIEW}
+  Call FindMsi
+  ${If} $R2 != ""
+    StrCpy $OldDir "$PROGRAMFILES64\LucidAgentIDE"
+    nsExec::ExecToLog '${RUN_SCRIPT} "$PLUGINSDIR\cleanup.ps1" -InstallDir "$OldDir"'
+    Pop $R0
+    ExecShellWait "runas" "$SYSDIR\msiexec.exe" "/x $R2 /qn /norestart" SW_HIDE
+    ReadRegStr $R3 HKLM "${UNINSTALL_ROOT}\$R2" "DisplayName"
+    ${If} $R3 != ""
+      SetRegView default
+      !insertmacro Say "The Lucid Agent installed for all users could not be removed. Remove it in Windows Settings, then run this setup again."
+      Call Fail
+    ${EndIf}
+  ${EndIf}
   SetRegView default
 !macroend
 
-; Ends what runs from the install folder, after asking unless the updater started this.
-Function StopApp
-  ${If} $Updated == "1"
-    ; The app that started the update is ending by itself.
-    Sleep 2000
-  ${Else}
+; Sets $Shared, and $OldDir to its folder, when Lucid Agent is installed for the whole computer.
+!macro FindSharedIn VIEW
+  SetRegView ${VIEW}
+  ReadRegStr $R2 HKLM "${UNINSTALL_KEY}" "UninstallString"
+  ${If} $R2 != ""
+    !insertmacro QuotedPath $R2 $R3
+    ${GetParent} $R3 $OldDir
+    StrCpy $Shared "1"
+  ${EndIf}
+  Call FindMsi
+  ${If} $R2 != ""
+    StrCpy $OldDir "$PROGRAMFILES64\LucidAgentIDE"
+    StrCpy $Shared "1"
+  ${EndIf}
+  SetRegView default
+!macroend
+
+; Removing it takes the app from everybody on the computer, so its user decides, before anything is done. An update
+; with nobody to ask (/S) keeps it; a /S run that is no update is the choice of whoever started it.
+Function AskShared
+  ${If} $Unattended != "1"
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "Lucid Agent is installed for everyone on this computer. If you continue, that installation is removed and Lucid Agent is installed for you only: other people who use this computer will no longer have it." IDOK go
+    Call Fail
+    go:
+  ${ElseIf} $Updated == "1"
+    Call Fail
+  ${EndIf}
+FunctionEnd
+
+; Before anything is done: a user who cancels here loses nothing.
+Function AskRunning
+  ${If} $Updated != "1"
     ReadEnvStr $R1 USERNAME
     nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${EXE}" /FI "USERNAME eq $R1" /NH'
     Pop $R0
@@ -249,6 +364,14 @@ Function StopApp
       Quit
       stop:
     ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; Ends what runs from the install folder.
+Function StopApp
+  ${If} $Updated == "1"
+    ; The app that started the update is ending by itself.
+    Sleep 2000
   ${EndIf}
   File "/oname=$PLUGINSDIR\cleanup.ps1" "${APP_SOURCE}\resources\windows\cleanup.ps1"
   File "/oname=$PLUGINSDIR\programs.txt" "${APP_SOURCE}\resources\windows\programs.txt"
@@ -288,23 +411,33 @@ Function RemoveOld
     ${EndIf}
     Sleep 1000
   ${Next}
-  MessageBox MB_OK|MB_ICONSTOP "The installed Lucid Agent could not be removed. Close it, then run this setup again." /SD IDOK
+  !insertmacro Say "The installed Lucid Agent could not be removed. Close it, then run this setup again."
   Call Fail
 FunctionEnd
 
 ; The new app beside the install folder, whole, before anything of the old one is touched.
 Function Unpack
-  StrCpy $NewDir "$INSTDIR.new"
-  RMDir "$NewDir"
-  ${If} ${FileExists} "$NewDir\*.*"
-  ${AndIfNot} ${FileExists} "$NewDir\${MARKER}"
+  ; A name that is free, or Setup's own from a run that was stopped. A folder of another's is never touched.
+  ${For} $R1 1 9
+    ${If} $R1 == 1
+      StrCpy $NewDir "$INSTDIR.new"
+    ${Else}
+      StrCpy $NewDir "$INSTDIR.new$R1"
+    ${EndIf}
+    RMDir "$NewDir"
+    ${IfNot} ${FileExists} "$NewDir\*.*"
+    ${OrIf} ${FileExists} "$NewDir${MARKER}"
+      ${ExitFor}
+    ${EndIf}
     StrCpy $NewDir ""
-    MessageBox MB_OK|MB_ICONSTOP "$INSTDIR.new is in the way. Move it elsewhere, then run this setup again." /SD IDOK
+  ${Next}
+  ${If} $NewDir == ""
+    !insertmacro Say "$INSTDIR.new is in the way. Move it elsewhere, then run this setup again."
     Call Fail
   ${EndIf}
   Call RemoveNewDir
   SetOutPath "$NewDir"
-  FileOpen $R0 "$NewDir\${MARKER}" w
+  FileOpen $R0 "$NewDir${MARKER}" w
   FileClose $R0
   SetOverwrite on
 !ifndef UNINSTALLER_ONLY
@@ -315,7 +448,7 @@ Function Unpack
   ExecWait '"$NewDir\${EXE}" --check-package' $R0
   ${If} ${Errors}
   ${OrIf} $R0 != 0
-    MessageBox MB_OK|MB_ICONSTOP "The new Lucid Agent did not unpack completely or cannot start here. Nothing was changed." /SD IDOK
+    !insertmacro Say "The new Lucid Agent did not unpack completely or cannot start here. Nothing was changed."
     Call Fail
   ${EndIf}
   SetOutPath "$PLUGINSDIR"
@@ -330,22 +463,24 @@ Function Swap
       ClearErrors
       Rename "$NewDir" "$INSTDIR"
       ${IfNot} ${Errors}
-        Delete "$INSTDIR\${MARKER}"
+        Delete "$NewDir${MARKER}"
         Return
       ${EndIf}
       Sleep 500
     ${Next}
   ${EndIf}
   CreateDirectory "$INSTDIR"
+  ; Nothing is written through a link that lies where a folder of the app belongs.
+  nsExec::ExecToLog '${RUN_SCRIPT} "$PLUGINSDIR\cleanup.ps1" -InstallDir "$INSTDIR" -From "$NewDir"'
+  Pop $R0
   ClearErrors
   CopyFiles /SILENT "$NewDir\*.*" "$INSTDIR"
   ${If} ${Errors}
-    MessageBox MB_OK|MB_ICONSTOP "Lucid Agent could not be put in its folder. Run this setup again." /SD IDOK
+    !insertmacro Say "Lucid Agent could not be put in its folder. Run this setup again."
     SetErrorLevel 2
     Quit
   ${EndIf}
-  Delete "$INSTDIR\${MARKER}"
-  RMDir /r "$NewDir"
+  Call RemoveNewDir
 FunctionEnd
 
 ; A shortcut the user deleted stays deleted when the old ones are kept.
@@ -358,10 +493,9 @@ FunctionEnd
 
 Section "install"
   InitPluginsDir
-  Call Unpack
   ; An update of this user's own install leaves an install for all users and an MSI as they are: somebody else may
-  ; have put them there, and nobody is there to agree to their removal.
-  StrCpy $OwnUpdate ""
+  ; have put them there. A run that finishes a stopped one leaves them too.
+  StrCpy $OwnUpdate $Resume
   ${If} $Updated == "1"
     ReadRegStr $R2 HKCU "${UNINSTALL_KEY}" "UninstallString"
     ${If} $R2 != ""
@@ -370,6 +504,20 @@ Section "install"
         StrCpy $OwnUpdate "1"
       ${EndIf}
     ${EndIf}
+  ${EndIf}
+  ${If} $OwnUpdate != "1"
+    !insertmacro FindSharedIn 64
+    !insertmacro FindSharedIn 32
+    ${If} $Shared == "1"
+      Call AskShared
+    ${EndIf}
+  ${EndIf}
+  Call AskRunning
+  Call Unpack
+  ReadRegStr $R2 HKCU "${UNINSTALL_KEY}" "UninstallString"
+  ${If} $R2 != ""
+  ${OrIf} $Shared == "1"
+    Call ArmResume
   ${EndIf}
   ${If} $OwnUpdate != "1"
     !insertmacro RemoveForAllUsersIn 64
@@ -402,6 +550,7 @@ Section "install"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" ${SIZE_KB}
+  !insertmacro DisarmResume
 SectionEnd
 
 Function .onInstSuccess
@@ -437,7 +586,15 @@ Function un.Probe
     ${If} ${Errors}
       StrCpy $Held 1
     ${Else}
-      Rename "$INSTDIR\$R3.lucid-probe" "$INSTDIR\$R3"
+      ; A virus scanner may have opened it in that moment.
+      ${For} $R4 1 20
+        ClearErrors
+        Rename "$INSTDIR\$R3.lucid-probe" "$INSTDIR\$R3"
+        ${IfNot} ${Errors}
+          ${ExitFor}
+        ${EndIf}
+        Sleep 500
+      ${Next}
     ${EndIf}
   ${EndIf}
   Pop $R3
@@ -463,6 +620,7 @@ Section "Uninstall"
   ${If} $Updated != "1"
     nsExec::ExecToLog '${RUN_SCRIPT} "$INSTDIR\resources\windows\cleanup.ps1" -InstallDir "$INSTDIR" -Uninstall'
     Pop $R0
+    !insertmacro DisarmResume
   ${EndIf}
   ; Only what was installed, and nothing through a link: the folder may hold other things.
   !insertmacro RemoveProgramFiles

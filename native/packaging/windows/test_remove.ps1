@@ -40,7 +40,10 @@ Remove-Item -LiteralPath 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninst
 $command = "$env:LOCALAPPDATA\Microsoft\WindowsApps\lucid.cmd"
 if ((Get-Content -LiteralPath $command -Raw) -like "*$app*") { Remove-Item -LiteralPath $command -Force }
 Get-ScheduledTask -TaskName 'LUCID Job *' | Unregister-ScheduledTask -Confirm:$false
-Remove-Item -LiteralPath $app, $all, "$app.new" -Recurse -Force
+Remove-Item -LiteralPath $app, $all, "$app.new", "$app.new2", "$app.new.lucid-setup" -Recurse -Force
+Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name '!LucidAgentSetup' -Force
+Remove-Item -LiteralPath 'HKCU:\Software\LucidAgentSetup' -Recurse -Force
+Remove-Item -LiteralPath "$env:LOCALAPPDATA\LucidAgentIDE-resume-setup.exe" -Force
 foreach ($folder in 'Desktop', 'Programs', 'CommonDesktopDirectory', 'CommonPrograms') {
   Remove-Item -LiteralPath "$([Environment]::GetFolderPath($folder))\Lucid Agent.lnk" -Force
 }
