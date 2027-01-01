@@ -200,7 +200,15 @@ impl VaultError {
 impl fmt::Display for VaultError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoBackend => write!(f, "no OS vault backend on {}", std::env::consts::OS),
+            Self::NoBackend => {
+                // The name Node gives the system, as TypeScript says it.
+                let system = match std::env::consts::OS {
+                    "macos" => "darwin",
+                    "windows" => "win32",
+                    other => other,
+                };
+                write!(f, "no OS vault backend on {system}")
+            }
             Self::Crypto(CryptoError::FipsRequired(why)) => {
                 write!(f, "FIPS mode refused the operation: {why}")
             }
