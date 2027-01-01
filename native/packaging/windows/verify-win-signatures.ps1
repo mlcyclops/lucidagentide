@@ -16,12 +16,14 @@
 param(
   [Parameter(Mandatory = $true)] [string] $ReleaseDir,
   [string[]] $InstallerExtensions = @('.exe'),
-  [string] $UnpackedDir = ''
+  [string] $UnpackedDir = '',
+  # What else must be signed under it (the Rust app's PowerShell scripts).
+  [string[]] $MoreExtensions = @()
 )
 $ErrorActionPreference = "Stop"
 
 $Publisher = 'TECHLEAD 187 LLC'
-$PeExtensions = @('.exe', '.dll', '.node', '.pyd')
+$PeExtensions = @('.exe', '.dll', '.node', '.pyd') + $MoreExtensions
 $unpacked = if ($UnpackedDir) { $UnpackedDir } else { Join-Path $ReleaseDir 'win-unpacked' }
 $mxcPrefix = (Join-Path $unpacked 'resources\mxc') + [IO.Path]::DirectorySeparatorChar
 

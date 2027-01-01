@@ -2,14 +2,16 @@
 <!-- Copyright (c) 2026 TechLead 187 LLC
      SPDX-License-Identifier: BUSL-1.1
 
-     LucidAgent-win-x64.msi, per machine, for management tools. It has the upgrade code of the Electron app's MSI, so
-     it replaces that one. `cargo xtask package windows release` passes Version, Source (the app's folder) and Icon,
+     LucidAgent-<version>-x64.msi, per machine, for management tools. It has the upgrade code of the Electron app's MSI, so
+     it replaces that one. pack.ps1 passes Version, Source (the app's folder) and Icon,
      and compiles it with the list of the app's files that heat.exe writes (component group AppFiles). -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="LucidAgentIDE" Language="1033" Version="$(var.Version)" Manufacturer="TECHLEAD 187 LLC"
            UpgradeCode="2568ebca-6784-4546-9463-9765440afaf3">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
-    <MajorUpgrade AllowSameVersionUpgrades="yes"
+    <!-- After InstallInitialize the old version's removal is part of the transaction: a failed upgrade brings it
+         back. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of Lucid Agent is installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Icon Id="app.ico" SourceFile="$(var.Icon)" />

@@ -100,6 +100,8 @@ struct Wire {
     /// What the engine prints, for the splash.
     output: LatestOutput,
     ending: Arc<AtomicBool>,
+    /// This start copied the old app's data and there are scheduled jobs: said once, when the shell shows.
+    jobs_run_again: bool,
 }
 
 impl Wire {
@@ -400,6 +402,11 @@ impl App {
                 if self.prefs_set_aside.take() {
                     self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
                 }
+                if let Some(w) = &mut self.wire
+                    && std::mem::take(&mut w.jobs_run_again)
+                {
+                    self.shell.show_notice(JOBS_RUN_AGAIN.0, JOBS_RUN_AGAIN.1);
+                }
                 self.draw_shell(ui);
                 if let Some(w) = &self.wire {
                     // The engine died under a live window: the status line says so at once.
@@ -473,6 +480,12 @@ const PREFS_SET_ASIDE: (&str, &str) = (
     "Your interface choices were reset",
     "The file that keeps them could not be read, so they start from their defaults. It was set aside as lucid-native-ui-prefs.json.bad.",
 );
+/// The notice of the first start after an update: `lucid job` refuses while only the old app's data folder exists, so
+/// scheduled jobs did not run until now.
+const JOBS_RUN_AGAIN: (&str, &str) = (
+    "Your scheduled jobs run again",
+    "They did not run between the update and this start. From now on they run as scheduled.",
+);
 
 /// What the thread that starts the engine shares with [`EndOnDrop`].
 #[derive(Clone, Default)]
@@ -489,9 +502,12 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
             c.request_repaint();
         }
     });
+    let mut jobs_run_again = false;
     if let Some(package) = &launch.package {
         // Before the engine, which writes into `~/.omp`, and before anything else of this app does.
-        old_data::take_over(&launch.user_data)?;
+        // True at one start only, the one that finishes the copy.
+        jobs_run_again = old_data::take_over(&launch.user_data)?
+            && old_data::has_jobs(&old_data::jobs_file(&launch.home));
         let today = packaged::day(std::time::SystemTime::now());
         packaged::backup_once(&launch.home.join(".omp"), &launch.user_data, &today)?;
         package.check_once(&launch.user_data)?;
@@ -508,6 +524,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
         phase: Arc::new(Mutex::new(Phase::Starting)),
         output,
         ending: Arc::clone(&end.flag),
+        jobs_run_again,
     })
 }
 
@@ -530,6 +547,21 @@ fn check_install() -> eframe::Result {
             println!("{why}");
             std::process::exit(1)
         }
+    }
+}
+
+/// `--check-package`: compares the files beside the program with the package's list, and reads and writes nothing of
+/// the user's. The Windows Setup asks a new copy this before it takes the installed one's place.
+#[expect(clippy::print_stdout, reason = "its answer goes to stdout")]
+fn check_package() {
+    let whole = std::env::current_exe()
+        .map_err(|e| format!("The app cannot find itself: {e}"))
+        .and_then(|exe| packaged::find(&exe, boot::platform()))
+        .and_then(|p| p.ok_or_else(|| "No package lies beside the program.".to_owned()))
+        .and_then(|p| p.check());
+    if let Err(why) = whole {
+        println!("{why}");
+        std::process::exit(1)
     }
 }
 
@@ -658,7 +690,7 @@ fn shells(
     }
 }
 
-/// `--version` and `--check-install`: answers on the terminal and opens nothing.
+/// `--version`, `--check-install` and `--check-package`: answers on the terminal and opens nothing.
 fn asked_only() -> Option<eframe::Result> {
     match std::env::args().nth(1).as_deref() {
         Some("--version") => {
@@ -669,6 +701,10 @@ fn asked_only() -> Option<eframe::Result> {
             Some(Ok(()))
         }
         Some("--check-install") => Some(check_install()),
+        Some("--check-package") => {
+            check_package();
+            Some(Ok(()))
+        }
         _ => None,
     }
 }
@@ -1111,6 +1147,22 @@ mod tests {
         h.run_steps(2);
         assert!(matches!(h.state().phase(), Phase::Failed(_)));
         assert!(asks(&mut h), "it did not come");
+    }
+
+    #[test]
+    fn the_notice_that_scheduled_jobs_run_again_shows_its_text() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut shell = Shell::new(Box::new(NoEngine));
+        shell.show_notice(JOBS_RUN_AGAIN.0, JOBS_RUN_AGAIN.1);
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::from(START_SIZE))
+            .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+        h.run_steps(4);
+        for text in [JOBS_RUN_AGAIN.0, "did not run"] {
+            assert_ne!(h.query_all_by_label_contains(text).count(), 0, "{text}");
+        }
     }
 
     /// Text only, no picture: the notice stays until it is dismissed.

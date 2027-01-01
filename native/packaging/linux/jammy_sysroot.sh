@@ -42,13 +42,22 @@ done
 [ -e "$root/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so" ] || { echo "FAIL: no WebKitGTK in $root" >&2; exit 1; }
 
 for tool in gcc g++; do
-    printf '#!/bin/sh\nexec %s --sysroot=%s "$@"\n' "$tool" "$root" >"$dir/bin/jammy-$tool"
+    # What a header writes of itself into a program (asserts) must not name this machine's folder.
+    printf '#!/bin/sh\nexec %s --sysroot=%s -ffile-prefix-map=%s=/jammy "$@"\n' "$tool" "$root" "$dir" >"$dir/bin/jammy-$tool"
     chmod +x "$dir/bin/jammy-$tool"
 done
+# A program writes a library folder down to load from it later (x11-dl): that one is the system's, without the prefix.
+cat >"$dir/bin/pkg-config" <<WRAPPER
+#!/bin/sh
+out=\$(pkg-config "\$@") || exit
+case "\$*" in *--variable=libdir*) printf '%s\\n' "\$out" | sed "s|^$root||" ;; *) printf '%s\\n' "\$out" ;; esac
+WRAPPER
+chmod +x "$dir/bin/pkg-config"
 cat <<EOF
 CC=$dir/bin/jammy-gcc
 CXX=$dir/bin/jammy-g++
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$dir/bin/jammy-gcc
+PKG_CONFIG=$dir/bin/pkg-config
 PKG_CONFIG_SYSROOT_DIR=$root
 PKG_CONFIG_LIBDIR=$root/usr/lib/x86_64-linux-gnu/pkgconfig:$root/usr/lib/pkgconfig:$root/usr/share/pkgconfig
 BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$root

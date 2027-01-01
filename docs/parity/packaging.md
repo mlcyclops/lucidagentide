@@ -42,11 +42,43 @@ each program from `cargo metadata`, the npm packages from `node_modules` and fro
 package that only names its licence gets the text in `native/packaging/licenses/text`. Anything without a notice stops the
 build, and so does a new version of Bun or Python until its licence file is there.
 
+## Against the Electron package 2.8.4
+
+`resources/whisper` (speech-to-text server), `resources/whistle` (Whistle model and engine) and `resources/addons` (list
+of offered add-ons) are in the package as before, made by the same scripts, with downloads pinned by hash
+(`desktop/whisper_binaries.ts`, `desktop/whistle_assets.ts`). Whisper's speech models are still downloaded on first use.
+
+The build reads the file and folder names written in the programs Bun loads and in the Rust sources. It stops when one
+names something that is in the repository, or a folder of `resources/`, and is not in the package
+(`native/xtask/src/package/opens.rs`). `opened_elsewhere` in `parts.json` lists the exceptions with their reason. A name
+put together at run time is not seen; what a start cannot do without is also in `needs`.
+
+Left out:
+
+| left out | reason |
+|---|---|
+| tests, their fixtures and fakes, `desktop/.mascot-qa` | nothing in an install runs them |
+| `desktop/scripts`, `harness/scripts`, `desktop/build`, `tools/creator-backend`, `scanner-sidecar/demo*` | developer and build scripts |
+| TypeScript of `desktop/renderer` that `run` does not import | bundled into `app.bundle.js` and `design_worker.bundle.js` |
+| `desktop/renderer/assets/plugins/*.mp4`, 64 MB | films of the add-on store; the stills stay, so the old window shows no film |
+| `harness/launcher`, but the modules the engine imports (a release adds `lucid_acp.ts`) | `lucid` is the Rust program |
+| `tools/relay` | the stand-alone relay, installed on a server; the engine has its own (`desktop/collab/relay_server.ts`) |
+| `tools/remote-pwa` | the phone's web app, deployed on its own |
+| `app.asar`, `app-update.yml`, `package-type` | Electron's files |
+| `runtimes/uv` | made the scanner's environment when no Python was bundled; Python always is |
+| `repo/bin/lucid-engine` | see "Decided" |
+
+From Python: `share/` (manual pages and terminfo; curses reads the system's terminfo), Tk with `tkinter`, IDLE and
+`turtledemo`, `lib2to3`, the help topics of `pydoc`, the shared `libpython` and `config-*` (for programs that embed
+Python), and the `pip`, `idle`, `pydoc` and `2to3` commands. `python3 -m pip`, `venv`, `ensurepip` and the headers to
+build extensions are there. Tried on the Linux package: the scanner, a new venv with pip, a C extension built against it,
+curses. A Python tool that opens a Tk window does not run on the bundled Python.
+
 ## Release
 
 | system | files | installs to |
 |---|---|---|
-| Windows | `LucidAgent-Setup.exe` (NSIS, per user), `LucidAgent-win-x64.msi` (per machine) | `%LOCALAPPDATA%\Programs\LucidAgentIDE`, `Program Files\LucidAgentIDE` |
+| Windows | `LucidAgent-Setup.exe` (NSIS, per user), `LucidAgent-<version>-x64.msi` (per machine) | `%LOCALAPPDATA%\Programs\LucidAgentIDE`, `Program Files\LucidAgentIDE` |
 | macOS arm64 | `LucidAgent-mac-arm64.zip`, ad-hoc signed | `LucidAgentIDE.app`, bundle id `com.lucidagentide.desktop` |
 | Linux x64 | `LucidAgent-x86_64.AppImage`, deb and rpm `lucidagentide-desktop` | `/opt/LucidAgentIDE`, `/usr/bin/lucidagentide-desktop` |
 
@@ -66,13 +98,22 @@ ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
   app did; a `lucid.cmd` without the marker line stays (`crates/lucid-app/src/cli_forwarder.rs`).
 - **Setup over the old app**: same registry keys, name and shortcuts as electron-builder. It runs the installed version's
   own uninstaller with `--updated`, so data, tasks and shortcuts stay; `--updated /S` from electron-updater ends with
-  the Rust app. An install for all users is removed by its uninstaller with elevation, else Setup stops. Going back, the
-  old Setup uninstalls the Rust app the same way.
-- **MSI**: the old MSI's upgrade code, so it replaces that one; it writes over every file, else a file of the old app
+  the Rust app. An install for all users is removed by its uninstaller with elevation, else Setup stops. An update of
+  the user's own install leaves an install for all users and an MSI as they are. Going back, the old Setup uninstalls
+  the Rust app the same way.
+- **Nothing is lost on a failed update**: Setup unpacks into `<folder>.new`, has the new program compare its files
+  (`--check-package`), and only then removes the old one and renames the new folder into its place. A full disk, a held
+  file or a stopped Setup leaves the installed app whole.
+- **The folder**: a folder picked on the folder page or with `/D=` gets `LucidAgentIDE` below it. Only programs named
+  in `resources/windows/programs.txt` are ended. The uninstaller first renames each file and folder at the top and back,
+  and removes nothing when one is held; then it removes the files it installed (and Python's `__pycache__`), and goes
+  into no folder that is a junction or link.
+- **MSI**: the old MSI's upgrade code, so it replaces that one; the removal is part of the transaction, so a failed
+  upgrade brings the old app back. It writes over every file, else a file of the old app
   with a version number counts as newer and goes with the old product. A Setup over an MSI install removes the MSI,
   elevated, else it stops: the old app's updater would leave both (deliberate change). An MSI over a per-user Setup
   install lands beside it, as before: a management tool cannot remove a user's install.
-- **Uninstall** (`windows/cleanup.ps1`, both installers): ends what runs from the folder, removes the `LUCID Job *`
+- **Uninstall** (`windows/cleanup.ps1`, both installers): ends our programs that run from the folder, removes the `LUCID Job *`
   tasks, the `lucid.cmd` with the marker, `lucid://` and the browser relay host when they point into the folder, the
   local agent manifests and crash dumps. The data stays. The old app also removed a per-machine Windows Error Reporting
   key that the Rust app never writes.
@@ -80,10 +121,27 @@ ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
   removes, the `update-alternatives` entry that the old package's uninstall script expects; without it dnf 5 fails the
   upgrade. The tar.gz with `install.sh` stays for the preview.
 - **macOS**: the zip as before. The cask at the switch is `native/packaging/macos/lucidagentide.rb`.
-- **Signing**: Windows programs and installers are signed with Azure Artifact Signing (`windows/sign.ps1`, the
-  account and profile of the old build) when `LUCID_WIN_AZURE_SIGN=1`; CI sets it only on `package/sign-*` branches with
-  the secrets. Otherwise everything is unsigned and the run says so. macOS stays ad-hoc signed (no Apple certificate).
+- **Signing**: a job of its own (`sign-windows`) takes the built app's folder and runs no build script. It downloads
+  signtool and Microsoft's signing library anew, compares them with pins, signs the programs, libraries and PowerShell
+  scripts, makes the uninstaller and the installers again (`windows/pack.ps1`), signs them and rewrites `latest.yml`.
+  The account and profile are the old build's. The secrets reach only its signing steps, and only on `package/sign-*`
+  branches; else it signs with a certificate made for the run, so that every run goes the same way. macOS stays ad-hoc
+  signed (no Apple certificate).
+- **Linux needs glibc 2.35** (Ubuntu 22.04, Debian 12, Fedora 36): the release is linked against 22.04's libraries
+  (`linux/jammy_sysroot.sh`), and the build refuses a program that needs more (`package/glibc.rs`).
 - **Version**: the release version of `desktop/version.ts`; the release step raises it before building.
+
+## For the release notes
+
+- Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36).
+- There is no build for Intel Macs: the Mac update feed lists only arm64, so an Intel Mac reports "ZIP file not
+  provided" and keeps the old app.
+- There is no Linux arm64 build and no `latest-linux-arm64.yml`.
+- The Windows portable exe, the appx and the Mac pkg are gone.
+- After an update by MSI, deb or rpm, scheduled jobs stop until the app has been opened once; the app then says that
+  they run again.
+- The MSI keeps its name, `LucidAgent-<version>-x64.msi`.
+- A Python tool that opens a Tk window no longer runs on the bundled Python.
 
 ## Decided
 
@@ -157,5 +215,6 @@ shorter queue it was the same. There was no Windows with a graphics card to meas
 
 - A list per release and system: version, file name, size, hash.
 - The new folder is unpacked beside the old one and renamed into its place when the app and its engine have ended:
-  `install.sh` does this on Linux. On Windows a held agent's own copy (`lane-runtime`) keeps the folder free.
+  `install.sh` does this on Linux, the Setup on Windows. On Windows a held agent's own copy (`lane-runtime`) keeps the
+  folder free.
 - The app must know that it may write its folder. A package manager's install, or one for all users, is not replaced.

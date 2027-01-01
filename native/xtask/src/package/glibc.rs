@@ -34,7 +34,12 @@ pub(super) fn check(folder: &Path) -> Result<()> {
         if let Some(needs) = newest_needed(&String::from_utf8_lossy(&out.stdout))
             && needs > NEWEST
         {
-            too_new.push(format!("{} needs glibc {}.{}", file.display(), needs.0, needs.1));
+            too_new.push(format!(
+                "{} needs glibc {}.{}",
+                file.display(),
+                needs.0,
+                needs.1
+            ));
         }
     }
     if too_new.is_empty() {
@@ -117,6 +122,9 @@ Version needs section '.gnu.version_r' contains 2 entries:
   0x0050:   Name: GLIBC_PRIVATE  Flags: none  Version: 5
 ";
         assert_eq!(newest_needed(listed), Some((2, 38)));
-        assert_eq!(newest_needed("No version information found in this file."), None);
+        assert_eq!(
+            newest_needed("No version information found in this file."),
+            None
+        );
     }
 }

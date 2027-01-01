@@ -3,7 +3,8 @@
 
 # What both Windows installers (installer.nsi, installer.wxs) do around the app's files. It is installed with the app
 # at resources\windows\cleanup.ps1.
-#   cleanup.ps1 -InstallDir <folder>             ends what runs from the folder, which would keep its files locked
+#   cleanup.ps1 -InstallDir <folder>             ends the programs of ours (programs.txt, beside this file) that run
+#                                                from the folder, which would keep their files locked
 #   cleanup.ps1 -InstallDir <folder> -Uninstall  and takes away what the app set up for this user outside the folder:
 #                                                scheduled jobs' tasks, the `lucid` command, links and the browser
 #                                                relay host that lead into the folder, and what an endpoint collector
@@ -17,8 +18,10 @@ $ErrorActionPreference = 'SilentlyContinue'
 $dir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
 function Test-Inside([string] $text) { $text -and $text.IndexOf($dir, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
 
+$ours = @{}
+foreach ($name in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'programs.txt')) { if ($name) { $ours[$name] = $true } }
 Get-CimInstance Win32_Process |
-  Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } |
+  Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) -and $ours.ContainsKey($_.Name) } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 if (-not $Uninstall) { exit 0 }
 
