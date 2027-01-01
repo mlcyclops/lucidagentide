@@ -282,7 +282,8 @@ impl Personal {
             .and_then(|key| self.store.read(Which::Cui, key).ok())
             .map(|graph| count(ops::scope_counts(&graph).cui));
         self.drop_cui(&mut keys);
-        if existed && let Err(e) = self.store.destroy_cui() {
+        // Also without a store file: an unfinished write may have left a copy.
+        if let Err(e) = self.store.destroy_cui() {
             return no(e.to_string());
         }
         self.audit(

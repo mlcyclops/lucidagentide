@@ -122,6 +122,129 @@ fn a_change_of_nothing_and_a_destroyed_store_write_no_file() {
     ));
 }
 
+/// Files named as an unfinished write names them, and others that only look alike.
+fn leave_beside(file: &std::path::Path) -> [std::path::PathBuf; 2] {
+    let name = file.file_name().and_then(|n| n.to_str()).expect("a name");
+    let ours = file.with_file_name(format!("{name}.4711.0a1b2c3d.tmp"));
+    let others = file.with_file_name(format!("{name}.4711.backup.tmp"));
+    fs::write(&ours, "left").expect("written");
+    fs::write(&others, "kept").expect("written");
+    [ours, others]
+}
+
+#[test]
+fn what_an_unfinished_write_left_goes_with_a_destroy_a_change_and_an_open() {
+    let s = Scratch::new("personal-leftover");
+    let store = Store::with_crypto(&s.0, crypto());
+    let (old, new) = (
+        Secret::from("made-up passphrase"),
+        Secret::from("another made-up one"),
+    );
+    let key = store.setup(Which::Main, &old).unwrap();
+    store.setup(Which::Cui, &old).unwrap();
+    let all = [
+        store.path(Which::Main),
+        store.protectors_path(),
+        store.path(Which::Cui),
+    ];
+    let gone = |files: &[[std::path::PathBuf; 2]]| {
+        for [ours, others] in files {
+            assert!(!ours.exists(), "{ours:?} stayed");
+            assert!(others.exists(), "{others:?} is not ours to remove");
+        }
+    };
+
+    let left: Vec<_> = all.iter().map(|f| leave_beside(f)).collect();
+    store.unlock(Which::Main, &old).unwrap();
+    gone(&left);
+
+    let left: Vec<_> = all[..2].iter().map(|f| leave_beside(f)).collect();
+    store
+        .change_passphrase(Which::Main, &key, &old, &new)
+        .unwrap();
+    gone(&left);
+
+    let left = [leave_beside(&all[2])];
+    assert!(store.destroy_cui().unwrap());
+    gone(&left);
+    // Also when the store file is gone already.
+    let left = [leave_beside(&all[2])];
+    assert!(!store.destroy_cui().unwrap());
+    gone(&left);
+}
+
+#[test]
+fn a_leftover_that_cannot_be_removed_stops_the_destroy_and_the_change() {
+    let s = Scratch::new("personal-stuck");
+    let store = Store::with_crypto(&s.0, crypto());
+    let (old, new) = (
+        Secret::from("made-up passphrase"),
+        Secret::from("another made-up one"),
+    );
+    let key = store.setup(Which::Cui, &old).unwrap();
+    let file = store.path(Which::Cui);
+    // A folder under such a name cannot be removed as a file.
+    fs::create_dir(file.with_file_name("lucid-cui.kg.enc.4711.0a1b2c3d.tmp")).unwrap();
+    let before = fs::read(&file).unwrap();
+    assert!(matches!(
+        store.change_passphrase(Which::Cui, &key, &old, &new),
+        Err(Error::Leftover(_))
+    ));
+    assert!(matches!(store.destroy_cui(), Err(Error::Leftover(_))));
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_file_that_is_not_there_is_not_written_over() {
+    let s = Scratch::new("personal-dangling");
+    let store = Store::with_crypto(&s.0, crypto());
+    let file = store.path(Which::Cui);
+    std::os::unix::fs::symlink(s.0.join("unmounted/store.enc"), &file).unwrap();
+    let passphrase = Secret::from("made-up passphrase");
+    assert!(store.configured(Which::Cui));
+    assert!(matches!(
+        store.setup(Which::Cui, &passphrase),
+        Err(Error::Unreachable)
+    ));
+    assert!(matches!(
+        store.unlock(Which::Cui, &passphrase),
+        Err(Error::Unreachable)
+    ));
+    assert!(matches!(store.destroy_cui(), Err(Error::Unreachable)));
+    assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
+}
+
+/// The envelope is written second: when that write fails, the protector file already has the new passphrase.
+#[cfg(unix)]
+#[test]
+fn a_change_whose_second_write_fails_leaves_the_new_passphrase_working() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let s = Scratch::new("personal-half");
+    let store = Store::with_crypto(s.0.join("home"), crypto());
+    let (old, new) = (
+        Secret::from("made-up passphrase"),
+        Secret::from("another made-up one"),
+    );
+    let key = store.setup(Which::Main, &old).unwrap();
+    // The store file lies in a folder that takes no new file, so it cannot be replaced.
+    let away = s.0.join("away");
+    fs::create_dir(&away).unwrap();
+    let file = store.path(Which::Main);
+    fs::rename(&file, away.join("store.enc")).unwrap();
+    std::os::unix::fs::symlink(away.join("store.enc"), &file).unwrap();
+    fs::set_permissions(&away, fs::Permissions::from_mode(0o500)).unwrap();
+    let changed = store.change_passphrase(Which::Main, &key, &old, &new);
+    fs::set_permissions(&away, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(changed, Err(Error::StoreNotRewritten(_))),
+        "{changed:?}"
+    );
+    assert!(store.unlock(Which::Main, &new).is_ok());
+    assert!(store.unlock(Which::Main, &old).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_store_file_stays_a_link_and_stays_private() {

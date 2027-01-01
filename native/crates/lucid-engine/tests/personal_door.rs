@@ -33,7 +33,7 @@ use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use lucid_vault::personal::LOCK as STORE_LOCK;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 const UI: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const INTERNAL: &str = "internal-token-of-this-start-0123";
@@ -73,6 +73,8 @@ struct Stand {
     settings: Owner,
     /// The questions to the model it answers before the connection closes without an answer.
     answers: AtomicU64,
+    /// One permit for each answer of the model; a test takes them away to make the model answer late.
+    model: Semaphore,
 }
 
 impl Stand {
@@ -96,6 +98,9 @@ impl Stand {
                     .is_err()
             {
                 return;
+            }
+            if path == "/internal/complete" {
+                self.model.acquire().await.expect("open").forget();
             }
             let (code, answer) = match &*path {
                 "/internal/complete" => (
@@ -133,6 +138,7 @@ struct Front {
     owners: watch::Sender<OwnerTable>,
     stand: Arc<Stand>,
     personal: Arc<Personal>,
+    guards: Guards,
     /// The engine counts as up as long as its sender lives.
     _state: watch::Sender<EngineState>,
     _engine: SmallEngine,
@@ -155,6 +161,7 @@ impl Front {
             seen: Mutex::default(),
             settings: owner,
             answers: AtomicU64::new(u64::MAX),
+            model: Semaphore::new(Semaphore::MAX_PERMITS),
         });
         let file = home.join("engine.sock");
         let it = who();
@@ -184,7 +191,8 @@ impl Front {
             complete: Some(calls.clone()),
             door_key: DOOR_KEY.to_owned(),
         });
-        personal.start(served.clone(), Guards::default());
+        let guards = Guards::default();
+        personal.start(served.clone(), guards.clone());
         let door = FrontDoor::new(addr.port(), watched, served, Limits::default())
             .with_internal(calls)
             .with_locals(UI.to_owned(), vec![Arc::<Personal>::clone(&personal)])
@@ -195,6 +203,7 @@ impl Front {
             owners,
             stand,
             personal,
+            guards,
             _state: state,
             _engine: engine,
         }
@@ -857,6 +866,114 @@ async fn a_key_that_no_longer_fits_its_store_is_a_locked_store() {
         let status = front.ask("GET", "/api/personal", &json!({})).await;
         assert_eq!(status["data"]["unlocked"], false, "{look}: {status}");
     }
+}
+
+/// A store that is open, the model in use, and a model that answers only when the test lets it.
+async fn with_a_late_model(home: &Path) -> Arc<Front> {
+    export_of(home);
+    let front = Arc::new(Front::start(home).await);
+    for (route, body) in [
+        ("/api/personal/enable", json!({ "enabled": true })),
+        ("/api/personal/setup", json!({ "passphrase": PASS })),
+        ("/api/personal/ai-extract", json!({ "enabled": true })),
+    ] {
+        front.ask("POST", route, &body).await;
+    }
+    front.stand.model.forget_permits(Semaphore::MAX_PERMITS);
+    front
+}
+
+impl Front {
+    async fn until_the_model_is_asked(&self) {
+        for _ in 0..600 {
+            let asked =
+                |(request, _, _): &(String, String, Value)| request == "POST /internal/complete";
+            if self
+                .stand
+                .seen
+                .lock()
+                .expect("lock poisoned")
+                .iter()
+                .any(asked)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the model was not asked");
+    }
+
+    async fn ended_import(&self) -> Value {
+        for _ in 0..600 {
+            let status = self
+                .ask("GET", "/api/personal/import/status", &json!({}))
+                .await;
+            if status["data"]["state"] != "running" {
+                return status["data"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the import did not end");
+    }
+
+    async fn start_import(&self, home: &Path) {
+        let path = home.join("export");
+        let body = json!({ "path": path.to_str().expect("text"), "model": true });
+        let begun = self.ask("POST", "/api/personal/import", &body).await;
+        assert_eq!(begun["data"]["ok"], true, "{begun}");
+        self.until_the_model_is_asked().await;
+    }
+
+    /// What the store holds, read after it is unlocked again.
+    async fn personal_facts(&self) -> Value {
+        let body = json!({ "passphrase": PASS });
+        self.ask("POST", "/api/personal/unlock", &body).await;
+        self.ask("GET", "/api/personal", &json!({})).await["data"]["counts"]["personal"].clone()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_is_learned_into_a_store_locked_while_the_model_answered() {
+    let home = Folder::new();
+    let front = with_a_late_model(&home.0).await;
+    let asking = Arc::clone(&front);
+    let turn = json!({ "userText": "I prefer tabs over spaces.", "assistantText": "Noted." });
+    let learning = tokio::spawn(async move { asking.op("learn", turn).await });
+    front.until_the_model_is_asked().await;
+    front.ask("POST", "/api/personal/lock", &json!({})).await;
+    front.stand.model.add_permits(16);
+    assert_eq!(learning.await.expect("answered")["learned"], 0);
+    assert_eq!(front.personal_facts().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_import_saves_nothing_into_a_store_locked_meanwhile() {
+    let home = Folder::new();
+    let front = with_a_late_model(&home.0).await;
+    front.start_import(&home.0).await;
+    front.ask("POST", "/api/personal/lock", &json!({})).await;
+    front.stand.model.add_permits(16);
+    let ended = front.ended_import().await;
+    assert_eq!(ended["state"], "failed", "{ended}");
+    assert_eq!(front.personal_facts().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_of_owner_waits_for_a_running_import() {
+    let home = Folder::new();
+    let front = with_a_late_model(&home.0).await;
+    front.start_import(&home.0).await;
+    assert!(
+        front
+            .guards
+            .hold(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "the owner could be changed while the import ran"
+    );
+    front.stand.model.add_permits(16);
+    assert_eq!(front.ended_import().await["state"], "done");
+    assert!(front.guards.hold(Duration::from_secs(10)).await.is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

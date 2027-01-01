@@ -42,6 +42,9 @@ import { withPersonalLock } from "../harness/personal/lock.ts";
 import { runToText } from "./native_dialog.ts";
 import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
+/** These calls run on Electron's main thread, and the wait for the lock blocks it: the window stands still. */
+const UI_WAIT_MS = 2_000;
+
 export type DeviceProtectorType = Exclude<ProtectorType, "password">;
 
 /** Why a device unlock did not produce a key. `cancelled` is the user's choice and is never an error toast. */
@@ -160,7 +163,7 @@ export class KgDeviceUnlock {
         if (!vmkCheckOk(vmk, doc.vmk_check)) throw new DeviceUnlockError("failed", "The store's key changed while enrolling - try again.");
         writeProtectors(this.deps.protectorsPath(), withProtector(doc, entry));
         return doc.protectors.find((e) => e.type === p.type);
-      });
+      }, UI_WAIT_MS);
       unowned = null;
       if (prior) await p.destroy(prior).catch(() => {});
       return vmk;
@@ -197,7 +200,7 @@ export class KgDeviceUnlock {
       if (!found) return false;
       writeProtectors(this.deps.protectorsPath(), withProtector(found.doc, { ...found.entry, auto_unlock: on }));
       return true;
-    });
+    }, UI_WAIT_MS);
   }
 
   /** Turn device unlock off: drop the entry, then remove the OS key (best-effort). The password is unaffected. */
@@ -207,7 +210,7 @@ export class KgDeviceUnlock {
       const now = this.#enrolledEntry();
       if (now) writeProtectors(this.deps.protectorsPath(), withoutProtector(now.doc, now.p.type));
       return now;
-    });
+    }, UI_WAIT_MS);
     await found?.p.destroy(found.entry).catch(() => {});
   }
 
