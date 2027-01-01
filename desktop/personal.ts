@@ -23,6 +23,7 @@ import { load, personalAuditPath, personalCuiArchiveDir, personalCuiStorePath, p
 import { createProtectors, ProtectorError, readProtectors, rewrapPassword, unlockWithPassword, writeProtectors, type ProtectorDoc } from "../harness/personal/protectors.ts";
 import { FipsRequiredError } from "../harness/crypto/fips_crypto.ts";
 import { randomKey } from "../harness/personal/crypto.ts";
+import { withPersonalLock } from "../harness/personal/lock.ts";
 import { buildRecall, buildRecallFromGraph } from "../harness/personal/recall.ts";
 import { distillTurn, heuristicExtractor, modelExtractor, type CompleteFn, type Extractor } from "../harness/personal/distiller.ts";
 import { isConversationShard, mergeConversationShards, parseExport, type ImportVendor } from "../harness/personal/import_adapters.ts";
@@ -89,8 +90,10 @@ export function setupPersonal(passphrase: string): { ok: boolean; error?: string
     // store that still opens on the envelope and migrates on the next unlock. A stale protector file left by an
     // earlier store is overwritten here, which also drops any device protector bound to that old key.
     const dek = randomKey();
-    store = PersonalStore.createWithPassphrase(personalStorePath(), passphrase, { dek });
-    writeProtectors(personalProtectorsPath(), createProtectors(dek, passphrase));
+    withPersonalLock(personalStorePath(), () => {
+      store = PersonalStore.createWithPassphrase(personalStorePath(), passphrase, { dek });
+      writeProtectors(personalProtectorsPath(), createProtectors(dek, passphrase));
+    });
     return { ok: true };
   }
   catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
@@ -141,6 +144,8 @@ export function changePersonalPassphrase(which: "main" | "cui", current: string,
   const wrong = { ok: false, error: "The current passphrase is wrong." };
   try {
     if (which === "cui") return target.changePassphrase(current, next) ? { ok: true } : wrong;
+    // One lock over the protector file and the envelope, from the read of the first to the write of the second.
+    return withPersonalLock(personalStorePath(), () => {
     const doc = readProtectors(personalProtectorsPath());
     if (!doc) { // never migrated (a failed write at unlock): change the envelope, then migrate under the new passphrase
       if (!target.changePassphrase(current, next)) return wrong;
@@ -165,6 +170,7 @@ export function changePersonalPassphrase(which: "main" | "cui", current: string,
       }
     } finally { vmk.fill(0); }
     return { ok: true };
+    });
   } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
 }
 
@@ -175,14 +181,19 @@ function migrateToProtectors(passphrase: string): void {
   const path = personalProtectorsPath();
   let dek: Buffer | null = null;
   try {
-    dek = PersonalStore.unwrapPassphraseDek(personalStorePath(), passphrase);
-    writeProtectors(path, createProtectors(dek, passphrase));
-    const proven = unlockWithPassword(readProtectors(path)!, passphrase);
-    const same = proven.equals(dek);
-    proven.fill(0);
-    if (!same) rmSync(path, { force: true });
-  } catch { try { rmSync(path, { force: true }); } catch { /* nothing to undo */ } }
-  finally { dek?.fill(0); }
+    withPersonalLock(path, () => {
+      if (readProtectors(path)) return; // another window made it meanwhile
+      try {
+        dek = PersonalStore.unwrapPassphraseDek(personalStorePath(), passphrase);
+        writeProtectors(path, createProtectors(dek, passphrase));
+        const proven = unlockWithPassword(readProtectors(path)!, passphrase);
+        const same = proven.equals(dek);
+        proven.fill(0);
+        if (!same) rmSync(path, { force: true });
+      } catch { try { rmSync(path, { force: true }); } catch { /* nothing to undo */ } }
+      finally { dek?.fill(0); }
+    });
+  } catch { /* busy, or an unusable file that is not ours to remove */ }
 }
 
 /** P-KGBIO.1 (ADR-0454): unlock the main store with its DEK, released by the desktop main process after a
@@ -476,7 +487,7 @@ export function destroyCui(): { ok: boolean; error?: string; destroyed?: boolean
   const existed = PersonalStore.exists(personalCuiStorePath());
   const facts = cuiStore ? cuiStore.scopeCounts().cui : undefined; // known only if unlocked
   lockCui(); // zeroize the DEK + drop the store first
-  try { if (existed) rmSync(personalCuiStorePath()); }
+  try { if (existed) withPersonalLock(personalCuiStorePath(), () => rmSync(personalCuiStorePath(), { force: true })); }
   catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
   auditExport("personal_cui_destroyed", { existed, facts: facts ?? null });
   return { ok: true, destroyed: existed, facts };

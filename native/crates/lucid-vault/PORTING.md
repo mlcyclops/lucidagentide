@@ -37,6 +37,15 @@ commit in the last column, the one that brought the port in.
 
 `device_code` does not use the `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/space, drop tab/CR/LF, case-fold scheme and host, skip userinfo, validate port). Only the fixture-relevant `new URL` behaviour is matched.
 
+## The personal store (`personal`)
+
+Port of the store core of `harness/personal/{store,protectors,crypto}.ts`: same files, same key derivation, checked both ways in `tests/personal_bun.rs`. Both sides write under the group lock `personal-store` of the folder, read the file again under it and replace it.
+
+- `Store` holds no key: the caller keeps the `VaultKey` of `unlock` and passes it. Graph text is WTF-8 (`Text`), because a stored statement can hold half a surrogate pair; entries are the JSON objects of the file with accessors, so unknown members survive.
+- No `createWithKey` and no device-key enrolment: nothing on this side needs them.
+- A new store written here has `"exports":[]`; TypeScript writes that member from the first save after an open.
+- The protector check token is Fernet (AES-128-CBC and HMAC-SHA-256); its one block uses `aes_gcm::aes`, so there is no new crate.
+
 ## API deltas from TS
 
 - `DEVICE_LOGIN_ALIASES` is `device_login_alias(id)`. `DeviceCodeScanner::code()` returns `Option<String>`.

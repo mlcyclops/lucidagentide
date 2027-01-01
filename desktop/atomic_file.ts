@@ -19,7 +19,7 @@ export function withRetry<T>(op: () => T): T {
   for (let attempt = 0; ; attempt++) {
     try { return op(); } catch (e) {
       if (attempt >= 9 || !RETRYABLE.includes(errCode(e) ?? "")) throw e;
-      Bun.sleepSync(15);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15); // Electron main (Node) has no Bun.sleepSync
     }
   }
 }

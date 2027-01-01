@@ -15,11 +15,16 @@
 // the Lucid Vault Protector Spec v1 VMK (ADR-0454), unwrapped from protectors.ts by the password or a
 // Windows Hello / Touch ID protector.
 // Format is versioned `personal-kg.v1` (its own frozen contract; a bump re-encrypts).
+//
+// Other engines and windows write the same files. So save() does not write the graph in memory: under the one lock of
+// the folder (lock.ts) it reads the file again, applies to it the changes made since the last save, and replaces it.
 
 import { timingSafeEqual } from "node:crypto";
 import { mustOwn } from "../../desktop/engine_owners.ts";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { Snowflake } from "@oh-my-pi/pi-utils";
+import { writeAtomic } from "../../desktop/atomic_file.ts";
+import { linkedFile, withPersonalLock } from "./lock.ts";
 import type { Telemetry } from "../telemetry/events.ts";
 import type { TrustLabel } from "../contracts.ts";
 import { decrypt, deriveKey, encrypt, KDF_ITERS, randomKey, randomSalt, type Sealed } from "./crypto.ts";
@@ -76,7 +81,12 @@ interface Envelope {
 const EMPTY: PersonalGraph = { entities: [], facts: [], links: [] };
 const now = (): string => new Date().toISOString();
 
+/** One change, made again on the graph that save() reads. `moved` maps an entity id of this instance to the id the
+ *  file has for the same (name, kind), added there meanwhile. */
+type Change = (g: PersonalGraph, moved: Map<string, string>) => void;
+
 export class PersonalStore {
+  #changes: Change[] = [];
   #path: string;
   #dek: Buffer;
   #custody: Custody;
@@ -105,7 +115,7 @@ export class PersonalStore {
     const wrappedDek = encrypt(dek, kek);
     const kdf = { algo: "pbkdf2-hmac-sha256" as const, iters: KDF_ITERS, salt: salt.toString("base64") };
     const s = new PersonalStore(path, dek, "passphrase", structuredClone(EMPTY), version, kdf, wrappedDek);
-    s.save();
+    s.#create();
     return s;
   }
 
@@ -131,7 +141,7 @@ export class PersonalStore {
    *  sealed DEK separately). `dek` is a fresh key from crypto.randomKey(). */
   static createWithKey(path: string, dek: Buffer, opts: { version?: StoreVersion } = {}): PersonalStore {
     const s = new PersonalStore(path, dek, "keystore", structuredClone(EMPTY), opts.version ?? STORE_VERSION);
-    s.save();
+    s.#create();
     return s;
   }
   /** Open a store with its raw DEK, whatever sealed that DEK at rest. A keystore-custodied store gets
@@ -150,13 +160,22 @@ export class PersonalStore {
   static exists(path: string): boolean { return existsSync(path); }
 
   // ── graph mutation (in-memory; call save() to persist) ──────────────────────
+  /** Apply a change to the graph in memory and keep it for the next save(). */
+  #change(change: Change): void {
+    change(this.#graph, new Map());
+    this.#changes.push(change);
+  }
+
   /** Add or reuse an entity by (name, kind). Returns its id. */
   upsertEntity(name: string, kind: UserKind, trustLabel: TrustLabel, confidence = 1): string {
     const found = this.#graph.entities.find((e) => e.name === name && e.kind === kind);
     if (found) return found.id;
-    const id = Snowflake.next();
-    this.#graph.entities.push({ id, name, kind, trust_label: trustLabel, confidence, created_at: now() });
-    return id;
+    const entity: PersonalEntity = { id: Snowflake.next(), name, kind, trust_label: trustLabel, confidence, created_at: now() };
+    this.#change((g, moved) => {
+      const same = g.entities.find((e) => e.name === name && e.kind === kind);
+      if (same) moved.set(entity.id, same.id); else g.entities.push({ ...entity });
+    });
+    return entity.id;
   }
   addFact(input: { entityId: string; statement: string; trustLabel: TrustLabel; scope?: PersonalScope; confidence?: number; sourceSessionId?: string; sourceRunId?: string; provenanceArtifactId?: string }): string {
     // Hard isolation invariant (ADR-0014): cui facts live ONLY in the cui store, and the
@@ -164,33 +183,37 @@ export class PersonalStore {
     const scope = input.scope ?? "personal";
     if (this.isCui && scope !== "cui") throw new Error("the CUI store holds only cui-scoped facts");
     if (!this.isCui && scope === "cui") throw new Error("cui-scoped facts must go in the isolated CUI store");
-    const id = Snowflake.next();
-    this.#graph.facts.push({
-      id, entity_id: input.entityId, statement: input.statement, scope, trust_label: input.trustLabel,
+    const fact: PersonalFact = {
+      id: Snowflake.next(), entity_id: input.entityId, statement: input.statement, scope, trust_label: input.trustLabel,
       confidence: input.confidence ?? 1, source_session_id: input.sourceSessionId, source_run_id: input.sourceRunId,
       provenance_artifact_id: input.provenanceArtifactId, status: "active", promoted_at: now(),
-    });
-    return id;
+    };
+    this.#change((g, moved) => { g.facts.push({ ...fact, entity_id: moved.get(fact.entity_id) ?? fact.entity_id }); });
+    return fact.id;
   }
   addLink(fromEntityId: string, toEntityId: string, relation: string): string {
-    const id = Snowflake.next();
-    this.#graph.links.push({ id, from_entity_id: fromEntityId, to_entity_id: toEntityId, relation, created_at: now() });
-    return id;
+    const link: PersonalLink = { id: Snowflake.next(), from_entity_id: fromEntityId, to_entity_id: toEntityId, relation, created_at: now() };
+    this.#change((g, moved) => {
+      g.links.push({ ...link, from_entity_id: moved.get(fromEntityId) ?? fromEntityId, to_entity_id: moved.get(toEntityId) ?? toEntityId });
+    });
+    return link.id;
   }
   /** Remove user-authored link(s) between two entities (P-KG-REL.3). With `relation`, only that exact
    *  relation; otherwise every link between the pair (in that direction). Returns how many were removed. */
   removeLink(fromEntityId: string, toEntityId: string, relation?: string): number {
     const before = this.#graph.links.length;
-    this.#graph.links = this.#graph.links.filter((l) =>
-      !(l.from_entity_id === fromEntityId && l.to_entity_id === toEntityId && (relation === undefined || l.relation === relation)));
+    this.#change((g, moved) => {
+      const from = moved.get(fromEntityId) ?? fromEntityId, to = moved.get(toEntityId) ?? toEntityId;
+      g.links = g.links.filter((l) => !(l.from_entity_id === from && l.to_entity_id === to && (relation === undefined || l.relation === relation)));
+    });
     return before - this.#graph.links.length;
   }
   /** Record an audited export (P9.4). Appends to the encrypted, in-store trail and
    *  returns the event id. The caller persists with save(). Metadata only. */
   recordExport(ev: Omit<PersonalExportEvent, "id" | "at">): string {
-    const id = Snowflake.next();
-    (this.#graph.exports ??= []).push({ ...ev, id, at: now() });
-    return id;
+    const event: PersonalExportEvent = { ...structuredClone(ev), id: Snowflake.next(), at: now() };
+    this.#change((g) => { (g.exports ??= []).push({ ...event }); });
+    return event.id;
   }
   /** The decrypt→export audit trail (most recent first). */
   exportLog(): PersonalExportEvent[] {
@@ -199,9 +222,11 @@ export class PersonalStore {
 
   /** Soft-delete a fact (the user "forgets" it). */
   forgetFact(factId: string): boolean {
-    const f = this.#graph.facts.find((x) => x.id === factId);
-    if (!f) return false;
-    f.status = "forgotten";
+    if (!this.#graph.facts.some((x) => x.id === factId)) return false;
+    this.#change((g) => {
+      const f = g.facts.find((x) => x.id === factId);
+      if (f) f.status = "forgotten";
+    });
     return true;
   }
 
@@ -209,23 +234,28 @@ export class PersonalStore {
   //    ids + timestamps. importFact re-checks the isolation invariant; dedup is by id. ──
   /** Import an entity verbatim (preserve id). No-op if the id already exists. */
   importEntity(e: PersonalEntity): void {
-    if (!this.#graph.entities.some((x) => x.id === e.id)) this.#graph.entities.push(structuredClone(e));
+    const entity = structuredClone(e);
+    this.#change((g) => { if (!g.entities.some((x) => x.id === entity.id)) g.entities.push({ ...entity }); });
   }
   /** Import a fact verbatim (preserve id + timestamps). Enforces the isolation invariant. */
   importFact(f: PersonalFact): void {
     if (this.isCui && f.scope !== "cui") throw new Error("the CUI store holds only cui-scoped facts");
     if (!this.isCui && f.scope === "cui") throw new Error("cui-scoped facts must go in the isolated CUI store");
-    if (!this.#graph.facts.some((x) => x.id === f.id)) this.#graph.facts.push(structuredClone(f));
+    const fact = structuredClone(f);
+    this.#change((g) => { if (!g.facts.some((x) => x.id === fact.id)) g.facts.push({ ...fact }); });
   }
   /** Import a link verbatim (preserve id). No-op if the id already exists. */
   importLink(l: PersonalLink): void {
-    if (!this.#graph.links.some((x) => x.id === l.id)) this.#graph.links.push(structuredClone(l));
+    const link = structuredClone(l);
+    this.#change((g) => { if (!g.links.some((x) => x.id === link.id)) g.links.push({ ...link }); });
   }
   /** Hard-remove a fact (used by migration to MOVE it out of the source store). */
   removeFact(factId: string): boolean {
-    const i = this.#graph.facts.findIndex((x) => x.id === factId);
-    if (i < 0) return false;
-    this.#graph.facts.splice(i, 1);
+    if (!this.#graph.facts.some((x) => x.id === factId)) return false;
+    this.#change((g) => {
+      const i = g.facts.findIndex((x) => x.id === factId);
+      if (i >= 0) g.facts.splice(i, 1);
+    });
     return true;
   }
   /** A copy of the current graph (active facts only by default), optionally filtered to
@@ -242,34 +272,67 @@ export class PersonalStore {
     return c;
   }
 
-  /** Re-encrypt the graph and write it to disk (user-only perms, best-effort). */
-  save(): void {
+  /** Under the lock: read the file whole, apply the changes made since the last save, and replace it. THROWS, writing
+   *  nothing, when the file is gone, damaged or sealed under another key; a store destroyed elsewhere stays destroyed. */
+  save(): void { this.#write(); }
+
+  /** save(), with a new passphrase envelope when one is given. Without one the file keeps the envelope it has now,
+   *  which another window may have changed. */
+  #write(rewrap?: Pick<Envelope, "kdf" | "wrappedDek">): void {
     mustOwn("personal");
-    const env: Envelope = {
-      v: this.#version, custody: this.#custody, kdf: this.#kdf, wrappedDek: this.#wrappedDek,
-      data: encrypt(JSON.stringify(this.#graph), this.#dek),
-    };
-    // js/insecure-temporary-file: create owner-only at write time so the encrypted blob is never
-    // briefly world-readable (the default 0644 window between create and chmod). `mode` applies on
-    // creation; the chmod stays to also tighten an already-existing file on overwrite.
-    writeFileSync(this.#path, JSON.stringify(env), { encoding: "utf8", mode: 0o600 });
-    try { chmodSync(this.#path, 0o600); } catch { /* best-effort on Windows */ }
+    withPersonalLock(this.#path, () => {
+      const { env, graph } = this.#read();
+      const moved = new Map<string, string>();
+      for (const change of this.#changes) change(graph, moved);
+      this.#put({ v: env.v, custody: env.custody, kdf: rewrap?.kdf ?? env.kdf, wrappedDek: rewrap?.wrappedDek ?? env.wrappedDek }, graph);
+    });
+  }
+
+  /** The first write of a new store. It never writes over a store that is there. */
+  #create(): void {
+    mustOwn("personal");
+    withPersonalLock(this.#path, () => {
+      if (existsSync(this.#path)) throw new Error("a store already exists");
+      this.#put({ v: this.#version, custody: this.#custody, kdf: this.#kdf, wrappedDek: this.#wrappedDek }, this.#graph);
+    });
+  }
+
+  /** The envelope and graph of the file, as they are now. */
+  #read(): { env: Envelope; graph: PersonalGraph } {
+    const env = readEnvelope(this.#path, this.#version);
+    return { env, graph: decodeGraph(decrypt(env.data, this.#dek)) };
+  }
+
+  /** Seal `graph` into the envelope and replace the file; only then does this instance take both over. */
+  #put(head: Omit<Envelope, "data">, graph: PersonalGraph): void {
+    const env: Envelope = { ...head, data: encrypt(JSON.stringify(graph), this.#dek) };
+    writeAtomic(linkedFile(this.#path), JSON.stringify(env));
+    this.#custody = env.custody;
+    this.#kdf = env.kdf;
+    this.#wrappedDek = env.wrappedDek;
+    this.#graph = graph;
+    this.#changes = [];
   }
   /** P-KGPASS.1 (ADR-0455): change the passphrase of an OPEN passphrase-custodied store. A re-wrap: the
    *  DEK is unchanged (no re-key), and it is wrapped again under a KEK from the new
    *  passphrase with a FRESH salt (and the current KDF_ITERS), and the envelope is saved. Returns false,
    *  changing nothing, when `current` is not the passphrase. THROWS for a non-passphrase store. */
   changePassphrase(current: string, next: string): boolean {
-    if (this.#custody !== "passphrase" || !this.#kdf || !this.#wrappedDek) throw new Error("store is not passphrase-sealed");
-    const oldKek = deriveKey(current, Buffer.from(this.#kdf.salt, "base64"), this.#kdf.iters);
-    let proven: Buffer | null = null;
-    try { proven = decrypt(this.#wrappedDek, oldKek); } catch { return false; } // GCM auth: wrong passphrase
-    finally { oldKek.fill(0); }
-    const same = proven.equals(this.#dek);
-    proven.fill(0);
-    if (!same) return false;
-    this.#rewrapUnder(next);
-    return true;
+    if (!this.passphraseSealed) throw new Error("store is not passphrase-sealed");
+    return withPersonalLock(this.#path, () => {
+      // `current` is proven against the envelope the file has now, not the one this instance opened.
+      const { env } = this.#read();
+      if (env.custody !== "passphrase" || !env.kdf || !env.wrappedDek) throw new Error("store is not passphrase-sealed");
+      const oldKek = deriveKey(current, Buffer.from(env.kdf.salt, "base64"), env.kdf.iters);
+      let proven: Buffer | null = null;
+      try { proven = decrypt(env.wrappedDek, oldKek); } catch { return false; } // GCM auth: wrong passphrase
+      finally { oldKek.fill(0); }
+      const same = proven.equals(this.#dek);
+      proven.fill(0);
+      if (!same) return false;
+      this.#rewrapUnder(next);
+      return true;
+    });
   }
   /** True when this store carries a passphrase envelope (the only kind a passphrase change applies to). */
   get passphraseSealed(): boolean {
@@ -290,22 +353,14 @@ export class PersonalStore {
     this.#rewrapUnder(next);
     return true;
   }
-  /** Wrap the DEK under `passphrase` with a fresh salt and save. The in-memory envelope changes only
-   *  when the write lands: after a failed save this instance, and its next save, stay on the envelope
-   *  the caller was told is still current. */
+  /** Wrap the DEK under `passphrase` with a fresh salt and save. This instance takes the new envelope only when the
+   *  write lands: after a failed save it, and its next save, stay on the envelope the caller was told is current. */
   #rewrapUnder(passphrase: string): void {
-    const previous = { wrappedDek: this.#wrappedDek, kdf: this.#kdf };
     const salt = randomSalt();
     const kek = deriveKey(passphrase, salt, KDF_ITERS);
-    try { this.#wrappedDek = encrypt(this.#dek, kek); } finally { kek.fill(0); }
-    this.#kdf = { algo: "pbkdf2-hmac-sha256", iters: KDF_ITERS, salt: salt.toString("base64") };
-    try {
-      this.save();
-    } catch (e) {
-      this.#wrappedDek = previous.wrappedDek;
-      this.#kdf = previous.kdf;
-      throw e;
-    }
+    let wrappedDek: Sealed;
+    try { wrappedDek = encrypt(this.#dek, kek); } finally { kek.fill(0); }
+    this.#write({ wrappedDek, kdf: { algo: "pbkdf2-hmac-sha256", iters: KDF_ITERS, salt: salt.toString("base64") } });
   }
   /** Zero the in-memory key (call when locking the store). */
   lock(): void { this.#dek.fill(0); }
@@ -322,7 +377,12 @@ function dekFromEnvelope(env: Envelope, passphrase: string): Buffer {
   const kek = deriveKey(passphrase, Buffer.from(env.kdf.salt, "base64"), env.kdf.iters);
   try { return decrypt(env.wrappedDek, kek); } finally { kek.fill(0); }
 }
+/** The graph of a decrypted document. Missing lists are empty; anything that is not an object of lists THROWS, so a
+ *  document that is not understood is never written over. Unknown members are kept. */
 function decodeGraph(buf: Buffer): PersonalGraph {
-  const g = JSON.parse(buf.toString("utf8")) as Partial<PersonalGraph>;
-  return { entities: g.entities ?? [], facts: g.facts ?? [], links: g.links ?? [], exports: g.exports ?? [] };
+  const g = JSON.parse(buf.toString("utf8")) as Partial<PersonalGraph> | null;
+  if (!g || typeof g !== "object" || Array.isArray(g)) throw new Error("the graph is not readable");
+  const graph = { ...g, entities: g.entities ?? [], facts: g.facts ?? [], links: g.links ?? [], exports: g.exports ?? [] };
+  for (const list of [graph.entities, graph.facts, graph.links, graph.exports]) if (!Array.isArray(list)) throw new Error("a list of the graph is not a list");
+  return graph;
 }
