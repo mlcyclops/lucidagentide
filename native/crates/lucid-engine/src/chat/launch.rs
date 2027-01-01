@@ -958,11 +958,10 @@ fn start_facts(container: &str, argv: &[String], ctx: &SandboxCtx) -> Facts {
         })
         .collect();
     let start = ctx.start_folder.as_deref().unwrap_or_default();
-    let env: Vec<_> = ctx
-        .windows
-        .env
-        .iter()
+    // In order: they come out of a map.
+    let env: BTreeMap<_, _> = (ctx.windows.env.iter())
         .filter(|(name, value)| name != OPEN_WORK_SPAWN && value != start)
+        .map(|(name, value)| (name, value))
         .collect();
     let SandboxCtx {
         workspace,
@@ -1108,7 +1107,9 @@ mod tests {
         let argv = [text(&program).expect("a name"), "acp".into()];
         let facts = |ctx: &SandboxCtx| start_facts("/helper", &argv, ctx);
         let first = facts(&ctx("/starts/1", "a"));
-        assert_eq!(first, facts(&ctx("/starts/2", "b")));
+        let mut again = ctx("/starts/2", "b");
+        again.windows.env.reverse();
+        assert_eq!(first, facts(&again));
 
         let mut other = ctx("/starts/2", "b");
         other.windows.rw.push("/given".into());
