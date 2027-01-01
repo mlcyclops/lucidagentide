@@ -72,7 +72,7 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
     writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // the fake agent needs this checkout and bun
   }
   // The gate of the real omp keeps its database in the checkout; real_usage.ts runs only without one.
-  const database = (): string[] => prelude === "real omp" ? [...new Bun.Glob("agent_obs.duckdb*").scanSync(REPO)] : [];
+  const database = (): string[] => [...new Bun.Glob("agent_obs.duckdb*").scanSync(REPO)];
   const users = database().length > 0;
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
