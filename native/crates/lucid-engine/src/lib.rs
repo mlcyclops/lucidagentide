@@ -91,6 +91,7 @@ pub mod share;
 pub mod side;
 pub mod skills;
 pub mod start_line;
+pub mod subagents;
 pub mod system;
 pub mod usage;
 pub mod voice;

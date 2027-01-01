@@ -578,6 +578,15 @@
       "files": []
     },
     {
+      "name": "subagents",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/subagents"
+      ],
+      "files": []
+    },
+    {
       "name": "code-graph",
       "step": 4,
       "owner": "rust",
@@ -1021,7 +1030,6 @@
         "POST /api/security/sandbox/mode",
         "POST /api/session-health/tick",
         "POST /api/skill",
-        "ANY /api/subagents",
         "POST /api/tool/meta",
         "POST /api/viz/artifact",
         "POST /api/viz/artifact/discard",

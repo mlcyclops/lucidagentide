@@ -94,6 +94,7 @@ use lucid_engine::share::{ShareGuest, ShareHost};
 use lucid_engine::side::{self, Ask, Assist, Side};
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
+use lucid_engine::subagents::Subagents;
 use lucid_engine::system::System;
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
@@ -801,6 +802,7 @@ fn local_groups(
             folder,
             group.env.clone().into_iter().collect(),
         )),
+        Arc::new(Subagents::new(&group.home)),
         Arc::new(System::default()),
         Arc::new(Market::new(own.vault())),
         attachments,
