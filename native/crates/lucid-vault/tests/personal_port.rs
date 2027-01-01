@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use common::Scratch;
 use lucid_base::scanner_sidecar::{Limits, Scanner};
@@ -535,8 +536,20 @@ fn a_stop_takes_effect_inside_a_conversation_and_keeps_what_was_learned() {
 fn an_import_cannot_cross_the_cui_boundary() {
     let heuristic = Extractor::Heuristic;
     let said = said(&["I prefer dark mode"]);
-    let scanner = scanner(environment());
+    // The scanner may still be starting on a loaded host: a run without its fact has nothing to keep out.
+    let limits = Limits {
+        timeout: Duration::from_mins(1),
+        ..Limits::default()
+    };
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .unwrap();
+    let scanner = Scanner::new(environment(), repo.to_string_lossy(), limits);
     let run = gather(&scanner, &said, &options(&heuristic, None), |_| {});
+    let mut main = Graph::new(Which::Main);
+    let found = run.remember(&mut main).unwrap();
+    assert_eq!((found.blocked, found.learned), (0, 1));
     let mut cui = Graph::new(Which::Cui);
     assert!(run.remember(&mut cui).is_err());
     assert_eq!(cui, Graph::new(Which::Cui));

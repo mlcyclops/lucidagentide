@@ -57,7 +57,10 @@ impl Scratch {
         let dir = std::env::temp_dir().join(format!("lucid-plugins-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("made");
-        Self(fs::canonicalize(&dir).expect("there"))
+        // Not the `\\?\` form of Windows, in which the `/` of a case's path is a part of a name.
+        let real = fs::canonicalize(&dir).expect("there");
+        let plain = real.to_str().and_then(|p| p.strip_prefix(r"\\?\"));
+        Self(plain.map(PathBuf::from).unwrap_or(real))
     }
 }
 

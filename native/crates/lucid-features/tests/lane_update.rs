@@ -109,6 +109,12 @@ fn sets() -> Vec<Vec<Made>> {
     sets
 }
 
+/// A module as Bun loads it: Windows' `canonicalize` answers in the `\\?\` form, which Bun cannot.
+fn bun_path(module: &Path) -> String {
+    let real = fs::canonicalize(module).expect("module");
+    lucid_workspace::agent_folder::plain(real.to_str().expect("text").to_owned())
+}
+
 fn typescript(script: &str, input: &Value) -> Value {
     let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/update_lanes.ts");
     let dir = std::env::temp_dir().join(format!("lucid-lane-update-{}", std::process::id()));
@@ -119,7 +125,7 @@ fn typescript(script: &str, input: &Value) -> Value {
         &file,
         format!(
             "const ts = await import({});\nconst input = JSON.parse(await Bun.file({}).text());\n{script}\nawait Bun.write({}, JSON.stringify(out));\n",
-            json!(fs::canonicalize(module).expect("module")),
+            json!(bun_path(&module)),
             json!(dir.join("input.json")),
             json!(dir.join("output.json")),
         ),
