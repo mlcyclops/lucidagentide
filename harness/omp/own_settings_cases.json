@@ -1,0 +1,37 @@
+{
+  "about": "Which calls change the settings of LUCID or of omp, for the tests of own_settings.ts and of its Rust counterpart. The calls work in /ws.",
+  "files": [
+    [true, {"path": "/h/.omp/lucid-exec.json"}],
+    [true, {"path": "~/.omp/lucid-egress.json"}],
+    [true, {"path": "/data/lucid-gui.json"}],
+    [true, {"path": "/h/.omp/gui.json", "content": "{}"}],
+    [true, {"path": "/h/.omp/agent/config.yml"}],
+    [true, {"path": "/h/.omp/profiles/work/agent/config.yaml"}],
+    [true, {"path": "C:\\Users\\a\\.omp\\agent\\CONFIG.YML"}],
+    [true, {"path": ".omp/settings.json"}],
+    [true, {"path": "x/../.omp/./config.yml"}],
+    [true, {"paths": ["a.ts", "/h/.omp/lucid-whitelist.json"]}],
+    [true, {"path": "a.json", "rename": "/h/.omp/lucid-exec.json"}],
+    [true, {"input": "[/h/.omp/agent/config.yml#1A2B]\nSWAP 1:\n+a"}],
+    [true, {"input": "*** Update File: /h/.omp/lucid-exec.json\n"}],
+    [true, {"file_path": "file:///h/.omp/config.yml"}],
+    [false, {"path": "/ws/config.yml"}],
+    [false, {"path": "/ws/agent/config.yml"}],
+    [false, {"path": "/h/.omp/notes.md"}],
+    [false, {"path": "a.ts", "content": "lucid-exec.json"}],
+    [false, {"input": "[a.ts#1A2B]\nSWAP 1:\n+read(\"~/.omp/lucid-exec.json\")"}],
+    [false, {}]
+  ],
+  "commands": [
+    [true, "echo '{}' > ~/.omp/lucid-exec.json"],
+    [true, "cd ~/.omp && cp /tmp/x gui.json"],
+    [true, "sed -i s/a/b/ $HOME/.omp/agent/config.yml"],
+    [true, "cp /tmp/x ~/.omp/*.json"],
+    [true, "open(home + '/LUCID-EXEC.JSON', 'w')"],
+    [true, "tee ~/.omp/settings.json"],
+    [false, "rm config.yml"],
+    [false, "ls ~/.omp/agent/sessions"],
+    [false, "npm install x"],
+    [false, "cp a.json b.json"]
+  ]
+}

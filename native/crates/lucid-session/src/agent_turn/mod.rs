@@ -25,6 +25,7 @@ mod browser;
 mod dial;
 mod event;
 mod inbox;
+mod own_settings;
 mod places;
 mod question;
 mod rule;

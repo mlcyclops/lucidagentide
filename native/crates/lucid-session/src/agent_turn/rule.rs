@@ -14,14 +14,16 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
+use std::path::Path;
 
 use lucid_policy::egress_policy::{
     EgressChoice, EgressDecision, EgressStore, EgressVerdict, decide_egress, default_egress_path,
     full_auto_egress, is_local_file_target, load_egress, record_egress,
 };
 use lucid_policy::exec_policy::{
-    DialType, ExecOpts, ExecStore, ExecVerdict, LoopDial, UNKNOWN_PROGRAM, classify_exec_ask,
-    default_exec_path, exec_store, exec_verdict, managed_denied, starts_a_program, update_exec,
+    DialType, ExecOpts, ExecRisk, ExecStore, ExecVerdict, LoopDial, UNKNOWN_PROGRAM,
+    classify_exec_ask, default_exec_path, exec_store, exec_verdict, managed_denied,
+    starts_a_program, update_exec,
 };
 use lucid_policy::json::Value as Rated;
 use lucid_policy::lockdown_route::{http_host, lockdown_egress_exempt};
@@ -36,9 +38,11 @@ use serde_json::Value;
 
 use super::browser::{self, Browser};
 use super::dial::{self, GoalStop};
+use super::own_settings::{self, CHANGES_SETTINGS};
 use super::places::{self, Address};
 use super::question::Question;
 use super::{Command, Decision, Folder, Judge, Meaning, Request, Site, Verdict};
+use crate::util::js_trim;
 
 /// The network rules as they stand.
 #[derive(Debug, Clone)]
@@ -424,6 +428,16 @@ impl<P: Policy> Rules<P> {
             return unrated("the call carries no command that can be rated");
         };
         let class = ask.cls;
+        if class.risk != ExecRisk::Safe && own_settings::named_in(&ask.shown) {
+            let command = Command {
+                program: None,
+                reason: CHANGES_SETTINGS.to_owned(),
+                always_ask: true,
+                programs: Vec::new(),
+                reach: rank(RiskTier::T4),
+            };
+            return self.settings(request, Verdict::AskCommand(command));
+        }
         let mut store = self.0.commands();
         if let Some(dial) = self.0.dial(request.session) {
             if let Some(stop) = dial::command_stopped(&store, &class, &dial) {
@@ -465,6 +479,17 @@ impl<P: Policy> Rules<P> {
             programs: if told { class.programs } else { Vec::new() },
             reach: rank(class.tier),
         })
+    }
+
+    /// A change of the settings is a person's decision in every mode. Full auto asks nothing, so it refuses.
+    fn settings(&self, request: &Request<'_>, ask: Verdict) -> Verdict {
+        if self.0.full_auto(request.session, DangerKind::Exec) {
+            refuse(format!(
+                "{CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it"
+            ))
+        } else {
+            self.person(request, ask)
+        }
     }
 
     /// Nobody is asked about what the rules of a goal stop.
@@ -588,7 +613,7 @@ impl<P: Policy> Rules<P> {
     fn folder(&self, request: &Request<'_>) -> Verdict {
         let text = |key: &str| {
             let value = request.arguments.and_then(|a| a[key].as_str());
-            value.unwrap_or_default().trim()
+            js_trim(value.unwrap_or_default())
         };
         if let Err(why) = self.0.can_grant_folders() {
             return refuse(why);
@@ -728,6 +753,13 @@ impl<P: Policy> Rules<P> {
             return verdict;
         }
         let named = request.tool.or(request.kind).unwrap_or_default();
+        if class != Class::Look
+            && let Some(arguments) = request.arguments
+            && let folder = self.0.context(request.session).project.unwrap_or_default()
+            && own_settings::changed_by(arguments, Path::new(&folder))
+        {
+            return self.settings(request, Verdict::Ask);
+        }
         if let Some(row) = dial::row_of(request)
             && let Some(why) = self.dialed(request.session, row, named)
         {

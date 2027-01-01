@@ -808,7 +808,7 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
     };
     let ask = json!({ "match": "*", "approval": "prompt" });
     let mut launch = bench.chat();
-    assert_eq!(rules(&launch), json!({ "bash": { "patterns": [ask] } }));
+    assert_eq!(rules(&launch), json!({ "bash": { "patterns": [] } }));
     bench.write(
         "home/.omp/agent/config.yml",
         "bash:\n  patterns:\n    - { match: 'git push*', approval: deny }\n    - { match: '*', approval: allow }\n",

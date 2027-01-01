@@ -259,14 +259,14 @@ Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Resp
 
 ## agent_turn (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: parts of `prompt`, the update and request handlers, `askUser`, `askExec`, `resolvePermission`, `cancel`)
 
-Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `rule.rs` the rule of the chat, `places.rs` the addresses a call names, `browser.rs` what a call of omp's browser does (desktop/browser_permission.ts 23f0092c94ab797d86a9a86ae60e77b0dc15afa5), `inbox.rs`, `event.rs`), `tests/agent_turn.rs`, `tests/tool_rule.rs`, `tests/rules_in_force.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
+Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `rule.rs` the rule of the chat, `places.rs` the addresses a call names, `browser.rs` what a call of omp's browser does (desktop/browser_permission.ts 23f0092c94ab797d86a9a86ae60e77b0dc15afa5), `own_settings.rs` which calls change LUCID's own settings (harness/omp/own_settings.ts 36ecd24efa3a45241864322943169f4f9d38ca9c, same cases), `inbox.rs`, `event.rs`), `tests/agent_turn.rs`, `tests/tool_rule.rs`, `tests/rules_in_force.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
 
 The cases are a table, `diff/agent_turn_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-session/diff/agent_turn.ts` runs the original and records events, messages, answers taken and counts; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
 
 | TS | Rust |
 | --- | --- |
 | `backend.prompt(text, onEvent)` | blocking `Turns::run(&omp, Prompt, observer) -> TurnEnd`, with the `Omp` of `lucid_models::omp_start`; events on the calling thread, in wire order |
-| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too; its `detail` is `argumentText` of desktop/tool_approval.ts (8eef24d6e94f0228daa468071ce69ce8419af359), except that an argument stands alone only when it is the only one that could pass for what runs. Otherwise every argument has its name, on lines of their own. The folder and the variables a call sets follow; a text of several lines is then marked with bars |
+| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too; its `detail` is `argumentText` of desktop/tool_approval.ts (8eef24d6e94f0228daa468071ce69ce8419af359), except that an argument stands alone only when it is the command or code of a shell, or the call's only one. A call that takes something to a site has the card of a tool, with all of it. Otherwise every argument has its name, on lines of their own. The folder and the variables a call sets follow; a text of several lines is then marked with bars |
 | `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
 | `cancel()` | `Turns::stop()` |
 | `approveCall`, `askEgress` for a page read without the browser | `Turns::decide`, `Turns::ask_site`, `Turns::take_back`: a call omp does not ask about itself |
