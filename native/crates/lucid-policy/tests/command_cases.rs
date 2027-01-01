@@ -505,3 +505,40 @@ fn long_texts_are_rated_in_bounded_time() {
         slow(unit, start);
     }
 }
+
+/// `diff/starts.ts` has the original's answers.
+#[test]
+fn a_tool_that_starts_a_program_is_rated_as_the_original_rates_it() {
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/starts.json")).expect("JSON");
+    let cases = cases.as_array().expect("a list");
+    assert!(cases.len() > 15, "all of them");
+    for case in cases {
+        let tool = case["tool"].as_str().expect("a name");
+        let call = serde_json::json!({ "kind": tool, "rawInput": case["input"] });
+        let call = Value::parse(&call.to_string()).expect("JSON");
+        let ours = classify_exec_ask(&call, tool);
+        let theirs = Some(&case["asks"]).filter(|asks| !asks.is_null());
+        assert_eq!(ours.is_some(), theirs.is_some(), "{case}");
+        let (Some(ours), Some(theirs)) = (ours, theirs) else {
+            continue;
+        };
+        assert_eq!(ours.shown, theirs["shown"], "{case}");
+        let cls = &theirs["cls"];
+        assert_eq!(ours.cls.tier.as_str(), cls["tier"], "{case}");
+        assert_eq!(ours.cls.key, None, "{case}");
+        assert_eq!(ours.cls.always_prompt, cls["alwaysPrompt"], "{case}");
+        assert_eq!(
+            ours.cls.reason,
+            cls["reason"].as_str().expect("why"),
+            "{case}"
+        );
+        // This crate also reads the programs in the text of an `sh -c`.
+        let mut programs = cls["programs"].as_array().expect("a list").iter();
+        let ours = &ours.cls.programs;
+        assert!(
+            programs.all(|p| ours.iter().any(|o| p == o)),
+            "{case}: {ours:?}"
+        );
+    }
+}
