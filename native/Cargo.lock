@@ -3264,13 +3264,18 @@ dependencies = [
 name = "lucid-jobs"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "hmac",
  "jiff",
  "lucid-base",
  "lucid-models",
  "lucid-policy",
  "lucid-session",
  "rustix 1.1.6",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "winapi-util",
  "windows-sys 0.61.2",
 ]

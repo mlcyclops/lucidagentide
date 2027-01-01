@@ -18,3 +18,4 @@ pub mod loop_runlog;
 mod plain_dir;
 pub mod report_store;
 pub mod run;
+pub mod scheduled;

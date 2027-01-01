@@ -9,6 +9,11 @@ publish.workspace = true
 [dependencies]
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+getrandom.workspace = true
+hmac = "0.12"
+sha2 = "0.10"
+base64 = "0.22"
 lucid-base.workspace = true
 lucid-policy.workspace = true
 # The agent of a goal loop: one turn (lucid-session) on an omp started by omp_start (lucid-models).
