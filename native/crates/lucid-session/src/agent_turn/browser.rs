@@ -8,6 +8,8 @@ use lucid_policy::egress_policy::is_local_file_target;
 use lucid_policy::lockdown_route::http_host;
 use serde_json::{Map, Value};
 
+use crate::util::js_trim;
+
 /// The browsers omp starts itself.
 const MANAGED: [&str; 6] = ["auto", "own", "chromium", "webkit", "relay", "tern"];
 const CAPTURE_OPTIONS: [&str; 8] = [
@@ -34,7 +36,7 @@ pub(super) enum Browser<'a> {
 
 fn destination(value: Option<&Value>) -> Option<&str> {
     let text = value?.as_str()?;
-    (http_host(Some(text)).is_some() || is_local_file_target(text)).then(|| text.trim())
+    (http_host(Some(text)).is_some() || is_local_file_target(text)).then(|| js_trim(text))
 }
 
 pub(super) fn action(arguments: Option<&Value>) -> Browser<'_> {

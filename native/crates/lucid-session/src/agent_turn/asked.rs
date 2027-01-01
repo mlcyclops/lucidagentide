@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use super::Verdict;
 use super::question::{Argument, Choice, Command, Meaning, Question, Site};
 use super::text::{Text, is_blank, visible_line};
+use crate::util::js_trim;
 
 /// How omp begins its description of a call, before the tool's name.
 const HEADER: &str = "Allow tool: ";
@@ -147,7 +148,7 @@ fn repeats<T: PartialEq>(list: &[T]) -> bool {
 /// The tool omp's description names.
 fn described_tool(text: &str) -> Option<String> {
     let name = text.lines().next()?.strip_prefix(HEADER)?;
-    (!is_blank(name)).then(|| name.trim().to_owned())
+    (!is_blank(name)).then(|| js_trim(name).to_owned())
 }
 
 /// Whether omp left something out of its description: `[…120ch elided…]`.

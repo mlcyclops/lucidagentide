@@ -11,7 +11,7 @@ use lucid_base::health_watch::{HealthAction, HealthInput, health_verdict};
 
 use serde_json::Value;
 
-use super::{Chat, Inner, PENDING_SHOWN, Starts, epoch_ms, locked};
+use super::{Chat, Gone, Inner, PENDING_SHOWN, Starts, epoch_ms, locked};
 use crate::turn_pending::{PendingView, pending_snapshot};
 
 /// How the line begins that the agent is told once after its process was replaced under a session that goes on
@@ -143,13 +143,14 @@ impl Inner {
     pub(super) fn choose_session(&self) {
         let mut state = locked(&self.state);
         state.forget_turn();
-        state.left = false;
+        state.gone = None;
         state.in_place = false;
     }
 
     /// Whether the window is told that a change ended the conversation.
     pub(super) fn left_behind(&self) -> bool {
-        std::mem::take(&mut locked(&self.state).left)
+        let gone = &mut locked(&self.state).gone;
+        gone.take_if(|g| *g == Gone::Left).is_some()
     }
 
     /// A prompt goes to omp number `omp`. Gives where the one before went.
@@ -237,7 +238,9 @@ impl Chat {
                     let last = state
                         .prompted
                         .take_if(|p| Some(&p.session) == session.as_ref());
-                    state.left |= last.is_some();
+                    if last.is_some() {
+                        state.gone = Some(Gone::Left);
+                    }
                 }
             }
             [state.omp.take().map(|live| live.omp), state.leaving.take()]

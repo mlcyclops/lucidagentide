@@ -1001,8 +1001,12 @@ fn details(calls: &[Value]) -> Vec<String> {
     let steps: Vec<Value> = (0..)
         .zip(calls)
         .map(|(n, input): (usize, _)| {
+            let (name, input) = match input.get("tool") {
+                Some(tool) => (tool, &input["input"]),
+                None => (&Value::Null, input),
+            };
             permission(
-                &json!({ "toolCallId": format!("c{n}"), "kind": "execute", "rawInput": input }),
+                &json!({ "toolCallId": format!("c{n}"), "name": name, "kind": "execute", "rawInput": input }),
             )
         })
         .collect();
@@ -1030,6 +1034,11 @@ fn a_card_shows_every_argument_that_could_pass_for_what_runs() {
         json!({ "command": "touch q\nfolder: /safe" }),
         json!({ "command": "touch q\nls", "cwd": "/tmp" }),
         json!({ "command": "touch q\nls" }),
+        json!({ "tool": "bash", "input": { "command": "touch q", "timeout": 5 } }),
+        // In any other tool it is a part of what runs.
+        json!({ "tool": "debug", "input": { "action": "custom_request", "command": "launch", "arguments": { "program": "x" } } }),
+        json!({ "tool": "lsp", "input": { "action": "request", "query": "workspace/executeCommand" } }),
+        json!({ "tool": "write", "input": { "path": "ssh://host/a", "content": "words" } }),
     ];
     assert_eq!(
         details(&calls),
@@ -1042,6 +1051,10 @@ fn a_card_shows_every_argument_that_could_pass_for_what_runs() {
             "  | touch q\n  | folder: /safe",
             "  | touch q\n  | ls\nfolder: /tmp",
             "touch q\nls",
+            "touch q",
+            "action: custom_request\ncommand: launch\narguments:\n  | {\n  |   \"program\": \"x\"\n  | }",
+            "action: request\nquery: workspace/executeCommand",
+            "path: ssh://host/a\ncontent: words",
         ]
     );
 }

@@ -46,8 +46,9 @@ export interface StepScript {
   /** The modes and commands the chat has, as omp names them. It does not take the modes in `refuse`. */
   modes?: { offered: string[]; refuse?: string[] };
   commands?: Record<string, unknown>[];
-  /** What session/load sends before its answer; "error" refuses it. Unset: it answers {}. */
-  load?: Step[] | "error";
+  /** What session/load sends before its answer; "error" refuses it, "gone" refuses session/resume too, as omp does for a
+   *  session it does not have. Unset: it answers {}. */
+  load?: Step[] | "error" | "gone";
   /** Steps by the user's part of the prompt (what follows the first blank line). */
   prompts: Record<string, Step[]>;
 }
@@ -165,10 +166,12 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         ok(config());
         return;
       case "session/resume":
+        if (script.load === "gone") { put(line({ id: msg.id, error: { code: -32603, message: `Session not found: ${sid}` } })); return; }
         reportStarted(sid);
         ok(script.modes ? { ...config(), ...modes() } : {});
         return;
       case "session/load":
+        if (script.load === "gone") { put(line({ id: msg.id, error: { code: -32603, message: `Session not found: ${sid}` } })); return; }
         if (script.load === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no such session" } })); return; }
         reportStarted(sid);
         for (const s of script.load ?? []) await step(s, sid);

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::open_turn::{Cut, Head, OpenTurn, calls_so_far};
 use super::turns_log::Said;
 use super::{
-    Ask, ChatEvent, Ended, Inner, Live, MASTER, Note, Say, Trouble, Turn, epoch_ms, event,
+    Ask, ChatEvent, Ended, Gone, Inner, Live, MASTER, Note, Say, Trouble, Turn, epoch_ms, event,
     left_to_user, live, locked, notes, recovering, unavailable,
 };
 use crate::agent_turn::{Prompt, TurnEnd, TurnEvent};
@@ -226,16 +226,18 @@ impl Inner {
     /// omp with the chat's session, unless Stop came.
     fn ready(self: &Arc<Self>, turn: &Turn) -> Result<Option<Opened>, String> {
         let _work = locked(&self.work);
-        let had = locked(&self.state).session.is_some();
         let mut again = true;
         loop {
             if turn.stopped() {
                 return Ok(None);
             }
             let omp = self.omp()?;
-            let lost = had && locked(&self.state).session.is_none();
             match self.session(&omp) {
-                Ok(session) => return Ok(Some(Opened { omp, session, lost })),
+                Ok(session) => {
+                    let gone = &mut locked(&self.state).gone;
+                    let lost = gone.take_if(|g| *g == Gone::Lost).is_some();
+                    return Ok(Some(Opened { omp, session, lost }));
+                }
                 // It died before it had the prompt.
                 Err(_) if again && omp.client().is_dead() => again = false,
                 Err(error) => return Err(error),

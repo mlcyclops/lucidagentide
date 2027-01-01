@@ -248,14 +248,27 @@ impl Question {
         self.command.is_some() && texts.any(Text::is_cut)
     }
 
-    /// What the window shows first: a command, a code, a query or an address by itself when the call has only one of
-    /// those, else every argument on a line of its own (`argumentText` of `desktop/tool_approval.ts`), and what changes
-    /// how it runs.
+    /// Whether the command or the code is all that runs. In a call of any other tool it may be one part of many.
+    fn is_shell(&self) -> bool {
+        matches!(self.tool.as_deref(), Some("bash" | "eval"))
+    }
+
+    /// Whether the call takes something to its site. The card for a visit has room for the address only, so such a
+    /// call gets the card of a tool, with every argument.
+    fn sends_more(&self) -> bool {
+        let tool = self.tool.as_deref().unwrap_or_default();
+        let sends = matches!(tool, "" | "write" | "edit" | "ast_edit") || tool.starts_with("mcp__");
+        sends && self.arguments.as_ref().is_some_and(|all| all.len() > 1)
+    }
+
+    /// What the window shows first: the command or the code of a shell, or a call's only argument, by itself when it
+    /// says what runs or opens, else every argument on a line of its own (`argumentText` of
+    /// `desktop/tool_approval.ts`), and what changes how it runs.
     fn detail(&self) -> String {
         let arguments = self.arguments.as_deref().unwrap_or_default();
         let mut subjects = arguments.iter().filter(|a| SUBJECTS.contains(&&*a.name));
         let alone = match (subjects.next(), subjects.next()) {
-            (Some(one), None) if self.command.is_some() || arguments.len() == 1 => Some(one),
+            (Some(one), None) if self.is_shell() || arguments.len() == 1 => Some(one),
             _ => None,
         }
         .filter(|a| ALONE.contains(&&*a.name) && !is_blank(a.value.whole()));
@@ -346,7 +359,7 @@ impl Question {
                 "description": self.description.as_ref().map(|t| t.to_json("description")),
             },
         });
-        if let Some(site) = &self.site {
+        if let Some(site) = self.site.as_ref().filter(|_| !self.sends_more()) {
             out["egress"] = json!(true);
             out["localFile"] = json!(site.local_file);
             out["url"] = json!(visible_line(&site.address));

@@ -172,7 +172,7 @@ pub trait App: Send + Sync {
 pub enum Opened {
     /// It is new.
     New,
-    /// It is new to omp. The person sees the session of the omp before, which had no message yet.
+    /// It is new to omp. The person sees the session before, which had no message yet or could not be opened again.
     InPlace,
     /// It was read from disk.
     Loaded,
@@ -438,6 +438,15 @@ enum Starts {
     Shut,
 }
 
+/// Why the next message begins a new conversation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// A change ended it.
+    Left,
+    /// omp could not open it again.
+    Lost,
+}
+
 #[derive(Default)]
 struct State {
     omp: Option<Live>,
@@ -454,15 +463,15 @@ struct State {
     starts: Starts,
     /// The session had no prompt yet, so omp has not written it down and cannot open it again.
     fresh: bool,
-    /// The next new session stands in for such a one.
+    /// The next new session stands in for such a one, or for one that could not be opened again.
     in_place: bool,
     /// Where the last prompt went: the agent is told when the next goes to another process.
     prompted: Option<Prompted>,
     first_prompt: Option<FirstPrompt>,
     /// Why omp was let go, for the agent.
     why: &'static str,
-    /// A change ended the conversation, and the window was not told yet.
-    left: bool,
+    /// How the conversation ended, until the window was told.
+    gone: Option<Gone>,
     /// What the window is told with the next turn.
     news: Option<&'static str>,
     /// The session of an omp that was ended after an idle time. The next one opens it before anything else.
@@ -831,6 +840,12 @@ impl Inner {
                     return Err(format!("The chat session could not be opened again: {why}"));
                 }
                 self.report(Trouble::SessionLost, loaded);
+            }
+            if loaded.is_err() {
+                let mut state = locked(&self.state);
+                state.gone = Some(Gone::Lost);
+                // The next one keeps the mode: nothing may open wider by itself.
+                state.in_place = true;
             }
         } else if again {
             self.report(Trouble::Ended, Ok(()));
@@ -1333,6 +1348,11 @@ impl Chat {
             });
         }
         self.inner.app.changed();
+    }
+
+    /// The next new session stands in for one that another program had, in the mode and with the model it had there.
+    pub fn stand_in(&self) {
+        locked(&self.inner.state).in_place = true;
     }
 
     /// Show `text` with the next turn, once.
