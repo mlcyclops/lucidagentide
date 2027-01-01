@@ -1,8 +1,9 @@
 name: Is this check needed
 description: >-
   `cargo xtask needed` on the files a pull request changes (rules in native/xtask/src/needed.rs). Needs a checkout
-  with fetch-depth 2. Everything is needed for the label ci-full, for a pull request to master or staging/main
-  (a release), for a stack, and without a pull request.
+  with fetch-depth 2. Only a pull request to staging/rust-integration is narrowed, and not one that changes the rule
+  (.github, native/xtask): it would judge itself. Everything is needed for any other target (a release among them),
+  for a stack, for the label ci-full and without a pull request.
 outputs:
   relay:
     description: "'false' only if no changed file can change its result"
@@ -37,6 +38,8 @@ runs:
       env:
         # A pull request's merge commit: HEAD^1 is the target branch.
         BASE: >-
-          ${{ github.event_name == 'pull_request' && github.event.label.name != 'ci-full' && github.base_ref != 'master'
-          && github.base_ref != 'staging/main' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
-      run: cargo run -q --locked -p xtask -- needed $BASE
+          ${{ github.event_name == 'pull_request' && github.event.label.name != 'ci-full'
+          && github.base_ref == 'staging/rust-integration' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
+      run: |
+        if [ -n "$BASE" ] && ! git diff --quiet HEAD^1 HEAD -- ../.github xtask; then BASE=; fi
+        cargo run -q --locked -p xtask -- needed $BASE
