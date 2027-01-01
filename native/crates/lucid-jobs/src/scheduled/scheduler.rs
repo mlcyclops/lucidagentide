@@ -566,20 +566,32 @@ impl<H: Host> Scheduler<H> {
         }
         let claim: Option<FireClaim> = self.0.store.claim_fire(&id);
         if claim.is_some() {
-            // Read again under the claim: a fire another engine has acted on is not owed.
-            let owed = manual
-                || self.0.store.load().iter().any(|j| {
-                    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "ms")]
-                    let passed = j
-                        .num("lastFireAt")
-                        .is_some_and(|last| last >= fire_at as f64);
-                    j.id() == id && !passed
-                });
-            if owed {
-                self.run(job, fire_at, now, manual);
+            // Read again under the claim, and run what is there now: the look that found the job may have run others
+            // for minutes since. One that was deleted, switched off or changed by hand meanwhile does not run, and a
+            // fire another engine has acted on is not owed.
+            let current = self.0.store.load().into_iter().find(|j| j.id() == id);
+            let current = current.filter(|current| manual || self.still_owed(current, fire_at));
+            if let Some(current) = current {
+                self.run(&current, fire_at, now, manual);
             }
         }
         drop(claim);
+    }
+
+    /// Armed, not suspended, signed as it reads, and the fire at `fire_at` not yet acted on.
+    fn still_owed(&self, job: &Job, fire_at: i64) -> bool {
+        #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "ms")]
+        let passed = job
+            .num("lastFireAt")
+            .is_some_and(|last| last >= fire_at as f64);
+        job.armed()
+            && job.suspended().is_none()
+            && !passed
+            && self
+                .0
+                .host
+                .arm_key()
+                .is_ok_and(|key| key.state(job) == Signed::Ok)
     }
 
     #[expect(
@@ -698,7 +710,8 @@ impl<H: Host> Scheduler<H> {
         if restore.is_some() {
             host.set_auto(&lane.id, auto);
         }
-        let started = now;
+        // Now, not `now`: bringing the agent back may have taken a while.
+        let started = host.now();
         self.patch(id, |j| {
             let run = row(vec![
                 ("startedAt", started.into()),

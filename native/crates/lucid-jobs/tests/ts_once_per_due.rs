@@ -409,6 +409,59 @@ fn a_job_the_scheduler_switches_off_says_what_became_of_its_task() {
 }
 
 #[test]
+fn a_job_switched_off_while_an_earlier_one_ran_does_not_run() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("lucid-reread-{}", std::process::id()));
+    let folder = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir.join(".omp")).expect("a test folder");
+    let store = Store::new(dir.join(".omp/lucid-scheduled-jobs.json"));
+    let runs = Arc::new(Mutex::new(0));
+    let held = Arc::new(Mutex::new(Held::default()));
+    let scheduler = Scheduler::new(
+        Store::new(store.file().to_path_buf()),
+        Fake {
+            lost: Arc::default(),
+            folder: folder.clone(),
+            runs: Arc::clone(&runs),
+            held: Arc::clone(&held),
+        },
+    );
+    let mut second = due_job(&folder);
+    second.set("id", "job_second");
+    let second = ArmKey::new(KEY.to_vec(), true)
+        .arm(&second)
+        .expect("random bytes");
+    store.save(&[due_job(&folder), second]).expect("the list");
+    let (running, began) = mpsc::channel();
+    let (go, wait) = mpsc::channel();
+    *held.lock().expect("held") = Held {
+        running: Some(running),
+        go: Some(wait),
+        ..Held::default()
+    };
+    thread::scope(|s| {
+        s.spawn(|| scheduler.tick());
+        began.recv().expect("the first run begins");
+        scheduler
+            .edit(|jobs| {
+                jobs[1].set("armed", false);
+                (true, ())
+            })
+            .expect("switched off");
+        go.send(()).expect("the run goes on");
+    });
+    assert_eq!(*runs.lock().expect("runs"), 1);
+    // A run starts when its prompt is sent, not when the look that found it began.
+    let began_at = now();
+    let job = store.load().remove(0);
+    scheduler.fire(&job, began_at, began_at - 3_600_000, true);
+    let started = store.load()[0].history()[0]["startedAt"]
+        .as_i64()
+        .expect("a start");
+    assert!(started >= began_at, "{started} < {began_at}");
+    fs::remove_dir_all(dir).expect("removed");
+}
+
+#[test]
 fn a_due_job_runs_once_across_a_change_of_owner() {
     let dir: PathBuf =
         std::env::temp_dir().join(format!("lucid-once-per-due-{}", std::process::id()));

@@ -212,9 +212,15 @@ export class JobScheduler {
     if (!release) return;
     this.#firing.add(job.id); // synchronous claim, before the first await
     try {
-      // Compare after claiming: a fire the other engine already acted on (the cursor moved past it) is not owed.
-      const current = this.#claim && !manual ? this.#load().find((j) => j.id === job.id) : job;
-      if (current && (manual || (current.lastFireAt ?? -Infinity) < fireAt)) await this.#fire(job, fireAt, now, manual);
+      // Read again after claiming, and run what is there now: the tick that found the job may have run others for
+      // minutes since. One that was deleted, switched off or changed by hand meanwhile does not run, and a fire the
+      // other engine already acted on (the cursor moved past it) is not owed.
+      const current = this.#load().find((j) => j.id === job.id);
+      const owed = (j: ScheduledJob): boolean => {
+        if (!j.armed || j.suspended || (j.lastFireAt ?? -Infinity) >= fireAt) return false;
+        try { return snapshotState(j) === "ok"; } catch { return false; } // an unreadable key runs nothing
+      };
+      if (current && (manual || owed(current))) await this.#fire(current, fireAt, now, manual);
     } finally { this.#firing.delete(job.id); release(); }
   }
 
@@ -261,7 +267,7 @@ export class JobScheduler {
     const auto = job.autoApprove && this.deps.autoAllowed?.() !== false;
     const restoreAuto = lane.autoApprove === auto ? null : lane.autoApprove;
     if (restoreAuto !== null) this.deps.setAuto(laneId, auto);
-    const startedAt = now;
+    const startedAt = this.#now(); // not `now`: bringing the agent back may have taken a while
     this.#patch(job.id, (j) => withRun(j, { startedAt, outcome: "ok", laneId, note: "running" }, fireAt));
     this.deps.audit({ jobId: job.id, name: job.name, outcome: "started", laneId });
     const timer = setTimeout(() => { this.deps.cancel(laneId); }, job.maxMinutes * 60_000);
