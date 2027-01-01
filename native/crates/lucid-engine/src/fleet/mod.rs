@@ -123,7 +123,7 @@ impl FleetGroup {
     }
 
     /// The lanes, opened on the first call. Blocks.
-    fn lanes(&self) -> LaneManager {
+    pub(crate) fn lanes(&self) -> LaneManager {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(open) = open.as_ref() {
             return open.manager.clone();

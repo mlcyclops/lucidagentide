@@ -54,6 +54,7 @@ mod health;
 pub mod history;
 pub mod incidents;
 pub mod internal;
+pub mod jobs;
 pub mod kgw_reads;
 mod line;
 pub mod link;

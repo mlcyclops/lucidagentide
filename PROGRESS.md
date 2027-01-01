@@ -7419,3 +7419,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.8): the standing fleet goal as the Rust group `fleet-goal`, off in the owner table; the TypeScript goal stops beating and writing when another program owns it.
 - Stubbed: jobs, automations and checkout routes are not ported; the orbit view still reads the TypeScript goal.
 - Next: checkout routes (they go with `fleet`), then the scheduler for jobs and automations.
+- Shipped (P-FLEET-RS.9): scheduled jobs, their OS tasks, arm signatures and reports as the Rust group `jobs`, off in the owner table; `fleet`, `fleet-goal` and `jobs` change owner together, and a due job runs once whichever program looks.
+- Stubbed: automations and checkout/check-in stay TypeScript (they need the main chat); moving an agent's folder with scheduled jobs on it fails while Rust owns `jobs`.
+- Next: owner switch for the fleet groups, then automations and checkout with the main chat.

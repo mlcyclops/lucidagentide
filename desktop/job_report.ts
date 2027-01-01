@@ -12,6 +12,7 @@
 // The page is one self-contained file that opens from disk: a CSP allows its own inline style and the one theme script
 // (by hash) and nothing from the network. PURE except saveReport, newReportIn and openReport at the bottom.
 
+import { mustOwn } from "./engine_owners.ts";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -308,6 +309,7 @@ const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").
 /** Write one run's page and return its absolute path. The name carries the start to the second and the job id, so two
  *  runs never share a file. Throws when the folder cannot be written; the caller records that on the run. */
 export function saveReport(agent: string, jobId: string, startedAt: number, html: string): string {
+  mustOwn("jobs");
   const d = new Date(startedAt);
   const two = (n: number): string => String(n).padStart(2, "0");
   const dir = join(reportsRoot(), slug(agent));

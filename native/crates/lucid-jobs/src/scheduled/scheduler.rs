@@ -113,8 +113,12 @@ pub struct Audit<'a> {
 
 /// What the scheduler reaches outside the list. Every call may block.
 pub trait Host: Send + Sync + 'static {
-    /// This engine owns the list now.
-    fn owned(&self) -> bool;
+    /// Writes a line to the engine's log.
+    fn log(&self, line: &str);
+    /// Held while the list is changed: no change of owner is made meanwhile.
+    type Hold;
+    /// `None` when this engine does not own the list now.
+    fn hold(&self) -> Option<Self::Hold>;
     /// Milliseconds since 1970.
     fn now(&self) -> i64;
     /// Managed policy as it is now.
@@ -141,6 +145,10 @@ pub trait Host: Send + Sync + 'static {
     fn recover(&self, recorded: &Recorded) -> Result<Lane, String>;
     /// A run has ended on an agent that was brought back for it.
     fn brought_back_done(&self, _lane_id: &str) {}
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "as the TypeScript function takes it"
+    )]
     /// Switches an agent's auto-approve.
     fn set_auto(&self, lane_id: &str, on: bool);
     /// # Errors
@@ -154,7 +162,12 @@ pub trait Host: Send + Sync + 'static {
     ///
     /// # Errors
     /// Why there is none.
-    fn report(&self, job: &Job, ended: &Ended<'_>, answer: &str) -> Result<(String, String), String>;
+    fn report(
+        &self,
+        job: &Job,
+        ended: &Ended<'_>,
+        answer: &str,
+    ) -> Result<(String, String), String>;
     /// A report the run itself left in the agent's folder.
     fn own_report(&self, folder: &str, since: i64) -> Option<String>;
     /// The scheduler switched `job` off, so its OS task goes off too.
@@ -224,6 +237,12 @@ impl<H: Host> Scheduler<H> {
         }))
     }
 
+    /// Whether this engine owns the list now.
+    #[must_use]
+    pub fn owned(&self) -> bool {
+        self.0.host.hold().is_some()
+    }
+
     /// The list.
     #[must_use]
     pub fn store(&self) -> &Store {
@@ -256,9 +275,9 @@ impl<H: Host> Scheduler<H> {
     /// Why nothing was written.
     pub fn edit<T>(&self, change: impl FnOnce(&mut Vec<Job>) -> (bool, T)) -> Result<T, String> {
         let _one = self.0.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.0.host.owned() {
+        let Some(_owner) = self.0.host.hold() else {
             return Err("this engine does not own the scheduled jobs".to_owned());
-        }
+        };
         let mut jobs = self.0.store.load();
         let (write, out) = change(&mut jobs);
         if write {
@@ -280,7 +299,10 @@ impl<H: Host> Scheduler<H> {
         match disarmed {
             Ok(Some(job)) => self.0.host.disarmed(&job),
             Ok(None) => {}
-            Err(why) => eprintln!("[jobs] {id} was not recorded: {why}"),
+            Err(why) => self
+                .0
+                .host
+                .log(&format!("jobs: {id} was not recorded: {why}")),
         }
     }
 
@@ -297,7 +319,7 @@ impl<H: Host> Scheduler<H> {
     /// One look at the list: every job that is due is fired, one after the other.
     pub fn tick(&self) {
         let host = &self.0.host;
-        if !host.owned() || !host.allowed().enabled {
+        if !self.owned() || !host.allowed().enabled {
             return;
         }
         if self.0.ticking.swap(true, Ordering::SeqCst) {
@@ -310,14 +332,14 @@ impl<H: Host> Scheduler<H> {
                 let busy = self.busy();
                 busy.woken.contains(&id) || busy.firing.contains(&id)
             };
-            if taken || !host.owned() {
+            if taken || !self.owned() {
                 continue;
             }
             // A list edit that did not re-arm leaves the signature behind: the job is suspended.
             if job.armed() && job.suspended().is_none() {
                 match host.arm_key() {
                     Err(why) => {
-                        eprintln!("[jobs] {id} not checked: {why}");
+                        host.log(&format!("jobs: {id} not checked: {why}"));
                         continue;
                     }
                     Ok(key) => match key.state(&job) {
@@ -346,7 +368,11 @@ impl<H: Host> Scheduler<H> {
 
     /// A missed fire nothing makes up for: recorded, and the cursor moves past it.
     fn skip(&self, job: &Job, fire_at: i64, now: i64) {
-        #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "a time in ms")]
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::as_conversions,
+            reason = "a time in ms"
+        )]
         let when = local(fire_at as f64)
             .map(|z| z.strftime("%-m/%-d/%Y, %-I:%M:%S %p").to_string())
             .unwrap_or_default();
@@ -374,26 +400,32 @@ impl<H: Host> Scheduler<H> {
         }
         let scheduler = self.clone();
         let wait = u64::try_from(fire_at - now).unwrap_or(0);
-        let started = thread::Builder::new().name("job wake".into()).spawn(move || {
-            thread::sleep(Duration::from_millis(wait));
-            scheduler.woken(&job, fire_at);
-            scheduler.busy().woken.remove(job.id());
-        });
+        let started = thread::Builder::new()
+            .name("job wake".into())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(wait));
+                scheduler.woken(&job, fire_at);
+                scheduler.busy().woken.remove(job.id());
+            });
         if let Err(e) = started {
-            eprintln!("[jobs] wake for {id} dropped: {e}");
+            self.0
+                .host
+                .log(&format!("jobs: wake for {id} dropped: {e}"));
             self.busy().woken.remove(&id);
         }
     }
 
     fn woken(&self, job: &Job, fire_at: i64) {
         let host = &self.0.host;
-        if !host.owned() {
+        if !self.owned() {
             return;
         }
         let allowed = host.allowed();
         let current = self.0.store.load().into_iter().find(|j| j.id() == job.id());
         let why = match &current {
-            _ if !allowed.enabled || !allowed.wake => Some("managed policy turned external wake off"),
+            _ if !allowed.enabled || !allowed.wake => {
+                Some("managed policy turned external wake off")
+            }
             None => Some("the job was deleted"),
             Some(c) if !c.armed() || c.suspended().is_some() => {
                 Some("the job was disarmed or suspended")
@@ -412,11 +444,15 @@ impl<H: Host> Scheduler<H> {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "as the TypeScript function takes it"
+    )]
     /// `fire`: runs one job now; `manual` is the sheet's "Run now". A job already firing, here or
     /// in another engine, is left alone.
     pub fn fire(&self, job: &Job, fire_at: i64, now: i64, manual: bool) {
         let host = &self.0.host;
-        if !host.owned() || !host.allowed().enabled {
+        if !self.owned() || !host.allowed().enabled {
             return;
         }
         let id = job.id().to_owned();
@@ -429,7 +465,9 @@ impl<H: Host> Scheduler<H> {
             let owed = manual
                 || self.0.store.load().iter().any(|j| {
                     #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "ms")]
-                    let passed = j.num("lastFireAt").is_some_and(|last| last >= fire_at as f64);
+                    let passed = j
+                        .num("lastFireAt")
+                        .is_some_and(|last| last >= fire_at as f64);
                     j.id() == id && !passed
                 });
             if owed {
@@ -440,6 +478,11 @@ impl<H: Host> Scheduler<H> {
         self.busy().firing.remove(&id);
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        clippy::too_many_lines,
+        reason = "one run, step by step as the original"
+    )]
     fn run(&self, job: &Job, fire_at: i64, now: i64, manual: bool) {
         let host = &self.0.host;
         let (id, cwd) = (job.id(), job.target("cwd").unwrap_or_default());
@@ -457,7 +500,10 @@ impl<H: Host> Scheduler<H> {
                 ]);
                 j.with_run(run, fire_at);
                 j.set("armed", false);
-                j.set("suspended", format!("the agent's folder no longer exists: {cwd}"));
+                j.set(
+                    "suspended",
+                    format!("the agent's folder no longer exists: {cwd}"),
+                );
             });
             self.audit(job, "suspended", None, Some(&note));
             return;
@@ -486,10 +532,15 @@ impl<H: Host> Scheduler<H> {
                     ..Recorded::default()
                 });
             if host.held_elsewhere(&hit.lane_id) {
-                let note = "another engine's holder runs the agent; the run starts when that has ended";
+                let note =
+                    "another engine's holder runs the agent; the run starts when that has ended";
                 return self.waiting(job, &hit.lane_id, note, now, manual);
             }
-            if hit.session_id.as_deref().is_some_and(|s| host.session_elsewhere(s)) {
+            if hit
+                .session_id
+                .as_deref()
+                .is_some_and(|s| host.session_elsewhere(s))
+            {
                 let note = "another LUCID has the agent's session open; the run starts when it is closed there";
                 return self.waiting(job, &hit.lane_id, note, now, manual);
             }
@@ -571,11 +622,13 @@ impl<H: Host> Scheduler<H> {
         let cap = Duration::try_from_secs_f64(job.max_minutes() * 60.0).unwrap_or_default();
         let (done, ended) = mpsc::channel::<()>();
         let (scheduler, lane) = (self.clone(), lane_id.to_owned());
-        let watch = thread::Builder::new().name("job cap".into()).spawn(move || {
-            if ended.recv_timeout(cap) == Err(mpsc::RecvTimeoutError::Timeout) {
-                scheduler.0.host.cancel(&lane);
-            }
-        });
+        let watch = thread::Builder::new()
+            .name("job cap".into())
+            .spawn(move || {
+                if ended.recv_timeout(cap) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    scheduler.0.host.cancel(&lane);
+                }
+            });
         if let Err(e) = watch {
             return Turn {
                 error: Some(format!("the run's time limit cannot be kept: {e}")),
@@ -651,6 +704,10 @@ impl<H: Host> Scheduler<H> {
         self.audit(job, outcome, Some(&lane.id), turn.error.as_deref());
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "as the TypeScript function takes it"
+    )]
     /// The fire stays owed and is tried again; recorded once.
     fn waiting(&self, job: &Job, lane_id: &str, note: &str, now: i64, manual: bool) {
         if job.text("lastOutcome") == "waiting" && !manual {

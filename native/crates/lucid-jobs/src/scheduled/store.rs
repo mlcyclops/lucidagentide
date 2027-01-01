@@ -8,6 +8,7 @@
 //! as the JSON object it is: what this code does not know stays in it. One difference: a list that is
 //! there and does not parse is never written over.
 
+use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -38,10 +39,11 @@ const FIRE_CLAIM_STALE_MS: u128 = 13 * 3_600_000;
 #[must_use]
 pub fn number(x: f64) -> Value {
     // Every whole number below 2^53 prints without an exponent or a fraction, and fits an i64.
-    if x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 {
-        if let Ok(whole) = js::number_to_string(x).parse::<i64>() {
-            return Value::from(whole);
-        }
+    if x.fract() == 0.0
+        && x.abs() < 9_007_199_254_740_992.0
+        && let Ok(whole) = js::number_to_string(x).parse::<i64>()
+    {
+        return Value::from(whole);
     }
     serde_json::Number::from_f64(x).map_or(Value::Null, Value::Number)
 }
@@ -197,6 +199,7 @@ fn next_fire_ms(cron: &str, now: f64) -> Option<i64> {
 
 /// What the schedule says at `now`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a closed set")]
 pub enum Due {
     /// Nothing is due.
     No,
@@ -241,12 +244,7 @@ pub fn due_verdict(job: &Job, now: i64) -> Due {
     }
     let Some(latest) = latest else { return Due::No };
     let late = now - latest > 60_000;
-    if !late {
-        Due::Yes {
-            fire_at: latest,
-            late,
-        }
-    } else if job.text("missed") == "run-once" && now - latest <= MISSED_GRACE_MS {
+    if !late || (job.text("missed") == "run-once" && now - latest <= MISSED_GRACE_MS) {
         Due::Yes {
             fire_at: latest,
             late,
@@ -260,6 +258,10 @@ pub fn due_verdict(job: &Job, now: i64) -> Due {
 ///
 /// # Errors
 /// The reason, as the user reads it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check after the other, as the original"
+)]
 pub fn normalize_spec(raw: &Value, now: i64) -> Result<Map<String, Value>, String> {
     let Some(o) = raw.as_object().map(Some).or(raw.is_array().then_some(None)) else {
         return Err("job must be an object".to_owned());
@@ -287,8 +289,7 @@ pub fn normalize_spec(raw: &Value, now: i64) -> Result<Map<String, Value>, Strin
     let named = js::head(js::trim(&string(t.get("name"))), 80).to_owned();
     let named = if named.is_empty() {
         cwd.split(['\\', '/'])
-            .filter(|p| !p.is_empty())
-            .next_back()
+            .rfind(|p| !p.is_empty())
             .unwrap_or("lane")
             .to_owned()
     } else {
@@ -311,7 +312,11 @@ pub fn normalize_spec(raw: &Value, now: i64) -> Result<Map<String, Value>, Strin
             "\"{shown}\" is not a schedule LUCID understands (minute hour day month weekday)"
         ));
     }
-    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "a time in ms")]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::as_conversions,
+        reason = "a time in ms"
+    )]
     let next = next_fire_ms(&cron, now as f64);
     let Some(next) = next else {
         return Err(format!("\"{cron}\" never fires (no such date)"));
@@ -334,8 +339,9 @@ pub fn normalize_spec(raw: &Value, now: i64) -> Result<Map<String, Value>, Strin
     let once = o.get("once") == Some(&Value::Bool(true));
     if once {
         let parts: Vec<&str> = cron.split(' ').collect();
-        let dated = matches!(parts.as_slice(), [a, b, c, d, "*"]
-            if [a, b, c, d].iter().all(|p| (1..=2).contains(&p.len()) && p.bytes().all(|x| x.is_ascii_digit())));
+        let short = |p: &&str| (1..=2).contains(&p.len()) && p.bytes().all(|x| x.is_ascii_digit());
+        let dated =
+            parts.len() == 5 && parts.last() == Some(&"*") && parts.iter().take(4).all(short);
         if !dated {
             return Err("a one-time run needs one date and one time".to_owned());
         }
@@ -345,7 +351,9 @@ pub fn normalize_spec(raw: &Value, now: i64) -> Result<Map<String, Value>, Strin
     }
     let model = field("model");
     if model.encode_utf16().count() > 200
-        || model.chars().any(|c| matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'))
+        || model
+            .chars()
+            .any(|c| matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'))
     {
         return Err("that is not a model name".to_owned());
     }
@@ -354,7 +362,10 @@ pub fn normalize_spec(raw: &Value, now: i64) -> Result<Map<String, Value>, Strin
     spec.insert("prompt".to_owned(), prompt.into());
     spec.insert("target".to_owned(), target.into());
     spec.insert("cron".to_owned(), cron.into());
-    spec.insert("armed".to_owned(), (o.get("armed") == Some(&Value::Bool(true))).into());
+    spec.insert(
+        "armed".to_owned(),
+        (o.get("armed") == Some(&Value::Bool(true))).into(),
+    );
     spec.insert(
         "autoApprove".to_owned(),
         (o.get("autoApprove") == Some(&Value::Bool(true))).into(),
@@ -526,7 +537,13 @@ impl Store {
     pub fn claim_fire(&self, job_id: &str) -> Option<FireClaim> {
         let safe: String = job_id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let mut name = self.file.clone().into_os_string();
         name.push(format!(".fire-{safe}.claim"));
@@ -581,7 +598,10 @@ impl Store {
 fn random_hex(n: usize) -> Option<String> {
     let mut bytes = vec![0u8; n];
     getrandom::fill(&mut bytes).ok()?;
-    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Some(bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    }))
 }
 
 /// The claim's text and age in milliseconds.

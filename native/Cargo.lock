@@ -3302,10 +3302,12 @@ dependencies = [
  "lucid-models",
  "lucid-policy",
  "lucid-session",
+ "regex",
  "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "url",
  "winapi-util",
  "windows-sys 0.61.2",
 ]

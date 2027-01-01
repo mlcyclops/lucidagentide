@@ -21,6 +21,7 @@
 // Runs are recorded in the job's history and as SecurityEvents (category exec, type scheduled_job), so
 // overnight work sits in the same audit as daytime work.
 
+import { owns } from "./engine_owners.ts";
 import { existsSync } from "node:fs";
 import { claimFire, dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
 import { snapshotState, type SnapshotState } from "./job_wake.ts";
@@ -137,7 +138,7 @@ export class JobScheduler {
   }
   /** One tick: fire every job that is due. Overlapping ticks are refused, never queued. */
   async tick(now = this.#now()): Promise<void> {
-    if (this.#ticking || this.deps.enabled?.() === false) return;
+    if (this.#ticking || !owns("jobs") || this.deps.enabled?.() === false) return;
     this.#ticking = true;
     try {
       const jobs = this.#load();
@@ -281,6 +282,7 @@ export class JobScheduler {
   #now(): number { return (this.deps.now ?? Date.now)(); }
   #load(): ScheduledJob[] { return (this.deps.load ?? loadJobs)(); }
   #patch(id: string, f: (j: ScheduledJob) => ScheduledJob): void {
+    if (!owns("jobs")) return; // the owner changed under a run: the list is the other program's now
     const jobs = this.#load();
     const i = jobs.findIndex((j) => j.id === id);
     if (i < 0) return;

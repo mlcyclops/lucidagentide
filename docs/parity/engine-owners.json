@@ -743,6 +743,26 @@
       ]
     },
     {
+      "name": "jobs",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "GET /api/jobs",
+        "POST /api/jobs",
+        "POST /api/jobs/*/wake",
+        "POST /api/jobs/delete",
+        "POST /api/jobs/external-wake",
+        "POST /api/jobs/run",
+        "GET /api/jobs/targets",
+        "POST /api/jobs/update"
+      ],
+      "files": [
+        { "file": "settings:lucid-engine-vault/job-arm*", "by": ["desktop/job_arm_key.ts"] },
+        { "file": "omp:lucid-scheduled-jobs.json*", "by": ["desktop/scheduled_jobs.ts"] },
+        { "file": "data:job-reports/**", "by": ["desktop/job_report.ts"] }
+      ]
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -835,14 +855,6 @@
         "GET /api/image/edited",
         "GET /api/image/models",
         "GET /api/interject/pending",
-        "GET /api/jobs",
-        "POST /api/jobs",
-        "POST /api/jobs/*/wake",
-        "POST /api/jobs/delete",
-        "POST /api/jobs/external-wake",
-        "POST /api/jobs/run",
-        "GET /api/jobs/targets",
-        "POST /api/jobs/update",
         "POST /api/judgment/trace",
         "ANY /api/left-out",
         "ANY /api/model/chosen",
@@ -955,7 +967,6 @@
         { "file": "settings:lucid-result-window.yml", "by": ["desktop/result_window_overlay.ts"] },
         { "file": "settings:lucid-bash-rules-*.json", "by": ["desktop/bash_rules.ts"] },
         { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
-        { "file": "settings:lucid-engine-vault/job-arm*", "by": ["desktop/job_arm_key.ts"] },
         { "file": "omp:lucid-acp.log", "by": ["desktop/acp.ts"] },
         { "file": "omp:lucid-turns.jsonl", "by": ["desktop/turns_log.ts"] },
         { "file": "omp:lucid-steps/**", "by": ["desktop/session_steps.ts"] },
@@ -1018,8 +1029,6 @@
         { "file": "omp:lucid-plugins.jsonl", "by": ["desktop/plugins/install.ts"] },
         { "file": "data:last-run-version.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "data:release-cleanup.json", "by": ["desktop/release_cleanup.ts"] },
-        { "file": "omp:lucid-scheduled-jobs.json", "by": ["desktop/scheduled_jobs.ts"] },
-        { "file": "data:job-reports/**", "by": ["desktop/job_report.ts"] },
         { "file": "os:systemd/user/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:LaunchAgents/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:NativeMessagingHosts/**", "by": ["desktop/browser_relay_host.ts"] },

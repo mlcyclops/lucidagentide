@@ -179,6 +179,14 @@ function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "egress", decision: "allow", severity: "info", type, tool, reason };
 }
 
+/** What the Rust engine's scheduler did with a job: the event dev.ts records for its own. */
+function jobOf(b: Record<string, unknown>): SecurityEventInput | null {
+  const { type, tool, reason, decision, severity } = b;
+  if (type !== "scheduled_job" || tool !== "scheduled_job" || !isReason(reason)) return null;
+  if ((decision !== "allow" && decision !== "block") || (severity !== "info" && severity !== "medium")) return null;
+  return { category: "exec", type, decision, severity, tool, reason };
+}
+
 /** The preview panel of the Rust engine started an app at the user's click. */
 function launchOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, tool, reason } = b;
@@ -279,7 +287,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case LANE_CHANNEL: run = ({ laneId, key, drop }) => typeof laneId === "string" && typeof key === "string" && typeof drop === "boolean"
       ? calls.laneChannel(laneId, key, drop) ? done({}) : bad("not a lane key") : bad("not a lane key"); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? jobOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;

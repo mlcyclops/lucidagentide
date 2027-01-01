@@ -60,6 +60,7 @@ use lucid_engine::goals::GoalReads;
 use lucid_engine::history::{self, History};
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
+use lucid_engine::jobs::{self, JobsGroup};
 use lucid_engine::kgw_reads::KgwReads;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
@@ -351,7 +352,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let launcher = chat.launcher();
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
-            let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
+            let task =
+                Arc::clone(&reports).clean_when_owned(served.clone(), switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
             let workspaces =
@@ -364,6 +366,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 &own,
                 attachments,
             );
+            let launcher_of_jobs = Arc::clone(&launcher);
             let fleet = fleet_group(
                 &group,
                 &command.folder,
@@ -374,6 +377,18 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             );
             _lanes = Some(StopFleet(Arc::clone(&fleet)));
             let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
+            let jobs_config = jobs_config(&group, &command, &told);
+            let jobs = JobsGroup::new(
+                jobs_config,
+                Arc::clone(&fleet),
+                launcher_of_jobs,
+                own.vault(),
+                served.clone(),
+                switch.guards(),
+                door.ui_seen(),
+            );
+            jobs.start();
+            locals.push(jobs);
             locals.push(Arc::new(goal));
             locals.push(fleet);
             locals.push(workspaces);
@@ -803,6 +818,26 @@ fn fleet_group(
         env,
     };
     Arc::new(FleetGroup::new(config, launcher, history, workspaces))
+}
+
+/// What the group `jobs` reads of the process: an OS task runs `bin/lucid`, else the Bun the
+/// engine runs on.
+fn jobs_config(group: &Config, command: &EngineCommand, told: &Told) -> jobs::Config {
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let bun = env.get("LUCID_BUN_BIN").map(PathBuf::from).or_else(|| {
+        let program = PathBuf::from(&command.program);
+        program
+            .file_stem()
+            .is_some_and(|s| s == "bun")
+            .then_some(program)
+    });
+    jobs::Config {
+        bun,
+        home: group.home.clone(),
+        env,
+        has_main: !told.main_token.is_empty(),
+    }
 }
 
 /// The group `chat` of the engine on `port`. Its settings are those of `settings`, which has looked where LUCID's files

@@ -817,6 +817,32 @@ impl InternalCalls {
         self.record("/internal/security/event", what, &body).await
     }
 
+    /// Puts something that happened to a scheduled job into the audit, in 1 to 200 characters.
+    /// `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the event's two two-way fields"
+    )]
+    pub async fn record_job(
+        &self,
+        allowed: bool,
+        medium: bool,
+        reason: &str,
+    ) -> Result<(), CallError> {
+        let body = serde_json::json!({
+            "type": "scheduled_job",
+            "tool": "scheduled_job",
+            "decision": if allowed { "allow" } else { "block" },
+            "severity": if medium { "medium" } else { "info" },
+            "reason": reason,
+        });
+        let what = "a scheduled job's event".into();
+        self.record("/internal/security/event", what, &body).await
+    }
+
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].
     ///
     /// # Errors

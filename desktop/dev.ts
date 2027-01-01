@@ -2380,6 +2380,8 @@ const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
     load: loadJobs,
     save: (next) => {
       const before = new Map(loadJobs().map((j) => [j.id, j]));
+      // A change that moves no job writes none: the list can be another program's.
+      if (next.length === before.size && next.every((j) => before.get(j.id)?.target?.cwd === j.target?.cwd)) return;
       saveJobs(next.map((j) => {
         const was = before.get(j.id);
         if (!j.armed || j.suspended || !was || was.target?.cwd === j.target?.cwd || snapshotState(was) !== "ok") return j;
@@ -9229,7 +9231,7 @@ if (!CLI_SPAWNED) backend.startAutomationScheduler();
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
 async function startJobs(): Promise<void> {
-  if (loadJobs().length) {
+  if (owns("jobs") && loadJobs().length) {
     // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
     keyVaultStatus();
     while (!(await keyringAnswered(keyVaultDir(), 60_000))) { /* asked again */ }

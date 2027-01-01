@@ -16,6 +16,7 @@
 // agent's loopback token never reaches the routes that write it). Jobs reference lanes across workspaces,
 // so the store is per user, not per workspace (P-GOAL.5's goal automations stay per workspace).
 
+import { mustOwn, owns } from "./engine_owners.ts";
 import { randomBytes } from "node:crypto";
 import { closeSync, fchmodSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -229,6 +230,7 @@ export function loadJobs(): ScheduledJob[] {
 }
 
 export function saveJobs(jobs: ScheduledJob[]): void {
+  mustOwn("jobs");
   const file = storeFile();
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   const fd = openSync(file, "w", 0o600); // created private: the store holds each armed job's wake nonce
@@ -252,6 +254,7 @@ const pidAlive = (pid: number): boolean => {
  *  owner is gone (or older than FIRE_CLAIM_STALE_MS) is taken over. The caller re-reads the cursor after claiming:
  *  a fire the other engine already acted on is not owed any more. */
 export function claimFire(jobId: string, now: number = Date.now()): (() => void) | null {
+  if (!owns("jobs")) return null; // the program that owns the jobs fires them
   const file = `${storeFile()}.fire-${jobId.replace(/[^A-Za-z0-9_-]/g, "_")}.claim`;
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   // The body is `<pid>:<nonce>`: release removes only this claim, never one that took over after it went stale.

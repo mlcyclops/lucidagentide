@@ -13,10 +13,10 @@
 use std::error::Error as _;
 use std::io;
 use std::pin::{Pin, pin};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http_body_util::{BodyExt as _, Either, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
@@ -184,6 +184,8 @@ pub struct FrontDoor {
     settings: Option<Arc<SettingsGroup>>,
     /// The groups that answer on their own, for when the table gives them to this program.
     locals: Vec<Arc<dyn Local>>,
+    /// When a window last called, in milliseconds.
+    ui_seen: Arc<AtomicI64>,
     /// The group `personal`, whose door the TypeScript engine comes in by.
     personal: Option<Arc<Personal>>,
     /// Opens the routes of `locals`.
@@ -220,6 +222,7 @@ impl FrontDoor {
             settings: None,
             chat: None,
             locals: Vec::new(),
+            ui_seen: Arc::default(),
             personal: None,
             ui_token: String::new(),
             compare: None,
@@ -315,6 +318,27 @@ impl FrontDoor {
     pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
         self.chat = Some(chat);
         self
+    }
+
+    /// When a window last called, in milliseconds since 1970; 0 for never.
+    #[must_use]
+    pub fn ui_seen(&self) -> Arc<AtomicI64> {
+        Arc::clone(&self.ui_seen)
+    }
+
+    /// Notes a window's call (`isUiHeartbeat`: its token, and not `lucid job wake` asking) and drops what only this
+    /// program says: who the agent is.
+    fn note_caller(&self, path: &str, headers: &mut HeaderMap) {
+        let wake = headers
+            .get("x-lucid-client")
+            .is_some_and(|c| c == "job-wake");
+        if path.starts_with("/api/") && !wake && token_valid(ui_token(headers), &self.ui_token) {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            self.ui_seen.store(now, Ordering::Relaxed);
+        }
+        headers.remove(AGENT);
     }
 
     /// Answers the routes of each of `groups` when the table gives that group to this program, to requests with
@@ -590,8 +614,7 @@ impl FrontDoor {
         if first == Some("internal") {
             return self.start_change(request, &path);
         }
-        // Only this program says who the agent is.
-        request.headers_mut().remove(AGENT);
+        self.note_caller(&path, request.headers_mut());
         if let Some(chat) = self.chat_of_agent(&request) {
             if let Some(plan) = ChatGroup::plan_of_agent(request.method().as_str(), &path) {
                 return Ok(self.answer_chat(chat, plan, request));

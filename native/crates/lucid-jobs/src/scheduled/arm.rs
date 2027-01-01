@@ -4,6 +4,8 @@
 //! What was armed, and whether a wake may run it (port of `desktop/job_wake.ts`). The signature
 //! is the TypeScript one byte for byte, so a job armed by either engine runs in the other.
 
+use std::fmt::Write as _;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac as _};
@@ -33,10 +35,17 @@ impl std::fmt::Debug for ArmKey {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
 }
 
 impl ArmKey {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "as the TypeScript function takes it"
+    )]
     /// The key, and whether it is sealed.
     #[must_use]
     pub fn new(key: Vec<u8>, sealed: bool) -> Self {
@@ -108,6 +117,10 @@ impl ArmKey {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "as the TypeScript function takes it"
+    )]
     /// `editResigns`: an edit signs again only what was signed and stays armed.
     #[must_use]
     pub fn edit_resigns(&self, current: &Job, stays_armed: bool) -> bool {
@@ -145,6 +158,7 @@ fn truthy(v: Option<&Value>) -> bool {
 
 /// Whether a job is what was armed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a closed set")]
 pub enum Signed {
     /// It is.
     Ok,
@@ -156,6 +170,7 @@ pub enum Signed {
 
 /// Why a wake is refused (`WakeRefusal`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a closed set")]
 pub enum Refusal {
     /// There is no such job.
     Unknown,
@@ -220,7 +235,11 @@ fn same(a: &str, b: &str) -> bool {
 ///
 /// # Errors
 /// Why it may run none.
-pub fn wake_verdict(job: Option<&Job>, key: &ArmKey, wake: &Wake<'_>) -> Result<i64, Refusal> {
+pub fn wake_verdict(
+    job: Option<&Job>,
+    key: Option<&ArmKey>,
+    wake: &Wake<'_>,
+) -> Result<i64, Refusal> {
     let job = job.ok_or(Refusal::Unknown)?;
     if !wake.allow_external_wake {
         return Err(Refusal::ExternalWakeDisabled);
@@ -238,6 +257,9 @@ pub fn wake_verdict(job: Option<&Job>, key: &ArmKey, wake: &Wake<'_>) -> Result<
     if wake.nonce.is_empty() || !same(stored, wake.nonce) {
         return Err(Refusal::Forged);
     }
+    // Without a key no wake from outside is allowed (the key has to be sealed), so this is
+    // not reached then.
+    let key = key.ok_or(Refusal::ExternalWakeDisabled)?;
     match key.state(job) {
         Signed::Ok => {}
         Signed::OtherKey => return Err(Refusal::SignedElsewhere),
@@ -249,10 +271,18 @@ pub fn wake_verdict(job: Option<&Job>, key: &ArmKey, wake: &Wake<'_>) -> Result<
     if let Due::Yes { fire_at, .. } = due_verdict(job, wake.now) {
         return Ok(fire_at);
     }
-    #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "a time in ms")]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::as_conversions,
+        reason = "a time in ms"
+    )]
     let next = job.next_fire_at(wake.now as f64);
     next.filter(|&next| {
-        #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "a time in ms")]
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::as_conversions,
+            reason = "a time in ms"
+        )]
         let after_cursor = job.num("lastFireAt").is_none_or(|last| next as f64 > last);
         next - wake.now <= WAKE_LEAD_MS + WAKE_SLACK_MS && after_cursor
     })
