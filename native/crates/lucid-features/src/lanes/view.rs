@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Number, Value, json};
 
 use super::holder::LaneTurnRecord;
+use crate::turn_progress::ProgressView;
 
 /// Everything a lane's light can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -337,6 +338,19 @@ pub struct UsageView {
 }
 
 /// One lane as the window shows it. Serializes to the TypeScript `LaneView`; `parked` is new and
+/// What the stall ladder did about a lane, and when.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the TS shape")]
+pub struct HealthMark {
+    /// `probe` or `recover`.
+    pub action: &'static str,
+    /// Why, in a sentence.
+    pub reason: String,
+    /// Epoch ms.
+    pub at: i64,
+}
+
 /// absent while the lane has its agent.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -380,6 +394,15 @@ pub struct LaneView {
     pub promoted: bool,
     /// Tool calls that wait for their result.
     pub open_calls: usize,
+    /// What the stall ladder did last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_health: Option<HealthMark>,
+    /// The repository it works on and where its commits go; absent until the host knows one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<Value>,
+    /// Elapsed time, last signal, steps, liveness and estimate, while a turn runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ProgressView>,
     /// Its last measured context accounting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<UsageView>,

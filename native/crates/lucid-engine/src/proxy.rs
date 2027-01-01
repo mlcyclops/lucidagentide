@@ -1080,15 +1080,21 @@ impl FrontDoor {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
             // This task is not given up, so the guard is held to the end of the work.
-            let outcome = tokio::task::spawn_blocking(move || {
+            let answered = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
                 let mut asked = local::Asked::new(method.as_str(), &path, query.as_deref());
                 asked.range = range.as_deref();
-                group.answer(&asked, &body)
+                match group.lines(&asked, &body) {
+                    Some(lines) => Err(lines),
+                    None => Ok(group.answer(&asked, &body)),
+                }
             })
             .await
             .map_err(|e| Refusal::Broken(e.to_string()))?;
-            outcome_reply(outcome, delivery, parts, sent).await
+            match answered {
+                Ok(outcome) => outcome_reply(outcome, delivery, parts, sent).await,
+                Err(lines) => Ok(lines_reply(lines)),
+            }
         }))
     }
 
@@ -1154,13 +1160,7 @@ impl FrontDoor {
                 routes::Answer::Status(status, body) => {
                     reply(status, "application/json;charset=utf-8", body)
                 }
-                routes::Answer::Stream(lines) => {
-                    let mut response = data_reply(Bytes::new());
-                    *response.body_mut() = Either::Right(Either::Right(Either::Left(lines)));
-                    let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
-                    response.headers_mut().insert(header::CONTENT_TYPE, kind);
-                    response
-                }
+                routes::Answer::Stream(lines) => lines_reply(lines),
             },
         ))
     }
@@ -1773,6 +1773,15 @@ fn group_reply(answer: skills::Answer, engine: &watch::Receiver<EngineState>) ->
         }
         .response(),
     }
+}
+
+/// A stream of events, as `ndjsonStream` of the engine answers.
+fn lines_reply(lines: Lines) -> Response<Reply> {
+    let mut response = data_reply(Bytes::new());
+    *response.body_mut() = Either::Right(Either::Right(Either::Left(lines)));
+    let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
+    response.headers_mut().insert(header::CONTENT_TYPE, kind);
+    response
 }
 
 /// An answer of this program, with the headers of the engine's.

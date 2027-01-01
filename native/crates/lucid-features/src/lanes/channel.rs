@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use hmac::{Hmac, Mac as _};
 use lucid_base::origin_guard::token_valid;
@@ -366,10 +366,24 @@ struct Channels {
     seen: HashMap<String, i64>,
 }
 
+/// Another engine that takes the calls of these lanes, and so has to know their keys.
+pub trait ChannelMirror: Send + Sync {
+    /// Let it accept `key` for `lane`. Blocks until it has said so.
+    ///
+    /// # Errors
+    /// It did not take the key.
+    fn register(&self, lane: &str, key: &str) -> Result<(), String>;
+
+    /// `key` of `lane` is no longer accepted here: let it refuse it too. It does not wait, and a key
+    /// the lane got since stays.
+    fn forget(&self, lane: &str, key: &str);
+}
+
 /// The channel keys of the lanes this engine runs.
 #[derive(Default)]
 pub struct LaneChannels {
     inner: Mutex<Channels>,
+    mirror: OnceLock<Arc<dyn ChannelMirror>>,
 }
 
 impl fmt::Debug for LaneChannels {
@@ -391,22 +405,47 @@ impl LaneChannels {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Accept `key` for `lane_id`. A malformed key is ignored: that lane then has no channel and
-    /// its calls are refused.
-    pub fn register(&self, lane_id: &str, key: &str) {
+    /// Every key from here on, and every one taken back, goes to `mirror` too. Set once, before
+    /// the first lane.
+    pub fn mirror(&self, mirror: Arc<dyn ChannelMirror>) {
+        let _ = self.mirror.set(mirror);
+    }
+
+    /// Accept `key` for `lane_id`.
+    ///
+    /// # Errors
+    /// The key is malformed, or the mirror did not take it. It is then accepted nowhere here: that
+    /// lane has no channel and its calls are refused.
+    pub fn register(&self, lane_id: &str, key: &str) -> Result<(), String> {
         if !is_channel_key(key) {
-            return;
+            return Err("the lane's channel key is malformed".to_owned());
+        }
+        if let Some(mirror) = self.mirror.get() {
+            mirror.register(lane_id, key)?;
         }
         let mut inner = self.lock();
         match inner.lanes.iter_mut().find(|(id, _)| id == lane_id) {
             Some(entry) => key.clone_into(&mut entry.1),
             None => inner.lanes.push((lane_id.to_owned(), key.to_owned())),
         }
+        Ok(())
+    }
+
+    /// Every lane and its key: what a mirror that started again has lost.
+    pub fn all(&self) -> Vec<(String, String)> {
+        self.lock().lanes.clone()
     }
 
     /// The lane's calls are refused from now on.
     pub fn forget(&self, lane_id: &str) {
-        self.lock().lanes.retain(|(id, _)| id != lane_id);
+        let key = {
+            let mut inner = self.lock();
+            let at = inner.lanes.iter().position(|(id, _)| id == lane_id);
+            at.map(|at| inner.lanes.remove(at).1)
+        };
+        if let (Some(mirror), Some(key)) = (self.mirror.get(), key) {
+            mirror.forget(lane_id, &key);
+        }
     }
 
     /// Whether `lane_id` is registered with exactly `key`.

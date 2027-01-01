@@ -48,6 +48,7 @@ pub mod engine;
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
 pub mod file_body;
+pub mod fleet;
 pub mod folders;
 pub mod git_ai;
 pub mod goals;

@@ -7395,3 +7395,27 @@ next: the Windows run and pull request of personal; then the sign-in remainder.
 shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
 stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
 next: pull request of personal; release note: quit the old version before starting the new one.
+- Shipped (P-FLEET-RS.2): a Rust lane's view now carries its folder's repository context, the lines each edit added and removed, and the turn's steps, as `desktop/fleet_lanes.ts` shows them (differential on a scripted and a real omp).
+- Stubbed: no `progress` ticker events, and the lane routes still answer from TypeScript.
+- Next (P-FLEET-RS.3): the lane host in the engine and the start preparation door, with a restart test on a real `lucid-holder` and omp.
+- Shipped (P-FLEET-RS.3): the engine can host Rust lanes (a lane start in its sandbox with the lane's parts, the chat's rules over its folder, ledger), and lane worktrees and the remote lane policy are ported and compared with the TypeScript modules.
+- Stubbed: no lane route; the host gives no operator notes, checkout briefing, repository context or pressure readings, and a lane still has the chat's agent token.
+- Next (P-FLEET-RS.4): lane health (stall ladder, open call watch), then the lane routes behind the owner table.
+- Shipped (P-FLEET-RS.4): the Rust lanes have the stall ladder, the health report and the watch over a call with no sign of life (with "Stop command"); the card says what was done last.
+- Stubbed: no route and no timer calls them yet; no progress ticker.
+- Next (P-FLEET-RS.5): lane routes in the engine behind the owner table, starting with the reads.
+- Shipped (P-FLEET-RS.5): the Rust engine answers the lane routes (spawn, turns, queue, cards, auto, review, promote, watch, update) as the group `fleet`, off in the owner table; a lane can start on a clone, a worktree or a recorded session.
+- Stubbed: the group must not be switched yet: no lane channel at the front door, write claims are not shared, the TypeScript tools, goal, jobs and controller still use their own lanes.
+- Next (P-FLEET-RS.6): the lanes' channel and endpoint file at the front door, then the TypeScript engine as a client of these routes.
+- Shipped (fix/lane-worktree-files, both languages): closing a lane's worktree asks git for untracked files whatever the user set, and removes the folder only while it is still that worktree on its branch.
+- Stubbed: ignored files are still deleted with the folder, without a word to the user.
+- Next (P-FLEET-RS.6): the lanes' channel keys registered with the TypeScript engine.
+- Shipped (P-FLEET-RS.6): the Rust lanes' channel keys are registered with the TypeScript engine over the internal link; a lane whose key is not taken does not start; child lanes get a key and no agent token.
+- Stubbed: the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
+- Next: each lane route under both owners with the scripted omp.
+- Shipped (P-FLEET-RS.7): each lane route answers the same under both owners with the scripted omp (`tests/real_fleet.ts`, 95 requests, none differ outside the noted ones); Rust lanes got the repository tracker, the pressure readings and the dead lane's progress.
+- Stubbed: pressure readings on Linux only; the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
+- Next: fleet goal, jobs and checkout as Rust groups, off.
+- Shipped (P-FLEET-RS.8): the standing fleet goal as the Rust group `fleet-goal`, off in the owner table; the TypeScript goal stops beating and writing when another program owns it.
+- Stubbed: jobs, automations and checkout routes are not ported; the orbit view still reads the TypeScript goal.
+- Next: checkout routes (they go with `fleet`), then the scheduler for jobs and automations.

@@ -281,6 +281,48 @@ with a message and does not start: its engine finds a group in use that this pro
 engine still does, and the way there and back with the real engine. It does not show a second LUCID, an older release or
 `LUCID_ENGINE_DIRECT`.
 
+## The group `fleet`
+
+The lane routes of `desktop/dev.ts` over `lucid_features::lanes`: `status`, `spawn`, `prompt`, `retry`, `drain`,
+`watch`, `queue` and its four, `review`, `review/send`, `respawn`, `answer`, `auto`, `cancel`, `stop`, `remove`,
+`model`, `promote`, `demote`, `promoted`, `transcript`, `update-check`, `stop-for-update`, `commit-install`. The
+owner table gives the group to the TypeScript engine. The goal routes and `/api/session-health` are not in it.
+
+The lanes' calls (their channel routes) stay with the TypeScript engine, so it has their keys: this program
+registers each over `/internal/lanes/channel` before the lane starts (no answer, no lane), takes it back when the lane
+goes, and registers all again after that engine started again. A lane that is this program's own child gets a key the
+same way and no agent token.
+
+Not in the group yet, so it must not be switched: write claims shared with `/api/checkout/write`, the lane writes of
+the TypeScript engine's own tools, goal, jobs and controller as requests to these routes, the lane's card, folder and
+session for the channel routes that name them (`/api/agent/beat`, `tool-approval`, `web-read`, `/api/git/exec`: the
+TypeScript engine refuses all but the first for a lane it does not run, and the beat does not reach the stall ladder),
+and the state files' claims in the owner table.
+
+Where this differs:
+
+- Nothing is read or started before the first request; that request takes back the held lanes. `status` never says
+  `restoring`.
+- The block of the staged files comes from the TypeScript engine's `/internal/chat/ask`, which also refuses a model
+  with no account and tells of guests who watch.
+- A dismissed controller lane is not forgotten by the controller.
+- A clone that git stops at a redirect is refused; the window is told to paste the new address.
+- Every holder here runs from the install folder, so a committed install refuses every held start.
+
+`tests/real_fleet.ts` runs every lane route against this program with the group `fleet` off and again with it on, the
+same scripted omp both times, and prints where the answers differ (`bun native/crates/lucid-engine/tests/real_fleet.ts`,
+with this program and `lucid-holder` built). On purpose: the permission card of a Rust lane shows what runs, and its
+`kind` is the tool's name, where TypeScript names the tool and gives `execute`; TypeScript answers `remove` with an empty
+`ended`; a new lane's first views have the repository at once; a `queue/move` with no `index` TypeScript answers ok and this
+program refuses. The machine's load is read on Linux only, so elsewhere no lane is refused for pressure.
+
+## The group `fleet-goal`
+
+`fleet/goal.rs`: `/api/fleet/goal*` over `lucid_features::fleet_goal`, off in the built-in table. Its agents are the
+lanes of the group `fleet`, so switch the two together: with `fleet` on the TypeScript side this group sees no agents
+and dispatches nothing. The goal is read and its heartbeat starts at the first request, and no beat is taken before the
+lanes are open. Before the switch, `desktop/dev.ts` must take the orbit view's goal from this program.
+
 ## The group `fleet-boards`
 
 The built-in table gives it to this program. It answers the eight `/api/fleet/boards*` routes over

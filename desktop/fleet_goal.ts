@@ -18,6 +18,7 @@ import {
   validateGoalInput, validateTaskInput,
   type AosControl, type AosDispatch, type AosGoal, type AosHeartbeat, type AosLaneInput, type AosSnapshot, type AosTurnOutcome,
 } from "./aos.ts";
+import { mustOwn, owns } from "./engine_owners.ts";
 
 export const FLEET_GOAL_PATH = (): string => join(homedir(), ".omp", "lucid-fleet-goal.json");
 
@@ -71,6 +72,7 @@ export class FleetGoal {
   /** One heartbeat tick. Synchronous, so two ticks can never overlap. A failure counts as a heartbeat
    *  error and never throws out of the timer. */
   beat(): void {
+    if (!owns("fleet-goal")) return;
     const t0 = this.#now();
     try {
       const r = tick(this.#goal, this.#hb, this.#lanes(), t0);
@@ -189,6 +191,7 @@ export class FleetGoal {
    *  previous goal, never a torn one. */
   #save(goal: AosGoal | null): { ok: true } | { ok: false; error: string } {
     try {
+      mustOwn("fleet-goal");
       if (!goal) { try { unlinkSync(this.#path); } catch { /* already gone */ } return { ok: true }; }
       const tmp = `${this.#path}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify(goal, null, 2), { encoding: "utf8", mode: 0o600 });

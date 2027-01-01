@@ -34,7 +34,9 @@ use tokio::time::sleep;
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
-use lucid_base::scanner_sidecar::{GatePolicy, Limits, Scanner, scan_and_decide};
+use lucid_base::scanner_sidecar::{
+    GatePolicy, Limits, Scanner, scan_and_decide, scan_and_decide_large,
+};
 use lucid_session::util::{js_number, js_string, slice_utf16};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
@@ -670,6 +672,49 @@ impl History {
             }
             _ => None,
         }
+    }
+
+    /// A recorded session as a lane takes it up: its last `max` messages (whether the user's, and the text) and its
+    /// turns (`sessionMessages`). An archived one comes back first.
+    ///
+    /// # Errors
+    /// An archived session that cannot be restored.
+    pub(crate) fn resume(
+        &self,
+        id: &str,
+        max: usize,
+    ) -> Result<(Vec<(bool, String)>, u64), String> {
+        if let Some(restore::Restored::Failed(error)) =
+            restore::restore(&self.index, &self.sessions, id)
+        {
+            return Err(error);
+        }
+        let archive = index::archive_root(&self.sessions);
+        let found = (self.index.find(id, &self.sessions)).or_else(|| self.index.find(id, &archive));
+        let content = found
+            .and_then(|path| std::fs::read(path).ok())
+            .unwrap_or_default();
+        let (shown, turns) = text::messages(&String::from_utf8_lossy(&content));
+        let skip = shown.len().saturating_sub(max);
+        let shown = shown.into_iter().skip(skip).map(|m| (m.user, m.text));
+        Ok((shown.collect(), turns))
+    }
+
+    /// Why review notes may not go to a lane, when the scan blocks them or cannot run. A block is recorded.
+    pub(crate) fn blocks_notes(&self, text: &str) -> Option<String> {
+        let decision = scan_and_decide_large(&self.scanner, text, &GatePolicy::default());
+        if !decision.block() {
+            return None;
+        }
+        let reason = decision.reason().to_owned();
+        self.record(&Blocked {
+            tool: "lane-review",
+            severity: "high",
+            findings: slice_utf16(&reason, 200).to_owned(),
+            reason: reason.clone(),
+            session_id: None,
+        });
+        Some(reason)
     }
 
     fn scan(&self, text: &str) -> Verdict {

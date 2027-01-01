@@ -5,6 +5,7 @@
 //! reads the body, holds the group's guard when it has state files, and runs [`Local::answer`] on a thread that may
 //! block. A group registers itself with `FrontDoor::with_locals`.
 
+use crate::chat::stream::Lines;
 use std::fmt;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -214,6 +215,11 @@ pub trait Local: Send + Sync + fmt::Debug {
 
     /// Where the group asks the TypeScript engine, for one that does.
     fn asker(&self) -> Option<&Asker> {
+        None
+    }
+
+    /// The answer to a request that is a stream of events, for a group that has such routes. Blocks.
+    fn lines(&self, _asked: &Asked<'_>, _body: &[u8]) -> Option<Lines> {
         None
     }
 

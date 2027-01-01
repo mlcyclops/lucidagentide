@@ -14,9 +14,12 @@ mod beside;
 mod config;
 pub mod host;
 mod idle;
+pub mod lanes;
 pub mod launch;
 mod link;
 mod ownership;
 mod recovery;
 pub mod routes;
 pub mod stream;
+
+pub(crate) use beside::session_file;
