@@ -723,20 +723,16 @@
         "POST /api/plugins/restore",
         "POST /api/plugins/start",
         "POST /api/plugins/stop",
-        "POST /api/plugins/uninstall",
-        "GET /api/worlds",
-        "POST /api/worlds/import",
-        "POST /api/worlds/uninstall",
-        "ANY /api/worlds/update-notices"
+        "POST /api/plugins/uninstall"
       ],
       "files": [
-        {"file": "data:plugins/**", "by": ["desktop/plugins/install.ts", "desktop/plugins/ledger.ts", "desktop/plugins/runtime.ts", "desktop/plugins/intent.ts", "desktop/plugins/restore.ts"]},
-        {"file": "data:plugins/*/current.json", "by": ["desktop/plugins/install.ts", "desktop/plugins/restore.ts"]},
-        {"file": "data:plugins/*/.current-*.json", "by": ["desktop/plugins/install.ts"]},
-        {"file": "data:plugins/plugin-ledger.json", "by": ["desktop/plugins/ledger.ts"]},
-        {"file": "data:plugins/plugin-ledger.prev.json", "by": ["desktop/plugins/ledger.ts"]},
-        {"file": "data:plugins/ports.json", "by": ["desktop/plugins/runtime.ts"]},
-        {"file": "omp:lucid-plugins.jsonl", "by": ["desktop/plugins/install.ts"]}
+        { "file": "data:plugins/**", "by": ["desktop/plugins/install.ts", "desktop/plugins/ledger.ts", "desktop/plugins/runtime.ts", "desktop/plugins/intent.ts", "desktop/plugins/restore.ts"] },
+        { "file": "data:plugins/*/current.json", "by": ["desktop/plugins/install.ts", "desktop/plugins/restore.ts"] },
+        { "file": "data:plugins/*/.current-*.json", "by": ["desktop/plugins/install.ts"] },
+        { "file": "data:plugins/plugin-ledger.json", "by": ["desktop/plugins/ledger.ts"] },
+        { "file": "data:plugins/plugin-ledger.prev.json", "by": ["desktop/plugins/ledger.ts"] },
+        { "file": "data:plugins/ports.json", "by": ["desktop/plugins/runtime.ts"] },
+        { "file": "omp:lucid-plugins.jsonl", "by": ["desktop/plugins/install.ts"] }
       ]
     },
     {
@@ -914,7 +910,11 @@
         "POST /api/viz/artifact",
         "POST /api/viz/artifact/discard",
         "GET /api/viz/artifact/frame",
+        "GET /api/worlds",
         "GET /api/worlds/export",
+        "POST /api/worlds/import",
+        "POST /api/worlds/uninstall",
+        "ANY /api/worlds/update-notices",
         "ANY /internal/agent/prepare",
         "ANY /internal/agent/restart",
         "ANY /internal/attachments/pdf",

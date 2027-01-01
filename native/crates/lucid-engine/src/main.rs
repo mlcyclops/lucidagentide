@@ -355,7 +355,6 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     env: group.env.clone(),
                 },
                 calls.clone(),
-                link.clone(),
             ));
             running = Some(StopPlugins(plugins.runtime()));
             let history = history_group(

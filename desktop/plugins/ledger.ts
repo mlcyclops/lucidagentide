@@ -145,7 +145,7 @@ export interface RecordOptions {
  *  over MAX_BACKUP_BYTES or `bytes` is null), prune the previous version's backup, write the ledger. Returns the new
  *  record; throws only when the ledger itself cannot be written. */
 export function recordInstall(m: LedgerManifest, bytes: Buffer | null, root = pluginsRoot(), opts: RecordOptions = {}): LedgerEntry {
-  mustOwn("plugins"); // not `forgetInstall`: the release cleanup removes a package whoever runs the plugins
+  if (m.kind !== "world") mustOwn("plugins"); // Agent Worlds stay in this engine; `forgetInstall` serves the release cleanup
   const ledger = readLedger(root);
   const prev = ledger.entries[m.id];
   const sha = bytes ? sha256Bytes(bytes) : null;

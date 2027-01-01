@@ -1074,17 +1074,16 @@ impl FrontDoor {
             let method = parts.method.clone();
             let query = parts.uri.query().map(str::to_owned);
             let sent = body.clone();
-            let header = |name: &str| {
-                let value = parts.headers.get(name).and_then(|v| v.to_str().ok());
-                value.map(str::to_owned)
-            };
-            let (range, filename) = (header("range"), header("x-lucid-filename"));
+            let range = parts
+                .headers
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             // This task is not given up, so the guard is held to the end of the work.
             let outcome = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
                 let mut asked = local::Asked::new(method.as_str(), &path, query.as_deref());
                 asked.range = range.as_deref();
-                asked.filename = filename.as_deref();
                 group.answer(&asked, &body)
             })
             .await

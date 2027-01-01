@@ -60,7 +60,6 @@ lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start
 | `desktop/plugins/runtime.ts` | `b3032d1fa75be8179796ca5b2eaced8642876e20` | with the port |
 | `desktop/plugins/intent.ts` | `2841848c919444667c635529f4340c2f6a5375e3` | with the port |
 | `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | with the port |
-| `desktop/renderer/world_update_keys.ts` (`sanitizeAnnounced`) | `921fb142377c965788ef5f26ff24179a4f6a9c65` | with the port |
 
 ## Lent requests
 
@@ -719,12 +718,13 @@ media route also takes the UI token as `t` in its query, for a player's `src`. I
 
 ## The group `plugins`
 
-`src/plugins/routes.rs` answers the routes of `/api/plugins` and `/api/worlds` but for the export of a world, whose
-download address carries a frame ticket that only the TypeScript engine takes. The packages are
+`src/plugins/routes.rs` answers the routes of `/api/plugins`. Agent Worlds stay in the TypeScript engine (ADR-R010):
+`/api/worlds*` and `/worlds/**`. A world is a package of the same store and ledger, so while Rust owns the group that
+engine writes a world under the write locks Rust takes (`desktop/plugins/write_lock.ts`). The packages are
 `lucid_skills::plugins`; the running ones are `src/plugins/{runtime,process,web,intent,ports,probe,leftovers}.rs`.
 Rust starts the plugins and ends them with itself. What of them the TypeScript engine needs, their MCP servers and
 where the `remote-spokes` hub takes its calls, it is told at `/internal/plugins/state`, again after every start of
-that engine. `/api/remote-spokes` and `/worlds/**` stay there. `tests/plugins_runtime.rs` and
+that engine. `/api/remote-spokes` stays there. `tests/plugins_runtime.rs` and
 `tests/plugins_differential.rs` cover the runtime, `tests/real_plugins.ts` the group before the real engine.
 
 Where it differs:

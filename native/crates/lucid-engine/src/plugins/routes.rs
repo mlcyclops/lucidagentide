@@ -1,24 +1,21 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The group `plugins`: install, start, stop and remove `.lplugin` packages and Agent Worlds, as their handlers in
-//! `desktop/dev.ts` do. The packages are `lucid_skills::plugins`, the running ones [`PluginRuntime`]. The TypeScript
+//! The group `plugins`: install, start, stop and remove `.lplugin` packages, as their handlers in `desktop/dev.ts`
+//! do. Agent Worlds stay in that engine (ADR-R010). The packages are `lucid_skills::plugins`, the running ones [`PluginRuntime`]. The TypeScript
 //! engine is told what of the running ones its agent needs (`/internal/plugins/state`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use hyper::StatusCode;
 use lucid_cli::repo::resolve_omp;
 use lucid_skills::plugins::install::{
-    Confirm, Data, Failed, InstallResult, Installer, MAX_DOWNLOAD_BYTES, Places, addons_dir,
-    inspect_reply, read_offered_addons,
+    Confirm, Data, Failed, InstallResult, Installer, Places, addons_dir, inspect_reply,
+    read_offered_addons,
 };
-use lucid_skills::plugins::installed::{list_installed_worlds, read_installed};
-use lucid_skills::plugins::manifest::Kind;
 use lucid_skills::plugins::restore::Healer;
-use regex::Regex;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, watch};
@@ -30,35 +27,10 @@ use crate::internal::{self, InternalCalls};
 use crate::local::{Asked, Local, Outcome, body_json, js_string};
 use crate::log::log;
 use crate::owners::OwnerTable;
-use crate::settings_link::SettingsLink;
 use crate::skills::SkillsHost;
 
 /// The plugin whose panel the window opens, and whose `/host/*` routes the TypeScript engine calls.
 const HUB: &str = "remote-spokes";
-/// `ANNOUNCED_MAX` of `desktop/renderer/world_update_keys.ts`.
-const ANNOUNCED_MAX: usize = 200;
-
-static ANNOUNCED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}@v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
-        .expect("a fixed pattern")
-});
-
-/// `sanitizeAnnounced`: well-formed keys, each once at its last position, the newest [`ANNOUNCED_MAX`].
-fn announced(raw: Option<&Value>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let keys = raw.and_then(Value::as_array).into_iter().flatten().rev();
-    for key in keys.filter_map(Value::as_str) {
-        if out.len() >= ANNOUNCED_MAX {
-            break;
-        }
-        if ANNOUNCED.is_match(key) && !out.iter().any(|k| k == key) {
-            out.push(key.to_owned());
-        }
-    }
-    out.reverse();
-    out
-}
-
 /// Whether the TypeScript engine is asked where the hub's panel opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -100,7 +72,6 @@ pub struct Plugins {
     installer: Installer,
     addons: PathBuf,
     calls: InternalCalls,
-    settings: SettingsLink,
     /// The running set changed: the engine is to be told.
     changed: Arc<Notify>,
 }
@@ -114,7 +85,7 @@ impl std::fmt::Debug for Plugins {
 impl Plugins {
     /// Nothing is read or started before a request or [`Plugins::run`].
     #[must_use]
-    pub fn new(config: Config, calls: InternalCalls, settings: SettingsLink) -> Self {
+    pub fn new(config: Config, calls: InternalCalls) -> Self {
         let Config { home, folder, env } = config;
         let desktop = folder.join("desktop");
         let resources = env
@@ -155,7 +126,6 @@ impl Plugins {
             installer,
             addons,
             calls,
-            settings,
             changed,
         }
     }
@@ -290,43 +260,6 @@ impl Plugins {
         Self::done(removed)
     }
 
-    fn update_notices(&self, body: Option<&[u8]>) -> Outcome {
-        let answer = |keys: Vec<String>| Outcome::data(&json!({ "announced": keys }));
-        let Some(body) = body else {
-            return match self.settings.values() {
-                Ok(values) => answer(announced(values.get("worldUpdatesAnnounced"))),
-                Err(e) => Outcome::failed(&e),
-            };
-        };
-        let posted = match body_json(body) {
-            Ok(posted) => posted,
-            Err(outcome) => return outcome,
-        };
-        let keys = announced(posted.get("announced"));
-        let stored = keys.clone();
-        let saved = Self::block_on(self.settings.change(move |values| {
-            values.insert("worldUpdatesAnnounced".to_owned(), stored.into());
-        }));
-        match saved {
-            Ok(()) => answer(keys),
-            Err(e) => Outcome::json(&json!({ "ok": false, "error": e.to_string() })),
-        }
-    }
-
-    fn import_world(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome {
-        // A name that is no text after decoding is refused as not a `.zip`.
-        let filename = asked
-            .filename
-            .and_then(lucid_workspace::decode_uri_component)
-            .unwrap_or_default();
-        Outcome::json(
-            &match self.installer.install_world_bytes(body, &filename, None) {
-                Ok(world) => json!({ "ok": true, "data": { "world": world } }),
-                Err(failed) => json!({ "ok": false, "error": failed.reason }),
-            },
-        )
-    }
-
     fn post(&self, path: &str, body: &[u8]) -> Outcome {
         let body = match body_json(body) {
             Ok(body) => body,
@@ -380,15 +313,6 @@ impl Plugins {
                 };
                 Outcome::data(&self.uninstall(&id, data))
             }
-            "/api/worlds/uninstall" => {
-                let world = read_installed(&self.installer.places.plugins_root, &id)
-                    .is_some_and(|p| p.manifest.kind == Kind::World);
-                Outcome::data(&if world {
-                    self.uninstall(&id, Data::Remove)
-                } else {
-                    json!({ "ok": false, "error": "that world is not installed" })
-                })
-            }
             _ => not_found(),
         }
     }
@@ -412,21 +336,8 @@ impl Local for Plugins {
         "plugins"
     }
 
-    fn body_max(&self, asked: &Asked<'_>) -> Option<(u64, Outcome)> {
-        (asked.path == "/api/worlds/import").then(|| {
-            let error = "that world package is over the size limit";
-            (
-                MAX_DOWNLOAD_BYTES,
-                Outcome::json(&json!({ "ok": false, "error": error })),
-            )
-        })
-    }
-
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome {
         match (asked.method, asked.path) {
-            (method, "/api/worlds/update-notices") => {
-                self.update_notices((method == "POST").then_some(body))
-            }
             ("GET", "/api/plugins") => self.list(),
             ("GET", "/api/plugins/license") => {
                 let id = asked.param("id").unwrap_or_default();
@@ -438,11 +349,6 @@ impl Local for Plugins {
                 })
             }
             ("GET", "/api/plugins/health") => Outcome::data(&self.healer.health().reply()),
-            ("GET", "/api/worlds") => {
-                let worlds = list_installed_worlds(&self.installer.places.plugins_root);
-                Outcome::data(&json!({ "worlds": worlds }))
-            }
-            ("POST", "/api/worlds/import") => self.import_world(asked, body),
             ("POST", path) => self.post(path, body),
             _ => not_found(),
         }

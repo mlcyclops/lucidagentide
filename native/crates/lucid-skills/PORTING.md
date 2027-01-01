@@ -13,10 +13,10 @@ commit in the last column, the one that brought the port in.
 | `desktop/guides_manifest.ts` | `3d1353b3b17b0ba3e54b950933da22ea6ac3e866` | recorded above |
 | `desktop/kgw_url_fetch.ts` | `9899ff808c7ccf9595b47cebc7c917416c56b468` | e41333d41 |
 | `desktop/plugins/mcp.ts` | `1b5540b09f351fa40e79c4b509ad20cdf9eac2e8` | with the port |
-| `desktop/plugins/install.ts` | `aa3495e40ec0e9e2852aae22edb016647ed581c4` | with the port |
+| `desktop/plugins/install.ts` | `ef236385e9607ac9803a60385090e5cafd5f74ad` | with the port |
 | `desktop/plugins/installed.ts` | `5ba9a020e36a6a3fcf8fa694bb57d7cedb31428b` | with the port |
 | `desktop/plugins/restore.ts` | `65a6bebcc539282bfff3cce6e5e0a61d5d79c790` | with the port |
-| `desktop/plugins/ledger.ts` | `9f30cab1c7853b6107a1fbb852170074253106be` | with the port |
+| `desktop/plugins/ledger.ts` | `d566059b92e8b5f418d0a2d5062ec3d4f2d037c8` | with the port |
 | `desktop/plugins/authenticode.ts` | `0dd1959e04f386104c3d1f2368efe0990c32fab2` | with the port |
 | `harness/plugins/package.ts` | `3644d776a614616a82bfd77d7e44294a1e678b4e` | with the port |
 | `harness/plugins/publisher_key.ts` | `dd670c799c17859e5dcb008731991dbf2cc48888` | with the port |

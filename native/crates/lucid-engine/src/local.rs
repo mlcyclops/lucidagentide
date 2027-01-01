@@ -92,8 +92,6 @@ pub struct Asked<'a> {
     pub query: Option<&'a str>,
     /// The `Range` header.
     pub range: Option<&'a str>,
-    /// The `x-lucid-filename` header, percent-encoded as sent.
-    pub filename: Option<&'a str>,
 }
 
 impl<'a> Asked<'a> {
@@ -105,7 +103,6 @@ impl<'a> Asked<'a> {
             path,
             query,
             range: None,
-            filename: None,
         }
     }
 

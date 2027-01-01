@@ -48,8 +48,8 @@ await L.run(async () => {
   check("it starts", started.by === "rust" && started.data.ok && await page(started.data.url!) === files["web/index.html"], started);
   const running = await listed();
   check("and is listed as running", running.one?.state === "running" && running.one.url === started.data.url, running);
-  const notices = await reply<{ announced: string[] }>("/api/worlds/update-notices", "POST", { announced: ["a-world@1.0.0", "no", 4] });
-  check("world notices are kept", notices.by === "rust" && Bun.deepEquals(notices.data.announced, ["a-world@1.0.0"]), notices);
+  const worlds = await reply<{ worlds: unknown[] }>("/api/worlds");
+  check("Agent Worlds stay the engine's", worlds.by === "typescript" && Array.isArray(worlds.data.worlds), worlds);
   const spokes = await reply<unknown>("/api/remote-spokes");
   check("the engine still answers for the hub", spokes.by === "typescript", spokes);
 
@@ -63,8 +63,6 @@ await L.run(async () => {
   check("the engine reads what Rust installed and runs it", theirs.one!.version === "1.0.0" && await page(theirs.one!.url!) === files["web/index.html"], theirs);
   const again = await reply<Done>("/api/plugins/license?id=live-web");
   check("and the same license", again.by === "typescript" && Bun.deepEquals(again.data, license.data), again);
-  const kept = await reply<{ announced: string[] }>("/api/worlds/update-notices");
-  check("and the same notices", Bun.deepEquals(kept.data, notices.data), kept);
   const gone = await reply<Done>("/api/plugins/uninstall", "POST", { id: "live-web", keepData: false });
   check("and can remove it", gone.data.ok && (await listed()).one === undefined && await page(theirs.one!.url!) === "closed", gone);
   check("the engine was told what runs", !L.log().includes("was not told what runs"));
