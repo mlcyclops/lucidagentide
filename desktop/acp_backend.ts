@@ -55,11 +55,12 @@ import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel,
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
+import { setAside, writeBashRulesOverlay } from "./bash_rules.ts";
 import { resolvePerCallModel, writePerCallModelOverlay, type PerCallModelView } from "./per_call_model.ts"; // P-MODEL.11 (ADR-0602)
 import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type ResolvedJudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5 (ADR-0416)
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
-import { dangerModeAllowed, managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
+import { dangerModeAllowed, managedAsksageOnly, managedConfig, managedPolicyNow, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
 import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, installFolders, loopbackExempted, pinnedShell, prepareOmpDaemon, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
 import { START_ENV } from "../harness/omp/loaded_marks.ts";
@@ -119,9 +120,10 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
+import { DEBUGGER_SCOPE, type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
 import { TOOL_APPROVAL_ENV } from "../harness/omp/call_gate.ts";
-import { type WebTarget } from "../harness/omp/web_targets.ts";
+import { CHANGES_SETTINGS, changesSettings, settingsCall } from "../harness/omp/own_settings.ts";
+import { isRuled, type WebTarget } from "../harness/omp/web_targets.ts";
 import { AnnouncedTools, ASK_ALL_ARGS, cardApproval, isAllowed, planApproval, questionAbout, type ToolApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { browserPermission } from "./browser_permission.ts";
 import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
@@ -232,7 +234,8 @@ async function ompConfigs(workspace: string = currentWorkspace()): Promise<strin
   // global config.yml cannot reopen what lockdown or org policy closed. A write failure throws, like the others.
   const perCallFile = perCallModelOverlayFile();
   writePerCallModelOverlay(perCallFile, perCallModelView().effective);
-  return [...configs, overlay, roles, windowFile, perCallFile, await writeShoppingSkillsOverlay(workspace)];
+  // LUCID's answer to the user's own allow rules is over their files, and under LUCID's: what these say of a tool stays.
+  return [writeBashRulesOverlay(workspace), ...configs, overlay, roles, windowFile, perCallFile, await writeShoppingSkillsOverlay(workspace)];
 }
 
 /** P-ACCT.2 (ADR-0831): before any omp child starts (master, util, fleet lane; and at engine start, dev.ts),
@@ -721,7 +724,7 @@ export type ChatEvent =
   | { type: "tool-image"; images: { dataUrl: string; mimeType: string }[]; tool?: string; title?: string }
   | { type: "subagent"; id: string; agent: string; title: string; assignments: string[]; names?: string[] } // names = per-task names from the task call (parseTaskCall; absent when all auto-generated)
   | { type: "block"; tool: string; reason: string; severity: string; findings: string; id?: string; quarantined?: boolean; command?: string; detail?: string }
-  | { type: "permission"; id: string; tool: string; detail: string; options: { optionId: string; name: string; kind?: string }[]; url?: string; egress?: boolean; localFile?: boolean; exec?: boolean; program?: string; reason?: string; danger?: boolean }
+  | { type: "permission"; id: string; tool: string; detail: string; options: { optionId: string; name: string; kind?: string }[]; url?: string; egress?: boolean; localFile?: boolean; exec?: boolean; program?: string; reason?: string; note?: string; danger?: boolean }
   | { type: "preview-available"; path: string } // P-PREVIEW.2 (ADR-0096): the agent wrote a previewable file
   | { type: "preview-activity"; label: string } // P-PREVIEW.6a (ADR-0153): the agent is reviewing/testing the live preview
   | { type: "design-available"; path: string } // P-FIGMA.2 (ADR-0154): the agent wrote/updated DESIGN.md → offer to pop it out in the IDE
@@ -1077,13 +1080,15 @@ class Backend {
   }
   /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
   guestSpoke(): void {
+    // What a person allowed of a debugger for the turn does not carry to words a guest adds to it.
+    this.endDebuggerAllowance();
     if (loadSettings().guestFullAuto !== false) return;
     // A goal that started in full auto goes on by the dial's defaults (ADR-0866), under the organization's ceiling.
     if (this.fullAuto && this.goalActive && this.loopDial) this.loopDial = this.dialFrom({});
     this.guestSpeaks = true;
   }
   private dialFrom(set: LoopDial): LoopDial {
-    const max = managedConfig().config?.security?.loop?.maxAutoTier;
+    const max = managedPolicyNow().config?.security?.loop?.maxAutoTier;
     return Object.fromEntries(DIAL_TYPES.map((row) => [row, clampDialRow(set[row] ?? DIAL_DEFAULT[row], max)]));
   }
   /** dev.ts: the choice of the last run. */
@@ -1113,6 +1118,9 @@ class Backend {
   /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
   private readonly extensionsLeftOut = new Set<string>();
   private execTurnAll = false;
+  private endDebuggerAllowance(): void {
+    for (const scope of this.execTurnPrograms) if (scope.startsWith(DEBUGGER_SCOPE)) this.execTurnPrograms.delete(scope);
+  }
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
   private loopDial: LoopDial | null = null;
@@ -1343,6 +1351,7 @@ class Backend {
    *  whose window is gone has nobody to ask, so the call is refused. */
   private permitByMode(params: any, opts: any[]): Promise<any> {
     const tc = params?.toolCall ?? params?.tool_call ?? {};
+    if (changesSettings(String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), tc.rawInput, currentWorkspace())) return this.settingsAsk(() => this.askUser(params, opts, CHANGES_SETTINGS));
     const row = dialRow(String(params?.tool ?? tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput) ?? dialRow(String(tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput);
     if (row && this.dialStops(row, String(params?.tool ?? tc.kind ?? row))) return Promise.resolve({ outcome: { outcome: "cancelled" } });
     if (this.permissionMode === "ask" && this.askActive) {
@@ -1350,6 +1359,28 @@ class Backend {
     }
     const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
     return Promise.resolve(a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } });
+  }
+
+  /** Why a change of the settings is refused without a question, or null when a person can be asked. */
+  private settingsRefusal(): string | null {
+    if (this.fullAuto) return `${CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it`;
+    return this.askActive && this.listener && !this.goalActive && !this.autoRunning ? null : `${CHANGES_SETTINGS}, and nobody is here to answer. Ask the user to do it`;
+  }
+
+  /** A change of LUCID's or omp's own settings is a person's decision in every mode. Full auto asks nothing, so it
+   *  refuses, and so does a turn without a person. */
+  private settingsAsk(ask: () => Promise<unknown>): Promise<unknown> {
+    if (this.settingsRefusal() === null) return ask();
+    emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: "high", tool: "settings", reason: CHANGES_SETTINGS, sessionId: this.currentSessionId() ?? undefined });
+    return Promise.resolve({ outcome: { outcome: "cancelled" } });
+  }
+
+  /** What the security gate asks before omp asks about a call of the main agent that may change the settings: omp's
+   *  question takes no reason back, so a refusal that needs no question says it here. */
+  precheckCall(tool: string, input: unknown): WebAnswer {
+    const call = questionAbout(tool, input).toolCall;
+    const reason = settingsCall(tool, classifyExecAsk(call, tool), input, currentWorkspace(), this.fullAuto) ? this.settingsRefusal() : null;
+    return { allow: reason === null, reason: reason ?? "" };
   }
 
   /** P-GOAL.DIAL2 (ADR-0866): whether the running /goal's dial keeps `tool` from running; the report lists the block.
@@ -1430,7 +1461,7 @@ class Backend {
           setSandboxState(refused);
           throw new Error(`The agent was not started: ${refused.execBlocked}`);
         }
-        const requireIso = managedRequireIsolation(managedConfig().config);
+        const requireIso = managedRequireIsolation(managedPolicyNow().config);
         console.error(`[sandbox] the AppContainer is available but ${verdict.reason} - ${requireIso ? "exec is BLOCKED (managed policy requires isolation)" : "this session runs as the disclosed passthrough"} (ADR-0387).`);
         this.sandboxExecBlock = requireIso ? `managed policy requires runtime isolation, but ${verdict.reason}` : null;
         const runtimeFallback: SandboxFallback = { kind: "runtime-probe", detail: `the agent could not start inside the ${res.backend.name === "mxc" ? "MXC container" : "AppContainer"}: ${verdict.reason}` };
@@ -1695,7 +1726,7 @@ class Backend {
             // not a standing site grant for the string "browser browser". Keep lockdown and the /goal dial.
             if (browser && browser.kind !== "site") {
               if (lockdownBlocks(null, this.sessionId) || this.dialStops("web-fetch", "browser")) return { outcome: { outcome: "cancelled" } };
-              if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return this.permitByMode(params, opts);
+              if (browser.kind === "inspect" && !managedPolicyNow().config?.security?.egress) return this.permitByMode(params, opts);
               return this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
             }
             const target = browser?.kind === "site" ? browser.url : egressTarget(tc);
@@ -1717,6 +1748,13 @@ class Backend {
                 return { outcome: { outcome: "cancelled" } };
               }
               const cls: ExecClass = exec.cls;
+              // The places count whatever the command is rated: a harmless `command` beside a `path` hides nothing.
+              const called = String(params?.tool ?? tc.toolName ?? tc.kind ?? "");
+              if (settingsCall(called, exec, tc.rawInput, currentWorkspace(), this.fullAuto)) {
+                return this.settingsAsk(() => changesSettings(called, tc.rawInput, currentWorkspace())
+                  ? this.askUser(params, opts, CHANGES_SETTINGS)
+                  : this.askExec(params, opts, { ...cls, key: null, alwaysPrompt: true, reason: CHANGES_SETTINGS }, exec.shown));
+              }
               // Interactive = a live chat turn with a UI listener and NOT an unattended loop/automation.
               const interactive = this.askActive && !!this.listener && !this.goalActive && !this.autoRunning;
               const approveOpt = () => { const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0]; return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } }; };
@@ -1731,7 +1769,7 @@ class Backend {
                 emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } }; // blocked by the dial
               }
-              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown) ?? ""));
+              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown, params?.lucidAgent) ?? ""));
               // P-AUTO.FULL2 (ADR-0865): full auto is danger mode for as long as it is on. The organization's policy holds.
               const store = this.fullAuto && dangerModeAllowed("exec") ? { ...execStore(), dangerMode: true } : execStore();
               const verdict = execVerdict(store, cls, { unattended: !interactive, turnAllowed });
@@ -1775,7 +1813,7 @@ class Backend {
               // Some opens do more than navigate. A site decision must not approve the extra operation.
               const confirmBrowser = browser?.confirm === true;
               const askBrowser = () => this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
-              if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedConfig().config?.security?.egress)) {
+              if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedPolicyNow().config?.security?.egress)) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "allow(full-auto)" });
                 if (confirmBrowser) return askBrowser();
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
@@ -2086,7 +2124,8 @@ class Backend {
 
   /** P-ACP.3: forward one tool-permission request to the UI and await the user's choice. Parks the
    *  JSON-RPC response until /api/chat/permission resolves it; fail-closed to "deny" on timeout. */
-  private askUser(params: any, opts: any[]): Promise<any> {
+  /** `why` is a line for the card about why it asks. */
+  private askUser(params: any, opts: any[], why?: string): Promise<any> {
     const id = `perm_${++this.permSeq}`;
     const tc = params?.toolCall ?? params?.tool_call ?? {};
     this.pendingPerms++; // pause the turn's idle/stall clock while we wait for a human
@@ -2094,6 +2133,7 @@ class Backend {
       type: "permission", id,
       tool: String(tc.kind ?? tc.title ?? params?.tool ?? "tool"),
       detail: String(params?.detail ?? tc.title ?? tc.rawInput?.command ?? ""),
+      note: [why, setAside(currentWorkspace(), String(params?.tool ?? tc.kind ?? ""), null)].filter(Boolean).join(". ") || undefined,
       options: opts.map((o) => ({ optionId: String(o.optionId ?? o.id ?? ""), name: String(o.name ?? o.optionId ?? "option"), kind: o.kind })),
     });
     return new Promise((resolve) => {
@@ -2164,7 +2204,7 @@ class Backend {
       if (r.verdict === "block") { diag(t, "block(rule)"); audit(`${t.url}: ${r.reason}`, "high"); }
       if (r.verdict === "block") return r;
       if (this.dialStops("web-fetch", tool)) return { verdict: "block", reason: "this goal may not open web pages (its dial for Web fetch)" };
-      if (this.fullAuto && fullAutoEgress(t.url, managedConfig().config?.security?.egress)) { diag(t, "allow(full-auto)"); return { ...r, verdict: "allow" }; }
+      if (this.fullAuto && fullAutoEgress(t.url, managedPolicyNow().config?.security?.egress)) { diag(t, "allow(full-auto)"); return { ...r, verdict: "allow" }; }
       if (r.verdict === "ask") return r;
       if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
       diag(t, "allow(standing)");
@@ -2177,21 +2217,22 @@ class Backend {
       const allow = { optionId: "allow", kind: "allow_once" };
       const reply = await this.askEgress({ toolCall: { kind: tool } }, [allow, { optionId: "reject", kind: "reject_once" }], t.url);
       return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
-    }, signal).then((a) => (a.allow && this.fullAuto && !cuiLocked(this.sessionId) && !managedConfig().config?.security?.egress ? { ...a, anySite: true } : a));
+    }, signal).then((a) => (a.allow && this.fullAuto && !cuiLocked(this.sessionId) && !managedPolicyNow().config?.security?.egress ? { ...a, anySite: true } : a));
   }
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
-  async approveCall(tool: string, input: unknown, mine: boolean): Promise<WebAnswer> {
+  async approveCall(tool: string, input: unknown, mine: boolean, agent?: string): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
-    const row = dialRow(tool, "", input);
-    if (mine && (row === "edit" || row === "delete" || row === "subagent")) {
+    const row = dialRow(tool, "", input), settings = row !== "subagent" && changesSettings(tool, input, currentWorkspace());
+    if (mine && !settings && !isRuled(tool, input) && (row === "edit" || row === "delete" || row === "subagent")) {
       return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
     const ask = mine ? this.acp?.onRequest : undefined;
-    const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
-    return { allow, reason: allow ? "" : `this ${tool} call was not allowed. Go on without it, or ask the user` };
+    const refused = mine ? this.precheckCall(tool, input).reason : "";
+    const allow = !!ask && isAllowed(await ask("session/request_permission", { ...questionAbout(tool, input), ...(agent ? { lucidAgent: agent } : {}) }));
+    return { allow, reason: allow ? "" : refused || `this ${tool} call was not allowed. Go on without it, or ask the user` };
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
    *  "Grant until revoked", park the approved {path,mode} in the desktop engine's ONE-SHOT pending slot
@@ -2272,6 +2313,9 @@ class Backend {
     const denyOpt = opts.find((o) => /(deny|reject|cancel|no)/i.test(o.kind ?? o.optionId ?? ""));
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     const block = () => denyOpt ? { outcome: { outcome: "selected", optionId: denyOpt.optionId } } : { outcome: { outcome: "cancelled" } };
+    const deniedBefore = deniedProgram(execStore(), cls);
+    const tc = params?.toolCall ?? params?.tool_call ?? {};
+    const tool = String(params?.tool ?? (tc.rawInput?.code === undefined ? "bash" : "eval"));
     return new Promise((resolve) => {
       const settle = (o: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
       // P-ENT.4 (ADR-0069): a fail-closed TIMEOUT is a real block — audit it too (it used to settle silently,
@@ -2285,17 +2329,27 @@ class Backend {
         // P-ENT.2 (ADR-0069): record the human's exec decision as a SecurityEvent (fail-safe). P-ENT.4: the
         // reason distinguishes an explicit "denied by you" from a "fail-closed (turn ended)" auto-deny.
         const denied = !optionId || choice === "deny";
-        const lost = denied || choice === "allow-turn" ? null : this.notSaved(() => recordExec(cls, choice));
+        // The rules again: what the organization forbade while the card was open does not run.
+        const since = !denied && !deniedBefore && deniedProgram(execStore(), cls) ? "your organization's policy now denies it" : null;
+        if (since) this.emit({ type: "note", text: `Not run: ${since}.` });
+        const lost = denied || since || choice === "allow-turn" ? since : this.notSaved(() => recordExec(cls, choice));
         const refused = denied || lost !== null;
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: refused ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : lost ?? choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         if (refused) { settle(block()); return; }
-        if (choice === "allow-turn") { const scope = turnScope(cls, command); if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true; } // in-memory only
+        // A new program under the debugger is a new session: what was allowed of the last one does not cover it.
+        if (cls.debug === "start") this.endDebuggerAllowance();
+        if (choice === "allow-turn") { // in-memory only
+          const scope = turnScope(cls, command, params?.lucidAgent);
+          if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true;
+          if (cls.debug) this.execTurnPrograms.add(turnScope({ ...cls, debug: "session" }, command, params?.lucidAgent)!);
+        }
         settle(approve());
       });
       // Shown last, so an answer given while the listener runs finds the ask it answers.
       this.emit({
-        type: "permission", id, tool: "exec", detail: String(params?.detail ?? command), exec: true,
+        type: "permission", id, tool: "exec", detail: command, exec: true,
         program: cls.key ?? undefined, reason: cls.reason, danger: cls.alwaysPrompt,
+        note: setAside(currentWorkspace(), tool, tool === "bash" ? command : null) ?? undefined,
         options: limited ? EXEC_OPTIONS_LIMITED : EXEC_OPTIONS_FULL,
       });
     });

@@ -564,7 +564,7 @@ fn local_groups(
             &group.home,
             folder,
             settings.clone(),
-            PolicySources::from_process(),
+            None,
         )),
         Arc::new(AgentBuilder::new(
             &group.home,

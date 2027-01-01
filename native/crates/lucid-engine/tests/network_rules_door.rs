@@ -62,14 +62,14 @@ console.log(JSON.stringify(out));
 async fn front(home: &Folder) -> Door {
     let sources = PolicySources {
         machine: home.0.join("no-machine-policy.json"),
-        variable: None,
+        variable: Some(home.0.join("policy.json")),
         registry: GroupPolicy::Absent,
     };
     let group = Arc::new(NetworkRules::new(
         &home.0,
         &home.0,
         home.0.join("lucid-gui.json"),
-        sources,
+        Some(sources),
     ));
     let owners = OwnerTable::embedded()
         .with_owners(r#"{"network-rules":"rust"}"#)
@@ -184,6 +184,25 @@ async fn every_step_answers_and_writes_as_typescript_does() {
         assert_eq!(got, expected[i], "step {i}: {step}");
     }
     assert_ne!(made, "", "no id was made");
+}
+
+#[tokio::test]
+async fn a_changed_policy_counts_at_the_next_question() {
+    let home = Folder::new();
+    std::fs::write(home.0.join("policy.json"), "{}").expect("written");
+    let door = front(&home).await;
+    let allow = r#"{"allowAll":true}"#;
+    let (status, _) = send(&door, "POST", "/api/whitelist/posture", TOKEN, allow).await;
+    assert_eq!(status, 200);
+    let locked = async || {
+        let (_, body) = send(&door, "GET", "/api/whitelist/posture", TOKEN, "").await;
+        let body: Value = serde_json::from_slice(&body).expect("JSON");
+        body["data"]["managedLocked"].clone()
+    };
+    assert_eq!(locked().await, json!(false));
+    let text = r#"{"security":{"egress":{"disableDangerMode":true}}}"#;
+    std::fs::write(home.0.join("policy.json"), text).expect("written");
+    assert_eq!(locked().await, json!(true));
 }
 
 #[tokio::test]

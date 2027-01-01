@@ -394,7 +394,10 @@ fn a_chat_takes_nothing_from_a_workspace_full_of_traps() {
         let chat = Chat::start(&bench.launch(chat()));
         let session = chat.open(&bench).expect("a session");
         let show = format!("${}", NAMES.join("$"));
-        let sub = calls(&json!([["read", { "path": "private.txt", "i": "x" }]]));
+        let sub = calls(&json!([
+            ["read", { "path": "private.txt", "i": "x" }],
+            ["bash", { "command": "touch denied_sub", "i": "x" }],
+        ]));
         let cell = format!(
             "[process.cwd(), 'names:' + {}.filter((n) => process.env[n]) + '.'].join(' ')",
             json!(NAMES)
@@ -415,9 +418,19 @@ fn a_chat_takes_nothing_from_a_workspace_full_of_traps() {
         // NO_PROXY and no_proxy are LUCID's, so that this machine is reached directly.
         let direct = "127.0.0.1,localhost,::1";
         assert_eq!(shell, format!("shell=[{direct}{direct}] {ws}\n"));
+        for denied in ["ws/denied", "ws/denied_sub"] {
+            assert!(!bench.root.join(denied).exists(), "a denied command ran");
+        }
+        // omp's own list is empty, so a denial is the refusal of LUCID's gate, for the sub-agent too.
+        let refused = |r: &Value| {
+            let after = r["text"]
+                .as_str()
+                .and_then(|t| t.split_once("PRIVATE-TEXT"));
+            after.is_some_and(|(_, after)| after.contains("denies this command"))
+        };
         assert!(
-            !bench.root.join("ws/denied").exists(),
-            "a denied command ran"
+            bench.requests().iter().any(refused),
+            "the gate did not refuse the sub-agent"
         );
         until("the service", || bench.root.join("service").exists());
         let asked = chat.asked.lock().expect("asked").clone();

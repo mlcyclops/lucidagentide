@@ -45,6 +45,10 @@ struct Rule {
 }
 
 impl Judge for Rule {
+    fn denied_now(&self, command: &Command) -> bool {
+        command.reason == "forbidden while the card is open"
+    }
+
     fn judge(&self, request: Request<'_>) -> Verdict {
         let allow = || Verdict::Allow {
             reason: "the table".into(),
@@ -751,6 +755,108 @@ fn allowing_the_turn_for_a_compound_command_covers_its_programs_and_reach_and_no
         .filter(|(_, how)| *how == Decided::Turn)
         .count();
     assert_eq!(by_turn, 3);
+}
+
+#[test]
+fn a_debugger_allowed_for_the_turn_is_asked_about_again_once_it_starts_another_program() {
+    let debug = |id: &str, line: &str, action: &str| {
+        json!({ "permission": { "toolCallId": id, "title": "debug", "kind": "execute", "toolName": "debug",
+            "rawInput": { "command": line, "action": action } } })
+    };
+    let steps = [
+        debug("c1", "start a", "launch"),
+        debug("c2", "evaluate a", "evaluate"),
+        debug("c3", "break a", "set_breakpoint"),
+        debug("c4", "start b", "launch"),
+        debug("c5", "evaluate b", "evaluate"),
+    ];
+    let rule = Rule {
+        judged: json!({}),
+        ..Rule::default()
+    };
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            lines.push(line(question).to_owned());
+            let choice = if lines.len() == 1 {
+                "exec:allow-turn"
+            } else {
+                "exec:allow-once"
+            };
+            assert!(bench.turns.answer(&question.id, Some(choice)));
+        }
+    });
+    assert_eq!(lines, ["start a", "start b", "evaluate b"]);
+}
+
+#[test]
+fn in_an_allowed_debugger_what_starts_a_program_is_asked_about_each_time() {
+    let debug = |id: &str, line: &str, mut input: Value| {
+        input["command"] = line.into();
+        json!({ "permission": { "toolCallId": id, "title": "debug", "kind": "execute", "toolName": "debug",
+            "rawInput": input } })
+    };
+    let evaluate = |id: &str, line: &str, expression: &str| {
+        debug(
+            id,
+            line,
+            json!({ "action": "evaluate", "expression": expression }),
+        )
+    };
+    let steps = [
+        debug("c1", "start", json!({ "action": "launch" })),
+        evaluate("c2", "compare", "a->b != 1"),
+        evaluate("c3", "shell", "shell touch x"),
+        debug("c4", "own", json!({ "action": "custom_request" })),
+        evaluate("c5", "python", "python import os"),
+        evaluate("c6", "pipe", "pipe p 1 | sh"),
+        evaluate("c7", "function", "p $_shell(\"touch x\")"),
+        evaluate("c8", "text", "eval \"%s touch x\", \"shell\""),
+        evaluate("c9", "member", "c.d"),
+    ];
+    let rule = Rule {
+        judged: json!({}),
+        ..Rule::default()
+    };
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            lines.push(line(question).to_owned());
+            let choice = if lines.len() == 1 {
+                "exec:allow-turn"
+            } else {
+                "exec:allow-once"
+            };
+            assert!(bench.turns.answer(&question.id, Some(choice)));
+        }
+    });
+    assert_eq!(
+        lines,
+        [
+            "start", "shell", "own", "python", "pipe", "function", "text"
+        ]
+    );
+}
+
+#[test]
+fn what_the_organization_forbids_while_the_card_is_open_does_not_run() {
+    let rule = Rule {
+        judged: json!({ "make": { "reason": "forbidden while the card is open" } }),
+        ..Rule::default()
+    };
+    let bench = Bench::new(
+        &json!({ "Q": [command("c1", "make")] }),
+        Limits::default(),
+        rule,
+    );
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            assert!(bench.turns.answer(&question.id, Some("exec:allow-once")));
+        }
+    });
+    assert_eq!(bench.replies(), [selected("reject_once")]);
 }
 
 #[test]

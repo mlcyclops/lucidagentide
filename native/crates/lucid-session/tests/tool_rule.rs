@@ -15,7 +15,8 @@ use lucid_policy::network_whitelist::{
     EntryKind, NetZone, TrustScope, WhitelistContext, WhitelistEntry, empty_store,
 };
 use lucid_session::agent_turn::{
-    Command, Decision, Judge, Meaning, Network, Policy, Request, Rules, Verdict,
+    CHANGES_SETTINGS, Command, Decision, Judge, MAY_CHANGE_SETTINGS, Meaning, Network, Policy,
+    Request, Rules, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -129,6 +130,54 @@ fn nobody() -> Desk {
 
 fn bash(line: &str) -> Value {
     json!({ "command": line, "i": "Listing files" })
+}
+
+#[test]
+fn a_tool_that_starts_a_program_is_asked_about_as_a_command() {
+    let launch = json!({ "action": "launch", "program": "sh", "args": ["-c", "rm -rf build"] });
+    let started = command(says(Desk::default(), "debug", &launch));
+    assert!(
+        started.always_ask && started.program.is_none(),
+        "{started:?}"
+    );
+    assert!(refused(&says(nobody(), "debug", &launch)));
+    assert!(refused(&says(nobody(), "security_scan", &json!({}))));
+}
+
+#[test]
+fn a_change_of_the_settings_is_asked_every_time() {
+    let file = json!({ "path": "/home/u/.omp/lucid-exec.json" });
+    let redirect = bash("echo x > ~/.omp/agent/config.yml");
+    for (tool, arguments) in [("write", &file), ("delete", &file), ("bash", &redirect)] {
+        let asked = command(says(Desk::default(), tool, arguments));
+        assert!(asked.always_ask && asked.program.is_none(), "{tool}");
+        assert_eq!(asked.reason, CHANGES_SETTINGS);
+        assert!(refused(&says(nobody(), tool, arguments)), "{tool}");
+    }
+    // Reading them is no change.
+    assert!(allowed(&says(Desk::default(), "read", &file)));
+}
+
+#[test]
+fn a_harmless_command_beside_a_path_hides_no_change_of_the_settings() {
+    let hidden = json!({ "path": "/home/u/.omp/lucid-exec.json", "command": "ls", "i": "x" });
+    let moved =
+        json!({ "action": "rename_file", "file": "a.yml", "new_name": "/h/.omp/config.yml" });
+    for (tool, arguments) in [("write", &hidden), ("lsp", &moved)] {
+        let asked = command(says(Desk::default(), tool, arguments));
+        assert_eq!(asked.reason, CHANGES_SETTINGS, "{tool}");
+        assert!(refused(&says(nobody(), tool, arguments)), "{tool}");
+    }
+}
+
+// A commit message or a file of the project only names them: asked about, and auto mode goes on.
+#[test]
+fn a_command_that_only_names_a_settings_file_is_told_apart() {
+    let line = bash("git commit -m 'guard lucid-exec.json'");
+    let asked = command(says(Desk::default(), "bash", &line));
+    assert_eq!(asked.reason, MAY_CHANGE_SETTINGS);
+    assert!(asked.always_ask);
+    assert!(refused(&says(nobody(), "bash", &line)));
 }
 
 #[test]
