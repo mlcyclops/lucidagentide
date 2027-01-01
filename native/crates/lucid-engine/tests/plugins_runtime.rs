@@ -660,10 +660,14 @@ async fn a_web_plugin_is_served_from_its_root_only() {
     assert_eq!(body, "method not allowed");
 
     runtime.stop(&id, StopBy::Engine).await.expect("stops");
-    assert!(
-        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
-        "the port is let go"
-    );
+    // The port is let go. Waited for: on macOS a program that another test starts while the server is made keeps
+    // its socket until that program ends.
+    until(|| {
+        std::net::TcpListener::bind(("127.0.0.1", port))
+            .is_ok()
+            .then_some(())
+    })
+    .await;
     assert_eq!(runtime.start(&id).await, Ok(url));
     runtime.stop_all().await;
 }

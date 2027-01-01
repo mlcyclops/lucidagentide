@@ -98,6 +98,7 @@ impl Tree {
     /// The program could not be started, or on Windows could not be held in its job: it then does not run.
     pub(super) fn spawn(launch: &Launch) -> io::Result<(Self, Output)> {
         let mut command = command(launch);
+        let _one = super::sockets_and_programs();
         #[cfg(unix)]
         {
             let mut child = OwnedChild::spawn(&mut command)?;

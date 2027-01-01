@@ -44,6 +44,7 @@ pub fn preferred_port(id: &str) -> u16 {
 
 /// Whether nothing listens on the loopback `port`.
 pub fn port_free(port: u16) -> bool {
+    let _one = super::sockets_and_programs();
     TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
