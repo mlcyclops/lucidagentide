@@ -13,9 +13,6 @@ const EMBEDDED: &str = include_str!("../../../../docs/parity/engine-owners.json"
 
 /// Chat, agents and what shares memory with them (`BOUND` in `desktop/engine_owners.ts`).
 const BOUND: &str = "center";
-/// The engine needs the part of a sender when it gives this one up (`docs/parity/settings-path.md`), and this program
-/// cannot give it that yet.
-const SETTINGS: &str = "settings";
 
 /// An engine that can own a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -234,11 +231,9 @@ impl OwnerTable {
             })?;
             group.owner = owner;
         }
-        let bound = |g: &&Group| [BOUND, SETTINGS].contains(&g.name()) && g.owner == Owner::Rust;
-        if let Some(group) = table.groups.iter().find(bound) {
+        if table.is_ours(BOUND) {
             return Err(serde_json::Error::custom(format!(
-                "the TypeScript engine cannot run without the group {:?} yet",
-                group.name
+                "the TypeScript engine cannot run without the group {BOUND:?} yet"
             )));
         }
         Ok(table)
@@ -263,6 +258,13 @@ impl OwnerTable {
                 .collect::<BTreeMap<_, _>>()
         };
         owners(self) == owners(other)
+    }
+
+    /// Whether this program owns the group.
+    pub fn is_ours(&self, group: &str) -> bool {
+        self.groups
+            .iter()
+            .any(|g| g.name == group && g.owner == Owner::Rust)
     }
 
     /// Every group.
@@ -385,7 +387,6 @@ mod tests {
             r#"{ "skills": "nobody" }"#,
             r#"{ "skills": null }"#,
             r#"{ "center": "rust" }"#,
-            r#"{ "settings": "rust" }"#,
         ] {
             assert!(t.with_owners(refused).is_err(), "{refused}");
         }

@@ -68,8 +68,8 @@ export type VaultCustody = VaultBackendKind | "plaintext-file";
 export type VaultState = "ok" | "unavailable" | "unreadable";
 export interface VaultStatus { custody: VaultCustody; state: VaultState; detail?: string }
 
-/** Why a master key is not in hand. `absent` = no record exists (safe to create one); `unavailable` = the
- *  backend cannot be reached; `unreadable` = a record may exist but could not be read (never replace it), and
+/** Why a master key is not in hand. `absent` = no record exists (safe to create one); `unavailable` = this
+ *  machine has no key store; `unreadable` = a record may exist but could not be read (never replace it), and
  *  `slow` = because the backend has not answered yet. */
 export interface MasterMiss { missing: "absent" | "unavailable" | "unreadable"; detail?: string; slow?: boolean }
 export type MasterRead = Buffer | MasterMiss;
@@ -400,12 +400,18 @@ type KeySteps = Generator<ToolCall, MasterRead, ToolResult>;
 /** A tool that has not answered in time says nothing about the record: it is neither absent nor out of reach. */
 const slowMiss = (detail: string): MasterMiss => ({ missing: "unreadable", slow: true, detail });
 const NOT_ANSWERED = "The keyring has not answered yet";
+/** What secret-tool says in English where nothing on this machine keeps secrets: no session bus, or no program on it that
+ *  offers the Secret Service. Any other failure may be a keyring that refuses. */
+const NO_SERVICE = ["Cannot autolaunch D-Bus", "Cannot spawn a message bus", "Could not connect: No such file or directory", "org.freedesktop.secrets was not provided by any .service files"];
+/** Why a tool gave no answer: only one that is not there says that the machine has no key store. */
+const failed = (tool: string, error: string): MasterMiss => ({ missing: error === "ENOENT" ? "unavailable" : "unreadable", detail: `${tool}: ${error}` });
+const inEnglish = () => ({ ...process.env, LC_ALL: "C" });
 
 function readNow(steps: KeySteps): MasterRead {
   for (let s = steps.next(); ; ) {
     if (s.done) return s.value;
     const { bin, args } = s.value;
-    const r = spawnSync(bin, args, { encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+    const r = spawnSync(bin, args, { encoding: "utf8", timeout: SPAWN_TIMEOUT_MS, env: inEnglish() });
     const error = r.error ? errCode(r.error) ?? r.error.message : undefined;
     if (error === "ETIMEDOUT") return slowMiss(NOT_ANSWERED);
     s = steps.next({ status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(error ? { error } : {}) });
@@ -414,7 +420,7 @@ function readNow(steps: KeySteps): MasterRead {
 /** One call of a tool without holding the event loop. `input` goes to its stdin. */
 async function toolLater({ bin, args }: ToolCall, limitMs: number, input?: string): Promise<ToolResult> {
   const done = Promise.withResolvers<ToolResult>();
-  const child = spawn(bin, args, { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+  const child = spawn(bin, args, { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: inEnglish() });
   let stdout = "", stderr = "";
   child.stdout!.setEncoding("utf8").on("data", (t: string) => { stdout += t; });
   child.stderr!.setEncoding("utf8").on("data", (t: string) => { stderr += t; });
@@ -444,7 +450,7 @@ function keychainStore(dir: string): OsKeyStore | null {
   const account = accountFor(dir);
   function* steps(): KeySteps {
     const r = yield { bin: SECURITY_BIN, args: ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"] };
-    if (r.error) return { missing: "unavailable", detail: `security: ${r.error}` };
+    if (r.error) return failed("security", r.error);
     if (r.status === 44) return { missing: "absent" }; // errSecItemNotFound
     if (r.status !== 0) return { missing: "unreadable", detail: `security exited ${r.status}: ${r.stderr.trim().slice(0, 120)}` };
     return decodeKey(r.stdout);
@@ -471,7 +477,7 @@ function libsecretStore(dir: string): OsKeyStore {
   function* steps(): KeySteps {
     const lookup = { bin: "secret-tool", args: ["lookup", "service", LIBSECRET_SERVICE, "account", account] };
     const r = yield lookup;
-    if (r.error) return { missing: "unavailable", detail: `secret-tool: ${r.error}` };
+    if (r.error) return failed("secret-tool", r.error);
     const stderr = r.stderr.trim();
     if (r.status === 0 && r.stdout.trim()) return decodeKey(r.stdout);
     if (r.status === 1 && !stderr) {
@@ -479,13 +485,14 @@ function libsecretStore(dir: string): OsKeyStore {
       // exit 1 alone never proves absence (security review VAULT-MASTER-RECREATE). `search --unlock`
       // asks to unlock and lists matching items, locked or not: none listed is the only "absent".
       const s = yield { bin: "secret-tool", args: ["search", "--unlock", "service", LIBSECRET_SERVICE, "account", account] };
-      if (s.error || s.status !== 0) return { missing: "unavailable", detail: `secret-tool search: ${s.error ?? `exited ${s.status}: ${s.stderr.trim().slice(0, 120)}`}` };
+      if (s.error || s.status !== 0) return failed("secret-tool search", s.error ?? `exited ${s.status}: ${s.stderr.trim().slice(0, 120)}`);
       if (!s.stdout.trim()) return { missing: "absent" };
       const again = yield lookup;
       if (!again.error && again.status === 0 && again.stdout.trim()) return decodeKey(again.stdout);
       return { missing: "unreadable", detail: "the Secret Service holds the master key item but it is locked (the keyring unlock was dismissed?)" };
     }
-    return { missing: "unavailable", detail: `secret-tool exited ${r.status}${stderr ? `: ${stderr.slice(0, 120)}` : ""}` };
+    const none = NO_SERVICE.some((said) => stderr.includes(said));
+    return { missing: none ? "unavailable" : "unreadable", detail: `secret-tool exited ${r.status}${stderr ? `: ${stderr.slice(0, 120)}` : ""}` };
   }
   const store = ["store", "--label=LUCID engine vault", "service", LIBSECRET_SERVICE, "account", account];
   return {
@@ -902,8 +909,8 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
 }
 
 /** Custody of the vault for a directory, for the Settings note and the logs. `ok` means secrets are (or
- *  on the next save will be) sealed by the OS backend. Without a secrets file, a backend that cannot be
- *  reached reports `unavailable` (nothing is lost; saves stay in the user-only file). */
+ *  on the next save will be) sealed by the OS backend. `unavailable`: this machine has no key store at all, and saves
+ *  stay in the user-only file. A key store that refuses or is silent is `unreadable`: a secret is not saved then. */
 export function vaultStatus(vaultDir: string): VaultStatus {
   if (typeof Bun === "undefined") return NO_BUN;
   const dir = resolve(vaultDir);
@@ -925,7 +932,7 @@ export function vaultStatus(vaultDir: string): VaultStatus {
     try { sealed = sealedFilesIn(dir); } catch (e) { return { custody: store.kind, state: "unreadable", detail: String((e as Error)?.message ?? e).slice(0, 160) }; }
     return sealed.length ? { custody: store.kind, state: "unreadable", detail: `${MASTER_MISSING} (${sealed.join(", ")})` } : { custody: store.kind, state: "ok" };
   }
-  if (m.slow) return { custody: store.kind, state: "unreadable", detail: m.detail };
+  if (m.missing === "unreadable") return { custody: store.kind, state: "unreadable", detail: m.detail };
   return { custody: "plaintext-file", state: "unavailable", detail: m.detail ?? `master key ${m.missing}` };
 }
 

@@ -186,6 +186,45 @@ describe("an unreadable vault", () => {
   });
 });
 
+describe("a key store that refuses", () => {
+  const refuses = () => _setVaultBackendForTest(() => ({ kind: "libsecret", read: () => ({ missing: "unreadable", detail: "locked" }), create: () => false }));
+
+  test("a new secret is not saved, and everything else is", () => {
+    const { file } = scratch();
+    refuses();
+    expect(() => setKey("LUCID_VAULT_TEST_KEY", "sk-new-5555")).toThrow(/unreadable \(locked\)/);
+    expect(existsSync(file)).toBe(false);
+    setDeveloperMode(true);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ developerMode: true });
+  });
+
+  test("secrets that the file holds already stay in it", () => {
+    const { file } = scratch();
+    writeFileSync(file, JSON.stringify(LEGACY));
+    refuses();
+    setDeveloperMode(true);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...LEGACY, developerMode: true });
+    expect(() => setKey("LUCID_VAULT_TEST_KEY", "sk-new-5555")).toThrow(/unreadable/);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...LEGACY, developerMode: true });
+  });
+
+  test("settings that were loaded while the vault opened do not bring its secrets into the file", () => {
+    const { file } = scratch();
+    const key = randomBytes(32);
+    useFakeStore(key);
+    setKey("LUCID_VAULT_TEST_KEY", "sk-sealed-6666");
+    const s = load();
+    expect(s.keys?.LUCID_VAULT_TEST_KEY).toBe("sk-sealed-6666");
+    refuses();
+    s.developerMode = true;
+    quiet(() => save(s));
+    expect(readFileSync(file, "utf8")).toContain("developerMode");
+    expect(readFileSync(file, "utf8")).not.toContain("sk-sealed-6666");
+    useFakeStore(key);
+    expect(load().keys?.LUCID_VAULT_TEST_KEY).toBe("sk-sealed-6666");
+  });
+});
+
 describe("a secret and the address it was entered for", () => {
   test("an MCP server saved with a new address and no token has none, also while the vault cannot be read", () => {
     scratch();

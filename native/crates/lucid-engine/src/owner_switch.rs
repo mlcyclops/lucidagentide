@@ -50,6 +50,7 @@ const SHARED: &[&str] = &[
     "skills",
     "voice",
     "reports",
+    "settings",
     "fleet-boards",
     "code-graph",
 ];
@@ -98,10 +99,7 @@ impl Guards {
     ) -> Option<Guard> {
         let guard = timeout(wait, Arc::clone(&self.0).read_owned()).await.ok()?;
         // Asked with the guard held, so that no change comes in between.
-        let ours = served
-            .borrow()
-            .groups()
-            .any(|g| g.name() == group && g.owner() == Owner::Rust);
+        let ours = served.borrow().is_ours(group);
         ours.then_some(Guard(guard))
     }
 

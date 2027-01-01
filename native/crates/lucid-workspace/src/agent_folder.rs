@@ -276,7 +276,8 @@ pub fn real_path(p: &str) -> io::Result<String> {
 }
 
 /// Windows' `canonicalize` answers in the `\\?\` form; comparisons want the usual one.
-fn plain(p: String) -> String {
+#[must_use]
+pub fn plain(p: String) -> String {
     if !cfg!(windows) {
         return p;
     }

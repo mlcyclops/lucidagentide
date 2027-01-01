@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lucid_base::port_guard::HealthVerdict;
-use lucid_settings::role::ROLE_ENV;
+use lucid_settings::owner::ROUTE;
+use lucid_settings::role::{OWNER_HOST_ENV, OWNER_URL_ENV, ROLE_ENV};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, BufReader,
 };
@@ -179,7 +180,8 @@ impl fmt::Debug for HandOver {
 }
 
 /// Starts `engine` and tells it what only it may know, as one line on its standard input. The one place that does.
-/// `secret` is this start's own. With a settings token the engine owns the settings file.
+/// `secret` is this start's own. With a settings token the engine owns the settings file, or sends its changes to this
+/// program when `owners` gives this one the group.
 fn hand_over(
     mut engine: Command,
     what: &HandOver,
@@ -191,8 +193,14 @@ fn hand_over(
     for token in TOKENS {
         engine.env_remove(token);
     }
-    // It writes the settings file and takes the changes of the others (`docs/parity/settings-path.md`).
-    if what.told.settings_token.is_some() {
+    // One of the two writes the settings file and takes the changes of the others (`docs/parity/settings-path.md`).
+    engine.env_remove(OWNER_URL_ENV).env_remove(OWNER_HOST_ENV);
+    if owners.is_ours("settings") {
+        let port = what.public_port;
+        engine
+            .env(ROLE_ENV, "sender")
+            .env(OWNER_URL_ENV, format!("http://127.0.0.1:{port}{ROUTE}"));
+    } else if what.told.settings_token.is_some() {
         engine.env(ROLE_ENV, "owner");
     }
     let mut child = engine

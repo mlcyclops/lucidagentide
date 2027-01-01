@@ -296,7 +296,10 @@ impl Switcher {
             restoring_toast(ctx);
             return;
         }
-        if row(list, id).is_some_and(|r| r.imported) {
+        let clicked = row(list, id);
+        if let Some(why) = clicked.and_then(SessionRow::why_closed) {
+            ctx.toast(ToastOpts::new("This session can't be opened", why).tone(ToastTone::Warn));
+        } else if clicked.is_some_and(|r| r.imported) {
             self.begin();
             self.dialog = Some(Dialog::Consent { id: id.to_owned() });
         } else {

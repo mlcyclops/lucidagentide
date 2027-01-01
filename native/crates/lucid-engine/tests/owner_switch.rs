@@ -157,7 +157,7 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 #[cfg(unix)]
@@ -300,7 +300,6 @@ async fn owners_that_cannot_be_used_stop_the_start() {
         (Some(r#"{ "games": "rust" }"#), "there is no group"),
         (Some(r#"{ "skills": "nobody" }"#), "unknown variant"),
         (Some(r#"{ "center": "rust" }"#), "cannot run without"),
-        (Some(r#"{ "settings": "rust" }"#), "cannot run without"),
     ] {
         if let Some(text) = text {
             std::fs::write(file, text).expect("written");
@@ -474,7 +473,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "fleet-boards": "typescript", "code-graph": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -1457,7 +1456,8 @@ async fn a_brief_the_picker_and_the_podcast_end_before_their_group_goes() {
         workspace(&data.0);
         let hold = data.0.join("hold");
         std::fs::write(&hold, "").expect("written");
-        let owners = r#"{ "reports": "rust" }"#;
+        // The engine names the saved keys, so the settings are its own.
+        let owners = r#"{ "reports": "rust", "settings": "typescript" }"#;
         let mut front = Front::start(&data.0, "a", free_port(), owners).await;
         front.up(1).await;
         let mut client = connect_when_up(front.addr).await;
@@ -2172,6 +2172,8 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         "/internal/security/event",
         "/internal/command/event",
         "/internal/skills/discover",
+        "/internal/history/live",
+        "/internal/history/steps",
         "/x/../internal/session",
         "/%2e/internal/session",
     ] {

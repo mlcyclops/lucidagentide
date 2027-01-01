@@ -1087,3 +1087,49 @@ fn a_full_disk_is_failed_and_changes_nothing() {
     assert_eq!(told(&post(&owner, &theme("m", "copy", "b"))), "200 done");
     assert_eq!(scratch.others(), [format!("lucid-gui.json.corrupt-{NOW}")]);
 }
+
+#[test]
+fn a_machine_that_can_keep_no_vault_has_its_secrets_in_the_file() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"keys":{"A":"a"},"mcpServers":[{"id":"a","token":"t","url":"u"}]}"#);
+    let vault = Arc::new(MemoryVault::default());
+    vault.absent.store(true, Ordering::SeqCst);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    let save = |change: &dyn Fn(&mut Settings)| owner.update(change).expect("saved");
+    save(&|settings| {
+        settings.values["keys"] = json!({"B": "b"});
+        settings.values["mcpServers"]
+            .as_array_mut()
+            .expect("a list")
+            .push(json!({"id": "b", "token": "s", "tokenRef": "", "enabled": true}));
+        settings
+            .values
+            .insert("collabTurnCredential".into(), json!("c"));
+    });
+    let first = json!({"id": "a", "token": "t", "url": "u"});
+    let second = json!({"id": "b", "token": "s", "enabled": true});
+    assert_eq!(
+        scratch.json(),
+        json!({"keys": {"B": "b"}, "mcpServers": [first, second], "collabTurnCredential": "c"})
+    );
+    assert_eq!(
+        owner.load().expect("loaded").values,
+        *scratch.json().as_object().expect("an object")
+    );
+    // A secret does not go along to a new address, also when another one is stored in the same save.
+    save(&|settings| {
+        server(settings)["url"] = json!("elsewhere");
+        settings.values["keys"] = json!({});
+    });
+    let first = json!({"id": "a", "url": "elsewhere", "tokenRef": ""});
+    assert_eq!(scratch.json()["mcpServers"], json!([first, second]));
+    // Once there is a vault they move.
+    vault.absent.store(false, Ordering::SeqCst);
+    owner.load().expect("loaded");
+    assert!(!has_secret(&scratch.json()["mcpServers"][1]));
+    assert_eq!(vault.names(), ["mcp:b", "turn:credential"]);
+}
+
+fn has_secret(server: &Value) -> bool {
+    server.get("token").is_some()
+}

@@ -6,7 +6,7 @@
 use std::fmt;
 
 use crate::change::{Object, diff};
-use crate::vault_names::{TakenOut, VaultError, has_plain, take_out, without_names};
+use crate::vault_names::{TakenOut, VaultError, has_plain, take_out, with_plain, without_names};
 use crate::{FileError, json};
 
 /// The settings with their secrets filled in (`keys`, `accounts.*[].key`, `mcpServers[].token`,
@@ -64,6 +64,21 @@ impl Settings {
         let taken = take_out(&self.values, &loaded.file, &loaded.shown)
             .map_err(|_| SaveError::EntryWithoutId)?;
         Ok((loaded.file, taken))
+    }
+
+    /// Whether a save of these settings would store or take away a secret.
+    pub(crate) fn changes_a_secret(&self) -> bool {
+        self.loaded.as_ref().is_some_and(|l| {
+            take_out(&self.values, &l.file, &l.shown)
+                .is_ok_and(|t| !t.entries.is_empty() || !t.keys.is_empty())
+        })
+    }
+
+    /// [`Self::take_out`] for a file that keeps the secrets itself.
+    pub(crate) fn keep_in(self) -> Result<(Object, Object), SaveError> {
+        let values = self.values.clone();
+        let (loaded, taken) = self.take_out()?;
+        Ok((loaded, with_plain(&values, &taken)))
     }
 
     /// Sets back what differs between `before` and `after`, where these settings still hold the value of `after`.

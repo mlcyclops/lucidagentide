@@ -12,9 +12,16 @@ use std::sync::Arc;
 
 use common::{Conn, Door, Folder, SmallEngine, bun, door_with, up};
 use lucid_engine::goals::GoalReads;
+use lucid_engine::internal::InternalCalls;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
+use lucid_engine::settings::{self, SettingsGroup};
+use lucid_engine::workspace::Workspace;
+use lucid_policy::managed_config::PolicySources;
+use lucid_vault::engine_vault::EngineVault;
+use lucid_vault::fips_crypto::{FipsCrypto, FipsPolicy};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
 
@@ -224,6 +231,67 @@ async fn every_read_is_that_of_typescript() {
         theirs[8]["data"]["branches"].as_array().map(Vec::len),
         Some(2)
     );
+}
+
+/// The TypeScript engine refuses to name the saved keys while this program owns the settings, and git runs only when
+/// their names are known.
+#[tokio::test]
+async fn git_runs_while_this_program_owns_the_settings() {
+    let (home, place) = (Folder::new(), Folder::new());
+    let ws = place.0.join("ws");
+    workspace(&ws);
+    let file = home.0.join("lucid-gui.json");
+    std::fs::write(&file, json!({ "workspace": ws }).to_string()).expect("written");
+    let env = HashMap::from([("PATH".to_owned(), std::env::var("PATH").expect("a PATH"))]);
+    let engine = SmallEngine::start(|mut c: Conn| async move {
+        while let Some(head) = c.head().await {
+            let _ = c.body(&head).await;
+            c.send("HTTP/1.1 409 Conflict\r\nContent-Length: 2\r\n\r\n{}")
+                .await;
+        }
+    })
+    .await;
+    let (_state, state) = watch::channel(up(engine.addr));
+    let settings = Arc::new(SettingsGroup::new(
+        settings::Config {
+            home: home.0.clone(),
+            settings: file.clone(),
+            before: None,
+            vault: EngineVault::with_store(
+                &home.0.join("vault"),
+                Arc::new(FipsCrypto::probe(FipsPolicy::new(None, None, None))),
+                None,
+            ),
+            env: env.clone(),
+            workspace: Workspace::new(home.0.clone(), home.0.clone(), file.clone()),
+            policy: PolicySources::from_process(),
+            ui_token: TOKEN.to_owned(),
+            settings_token: "s".repeat(32),
+            vault_token: String::new(),
+        },
+        InternalCalls::new(state, 1, "internal"),
+    ));
+    let current = async |owner: &str| {
+        let reads = GoalReads::new(&home.0, &home.0, file.clone(), env.clone());
+        let owners = format!(r#"{{ "goal-reads": "rust", "settings": "{owner}" }}"#);
+        let owners = OwnerTable::embedded()
+            .with_owners(&owners)
+            .expect("a table");
+        let door = door_with(up(engine.addr), owners, Limits::default(), |door| {
+            door.with_settings(Arc::clone(&settings))
+                .with_locals(TOKEN.to_owned(), vec![Arc::new(reads)])
+        })
+        .await;
+        let request = format!(
+            "GET /api/goal/scopes HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {TOKEN}\r\n\r\n",
+            door.addr
+        );
+        let (_, _, body) = Conn::open(door.addr).await.ask(request).await;
+        let body: Value = serde_json::from_slice(&body).expect("JSON");
+        body["data"]["current"].clone()
+    };
+    assert_eq!(current("rust").await, "main");
+    assert_eq!(current("typescript").await, "", "this engine names none");
 }
 
 #[tokio::test]

@@ -818,7 +818,7 @@ applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds,
   if (damaged) console.error(`[policy] the company policy at ${damaged} cannot be read (${reason}); the strictest settings apply until the administrator repairs it and LUCID is restarted`);
   if (ignoredVariablePath) console.error(`[policy] ${ignoredVariablePath} (LUCID_MANAGED_CONFIG) is not used: the machine policy file or Group Policy is the policy on this computer`);
 }
-if (owns("settings") && loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
+if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
 
 // P-COLLAB.3 (ADR-0192): the one live-share host for this backend. Real deps: a CollabSocket over the
 // authorized relay (self-hosted default; public opt-in), the current session's metadata for the welcome
@@ -3306,6 +3306,14 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   skillNames: skillNamesInUse,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
+  liveSessions: () => ({
+    appVersion: APP_VERSION,
+    sessionId: backend.currentSessionId() ?? null,
+    busy: backend.switchBlocker() !== null,
+    driven: fleet.promotedLane()?.sessionId ?? null,
+    lanes: fleet.owners().map(({ id, name, sessionId, status }) => ({ id, name, sessionId, status })),
+  }),
+  sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()
     ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
     ?? (jobScheduler.running().length ? "a scheduled job is running" : null)
@@ -3762,7 +3770,7 @@ return Bun.serve({
       // P10.3: live rate-limit probe for API-KEY providers (opt-in). GET returns probed limits
       // (cached 5 min; [] when off); POST {enabled} flips the opt-in.
       if (p === "/api/ratelimits") {
-        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); return json({ ok: true, data: setRateLimitProbe(!!b.enabled) }); }
+        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); setRateLimitProbe(!!b.enabled); await settingsSaved(); return json({ ok: true, data: { enabled: !!b.enabled } }); }
         // CUI lockdown: no direct-provider turns run, so the probe (a keyed request to api.anthropic.com /
         // api.openai.com) has nothing to measure and is not sent.
         const probeLocked = asksageOnly() || managedAsksageOnly();
@@ -6467,19 +6475,29 @@ return Bun.serve({
       // usable embedder resolves right now (config complete + any needed secret present in the child env).
       if (p === "/api/embeddings-config") {
         if (req.method === "POST") {
-          const b = await readBody<{ config?: unknown }>(req);
+          const b = await readBody<{ config?: unknown; confirmOrigin?: unknown; confirmVaultRef?: unknown }>(req);
           const c = b.config as Record<string, unknown> | null;
           if (c === null) { setEmbeddingsConfig(null); await settingsSaved(); return json({ ok: true, data: { config: null, active: false } }); }
           if (!c || typeof c.baseUrl !== "string" || typeof c.model !== "string" || !c.baseUrl.trim() || !c.model.trim())
             return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder(), error: "Base URL and model are required." } });
           const authKind = c.authKind === "bearer" || c.authKind === "apikey" ? c.authKind : "none";
-          setEmbeddingsConfig({
+          const next = {
             enabled: c.enabled !== false,
             baseUrl: c.baseUrl.trim(), model: c.model.trim(),
             dim: Math.max(1, Math.floor(Number(c.dim) || 0)),
             authKind, headerName: typeof c.headerName === "string" ? c.headerName : undefined,
             vaultRef: typeof c.vaultRef === "string" ? c.vaultRef : undefined,
-          });
+          } as const;
+          try {
+            setEmbeddingsConfig(next, {
+              confirmOrigin: typeof b.confirmOrigin === "string" ? b.confirmOrigin : undefined,
+              confirmVaultRef: typeof b.confirmVaultRef === "string" ? b.confirmVaultRef : undefined,
+            });
+          } catch (e) {
+            if (!(e instanceof HostConfirmRequired)) throw e;
+            const { origin, vaultRef, reasons } = e;
+            return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder(), error: `confirm ${origin} first: ${reasons.join("; ")}`, confirm: { origin, vaultRef, reasons } } });
+          }
           await settingsSaved();
           return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder() } });
         }

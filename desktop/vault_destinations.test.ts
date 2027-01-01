@@ -402,7 +402,7 @@ describe("without the add-on", () => {
 });
 
 describe("auto-backup", () => {
-  test("an engine that does not own the settings leaves backups to the one that does", async () => {
+  test("an engine that does not own the settings still backs up the secrets that it stores itself", async () => {
     const root = scratch(); useFakeStore(); fakeAddon(root);
     const dest = upsertVaultDestination({ name: "Backup", kind: "azure-kv", config: AZ_CONFIG, autoBackup: true });
     const calls = fakeRunner((_v, req) => pushedAll(req));
@@ -411,11 +411,9 @@ describe("auto-backup", () => {
     try {
       put("key:LUCID_DEST_T_ONE", "sk-dest-ONE-000000000001"); // the vault itself is written by every engine
       await flushAutoBackup();
-      const view = destinationsView().destinations[0]!;
-      expect(view.lastAutoBackup).toBeUndefined();
-      await expect(pushToDestination(dest.id)).rejects.toThrow('does not own the group "settings"');
     } finally { _resetOwnersForTest(); }
-    expect(calls).toHaveLength(0);
+    expect(destinationsView().destinations.find((d) => d.id === dest.id)?.lastAutoBackup).toMatchObject({ ok: true, pushed: 1 });
+    expect(calls).toHaveLength(1);
   });
 
   test("vaultPut and vaultRotate push the written ref to auto-backup destinations only, a burst coalesced into one put", async () => {

@@ -343,6 +343,80 @@ pub struct LocalProviderDef {
     pub updated_at: f64,
 }
 
+impl LocalModelCompat {
+    /// The fields of `v` that are what they should be.
+    pub fn from_json(v: &Value) -> Self {
+        let text = |key| v.get(key).and_then(Value::as_str).map(str::to_owned);
+        Self {
+            thinking_format: text("thinkingFormat"),
+            reasoning_content_field: text("reasoningContentField"),
+            supports_reasoning_effort: v.get("supportsReasoningEffort").and_then(Value::as_bool),
+        }
+    }
+
+    /// The JSON of the settings file; what is not set is left out.
+    pub fn to_json(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        if let Some(format) = &self.thinking_format {
+            out.insert("thinkingFormat".into(), format.as_str().into());
+        }
+        if let Some(field) = &self.reasoning_content_field {
+            out.insert("reasoningContentField".into(), field.as_str().into());
+        }
+        if let Some(effort) = self.supports_reasoning_effort {
+            out.insert("supportsReasoningEffort".into(), effort.into());
+        }
+        out.into()
+    }
+}
+
+impl LocalProviderDef {
+    /// A provider as the settings file has it. A field that does not fit reads as if it were not there; `None`
+    /// without an id.
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let text = |of: &Value, key: &str| of.get(key).and_then(Value::as_str).map(str::to_owned);
+        let number = |of: &Value, key: &str| of.get(key).and_then(Value::as_f64);
+        let model = |m: &Value| {
+            let flag = |key: &str| m.get(key).and_then(Value::as_bool);
+            Some(LocalModelDef {
+                id: text(m, "id")?,
+                name: text(m, "name"),
+                context_window: number(m, "contextWindow"),
+                max_tokens: number(m, "maxTokens"),
+                reasoning: flag("reasoning"),
+                vision: flag("vision"),
+                supports_tools: flag("supportsTools"),
+                compat: m.get("compat").map(LocalModelCompat::from_json),
+            })
+        };
+        let models = v.get("models").and_then(Value::as_array);
+        Some(Self {
+            id: text(v, "id")?,
+            name: text(v, "name").unwrap_or_default(),
+            omp_provider: text(v, "ompProvider").unwrap_or_default(),
+            base_url: text(v, "baseUrl").unwrap_or_default(),
+            api: LocalProviderApi::OpenaiCompletions,
+            auth_kind: match v.get("authKind").and_then(Value::as_str) {
+                Some("bearer") => LocalAuthKind::Bearer,
+                Some("apikey") => LocalAuthKind::Apikey,
+                Some("basic") => LocalAuthKind::Basic,
+                _ => LocalAuthKind::None,
+            },
+            vault_ref: text(v, "vaultRef"),
+            header_name: text(v, "headerName"),
+            zone: match v.get("zone").and_then(Value::as_str) {
+                Some("internal") => Zone::Internal,
+                _ => Zone::External,
+            },
+            enclave: v.get("enclave").and_then(Value::as_bool),
+            models: models.into_iter().flatten().filter_map(model).collect(),
+            enabled: v.get("enabled") == Some(&Value::Bool(true)),
+            created_at: number(v, "createdAt").unwrap_or_default(),
+            updated_at: number(v, "updatedAt").unwrap_or_default(),
+        })
+    }
+}
+
 /// Lowercase ASCII alphanumeric runs joined by `_`; "provider" when empty.
 pub fn slugify(s: &str) -> String {
     let mut out = String::new();

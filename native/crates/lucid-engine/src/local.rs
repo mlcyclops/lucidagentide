@@ -45,8 +45,8 @@ impl Asker {
             .ok()
     }
 
-    /// The names of the keys the user saved in the vault, which only the engine that owns the settings reads, or why
-    /// there are none to go by. Blocks.
+    /// The names of the keys the user saved in the vault, from whoever owns the group `settings`, or why there are
+    /// none to go by. Blocks.
     pub(crate) fn saved_key_names(&self) -> Result<Vec<String>, String> {
         let (status, body) = self
             .get("/api/vault/list")
