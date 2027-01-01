@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { sha256Bytes } from "../../harness/kb/pack.ts";
 import type { PluginKind, PluginManifest } from "../../harness/plugins/package.ts";
 import { PLUGIN_ID_RE, pluginsRoot, worldPackageName } from "./installed.ts";
+import { mustOwn } from "../engine_owners.ts";
 
 export const LEDGER_FILE = "plugin-ledger.json";
 const LEDGER_PREV_FILE = "plugin-ledger.prev.json";
@@ -144,6 +145,7 @@ export interface RecordOptions {
  *  over MAX_BACKUP_BYTES or `bytes` is null), prune the previous version's backup, write the ledger. Returns the new
  *  record; throws only when the ledger itself cannot be written. */
 export function recordInstall(m: LedgerManifest, bytes: Buffer | null, root = pluginsRoot(), opts: RecordOptions = {}): LedgerEntry {
+  if (m.kind !== "world") mustOwn("plugins"); // Agent Worlds stay in this engine; `forgetInstall` serves the release cleanup
   const ledger = readLedger(root);
   const prev = ledger.entries[m.id];
   const sha = bytes ? sha256Bytes(bytes) : null;
@@ -174,6 +176,7 @@ export interface LedgerPatch { backup?: string | null; backupSkipped?: string | 
 
 /** Change the restore bookkeeping of one record. False when there is no such record. */
 export function updateLedgerEntry(id: string, patch: LedgerPatch, root = pluginsRoot()): boolean {
+  mustOwn("plugins");
   const ledger = readLedger(root);
   const cur = ledger.entries[id];
   if (!cur) return false;

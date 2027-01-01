@@ -56,7 +56,9 @@ import {
   PLUGIN_ID_RE, listInstalledWorlds, pluginDataDir, pluginsRoot, readInstalled, worldPackageName, worldPackagePath,
   type CurrentPointer, type InstalledPlugin, type InstalledWorldView, type PluginSource,
 } from "./installed.ts";
-import { forgetInstall, readLedger, recordInstall } from "./ledger.ts";
+import { forgetInstall, ledgerPath, readLedger, recordInstall } from "./ledger.ts";
+import { mustOwn, owns } from "../engine_owners.ts";
+import { withWriteLock } from "./write_lock.ts";
 import { managedHostProblem, normalizeHost } from "../network_whitelist.ts";
 import { managedPolicyNow, type ManagedEgressPolicy, readableEgress } from "../managed_config.ts";
 import { isScannerUnavailable } from "../kb_pack.ts";
@@ -366,6 +368,7 @@ export function verifyPackageBytes(bytes: Buffer, expectId: string | null, deps:
 /** Unpack a verified package, run the disk and scan gates, then switch the version in atomically. */
 async function installVerified(bytes: Buffer, entries: ZipEntry[], check: VerifiedPackage, deps: InstallDeps): Promise<InstallResult> {
   const { manifest, payload } = check;
+  if (manifest.kind !== "world") mustOwn("plugins"); // Agent Worlds stay in this engine (ADR-R010)
 
   const root = deps.root ?? pluginsRoot();
   const pluginDir = join(root, manifest.id);
@@ -400,6 +403,22 @@ async function installVerified(bytes: Buffer, entries: ZipEntry[], check: Verifi
   // Every gate passed. Stop a running copy, then move the version in and flip the pointer atomically.
   try {
     await deps.beforeSwitch?.(manifest.id);
+  } catch (e) {
+    cleanup();
+    return { ok: false, gate: "manifest", reason: `install failed: ${(e as Error).message}` };
+  }
+  const switchIn = (): InstallResult | null => moveIn(bytes, check, { root, pluginDir, staging }, deps);
+  let failed: InstallResult | null;
+  try { failed = owns("plugins") ? switchIn() : withWriteLock(pluginDir, switchIn); }
+  catch (e) { cleanup(); return { ok: false, gate: "manifest", reason: `install failed: ${(e as Error).message}` }; }
+  return failed ?? { ok: true, id: manifest.id, version: manifest.version, signed: check.signed, keyId: check.keyId };
+}
+
+/** The switch of [`installVerified`], under the plugin's write lock: move the staged version in and record it. */
+function moveIn(bytes: Buffer, check: VerifiedPackage, { root, pluginDir, staging }: { root: string; pluginDir: string; staging: string }, deps: InstallDeps): InstallResult | null {
+  const { manifest } = check;
+  const cleanup = (): void => { try { rmSync(staging, { recursive: true, force: true }); } catch { /* best effort */ } };
+  try {
     const target = join(pluginDir, manifest.version);
     let displaced: string | null = null;
     if (existsSync(target)) { displaced = join(pluginDir, `.old-${randomBytes(6).toString("hex")}`); renameSync(target, displaced); }
@@ -431,13 +450,14 @@ async function installVerified(bytes: Buffer, entries: ZipEntry[], check: Verifi
   // already succeeded, so a ledger problem is logged, never turned into a failed install.
   if ((deps.source ?? "catalog") === "catalog") {
     try {
-      const entry = recordInstall(manifest, bytes, root);
+      const record = () => recordInstall(manifest, bytes, root);
+      const entry = owns("plugins") ? record() : withWriteLock(ledgerPath(root), record);
       if (entry.backupSkipped) logPluginAttempt({ action: "backup", id: manifest.id, version: manifest.version, ok: false, reason: entry.backupSkipped });
     } catch (e) {
       logPluginAttempt({ action: "ledger", id: manifest.id, version: manifest.version, ok: false, reason: `the install ledger could not be written: ${(e as Error).message}` });
     }
   }
-  return { ok: true, id: manifest.id, version: manifest.version, signed: check.signed, keyId: check.keyId };
+  return null;
 }
 
 /** Remove the installed package: the USER's uninstall (only the runtime's uninstall, behind the uninstall routes,
@@ -446,6 +466,12 @@ async function installVerified(bytes: Buffer, entries: ZipEntry[], check: Verifi
  *  recorded item whose package is already gone is just forgotten. */
 export function uninstallPlugin(id: string, keepData: boolean, root = pluginsRoot()): { ok: true } | { ok: false; error: string } {
   if (!PLUGIN_ID_RE.test(id)) return { ok: false, error: "invalid plugin id" };
+  if (owns("plugins")) return removeInstalled(id, keepData, root);
+  try { return withWriteLock(join(root, id), () => withWriteLock(ledgerPath(root), () => removeInstalled(id, keepData, root))); }
+  catch (e) { return { ok: false, error: `uninstall failed: ${(e as Error).message}` }; }
+}
+
+function removeInstalled(id: string, keepData: boolean, root: string): { ok: true } | { ok: false; error: string } {
   const dir = join(root, id);
   const recorded = readLedger(root).entries[id] !== undefined;
   if (!existsSync(dir) && !recorded) return { ok: false, error: "that plugin is not installed" };

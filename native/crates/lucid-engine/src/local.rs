@@ -15,6 +15,7 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::time::timeout;
 
+use crate::file_body::Slice;
 use crate::reports::{AskEngine, saved_names};
 
 /// How long a group waits for an answer of the TypeScript engine.
@@ -89,6 +90,8 @@ pub struct Asked<'a> {
     pub path: &'a str,
     /// The query, without its `?`.
     pub query: Option<&'a str>,
+    /// The `Range` header.
+    pub range: Option<&'a str>,
 }
 
 impl<'a> Asked<'a> {
@@ -99,6 +102,7 @@ impl<'a> Asked<'a> {
             method,
             path,
             query,
+            range: None,
         }
     }
 
@@ -119,10 +123,21 @@ pub enum Outcome {
     Data(Bytes),
     /// What its `Response.json` sends, with this status.
     Status(StatusCode, String),
+    /// What its `new Response(text, { status })` sends.
+    Words(StatusCode, &'static str),
     /// What its `json(value, status)` sends: never stored, with this status.
     Unstored(StatusCode, Bytes),
     /// The TypeScript engine answers: the request goes on with the body it came with. Only for a lent route.
     Pass,
+    /// A reply with headers of its own, and a part of a file or nothing as its body.
+    Raw {
+        /// The status.
+        status: StatusCode,
+        /// The headers, nothing else is added.
+        headers: Vec<(&'static str, String)>,
+        /// What is sent.
+        body: Option<Slice>,
+    },
 }
 
 impl Outcome {
@@ -166,6 +181,11 @@ pub trait Local: Send + Sync + fmt::Debug {
     /// Whether the group reads this request. One it does not is a lent route and goes on unread.
     fn takes(&self, _asked: &Asked<'_>) -> bool {
         true
+    }
+
+    /// Whether this request may carry the UI token as `t` in its query, for a `src` that cannot set a header.
+    fn query_token(&self, _asked: &Asked<'_>) -> bool {
+        false
     }
 
     /// Whether this is a lent route that carries a token only the TypeScript engine knows, so that it goes on unread

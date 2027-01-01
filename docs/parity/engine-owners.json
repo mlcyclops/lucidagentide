@@ -76,7 +76,8 @@
         "POST /api/skills/rescan",
         "GET /api/usercommand",
         "POST /api/usercommand",
-        "POST /api/usercommand/delete"
+        "POST /api/usercommand/delete",
+        "POST /api/skill/activated"
       ],
       "files": [
         { "file": "workspace:.omp/skills/**", "by": ["desktop/skills_import.ts", "desktop/skills_registry.ts", "desktop/skills_data.ts"] },
@@ -452,6 +453,18 @@
       ]
     },
     {
+      "name": "chat-files",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "GET /api/chat/file-link",
+        "POST /api/chat/file-link",
+        "GET /api/chat/media",
+        "POST /api/chat/media"
+      ],
+      "files": []
+    },
+    {
       "name": "folders",
       "step": 4,
       "owner": "rust",
@@ -646,7 +659,11 @@
         "ANY /api/sessions/search",
         "ANY /api/sessions/transfer",
         "ANY /api/timeline",
-        "POST /api/timeline/session"
+        "POST /api/timeline/session",
+        "POST /api/session/archive",
+        "POST /api/session/delete",
+        "ANY /api/sessions/archive-policy",
+        "POST /api/sessions/archive-now"
       ],
       "files": []
     },
@@ -683,11 +700,41 @@
         "POST /api/agent/n8n-export",
         "POST /api/agent/share",
         "POST /api/agent/template-use",
-        "POST /api/agent/trust"
+        "POST /api/agent/trust",
+        "POST /api/agent/n8n-push"
       ],
       "files": [
         { "file": "workspace:.omp/agents/**", "by": ["harness/agent/file_store.ts"] },
         { "file": "workspace:.omp/agents/*.trust.json", "by": ["harness/agent/file_store.ts"] }
+      ]
+    },
+    {
+      "name": "plugins",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "GET /api/plugins",
+        "GET /api/plugins/health",
+        "POST /api/plugins/inspect-file",
+        "POST /api/plugins/install-file",
+        "POST /api/plugins/install-from-url",
+        "POST /api/plugins/install-offered",
+        "GET /api/plugins/license",
+        "POST /api/plugins/restore",
+        "POST /api/plugins/start",
+        "POST /api/plugins/stop",
+        "POST /api/plugins/uninstall",
+        "ANY /api/remote-spokes",
+        "ANY /api/remote-spokes/**"
+      ],
+      "files": [
+        { "file": "data:plugins/**", "by": ["desktop/plugins/install.ts", "desktop/plugins/ledger.ts", "desktop/plugins/runtime.ts", "desktop/plugins/intent.ts", "desktop/plugins/restore.ts"] },
+        { "file": "data:plugins/*/current.json", "by": ["desktop/plugins/install.ts", "desktop/plugins/restore.ts"] },
+        { "file": "data:plugins/*/.current-*.json", "by": ["desktop/plugins/install.ts"] },
+        { "file": "data:plugins/plugin-ledger.json", "by": ["desktop/plugins/ledger.ts"] },
+        { "file": "data:plugins/plugin-ledger.prev.json", "by": ["desktop/plugins/ledger.ts"] },
+        { "file": "data:plugins/ports.json", "by": ["desktop/plugins/runtime.ts"] },
+        { "file": "omp:lucid-plugins.jsonl", "by": ["desktop/plugins/install.ts"] }
       ]
     },
     {
@@ -703,7 +750,6 @@
         "ANY /api/tui/attach",
         "POST /api/agent/tool-approval",
         "POST /api/agent/web-read",
-        "POST /api/agent/n8n-push",
         "POST /api/agent/run",
         "POST /api/agent/run/approve",
         "ANY /api/agent/tools",
@@ -745,10 +791,6 @@
         "POST /api/browser/type",
         "POST /api/buddy/suggest",
         "ANY /api/build-info",
-        "GET /api/chat/file-link",
-        "POST /api/chat/file-link",
-        "GET /api/chat/media",
-        "POST /api/chat/media",
         "GET /api/checker-model",
         "POST /api/checker-model",
         "POST /api/checkin",
@@ -830,17 +872,6 @@
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "POST /api/agent/open-work",
-        "GET /api/plugins",
-        "GET /api/plugins/health",
-        "POST /api/plugins/inspect-file",
-        "POST /api/plugins/install-file",
-        "POST /api/plugins/install-from-url",
-        "POST /api/plugins/install-offered",
-        "GET /api/plugins/license",
-        "POST /api/plugins/restore",
-        "POST /api/plugins/start",
-        "POST /api/plugins/stop",
-        "POST /api/plugins/uninstall",
         "ANY /api/preview/act",
         "ANY /api/preview/inspect",
         "ANY /api/preview/inspect/next",
@@ -852,8 +883,6 @@
         "ANY /api/processes",
         "GET /api/release-cleanup",
         "POST /api/release-cleanup/ack",
-        "ANY /api/remote-spokes",
-        "ANY /api/remote-spokes/**",
         "ANY /api/repo/context",
         "POST /api/sandbox/grant",
         "ANY /api/secret/cancel",
@@ -875,12 +904,7 @@
         "POST /api/security/sandbox-grant/revoke",
         "POST /api/security/sandbox/mode",
         "POST /api/session-health/tick",
-        "POST /api/session/archive",
-        "POST /api/session/delete",
-        "POST /api/sessions/archive-now",
-        "ANY /api/sessions/archive-policy",
         "POST /api/skill",
-        "POST /api/skill/activated",
         "ANY /api/subagents",
         "POST /api/tool/meta",
         "POST /api/viz/artifact",
@@ -912,8 +936,10 @@
         "ANY /internal/command/event",
         "ANY /internal/complete",
         "ANY /internal/credentials/reload",
+        "ANY /internal/history/held",
         "ANY /internal/history/live",
         "ANY /internal/history/steps",
+        "ANY /internal/plugins/state",
         "ANY /internal/security/block",
         "ANY /internal/security/event",
         "ANY /internal/session",
@@ -991,13 +1017,6 @@
         { "file": "data:omp-catalog.json", "by": ["desktop/acp_backend.ts", "desktop/lean_start.ts"] },
         { "file": "data:omp-start/**", "by": ["desktop/start_folder.ts"] },
         { "file": "data:omp-start/tsconfig.json", "by": ["desktop/start_folder.ts"] },
-        { "file": "data:plugins/**", "by": ["desktop/plugins/install.ts", "desktop/plugins/ledger.ts", "desktop/plugins/runtime.ts", "desktop/plugins/intent.ts", "desktop/plugins/restore.ts"] },
-        { "file": "data:plugins/*/current.json", "by": ["desktop/plugins/install.ts", "desktop/plugins/restore.ts"] },
-        { "file": "data:plugins/*/.current-*.json", "by": ["desktop/plugins/install.ts"] },
-        { "file": "data:plugins/plugin-ledger.json", "by": ["desktop/plugins/ledger.ts"] },
-        { "file": "data:plugins/plugin-ledger.prev.json", "by": ["desktop/plugins/ledger.ts"] },
-        { "file": "data:plugins/ports.json", "by": ["desktop/plugins/runtime.ts"] },
-        { "file": "omp:lucid-plugins.jsonl", "by": ["desktop/plugins/install.ts"] },
         { "file": "data:last-run-version.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "data:release-cleanup.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "omp:lucid-scheduled-jobs.json", "by": ["desktop/scheduled_jobs.ts"] },

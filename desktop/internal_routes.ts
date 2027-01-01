@@ -11,6 +11,7 @@ import { COMMAND_MODES, COMMAND_NAME_RE, type CommandMode } from "../harness/com
 import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts";
 import { slashCommandCreateDraft } from "../harness/commands/handoff.ts";
 import { ATTACH_LIMITS } from "./attach_kinds.ts";
+import type { PluginMcpServer } from "./plugins/mcp.ts";
 import type { PdfTextReply } from "./attachments.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
@@ -48,6 +49,8 @@ export const CHAT_FOLDER_GRANTED = "/internal/chat/folder-granted";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
+export const HISTORY_HELD = "/internal/history/held";
+export const PLUGIN_STATE = "/internal/plugins/state";
 export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
 const BODY_MAX = 64 * 1024;
@@ -123,6 +126,11 @@ export interface InternalCalls {
   isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
   liveSessions(): InternalLive;
+  /** Which sessions are held and by which agent `id` is. With `release`, the main chat, if it holds `id` and no
+   *  agent does, opens a new session first. */
+  heldSessions(id: string, release: boolean): Promise<InternalHeld>;
+  /** The MCP servers of the plugins the Rust engine runs. */
+  pluginState(state: PluginState): Promise<unknown>;
   /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
   sessionSteps(sessionId: string, userTotal: number): unknown[];
   /** The text of an attached PDF: there is no PDF reader outside this engine. */
@@ -131,6 +139,8 @@ export interface InternalCalls {
    *  `signal` aborts it: the caller closed the connection. */
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
 }
+export interface InternalHeld { holder: string | null; own: string[]; elsewhere: string[]; spokes: string[] }
+export interface PluginState { mcp: PluginMcpServer[] }
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
@@ -296,6 +306,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
+    case HISTORY_HELD: run = async ({ id, release }) => (typeof id === "string" ? done(await calls.heldSessions(id, release === true)) : bad("no session")); break;
+    case PLUGIN_STATE: run = async ({ mcp }) => (Array.isArray(mcp) ? done(await calls.pluginState({ mcp: mcp as PluginMcpServer[] })) : bad("no servers")); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;
   }

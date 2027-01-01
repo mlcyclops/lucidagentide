@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
+use lucid_base::addon_seam;
 use lucid_base::common_lock::{FileLock, group_lock_no_link};
 use lucid_base::scanner_sidecar::{GatePolicy, Limits, Scanner, scan_and_decide};
 use lucid_session::util::js_number;
@@ -40,6 +41,7 @@ const LOCK: &str = "agent-builder-write";
 const TARGETS: [&str; 3] = ["electron", "web", "cloud"];
 
 const NO_EXPORT: &str = "could not export the agent bundle";
+const PUSH_WAIT: Duration = Duration::from_mins(1);
 const NO_SHARE: &str = "could not write the agent share";
 const NO_N8N: &str = "could not write the n8n workflow";
 const NO_IMPORT: &str = "could not import the agent";
@@ -395,6 +397,24 @@ impl AgentBuilder {
         written.unwrap_or_else(|e| failed(&e, NO_N8N))
     }
 
+    /// `/api/agent/n8n-push`: the workflow written as an export writes it, and handed to the add-on's connector.
+    fn n8n_push(&self, workspace: &Path, spec: &Value) -> Value {
+        let export = self.n8n_export(workspace, spec);
+        let Some(path) = export["data"]["path"].as_str() else {
+            return export;
+        };
+        let addon = self.addon.to_string_lossy();
+        let sent = addon_seam::run_connector_in(&addon, "n8n", "push", path, PUSH_WAIT);
+        let mut out = json!({
+            "ok": sent.ok,
+            "data": { "ok": sent.ok, "detail": sent.detail, "url": sent.url.unwrap_or_default() },
+        });
+        if !sent.ok {
+            out["error"] = sent.detail.into();
+        }
+        out
+    }
+
     /// The POST routes.
     #[expect(clippy::too_many_lines, reason = "one arm per route, as dev.ts")]
     fn post(&self, path: &str, workspace: &Path, body: &Value) -> Outcome {
@@ -483,6 +503,10 @@ impl AgentBuilder {
                         self.n8n_export(workspace, spec)
                     }
                 }
+                (errors, _) => refused(&errors.unwrap_or_default()),
+            },
+            "/api/agent/n8n-push" => match (invalid(spec), spec) {
+                (None, Some(spec)) => self.n8n_push(workspace, spec),
                 (errors, _) => refused(&errors.unwrap_or_default()),
             },
             "/api/agent/import" => match self.import(&store, text("raw")) {
