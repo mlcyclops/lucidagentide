@@ -1404,8 +1404,9 @@ fn a_note_taken_for_a_prompt_that_stop_kept_back_waits_again() {
 fn news_for_the_user_come_with_the_next_turn_and_once() {
     let bench = Bench::plain(&json!({ "go": [{ "chunk": "a" }] }));
     bench.chat.tell_next("a note is lost");
-    assert!(shown(&bench.say("go")).contains("a note is lost"));
-    assert!(!shown(&bench.say("go")).contains("a note is lost"));
+    let told = || format!("{:?}", bench.say("go")).contains("a note is lost");
+    assert!(told(), "with the next turn");
+    assert!(!told(), "and not again");
     assert!(bench.prompts().iter().all(|p| !p.contains("is lost")));
 }
 
