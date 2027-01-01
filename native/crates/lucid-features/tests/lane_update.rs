@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lucid_features::lanes::update::{
     InstallDecision, InstallGate, LaneRow, Lanes, StopOutcome, UpdateCheck, UpdateChoice,
@@ -116,8 +117,14 @@ fn bun_path(module: &Path) -> String {
 }
 
 fn typescript(script: &str, input: &Value) -> Value {
+    // The tests of this program run side by side: a folder for each question.
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
     let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/update_lanes.ts");
-    let dir = std::env::temp_dir().join(format!("lucid-lane-update-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "lucid-lane-update-{}-{}",
+        std::process::id(),
+        ASKED.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir_all(&dir).expect("dir");
     fs::write(dir.join("input.json"), input.to_string()).expect("input");
     let file = dir.join("ask.ts");
