@@ -379,8 +379,6 @@ Differences:
 - A spec file that is a link is replaced, not written through.
 - A number too large for a double, or a value nested more than 127 deep, is refused as no JSON. Half an emoji in a
   text reads as U+FFFD.
-- Export refuses a `spec_id` that is no file name.
-- A trust sidecar that cannot be read or parsed counts as quarantined.
 - An import writes the trust label before the spec, so a spec from outside is never on disk without it.
 - The parameters an n8n import quotes are cut before an emoji, not inside it.
 

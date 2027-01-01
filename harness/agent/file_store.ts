@@ -45,7 +45,7 @@ export interface SpecTrustRecord {
 }
 
 /** Only allow the minted id charset (`agent_<uuid>`) as a filename — never a path separator / traversal. */
-function safeId(id: unknown): string | null {
+export function safeId(id: unknown): string | null {
   return typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
 }
 
@@ -187,15 +187,16 @@ export function loadSpecTrust(root: string, id: string): SpecTrustRecord {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(trustFile(root, sid), "utf8"));
-  } catch {
-    return { trustLabel: "trusted", reason: "locally authored or legacy spec" };
+  } catch (e) {
+    // No sidecar is a spec written here; one that cannot be read or understood blocks.
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? { trustLabel: "trusted", reason: "locally authored or legacy spec" } : { trustLabel: "quarantined", reason: "invalid trust sidecar" };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { trustLabel: "quarantined", reason: "invalid trust sidecar" };
   const r = parsed as Record<string, unknown>;
   const label = r.trustLabel;
   const reason = r.reason;
   const reviewedAt = r.reviewed_at;
-  if (typeof label !== "string" || !(label in TRUST_LABELS)) return { trustLabel: "quarantined", reason: "invalid trust sidecar" };
+  if (typeof label !== "string" || !Object.hasOwn(TRUST_LABELS, label)) return { trustLabel: "quarantined", reason: "invalid trust sidecar" };
   return {
     trustLabel: label as TrustLabel,
     reason: typeof reason === "string" ? reason : "stored trust metadata",

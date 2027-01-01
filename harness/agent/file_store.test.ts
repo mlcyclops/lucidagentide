@@ -165,8 +165,10 @@ describe("spec trust sidecar (P-AGENT.9)", () => {
       const s = spec("weird");
       saveSpecFile(r, s);
       expect(() => saveSpecTrust(r, s.spec_id, { trustLabel: "friendly" as never, reason: "x" })).toThrow(/invalid trust label/);
-      writeFileSync(join(r, ".omp", "agents", `${s.spec_id}.trust.json`), '{"trustLabel":"nonsense"}');
-      expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("quarantined");
+      for (const bad of ['{"trustLabel":"nonsense"}', '{"trustLabel":"toString"}', "{broken"]) {
+        writeFileSync(join(r, ".omp", "agents", `${s.spec_id}.trust.json`), bad);
+        expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("quarantined");
+      }
     } finally {
       rmSync(r, { recursive: true, force: true });
     }
