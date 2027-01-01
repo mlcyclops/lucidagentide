@@ -148,6 +148,7 @@ async fn every_step_answers_and_writes_as_typescript_does() {
 }
 
 /// The answer to a save of `body`.
+#[cfg(unix)]
 async fn save(door: &Door, body: &Value) -> Value {
     let (status, answer) = send(door, "/api/editor/save", TOKEN, &body.to_string()).await;
     assert_eq!(status, 200, "a save of {body}");

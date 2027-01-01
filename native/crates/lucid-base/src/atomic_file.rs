@@ -179,6 +179,23 @@ fn link_target(path: &Path) -> PathBuf {
     target
 }
 
+/// Gives `file` the owner and group of `old`. `false` when they cannot be given.
+#[cfg(unix)]
+fn keep_owner(file: &File, old: &std::fs::Metadata) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let made = file.metadata()?;
+    Ok((made.uid(), made.gid()) == (old.uid(), old.gid())
+        || std::os::unix::fs::fchown(file, Some(old.uid()), Some(old.gid())).is_ok())
+}
+
+/// Windows keeps no such owner.
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "the shape of the unix one")]
+fn keep_owner(_: &File, _: &std::fs::Metadata) -> io::Result<bool> {
+    Ok(true)
+}
+
 /// Replaces the content of a user's file, or makes it. The new content is written beside the file and renamed onto it,
 /// so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
 /// `unchanged` is asked directly before the file changes; `false` writes nothing and gives `false`.
@@ -223,19 +240,14 @@ pub fn replace_file(
     let mut file = options.open(&tmp)?;
     let result = (|| {
         file.write_all(data)?;
-        let mut owned = true;
-        if let Some(old) = &old {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt as _;
-                let made = file.metadata()?;
-                if (made.uid(), made.gid()) != (old.uid(), old.gid()) {
-                    owned =
-                        std::os::unix::fs::fchown(&file, Some(old.uid()), Some(old.gid())).is_ok();
-                }
+        let owned = match &old {
+            Some(old) => {
+                let owned = keep_owner(&file, old)?;
+                let _ = file.set_permissions(old.permissions()); // best effort
+                owned
             }
-            let _ = file.set_permissions(old.permissions()); // best effort
-        }
+            None => true,
+        };
         file.sync_all()?;
         drop(file);
         if !unchanged() {
