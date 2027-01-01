@@ -243,7 +243,7 @@ export const PREVIEW_BRIDGE_JS = `(function(){
         return { count:q.length, matches: els.map(el2o) };
       }
       return { title: document.title, url: location.href,
-        text: clip(document.body?document.body.innerText:'',1400),
+        text: clip(document.body?document.body.innerText:'',Number(cmd&&cmd.maxText)||1400),
         headings: Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3'),0,20).map(function(h){return clip(h.textContent,120);}),
         controls: Array.prototype.slice.call(document.querySelectorAll('button,a,[role="button"],input,select,textarea'),0,40).map(function(b){return clip(b.textContent||b.getAttribute('aria-label')||b.getAttribute('placeholder')||b.getAttribute('value'),60);}).filter(Boolean),
         errors: errs.slice(-10) };

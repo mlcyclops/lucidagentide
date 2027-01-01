@@ -39,7 +39,7 @@ use crate::ask_lucid_briefing::{
 };
 use crate::ask_lucid_features::unused_features_context;
 use crate::ask_lucid_followups::split_followups;
-use crate::ask_lucid_screen::{REDACTED, normalize_screen, screen_context};
+use crate::ask_lucid_screen::{ScreenDigest, normalize_screen, screen_context};
 use crate::ask_lucid_shot::{
     SHOT_NOTE, ScreenShot, ShotDecisionInput, ShotSkip, normalize_shot, shot_decision,
 };
@@ -465,7 +465,7 @@ pub fn provider_error_status(reply: &str) -> Option<u16> {
 struct Views {
     blocks: Vec<AskBlock>,
     seen: AskSeen,
-    /// A digest of the screen was read and is among the blocks.
+    /// The screen was read and has text of its own, among the blocks.
     digest: bool,
     /// The screen view holds a redaction.
     redacted: bool,
@@ -498,10 +498,10 @@ fn gather(
     // rebuilt from its named fields, then scanned like every other view.
     if !extras.screen.is_null() {
         let digest = normalize_screen(extras.screen);
-        v.digest = digest.is_some();
+        v.digest = digest.as_ref().is_some_and(ScreenDigest::has_text);
         let s = screen_context(digest.as_ref());
         v.seen.screen = s.surfaces;
-        v.redacted = s.text.contains(REDACTED);
+        v.redacted = digest.as_ref().is_some_and(|d| d.no_picture);
         let mut text = s.text;
         text.truncate(slice_utf16(&text, ASK_BLOCK_MAX.screen).len());
         v.push(AskBlockName::Screen, text);

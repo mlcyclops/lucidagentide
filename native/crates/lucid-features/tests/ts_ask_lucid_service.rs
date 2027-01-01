@@ -865,24 +865,65 @@ fn pictures_go_and_are_withheld_the_same_way() {
     assert!(results[shot_cases + 4]["reply"].get("picture").is_none());
 }
 
-/// The one place the port does not follow: TS sends the picture beside a screen that gave no digest.
+/// A picture shows what is drawn, so it goes only when all of the screen's text was looked at and there is some.
 #[test]
-fn a_picture_never_goes_when_the_screen_gave_no_text() {
-    for screen in [
-        json!({}),
-        json!("junk"),
-        json!({ "surfaces": [{ "kind": "Chat" }] }),
-    ] {
-        let mut case = with("no digest", "extras", "screen", screen);
-        case["extras"]["shot"] = png();
-        let theirs = &ts(&json!({ "cases": [case] }))["cases"][0];
-        let ours = rust(&case);
-        assert_eq!(theirs["reply"]["picture"], "sent");
-        assert_eq!(sent_images(theirs), [1]);
-        assert_eq!(ours["reply"]["picture"], "screen-not-sent");
-        assert_eq!(sent_images(&ours), [0]);
-        assert!(!prompts(&ours)[0].contains("## Picture of the screen"));
-        assert!(prompts(&ours)[0].contains("The screen could not be read just now."));
+fn a_picture_goes_only_when_all_the_text_was_looked_at() {
+    let key = "sk-abcdefghijklmnopqrstuvwxyz123456";
+    let long = "word ".repeat(400);
+    let plain = |n: usize, text: &str| vec![json!({ "kind": "Chat", "text": text }); n];
+    let behind = |mut before: Vec<Value>| {
+        before.push(json!({ "kind": "Settings", "text": key }));
+        json!({ "surfaces": before })
+    };
+    let secret = "secret-on-screen";
+    let not_read = "screen-not-sent";
+    let screens = [
+        (
+            "sent",
+            json!({ "surfaces": plain(1, "Revenue by region") }),
+            "sent",
+        ),
+        (
+            "past the cut of one surface",
+            json!({ "surfaces": plain(1, &format!("{long}\n{key}")) }),
+            secret,
+        ),
+        ("past the total", behind(plain(4, &long)), secret),
+        ("past the last surface", behind(plain(8, "ok")), secret),
+        (
+            "past the cut of a title",
+            json!({ "surfaces": [{ "title": format!("{} {key}", "t".repeat(200)), "text": "ok" }] }),
+            secret,
+        ),
+        (
+            "the window could not look",
+            json!({ "surfaces": plain(1, "ok"), "noPicture": true }),
+            secret,
+        ),
+        (
+            "facts and titles only",
+            json!({ "surfaces": [{ "title": "LUCID" }], "facts": ["The window is 800 by 600 pixels."] }),
+            not_read,
+        ),
+        ("no digest", json!({}), not_read),
+        ("junk", json!("junk"), not_read),
+    ];
+    let cases: Vec<Value> = screens
+        .iter()
+        .map(|(what, screen, _)| {
+            let mut case = with(what, "extras", "screen", screen.clone());
+            case["extras"]["shot"] = png();
+            case
+        })
+        .collect();
+    let results = differential(&cases);
+    for ((what, _, picture), result) in screens.iter().zip(&results) {
+        assert_eq!(result["reply"]["picture"], *picture, "{what}");
+        assert_eq!(
+            sent_images(result),
+            [usize::from(*picture == "sent")],
+            "{what}"
+        );
     }
 }
 

@@ -41,6 +41,9 @@ export interface ScreenDigest {
   /** Short harness-written facts: the role, whether a turn is running, the window size. */
   facts: string[];
   preview: ScreenPreview | null;
+  /** No picture of this screen may go: its text holds something shaped like a key, looked at before anything was
+   *  cut or left out, or the window could not look at all of it. */
+  noPicture: boolean;
 }
 
 export const SCREEN_LIMITS = {
@@ -133,6 +136,12 @@ function list(v: unknown, count: number, max: number): string[] {
   return out;
 }
 
+/** Whether any string in `v` holds something shaped like a key, so also in what the digest cuts or leaves out. */
+function holdsSecret(v: unknown): boolean {
+  if (typeof v === "string") return redactSecrets(v.replace(CONTROLS, " ").replace(/[ \t]+/g, " ")).includes(REDACTED);
+  return typeof v === "object" && v !== null && Object.values(v).some(holdsSecret);
+}
+
 /** PURE: a digest from whatever was collected or posted, or null when it holds nothing. Every string is
  *  bounded and redacted, unknown fields are dropped, and the total text is capped with the TOP surfaces
  *  winning, so a long chat underneath cannot crowd out the dialog the user is looking at. */
@@ -167,7 +176,12 @@ export function normalizeScreen(raw: unknown): ScreenDigest | null {
   }
   const facts = list(r.facts, SCREEN_LIMITS.facts, SCREEN_LIMITS.fact);
   if (surfaces.length === 0 && !preview && facts.length === 0) return null;
-  return { surfaces, facts, preview };
+  return { surfaces, facts, preview, noPicture: r.noPicture === true || holdsSecret(r) };
+}
+
+/** PURE: whether the digest holds text of the screen. Facts and titles alone do not say what a picture shows. */
+export function hasScreenText(d: ScreenDigest | null): boolean {
+  return !!d && (d.surfaces.some((s) => s.text !== "") || !!d.preview?.text);
 }
 
 /** PURE: the digest as the text Lucid is shown, and how many surfaces it holds. */

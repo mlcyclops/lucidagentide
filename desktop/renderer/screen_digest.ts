@@ -13,7 +13,7 @@
 //   - never what was TYPED: input, textarea, select and contenteditable content is not read;
 //   - never the Ask Lucid panel itself, toasts or tooltips.
 
-import { normalizeScreen, SCREEN_LIMITS, type ScreenDigest, type ScreenPreview } from "../ask_lucid_screen.ts";
+import { normalizeScreen, type ScreenDigest, type ScreenPreview } from "../ask_lucid_screen.ts";
 
 /** Surfaces that float over the app, wherever they are mounted. */
 const OVERLAYS = ".modal-ov, .goal-scrim, .figma-scrim, .mkt-scrim, .fb, .palette.show, .orbit-view, .share-dock, .plg-drawer, .coach-card, .ctx-menu";
@@ -69,11 +69,10 @@ function zOf(el: Element): number {
   return Number.isFinite(z) ? z : 0;
 }
 
-/** The visible text under `root`, one line per block, up to `max` characters. */
-export function visibleText(root: Element, vw: number, vh: number, max: number): string {
+/** The visible text under `root`, one line per block. All of it: normalizeScreen cuts after it has looked. */
+export function visibleText(root: Element, vw: number, vh: number): string {
   const doc = root.ownerDocument;
   const out: string[] = [];
-  let size = 0;
   let lastBlock: Element | null = null;
   const blockOf = (el: Element): Element => {
     let cur: Element | null = el;
@@ -93,7 +92,7 @@ export function visibleText(root: Element, vw: number, vh: number, max: number):
       return visible(el, vw, vh) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT; // SKIP: not a result, but descend
     },
   });
-  for (let n = walker.nextNode(); n && size < max; n = walker.nextNode()) {
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const text = (n.nodeValue ?? "").replace(/\s+/g, " ").trim();
     const parent = n.parentElement;
     if (!text || !parent) continue;
@@ -101,7 +100,6 @@ export function visibleText(root: Element, vw: number, vh: number, max: number):
     if (block === lastBlock && out.length > 0) out[out.length - 1] += ` ${text}`;
     else out.push(text);
     lastBlock = block;
-    size += text.length + 1;
   }
   return out.join("\n");
 }
@@ -128,6 +126,8 @@ export interface CollectOptions {
   facts?: readonly string[];
   /** The Preview panel's page, when one is showing. */
   preview?: Partial<ScreenPreview> | null;
+  /** Part of what is drawn could not be read, so no picture of it may go. */
+  noPicture?: boolean;
 }
 
 /** Read the screen: overlays first (highest first), then the app's own regions left to right. */
@@ -151,12 +151,13 @@ export function collectScreen(doc: Document, opts: CollectOptions = {}): ScreenD
   const surfaces = [...overlays, ...base].map((el) => ({
     kind: kindOf(el),
     title: titleOf(el),
-    text: visibleText(el, vw, vh, SCREEN_LIMITS.text + 200),
+    text: visibleText(el, vw, vh),
   }));
   return normalizeScreen({
     surfaces,
     facts: [...(opts.facts ?? []), `The window is ${vw} by ${vh} pixels.`],
     preview: opts.preview ?? null,
+    noPicture: opts.noPicture,
   });
 }
 
