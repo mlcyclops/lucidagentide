@@ -1463,7 +1463,7 @@ export class FleetLaneManager {
   precheckCall(laneId: string, tool: string, input: unknown): WebAnswer {
     const lane = this.#lanes.get(laneId);
     if (!lane) return { allow: false, reason: "this agent is gone" };
-    const refused = lane.autoApprove && settingsCall(classifyExecAsk(questionAbout(tool, input).toolCall, tool), input, lane.cwd, true);
+    const refused = lane.autoApprove && settingsCall(tool, classifyExecAsk(questionAbout(tool, input).toolCall, tool), input, lane.cwd, true);
     return { allow: !refused, reason: refused ? `${CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it` : "" };
   }
 
@@ -1962,7 +1962,7 @@ export class FleetLaneManager {
         // Organization policy may forbid full auto while it is on; a lane then asks as any other.
         const auto = lane.autoApprove && dangerModeAllowed("exec");
         // A person decides about a change of the settings. Full auto-mode asks nothing, so it refuses.
-        if (settingsCall(shown, tc.rawInput, lane.cwd, lane.autoApprove)) {
+        if (settingsCall(String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), shown, tc.rawInput, lane.cwd, lane.autoApprove)) {
           if (lane.autoApprove) this.#emit(lane, { type: "policy", verdict: "blocked", summary, tier: "T4", reason: CHANGES_SETTINGS });
           const yes = !lane.autoApprove && await this.#askUser(lane, `${shownPart(summary, 200)} (always asks: ${CHANGES_SETTINGS})`.slice(0, 300), kind, undefined, true);
           return yes ? pick() : { outcome: { outcome: "cancelled" } };
@@ -2020,7 +2020,7 @@ export class FleetLaneManager {
         if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
         const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
         if (search === "block") return call.answer(null);
-        if (search === "allow" || (!call.ruled && !changesSettings(call.request.toolCall.rawInput, lane.cwd))) return call.answer(ALLOWED_ONCE);
+        if (search === "allow" || (!call.ruled && !changesSettings(call.tool, call.request.toolCall.rawInput, lane.cwd))) return call.answer(ALLOWED_ONCE);
         return call.answer(await lane.client.onRequest("session/request_permission", call.request));
       }
       return {};

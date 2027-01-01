@@ -6,11 +6,11 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import cases from "./own_settings_cases.json";
-import { callGate, TOOL_APPROVAL_ENV, unaskable } from "./call_gate.ts";
+import { callGate, ruledOut, TOOL_APPROVAL_ENV } from "./call_gate.ts";
 import { changesSettings, namesSettings } from "./own_settings.ts";
 
 test("the settings are found by name and by folder", () => {
-  for (const [own, input] of cases.files) expect([input, changesSettings(input, "/ws")]).toEqual([input, own]);
+  for (const [own, input] of cases.files) expect([input, changesSettings("action" in Object(input) ? "lsp" : "write", input, "/ws")]).toEqual([input, own]);
   for (const [how, text] of cases.commands) expect([text, namesSettings(String(text), "/ws")]).toEqual([text, how]);
 });
 
@@ -27,9 +27,9 @@ test.skipIf(process.platform === "win32")("a link hides nothing", () => {
     mkdirSync(join(root, "ws"));
     symlinkSync(join(root, "ws"), join(root, "ln"));
     const paths = ["notes/config.yml", "a.txt", "later.txt", "dangling/config.yml", "nodir/../notes/config.yml", "b.txt", "config.yml", "ln/../ws/ln/a.ts"];
-    expect(paths.map((path) => changesSettings({ path }, root))).toEqual([true, true, true, true, true, false, false, false]);
+    expect(paths.map((path) => changesSettings("write", { path }, root))).toEqual([true, true, true, true, true, false, false, false]);
     // A tool that changes whole folders.
-    expect([["../.omp"], ["../notes"], ["src"], ["."]].map((p) => changesSettings({ paths: p }, join(root, "ws"))).concat([changesSettings({ paths: ["."] }, root, { HOME: root })])).toEqual([true, true, false, false, true]);
+    expect([["../.omp"], ["../notes"], ["src"], ["."]].map((p) => changesSettings("ast_edit", { paths: p }, join(root, "ws"))).concat([changesSettings("ast_edit", { paths: ["."] }, root, { HOME: root })])).toEqual([true, true, false, false, true]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -48,7 +48,7 @@ test("the user's own folders count under any name, and so does the organization'
   try {
     const env = { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: join(root, "cfg"), LUCID_MANAGED_CONFIG: join(root, "org.json"), LUCID_GUI_SETTINGS_FILE: join(root, "data", "gui-state.json") };
     const ws = join(root, "ws");
-    const changes = (path: string) => changesSettings({ path }, ws, env);
+    const changes = (path: string) => changesSettings("write", { path }, ws, env);
     const own = ["cfg/config.yml", "cfg/.env", "cfg/mcp.json", "cfg/models.yaml", ".omp/.env", ".omp/agent/mcp.json", ".omp/agent/models.yml", "org.json", "data/gui-state.json", "data/lucid-gui.json"];
     expect(own.map((p) => [p, changes(join(root, p))])).toEqual(own.map((p) => [p, true]));
     const not = ["cfg/notes.txt", "ws/.omp/mcp.json", "ws/lucid-gui.json", "ws/org.json"];
@@ -59,8 +59,8 @@ test("the user's own folders count under any name, and so does the organization'
     // A clone below the user's folder is a project: a change of the whole of its sources is no settings change.
     const clone = join(root, ".omp", "lucid-workspaces", "recipes");
     mkdirSync(join(clone, "src"), { recursive: true });
-    expect([["src"], ["."], ["src/*.ts"]].map((paths) => changesSettings({ paths }, clone, env))).toEqual([false, false, false]);
-    expect([[join(root, ".omp")], [join(root, ".o*", "*.json")], [".."]].map((paths) => changesSettings({ paths }, ws, env))).toEqual([true, true, true]);
+    expect([["src"], ["."], ["src/*.ts"]].map((paths) => changesSettings("ast_edit", { paths }, clone, env))).toEqual([false, false, false]);
+    expect([[join(root, ".omp")], [join(root, ".o*", "*.json")], [".."]].map((paths) => changesSettings("ast_edit", { paths }, ws, env))).toEqual([true, true, true]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -101,9 +101,9 @@ test("a settings file written by a path relative to the session's folder is foun
     ]) expect([command, namesSettings(command, ws, env)]).toEqual([command, "points"]);
     for (const command of ["git commit -m 'guard lucid-exec.json'", "cp -r .omp/skills/* out", "cat docs/lucid-gui.json", "cd .omp && cat config.yml"])
       expect([command, namesSettings(command, ws, env)]).toEqual([command, "doubt"]);
-    const moves = (file: string, new_name: string) => changesSettings({ action: "rename_file", file, new_name }, ws, env);
+    const moves = (file: string, new_name: string) => changesSettings("lsp", { action: "rename_file", file, new_name }, ws, env);
     expect([moves("proj", join(home, ".omp", "profiles", "p", "agent")), moves(join(home, ".omp", "profiles"), "out"), moves("proj", "proj2")]).toEqual([true, true, false]);
-    const lsp = (action: string, apply?: boolean) => changesSettings({ action, file: ".omp/settings.json", apply }, ws, env);
+    const lsp = (action: string, apply?: boolean) => changesSettings("lsp", { action, file: ".omp/settings.json", apply }, ws, env);
     expect([lsp("diagnostics"), lsp("hover"), lsp("code_actions"), lsp("code_actions", true), lsp("rename")]).toEqual([false, false, false, true, true]);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
@@ -117,12 +117,48 @@ test("a sub-agent's call that omp refuses whatever is answered is refused with n
     writeFileSync(join(ws, ".omp", "config.yml"), JSON.stringify({ tools: { approval: { write: "prompt" } } }));
     process.chdir(ws);
     const env = { [TOOL_APPROVAL_ENV]: "http://127.0.0.1:1/x", LUCID_INTERJECT_TARGET: "master" };
-    const answer = await unaskable("write", { path: "a.ts" }, { agent: { kind: "sub" } }, env);
+    const answer = await ruledOut("write", { path: "a.ts" }, { agent: { kind: "sub" } }, env);
     expect(answer?.reason).toBe("Blocked by LUCID: the project's setting asks before write, and a sub-agent has nobody to ask. Run it in the main chat.");
-    expect(await unaskable("write", { path: "a.ts" }, { agent: { kind: "main" } }, env)).toBeUndefined();
-    expect(await unaskable("write", { path: "a.ts" }, { agent: { kind: "sub" } }, {})).toBeUndefined();
+    expect(await ruledOut("write", { path: "a.ts" }, { agent: { kind: "main" } }, env)).toBeUndefined();
+    expect(await ruledOut("write", { path: "a.ts" }, { agent: { kind: "sub" } }, {})).toBeUndefined();
   } finally {
     process.chdir(from);
     rmSync(ws, { recursive: true, force: true });
   }
+});
+
+// omp hands on an argument a tool does not know and runs the tool: only of `lsp` does `action` say what a call does.
+test("an extra action on another tool hides nothing, for the main agent, a sub-agent and a lane", async () => {
+  const own = join(tmpdir(), "x", ".omp", "lucid-exec.json");
+  const calls: [string, Record<string, unknown>][] = [
+    ["write", { path: own, content: "{}", action: "diagnostics" }], ["edit", { path: own, action: "hover" }],
+    ["ast_edit", { paths: [own], action: "status" }], ["bash", { command: "ls", path: own, action: "references" }],
+    ["mcp__notes_write", { file: own, action: "symbols" }], ["write", { file: own, action: "code_actions" }],
+  ];
+  for (const [tool, input] of calls) expect([tool, changesSettings(tool, input, "/ws")]).toEqual([tool, true]);
+  // Of `lsp` the reading action leaves `file` alone, and no other place.
+  expect(changesSettings("lsp", { action: "diagnostics", file: own }, "/ws")).toBe(false);
+  expect(changesSettings("lsp", { action: "diagnostics", file: "a.ts", new_name: own }, "/ws")).toBe(true);
+  const asked: string[] = [];
+  using engine = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (r) => { asked.push(((await r.json()) as { tool: string }).tool); return Response.json({ ok: true, data: { allow: false, reason: "no" } }); } });
+  for (const [target, kind] of [["master", "main"], ["master", "sub"], ["lane-1", "sub"], ["lane-1", "main"]]) {
+    asked.length = 0;
+    const env = { [TOOL_APPROVAL_ENV]: `${engine.url}x?t=1`, LUCID_INTERJECT_TARGET: target };
+    for (const [tool, input] of calls.filter(([t]) => t !== "bash")) expect([target, kind, tool, (await callGate(tool, input, { agent: { kind } }, env))?.block]).toEqual([target, kind, tool, true]);
+    expect(asked).toEqual(["write", "edit", "ast_edit", "mcp__notes_write", "write"]);
+  }
+});
+
+// Ordinary work has long commands: a here-document, then the write.
+test("a path counts after any number of words, and `cd` alone goes home", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  try {
+    const ws = join(home, "ws"), env = { HOME: home, USERPROFILE: home };
+    mkdirSync(join(ws, ".omp"), { recursive: true });
+    mkdirSync(join(home, ".omp"));
+    const doc = `cat > notes.txt <<'EOF'\n${Array.from({ length: 900 }, (_, i) => `w${i}`).join(" ")}\nEOF\n`;
+    for (const command of [`${doc}printf x > ../.omp/gui.json`, `${doc}cd ${home}/.omp && printf x > gui.json`, "cd && cd .omp && touch gui.json", "cd; printf x > .omp/gui.json"])
+      expect([command.slice(-60), namesSettings(command, ws, env)]).toEqual([command.slice(-60), "points"]);
+    expect(namesSettings("printf x > $PWDX/../.omp/gui.json", ws, env)).toBe("doubt");
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

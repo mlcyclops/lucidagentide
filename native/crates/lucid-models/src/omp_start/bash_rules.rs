@@ -8,7 +8,8 @@
 //! omp takes the first command rule that fits, joins a list that is not empty before the lower ones, and replaces them
 //! with an empty one. So without a rule that denies or asks, LUCID's list is empty: nothing of theirs is left. With
 //! one, LUCID lists every denial first and then every other rule as one that asks. Nobody can be asked in a sub-agent,
-//! so omp refuses it the commands that fit.
+//! so omp refuses it the commands that fit. The TypeScript engine's gate holds the denials itself and gives omp an
+//! empty list (`docs/parity/plan.md`, "Where the Rust code differs").
 
 use std::path::Path;
 use std::process::Command;
@@ -153,7 +154,6 @@ fn tool_rules(approvals: &[Value]) -> Map<String, Value> {
 mod tests {
     use super::*;
 
-    /// The same cases as `desktop/bash_rules.test.ts`.
     #[test]
     fn without_a_rule_that_denies_or_asks_the_list_is_empty() {
         let allow = json!([{ "match": "touch *", "approval": "allow" }, 1, null]);

@@ -349,7 +349,8 @@ impl<P: Policy> Rules<P> {
             .then(|| own_settings::named_in(&ask.shown, folder))
             .flatten();
         // The places count whatever the command is rated: a harmless `command` beside a `path` hides nothing.
-        if named == Some(Named::Points) || own_settings::changed_by(arguments, folder) {
+        if named == Some(Named::Points) || own_settings::changed_by(request.tool, arguments, folder)
+        {
             return self.person(request, settings_change(CHANGES_SETTINGS));
         }
         let store = self.0.commands();
@@ -498,7 +499,7 @@ impl<P: Policy> Rules<P> {
         if class != Class::Look
             && let Some(arguments) = request.arguments
             && let folder = self.0.context(request.session).project.unwrap_or_default()
-            && own_settings::changed_by(arguments, Path::new(&folder))
+            && own_settings::changed_by(request.tool, arguments, Path::new(&folder))
         {
             return self.person(request, settings_change(CHANGES_SETTINGS));
         }

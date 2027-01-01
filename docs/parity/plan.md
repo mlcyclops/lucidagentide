@@ -172,3 +172,11 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 `egui_kittest` snapshots and the box audit in `lucid-ui-kit`), `desktop/build/` scripts that fetch runtimes
 (kept while the engine ships on Bun) and `desktop/.mascot-qa/`. UI and shell crates hold no security policy
 (ADR-R001 item 8): they display the engine's decisions.
+
+## Where the Rust code differs
+
+- Rules of the user or the project for shell commands (`bash.patterns`). The TypeScript engine gives omp an empty list
+  and its security gate refuses what they deny (`desktop/bash_rules.ts`), so a sub-agent's allowed command goes to
+  LUCID's own question. Rust has no reading of a command like omp's, so it keeps their denying and asking rules in
+  omp's list, with every other rule as one that asks (`lucid-models/src/omp_start/bash_rules.rs`): once one of them
+  denies or asks, a sub-agent is refused the commands the user allows.

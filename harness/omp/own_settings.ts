@@ -109,14 +109,16 @@ function leadsThere(written: string, many: boolean, folder: string, own: Places,
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(texts) : typeof v === "string" ? [v] : []);
 
 /** Whether a tool that changes files gets to one of them with these arguments. It works in `folder`. */
-export function changesSettings(input: unknown, folder: string, env: Env = process.env): boolean {
+export function changesSettings(tool: string, input: unknown, folder: string, env: Env = process.env): boolean {
   const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  // A call that only reads the file it names changes nothing.
-  const action = typeof args.action === "string" ? args.action : "";
-  if (LSP_READS.test(action) || (action === "code_actions" && args.apply !== true)) return false;
+  // Only of `lsp` does an argument say what a call does: omp hands on arguments a tool does not know and runs it, so on
+  // any other tool an `action` says nothing. A reading action of `lsp` leaves its `file` as it is; every other place
+  // of the call counts as always.
+  const action = tool === "lsp" && typeof args.action === "string" ? args.action : "";
+  const reads = LSP_READS.test(action) || (action === "code_actions" && args.apply !== true);
   // A folder that is renamed takes what is in it along, and brings it where it goes.
   const moved = action === "rename_file";
-  const named = PLACES.flatMap((k) => texts(args[k]).map((text) => ({ text, many: k === "paths" })));
+  const named = PLACES.filter((k) => !(reads && k === "file")).flatMap((k) => texts(args[k]).map((text) => ({ text, many: k === "paths" })));
   if (moved) {
     const from = typeof args.file === "string" ? args.file.trim() : "";
     let folderMoved = false;
@@ -136,21 +138,30 @@ export function changesSettings(input: unknown, folder: string, env: Env = proce
 function wordsLeadThere(text: string, folder: string, own: Places): boolean {
   const here = resolve(folder);
   // Split as a shell would, near enough: a path holds no quote and no operator.
-  const words = text.replaceAll(/\$\{?PWD\b\}?/g, here).replaceAll(/\$\{?HOME\b\}?/gi, own.home).split(/[\s;&|()<>"'`=,]+/).filter(Boolean).slice(0, 400);
+  const spelled = text.replaceAll(/\$\{?PWD\b\}?/g, here).replaceAll(/\$\{?HOME\b\}?/gi, own.home);
+  const commands = spelled.split(/[;&|()\r\n]+/).map((c) => c.split(/[\s<>"'`=,]+/).filter(Boolean));
   const full = (base: string, word: string): string => (word === "~" || word.startsWith("~/") ? join(own.home, word.slice(2)) : resolve(base, word));
-  const bases = [here];
-  words.forEach((word, i) => { if (/^(?:cd|pushd|-C)$/.test(words[i - 1] ?? "")) bases.push(full(bases.at(-1)!, word)); });
+  const bases = new Set([here]);
+  let at = here;
+  for (const words of commands) words.forEach((word, i) => {
+    if (!/^(?:cd|pushd|-C)$/.test(word)) return;
+    const to = words.slice(i + 1).find((w) => !w.startsWith("-"));
+    if (to === undefined && word !== "cd") return;
+    at = to === undefined ? own.home : full(at, to); // `cd` alone goes home
+    bases.add(at);
+  });
   const home = slashed(own.home).replace(/\/+$/, "");
   const projects = own.folder.filter((f) => f.replace(/\/+$/, "") !== home && !own.users.includes(f));
-  return words.some((word) => !word.startsWith("-") && bases.some((base) => both(full(base, word)).some((path) =>
+  // Every word, each once: a path may stand after any number of others.
+  return [...new Set(commands.flat())].some((word) => !word.startsWith("-") && [...bases].some((base) => both(full(base, word)).some((path) =>
     own.users.some((u) => inside(path, u)) && !projects.some((f) => inside(path, f)))));
 }
 
 /** Whether a call is a person's to decide as a change of the settings: the places it changes, or a command that names
  *  one. A command that only may (a commit message, a file of the project) is not held while full auto is on. `exec` is
  *  what the command rating made of the call. */
-export function settingsCall(exec: { cls: { risk: string }; shown: string } | null, input: unknown, folder: string, fullAuto: boolean): boolean {
-  if (changesSettings(input, folder)) return true;
+export function settingsCall(tool: string, exec: { cls: { risk: string }; shown: string } | null, input: unknown, folder: string, fullAuto: boolean): boolean {
+  if (changesSettings(tool, input, folder)) return true;
   if (!exec || exec.cls.risk === "safe") return false;
   const named = namesSettings(exec.shown, folder);
   return named === "points" || (named === "doubt" && !fullAuto);
