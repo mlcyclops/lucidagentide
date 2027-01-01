@@ -13,8 +13,21 @@ commit in the last column, the one that brought the port in.
 | `desktop/market_token.ts` | `693eb973ad82d84e4b2935bdd4654c620a9e06ad` | `203da84289` |
 | `desktop/oauth_failure.ts` | `8a160f6cade1b78f7b963a2308a2886fcefba293` | `203da84289` |
 | `desktop/oscrypt_seed.ts` | `0aff6fbaeea089b1411f150a5e9c7d7a3118f46e` | `203da84289` |
+| `desktop/personal.ts` | `04b3bfa9c5ac63bcb73e7d37b40665fa0ce3851f` | `205fee12fc` |
 | `desktop/secret_intake_view.ts` | `859536f417adf009381a1859ab78de99ae06322e` | `c69437800a` |
 | `desktop/vault_hint.ts` | `a37dbee43dc72d69dbdb420a98f174caa739de35` | `203da84289` |
+| `harness/export/safe_export.ts` | `ecb9398635543e409e23bacf717831e33f5b33c5` | `205fee12fc` |
+| `harness/export/vault_export.ts` | `0fade9bfbbb058165a05386bc8ac880f36353da5` | `205fee12fc` |
+| `harness/personal/agent_kg.ts` | `4525f402f67d49a281547618b537337d714a3800` | `205fee12fc` |
+| `harness/personal/crypto.ts` | `e2c8d820caf5ae930badc35bf1942fbcedacf547` | `205fee12fc` |
+| `harness/personal/distiller.ts` | `1b5db002947febafb9ccaa36c6e9836435f7cf52` | `205fee12fc` |
+| `harness/personal/import_adapters.ts` | `f0cc4f107f437d3a80c0a09e4ab40f49696aa4c8` | `205fee12fc` |
+| `harness/personal/importer.ts` | `0865a8079a1b415cd8edde6d32e5147e29311450` | `205fee12fc` |
+| `harness/personal/lock.ts` | `a5549633e9f842f164f627bbf25c14e5601bd3df` | `205fee12fc` |
+| `harness/personal/protectors.ts` | `5e8b3fb4ecaaf5e12ef9da118b7a7031e9a74261` | `205fee12fc` |
+| `harness/personal/recall.ts` | `52f4bdb52b37d850d4b1de29598d7c87c9b97625` | `205fee12fc` |
+| `harness/personal/store.ts` | `addd2b1fa77f95023e1900af763896a0c48a641e` | `205fee12fc` |
+| `harness/personal/unzip.ts` | `280f3133c58462a1ab8912c60bf99c9e94c7cea6` | `205fee12fc` |
 
 ## Dependencies
 
@@ -36,6 +49,26 @@ commit in the last column, the one that brought the port in.
 | `serde` (derive) | camelCase wire names on `secret_intake_view` structs and manager kinds. |
 
 `device_code` does not use the `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/space, drop tab/CR/LF, case-fold scheme and host, skip userinfo, validate port). Only the fixture-relevant `new URL` behaviour is matched.
+
+## The personal store (`personal`)
+
+Port of the store core of `harness/personal/{store,protectors,crypto}.ts`: same files, same key derivation, checked both ways in `tests/personal_bun.rs`. Both sides write under the group lock `personal-store` of the folder, read the file again under it and replace it.
+
+- `Store` holds no key: the caller keeps the `VaultKey` of `unlock` and passes it. Graph text is WTF-8 (`Text`), because a stored statement can hold half a surrogate pair; entries are the JSON objects of the file with accessors, so unknown members survive.
+- No `createWithKey` and no device-key enrolment: nothing on this side needs them.
+- A new store written here has `"exports":[]`; TypeScript writes that member from the first save after an open.
+- The protector check token is Fernet (AES-128-CBC and HMAC-SHA-256); its one block uses `aes_gcm::aes`, so there is no new crate.
+
+## The personal import and export (`personal::{unzip,adapters,importer,export}`)
+
+Port of `harness/personal/{unzip,import_adapters,importer}.ts`, `harness/export/vault_export.ts`, the CUI archive and audit line of `desktop/personal.ts` and its import estimate: bytes or a graph in, a result out. Cases in `tests/personal_port.rs`, the same input through the TypeScript in `tests/personal_port_bun.rs`.
+
+- An import is two calls, `gather` (scanner and model, no lock) and `ImportRun::remember` (graph). The caller runs `ops::check_scope` before `gather`.
+- The routes keep what touches the user's folders: confinement to the home folder, writing the files, appending the audit line.
+- `localeCompare` is `export::locale_compare`, a hand port of ICU's root order (no collator crate in the lock). It orders the files inside the payload hash and the manifest inventory.
+- `Date.parse` is ISO 8601 only, other formats are 0, and a date-time without an offset is UTC (TS: local time). It only orders Grok messages.
+- The texts of zip errors differ from Node's.
+- `vault_export.ts` joins the files for the payload hash with a NUL written as a raw byte in the source; the port does the same.
 
 ## API deltas from TS
 

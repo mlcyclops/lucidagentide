@@ -628,6 +628,14 @@ struct Busy {
 #[derive(Serialize)]
 struct Nothing {}
 
+/// The longest answer of the model that is read.
+const COMPLETE_MAX: usize = 4 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Completion {
+    text: String,
+}
+
 /// For the text of an attached PDF: up to 4,000,000 UTF-16 units, each at most six bytes of JSON.
 const PDF_MAX: usize = 32 * 1024 * 1024;
 
@@ -665,6 +673,23 @@ impl InternalCalls {
             token: token.into(),
             kept: Arc::default(),
         }
+    }
+
+    /// The model's answer to a prompt, `""` when the engine has none. There is no time limit, for a local model takes
+    /// long; dropping the future closes the connection, and the engine stops the model.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn complete(&self, system: &str, user: &str) -> Result<String, CallError> {
+        #[derive(Serialize)]
+        struct Prompt<'a> {
+            system: &'a str,
+            user: &'a str,
+        }
+        let prompt = Prompt { system, user };
+        let answer = self.ask("/internal/complete", &prompt, None, COMPLETE_MAX);
+        let completion: Option<Completion> = taken(answer.await?)?;
+        Ok(completion.ok_or_else(no_data)?.text)
     }
 
     /// Restarts the agent program, so that it starts with what is stored now.

@@ -5,6 +5,15 @@ The front door itself is new code. `src/usage/` is a port: the routes of the gro
 with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with `lucid_skills::routes`, and
 `src/reports/` the group `reports` with `lucid_workspace::repo_collect` and `lucid_features::{brief, evals}`.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/personal.ts` | `04b3bfa9c5ac63bcb73e7d37b40665fa0ce3851f` | `205fee12fc` |
+
 ## Sources
 
 | TypeScript source | blob | as of |
@@ -46,6 +55,12 @@ carried here by hand.
 The routes come from `desktop/dev.ts`. The meter's parsing and view are `lucid_models::usage_meter`, the AI-written
 lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start_folder.ts`, ported in
 `lucid_cli::start_folder`, and git by those of `desktop/host_git.ts`, ported in `lucid_workspace::host_git`.
+
+## Lent requests
+
+A path with a lent request lends its other methods too (not the other of GET and POST), in every group: a route that
+takes any method in the TypeScript engine answers as it did while that engine owned the group, where this program has
+no part for the method.
 
 ## The group `usage`
 
@@ -361,6 +376,18 @@ without a budget. The three answers about a name's address that the later rules 
 
 Way back for the three: `--owners` with
 `{"editor": "typescript", "preview-files": "typescript", "network-rules": "typescript"}`.
+
+## The groups that only read
+
+`design-doc` (`GET /api/design`, the workspace's `DESIGN.md`), `kgw-reads` (`GET /api/kgw/assets`) and `creator-reads`
+(the artifact, job, library and track lists of Creator; `POST` of jobs and library is lent) write no file. They read
+what the TypeScript engine writes by rename or append. `GET /api/arcade/games` is of `bundled`, `GET /api/kgw/system`
+of `system`. An artifact row that names a file outside the artifacts folder reads as missing, and an oversized asset
+index lists nothing.
+
+## The group `meetings`
+
+`/api/meetings`, `/detail`, `/pair` and `/todo`, over the local Meeting Hub. Only these routes use its token.
 
 ## The group `agent-builder`
 

@@ -38,6 +38,7 @@ import {
   newEntry, ProtectorError, readProtectors, unlockWithPassword, unwrapEntry, vmkCheckOk, withoutProtector, withProtector, writeProtectors,
   type ProtectorDoc, type ProtectorEntry, type ProtectorType,
 } from "../harness/personal/protectors.ts";
+import { withPersonalLock } from "../harness/personal/lock.ts";
 import { runToText } from "./native_dialog.ts";
 import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
@@ -153,11 +154,13 @@ export class KgDeviceUnlock {
       let entry: ProtectorEntry;
       try { entry = newEntry(kek, vmk, p.type, label, { ...fields, auto_unlock: opts.autoUnlock ?? true, ...(companion ? { companion: true } : {}) }, id); } finally { kek.fill(0); }
       // Re-read after the prompt: the file may have changed while the user looked at the camera. The entry is
-      // added only to a document whose vmk_check this VMK still satisfies.
-      const doc = this.#doc();
-      if (!vmkCheckOk(vmk, doc.vmk_check)) throw new DeviceUnlockError("failed", "The store's key changed while enrolling - try again.");
-      const prior = doc.protectors.find((e) => e.type === p.type);
-      writeProtectors(this.deps.protectorsPath(), withProtector(doc, entry));
+      // added only to a document whose vmk_check this VMK still satisfies. Read and write under one lock.
+      const prior = withPersonalLock(this.deps.protectorsPath(), () => {
+        const doc = this.#doc();
+        if (!vmkCheckOk(vmk, doc.vmk_check)) throw new DeviceUnlockError("failed", "The store's key changed while enrolling - try again.");
+        writeProtectors(this.deps.protectorsPath(), withProtector(doc, entry));
+        return doc.protectors.find((e) => e.type === p.type);
+      });
       unowned = null;
       if (prior) await p.destroy(prior).catch(() => {});
       return vmk;
@@ -188,18 +191,24 @@ export class KgDeviceUnlock {
 
   /** Flip auto-unlock-at-launch on the enrolled entry (a public field; the wrap is untouched). */
   setAutoUnlock(on: boolean): boolean {
-    const found = this.#enrolledEntry();
-    if (!found) return false;
-    writeProtectors(this.deps.protectorsPath(), withProtector(found.doc, { ...found.entry, auto_unlock: on }));
-    return true;
+    if (!this.#enrolledEntry()) return false; // no file, nothing to lock
+    return withPersonalLock(this.deps.protectorsPath(), () => {
+      const found = this.#enrolledEntry();
+      if (!found) return false;
+      writeProtectors(this.deps.protectorsPath(), withProtector(found.doc, { ...found.entry, auto_unlock: on }));
+      return true;
+    });
   }
 
   /** Turn device unlock off: drop the entry, then remove the OS key (best-effort). The password is unaffected. */
   async forget(): Promise<void> {
-    const found = this.#enrolledEntry();
-    if (!found) return;
-    writeProtectors(this.deps.protectorsPath(), withoutProtector(found.doc, found.p.type));
-    await found.p.destroy(found.entry).catch(() => {});
+    if (!this.#enrolledEntry()) return;
+    const found = withPersonalLock(this.deps.protectorsPath(), () => {
+      const now = this.#enrolledEntry();
+      if (now) writeProtectors(this.deps.protectorsPath(), withoutProtector(now.doc, now.p.type));
+      return now;
+    });
+    await found?.p.destroy(found.entry).catch(() => {});
   }
 
   /** This provider's entry in a readable protector file, or null. */

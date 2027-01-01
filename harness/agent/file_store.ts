@@ -12,9 +12,10 @@
 // Fail-closed both ways: `saveSpecFile` REFUSES an invalid spec (never writes it); the readers re-validate and
 // skip/return-null on a corrupted file. `spec_id` is sanitized to a safe filename to defeat path traversal.
 
-import { readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ensureDir } from "../fs_dirs.ts"; // tolerates Bun-on-Windows EEXIST when the dir already exists
 import { mustOwn } from "../../desktop/engine_owners.ts";
 import { validateSpec, type AgentSpec } from "./spec.ts";
@@ -65,16 +66,50 @@ export function shareStem(dir: string, name: string, ext: string, id: string, ma
   return held.includes(mark) ? base : `${base}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`;
 }
 
-/** Validate then write a spec to `<root>/.omp/agents/<spec_id>.json`. Throws (fail-closed) if invalid. */
-export function saveSpecFile(root: string, spec: AgentSpec): void {
+/** How the import writes a file: whole or not at all. */
+type Write = (path: string, data: string | Uint8Array) => void;
+const writeWhole: Write = (path, data) => {
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, data);
+    renameSync(temp, path);
+  } catch (e) {
+    rmSync(temp, { force: true });
+    throw e;
+  }
+};
+
+/** A file's bytes, or null when there is none. Anything else that stops the read throws. */
+function readThere(path: string): Buffer | null {
+  try {
+    return readFileSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+/** The id `spec` may be saved under. Throws (fail-closed) for one that may not be saved. */
+function savableId(spec: AgentSpec): string {
   const v = validateSpec(spec);
   if (!v.ok) throw new Error(`refusing to save invalid agent spec: ${v.errors.join("; ")}`);
   assertSecretFree(v.spec!); // P-AGENT.8: never persist a spec that embeds a secret
   const id = safeId(spec.spec_id);
   if (!id) throw new Error(`invalid spec_id: ${String(spec.spec_id)}`);
+  return id;
+}
+
+/** Validate then write a spec to `<root>/.omp/agents/<spec_id>.json`. Throws (fail-closed) if invalid. */
+export function saveSpecFile(root: string, spec: AgentSpec): void {
+  const id = savableId(spec);
   mustOwn("agent-builder");
   ensureDir(agentsDir(root));
+  keepEarlier(root, id, readThere(specFile(root, id)), spec, writeWhole, true); // a hand edit is not lost
   writeFileSync(specFile(root, id), JSON.stringify(spec, null, 2));
+  snapshot(root, id, spec);
+}
+
+function snapshot(root: string, id: string, spec: AgentSpec): void {
   // P-AGENT.17: revision snapshot, keyed by updated_at (the canvas bumps it on every edit — identical
   // timestamps are re-saves of the same revision and simply overwrite). History is best-effort provenance:
   // a snapshot/prune failure NEVER fails the save that matters.
@@ -187,13 +222,65 @@ export function listSpecFiles(root: string): SpecFileSummary[] {
 const TRUST_LABELS: Record<TrustLabel, true> = { trusted: true, untrusted: true, suspicious: true, quarantined: true };
 
 /** Store provenance/trust metadata OUTSIDE the AgentSpec so portable specs remain pure. */
-export function saveSpecTrust(root: string, id: string, trust: SpecTrustRecord): void {
+export function saveSpecTrust(root: string, id: string, trust: SpecTrustRecord, write: Write = writeWhole): void {
   const sid = safeId(id);
   if (!sid) throw new Error(`invalid spec_id: ${String(id)}`);
   if (!TRUST_LABELS[trust.trustLabel]) throw new Error(`invalid trust label: ${String(trust.trustLabel)}`);
   mustOwn("agent-builder");
   ensureDir(agentsDir(root));
-  writeFileSync(trustFile(root, sid), JSON.stringify(trust, null, 2));
+  write(trustFile(root, sid), JSON.stringify(trust, null, 2));
+}
+
+const timeless = (v: object): object => ({ ...v, updated_at: 0 });
+
+/** Puts the version in `held`, which `incoming` is about to replace, into the history under a time of its own,
+ *  unless `incoming` or a revision that stays holds the same. The revision at the time of `incoming` does not stay,
+ *  save for one case: a `resave` under the time the held version has, whose own revision that is. */
+function keepEarlier(root: string, id: string, held: Buffer | null, incoming: AgentSpec, write: Write, resave = false): void {
+  if (!held) return;
+  let old: unknown;
+  try { old = JSON.parse(held.toString("utf8")); } catch { old = null; }
+  const dir = historyDir(root, id);
+  ensureDir(dir);
+  const taken = `${incoming.updated_at}.json`;
+  const version = typeof old === "object" && old !== null ? old : null;
+  if (version) {
+    if (isDeepStrictEqual(timeless(version), timeless(JSON.parse(JSON.stringify(incoming))))) return;
+    const gone = resave && "updated_at" in version && version.updated_at === incoming.updated_at ? null : taken;
+    const staying = readdirSync(dir).filter((f) => /^\d+\.json$/.test(f) && f !== gone).sort((a, b) => Number.parseInt(b) - Number.parseInt(a)).slice(0, SPEC_HISTORY_KEEP - 1);
+    const holds = (f: string): boolean => {
+      try { return isDeepStrictEqual(timeless(JSON.parse(readFileSync(join(dir, f), "utf8"))), timeless(version)); } catch { return false; }
+    };
+    if (staying.some(holds)) return;
+  }
+  let at = Date.now();
+  while (`${at}.json` === taken || existsSync(join(dir, `${at}.json`))) at++;
+  // A file that is no JSON object is kept as its bytes: no revision to restore, and nothing of it lost.
+  write(join(dir, `${at}.json`), version ? JSON.stringify({ ...version, updated_at: at }, null, 2) : held);
+}
+
+/** A spec from outside with its label. A failure leaves the spec and the label as they were, and the new spec is
+ *  never in place without its label. The order: the versions about to be replaced go into the history, then the
+ *  label, then the spec. A spec that cannot be written puts the old label back; should that fail too, the old spec
+ *  stays under the import's label, which is never a trusted one. */
+export function saveImportedSpec(root: string, spec: AgentSpec, trust: SpecTrustRecord, write: Write = writeWhole): void {
+  const id = savableId(spec);
+  mustOwn("agent-builder");
+  ensureDir(agentsDir(root));
+  keepEarlier(root, id, readThere(specFile(root, id)), spec, write);
+  keepEarlier(root, id, readThere(join(historyDir(root, id), `${spec.updated_at}.json`)), spec, write);
+  const label = readThere(trustFile(root, id));
+  saveSpecTrust(root, id, trust, write);
+  try {
+    write(specFile(root, id), JSON.stringify(spec, null, 2));
+  } catch (e) {
+    try {
+      if (label) write(trustFile(root, id), label);
+      else rmSync(trustFile(root, id), { force: true });
+    } catch { /* the old spec stays under the import's label */ }
+    throw e;
+  }
+  snapshot(root, id, spec);
 }
 
 /** Load trust metadata. Missing sidecar = trusted local legacy spec. */

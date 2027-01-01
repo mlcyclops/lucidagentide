@@ -7368,3 +7368,12 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - [StagingFixes t-2] shipped: on `fix/app-2701`, feat/center-engine and staging merged; approval and settings fixes reach the routes Rust answers; a failed clone shows its whole message; RevApp's review findings fixed in both engines.
 - [StagingFixes t-2] stubbed: the Rust approval card does not say that a rule was set aside; a sub-agent is refused, not asked, where a user's or project's rule makes omp ask.
 - [StagingFixes t-2] next: the head opens the pull request into `staging/rust-integration`.
+- [CenterEngine t-3] shipped: an agent import keeps the user's earlier version; other methods of lent paths reach the engine; 13 read and Meeting Hub routes answered by the front door.
+- [CenterEngine t-3] stubbed: sign-in remainder, knowledge, personal, assist and sharing stay with TypeScript (state or model calls held by that engine).
+- [CenterEngine t-3] next: move them when the chat and the DuckDB stores are the Rust engine's.
+shipped: P-CENTER.2: 13 more requests in the front door; an import, save or restore of an agent keeps a hand edit; the Rust window says why a file did not open; a token-only clone address sends the token as the password.
+stubbed: 369 requests still answered by the TypeScript engine; group personal is on feat/personal-engine.
+next: the route group personal in Rust.
+shipped: P-CENTER.3: the route group personal in the Rust engine: store, key, gate, import job and a signed door for the TypeScript engine; the memory promotion gate in Rust.
+stubbed: Windows not run for this part; PORTING blob rows for harness/personal wait for the merge.
+next: the Windows run and pull request of personal; then the sign-in remainder.

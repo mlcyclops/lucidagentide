@@ -87,6 +87,11 @@ const calls: Record<string, () => unknown> = {
   "personal: store": () => setupPersonal("a long passphrase"),
   "personal: store itself": () => PersonalStore.createWithKey(join(omp, "lucid-personal-2.kg.enc"), randomBytes(32)),
   "personal: protectors": () => writeProtectors(join(omp, "p.protectors.json"), createProtectors(randomBytes(32), "a long passphrase")),
+  // An open of the store writes nothing of its own here, and is refused all the same: only its owner reads the key.
+  // Nothing of what is opened goes to the output.
+  "personal: opened with the passphrase": () => { PersonalStore.openWithPassphrase(join(omp, "lucid-personal.kg.enc"), "a long passphrase"); },
+  "personal: key unwrapped": () => { PersonalStore.unwrapPassphraseDek(join(omp, "lucid-personal.kg.enc"), "a long passphrase"); },
+  "personal: opened with a key": () => { PersonalStore.openWithKey(join(omp, "lucid-personal.kg.enc"), randomBytes(32)); },
   "personal: unlock with a key": () => unlockPersonalWithKey(randomBytes(32).toString("base64")),
   "personal: unlock the second": () => unlockCui("another long passphrase"),
   "personal: unlock": () => unlockPersonal("a long passphrase"),

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The group `bundled`: files that ship with the app, answered by this program. The routes of `desktop/dev.ts` it
-//! answers like that engine does: `/api/guides`, `/vendor/monaco-worker.js` and `/vendor/monaco/**`.
+//! answers like that engine does: `/api/guides`, `/api/arcade/games`, `/vendor/monaco-worker.js` and
+//! `/vendor/monaco/**`.
 //!
 //! What it does not do as the TypeScript engine does: no `Date` header, no `Range` answers (only media players ask for
-//! a part of a file), and an `/api/guides` request of the app does not count as a sign that a window is open
+//! a part of a file), and a request of the app for one of the two lists does not count as a sign that a window is open
 //! (`desktop/job_wake.ts`; every other `/api/` request of the window still does).
 
 use std::path::{MAIN_SEPARATOR, PathBuf};
@@ -17,6 +18,21 @@ use hyper::{Response, StatusCode};
 use lucid_base::origin_guard::token_valid;
 use lucid_base::path_guard::path_within;
 use lucid_skills::guides_manifest::GUIDE_FILES;
+
+/// The bundled games by id (`desktop/arcade_games.ts`), in its order.
+const GAMES: [(&str, &str); 11] = [
+    ("signal-garden", "signal-garden.html"),
+    ("nebula-fusion", "nebula-fusion.html"),
+    ("brick-brigade", "brick-brigade.html"),
+    ("deck-guard", "deck-guard.html"),
+    ("deck-guard-holiday", "deck-guard-holiday.html"),
+    ("chimney-rush", "chimney-rush.html"),
+    ("gobble-getaway", "gobble-getaway.html"),
+    ("chroma-cadence", "chroma-cadence.html"),
+    ("gravity-gambit", "gravity-gambit.html"),
+    ("silent-fathom", "silent-fathom.html"),
+    ("skyhook", "skyhook.html"),
+];
 
 /// The answers of the group `bundled`.
 #[derive(Debug)]
@@ -45,12 +61,17 @@ impl Bundled {
 
     /// The answer, or `None` for a path that is not of this group.
     pub(crate) async fn answer(&self, asked: Asked<'_>) -> Option<Response<Full<Bytes>>> {
-        if asked.path == "/api/guides" {
+        let list: Option<(&str, &[(&str, &str)])> = match asked.path {
+            "/api/guides" => Some(("guides", GUIDE_FILES)),
+            "/api/arcade/games" => Some(("games", &GAMES)),
+            _ => None,
+        };
+        if let Some((folder, files)) = list {
             // Not one of the routes that take another token or a token in the query.
             if !token_valid(asked.token, &self.ui_token) {
                 return Some(text(StatusCode::FORBIDDEN, "forbidden"));
             }
-            return Some(self.guides().await);
+            return Some(self.list(folder, files).await);
         }
         if asked.path == "/vendor/monaco-worker.js" {
             return Some(self.worker(label(asked.query)).await);
@@ -59,11 +80,16 @@ impl Bundled {
         Some(self.monaco_file(rest).await)
     }
 
-    /// `{ ok: true, data: { id: absolute path } }` for each guide whose file is there, in the manifest's order.
-    async fn guides(&self) -> Response<Full<Bytes>> {
-        let folder = self.desktop.join("renderer").join("guides");
+    /// `{ ok: true, data: { id: absolute path } }` for each file of `files` that is in `renderer/<folder>`, in the
+    /// manifest's order.
+    async fn list(
+        &self,
+        folder: &str,
+        files: &'static [(&'static str, &'static str)],
+    ) -> Response<Full<Bytes>> {
+        let folder = self.desktop.join("renderer").join(folder);
         let found = tokio::task::spawn_blocking(move || {
-            GUIDE_FILES
+            files
                 .iter()
                 .map(|(id, file)| (*id, folder.join(file)))
                 // `existsSync`: a folder of that name counts.

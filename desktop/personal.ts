@@ -7,9 +7,16 @@
 // documented seam, not wired here). The passphrase lives only in this process's memory
 // for the moment of derivation; it is NEVER persisted and NEVER returned over the API.
 // Only booleans + compartment counts ever leave the server.
+//
+// While the Rust engine owns the group `personal`, the store and its key are there only: nothing here opens it, and
+// what this engine still needs for the chat, the groom and the trivia it asks the Rust engine (personal_door.ts). A
+// question that cannot be put is answered closed and logged, never as an empty success.
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mustOwn } from "./engine_owners.ts";
+import { mustOwn, owns } from "./engine_owners.ts";
+import { askPersonal } from "./personal_door.ts";
+import { importJobStatus, type ImportJobView } from "./import_job.ts";
+import type { GroomFactWrite } from "./kgw_groom.ts";
 import { dirname, join, normalize, sep } from "node:path";
 import { homedir } from "node:os";
 import { pathWithin } from "./path_guard.ts";
@@ -23,6 +30,7 @@ import { load, personalAuditPath, personalCuiArchiveDir, personalCuiStorePath, p
 import { createProtectors, ProtectorError, readProtectors, rewrapPassword, unlockWithPassword, writeProtectors, type ProtectorDoc } from "../harness/personal/protectors.ts";
 import { FipsRequiredError } from "../harness/crypto/fips_crypto.ts";
 import { randomKey } from "../harness/personal/crypto.ts";
+import { withPersonalLock } from "../harness/personal/lock.ts";
 import { buildRecall, buildRecallFromGraph } from "../harness/personal/recall.ts";
 import { distillTurn, heuristicExtractor, modelExtractor, type CompleteFn, type Extractor } from "../harness/personal/distiller.ts";
 import { isConversationShard, mergeConversationShards, parseExport, type ImportVendor } from "../harness/personal/import_adapters.ts";
@@ -89,8 +97,10 @@ export function setupPersonal(passphrase: string): { ok: boolean; error?: string
     // store that still opens on the envelope and migrates on the next unlock. A stale protector file left by an
     // earlier store is overwritten here, which also drops any device protector bound to that old key.
     const dek = randomKey();
-    store = PersonalStore.createWithPassphrase(personalStorePath(), passphrase, { dek });
-    writeProtectors(personalProtectorsPath(), createProtectors(dek, passphrase));
+    withPersonalLock(personalStorePath(), () => {
+      store = PersonalStore.createWithPassphrase(personalStorePath(), passphrase, { dek });
+      writeProtectors(personalProtectorsPath(), createProtectors(dek, passphrase));
+    });
     return { ok: true };
   }
   catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
@@ -141,6 +151,8 @@ export function changePersonalPassphrase(which: "main" | "cui", current: string,
   const wrong = { ok: false, error: "The current passphrase is wrong." };
   try {
     if (which === "cui") return target.changePassphrase(current, next) ? { ok: true } : wrong;
+    // One lock over the protector file and the envelope, from the read of the first to the write of the second.
+    return withPersonalLock(personalStorePath(), () => {
     const doc = readProtectors(personalProtectorsPath());
     if (!doc) { // never migrated (a failed write at unlock): change the envelope, then migrate under the new passphrase
       if (!target.changePassphrase(current, next)) return wrong;
@@ -165,6 +177,7 @@ export function changePersonalPassphrase(which: "main" | "cui", current: string,
       }
     } finally { vmk.fill(0); }
     return { ok: true };
+    });
   } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
 }
 
@@ -175,14 +188,19 @@ function migrateToProtectors(passphrase: string): void {
   const path = personalProtectorsPath();
   let dek: Buffer | null = null;
   try {
-    dek = PersonalStore.unwrapPassphraseDek(personalStorePath(), passphrase);
-    writeProtectors(path, createProtectors(dek, passphrase));
-    const proven = unlockWithPassword(readProtectors(path)!, passphrase);
-    const same = proven.equals(dek);
-    proven.fill(0);
-    if (!same) rmSync(path, { force: true });
-  } catch { try { rmSync(path, { force: true }); } catch { /* nothing to undo */ } }
-  finally { dek?.fill(0); }
+    withPersonalLock(path, () => {
+      if (readProtectors(path)) return; // another window made it meanwhile
+      try {
+        dek = PersonalStore.unwrapPassphraseDek(personalStorePath(), passphrase);
+        writeProtectors(path, createProtectors(dek, passphrase));
+        const proven = unlockWithPassword(readProtectors(path)!, passphrase);
+        const same = proven.equals(dek);
+        proven.fill(0);
+        if (!same) rmSync(path, { force: true });
+      } catch { try { rmSync(path, { force: true }); } catch { /* nothing to undo */ } }
+      finally { dek?.fill(0); }
+    });
+  } catch { /* busy, or an unusable file that is not ours to remove */ }
 }
 
 /** P-KGBIO.1 (ADR-0454): unlock the main store with its DEK, released by the desktop main process after a
@@ -243,8 +261,18 @@ export function setScope(scope: ScopeView): PersonalStatus {
   return personalStatus();
 }
 
-/** The unlocked main store, or null. */
-export function currentStore(): PersonalStore | null { return store; }
+/** After a change of settings that another program made: lock what is no longer in use. */
+export async function lockUnused(): Promise<void> {
+  const s = load();
+  const which = !s.personalizationEnabled ? "main" : s.personalScope !== "cui" ? "cui" : null;
+  if (!which) return;
+  if (owns("personal")) { if (which === "main") lockPersonal(); else lockCui(); return; }
+  try { await askPersonal("lock", { which }); }
+  catch (e) { console.error(`[personal] the store could not be locked: ${why(e)}`); }
+}
+
+const why = (e: unknown): string => String((e as Error)?.message ?? e);
+
 /** Drop the cui-scoped facts from a main-store graph (legacy pre-migration facts never surface). */
 function nonCui(g: PersonalGraph): PersonalGraph { return { ...g, facts: g.facts.filter((f) => f.scope !== "cui") }; }
 /** Which unlocked store backs the active scope: cui → the CUI store, everything else → main. */
@@ -255,6 +283,47 @@ export interface GraphNode { id: string; name: string; kind: string; trust: stri
 export interface GraphEdge { from: string; to: string; relation: string }
 export interface GraphFact { id: string; entity_id: string; statement: string; scope: string; trust: string; confidence: number; session?: string; at: string }
 export interface PersonalGraphData { nodes: GraphNode[]; edges: GraphEdge[]; facts: GraphFact[] }
+
+/** The statements, then the node names, of the view selected, for the trivia reseed. Empty when off or locked. */
+export async function graphTexts(): Promise<string[]> {
+  if (!owns("personal")) {
+    try { return (await askPersonal<{ texts: string[] }>("graph-texts", {})).texts; }
+    catch (e) { console.error(`[personal] the trivia go without the knowledge graph: ${why(e)}`); return []; }
+  }
+  const g = personalGraph();
+  return g ? [...g.facts.map((f) => f.statement), ...g.nodes.map((n) => n.name)] : [];
+}
+
+// ── KG11 (ADR-0716): where the groom's accepted facts go (kgw_groom.ts GroomFactSink) ─────────────────
+/** Why facts cannot be written now, or null. */
+export async function groomReady(): Promise<string | null> {
+  if (!owns("personal")) {
+    try { return (await askPersonal<{ reason: string | null }>("groom-ready", {})).reason; }
+    catch (e) { return `Your personal graph could not be asked (${why(e)}). Try again, or untick the facts.`; }
+  }
+  const s = load();
+  if (!s.personalizationEnabled) return "Facts about you go into your personal graph, and personalization is off. Turn it on in Settings, or untick the facts.";
+  if (!store) return "Your personal graph is locked. Unlock it in Settings, or untick the facts.";
+  if (s.personalScope === "cui") return "Groomed facts are not added to the CUI compartment. Switch to Work or Personal, or untick the facts.";
+  return null;
+}
+
+/** Accepted facts go into the personal graph through the store's own write path (upsertEntity, addFact, save, as
+ *  addReportToKg does), labeled `untrusted` (derived from documents) with the groom job as provenance. The user's tick
+ *  on each fact is the approval; the personal store has no promotion gate of its own to record it in. Returns how many,
+ *  or throws with nothing written. */
+export async function groomWrite(facts: readonly GroomFactWrite[]): Promise<number> {
+  if (!owns("personal")) return (await askPersonal<{ written: number }>("groom-write", { facts })).written;
+  const target = store;
+  if (!target) throw new Error("the personal graph is locked");
+  const scope: PersonalScope = load().personalScope === "work" ? "work" : "personal";
+  for (const f of facts) {
+    const entityId = target.upsertEntity(f.entity, f.kind, "untrusted");
+    target.addFact({ entityId, statement: f.statement, trustLabel: "untrusted", scope, sourceRunId: f.runId, provenanceArtifactId: f.provenance });
+  }
+  target.save();
+  return facts.length;
+}
 
 /** The node/edge graph for the active (or given) compartment, or null when off/locked.
  *  Routes cui → the isolated CUI store; everything else → main (cui facts never surface). */
@@ -476,7 +545,7 @@ export function destroyCui(): { ok: boolean; error?: string; destroyed?: boolean
   const existed = PersonalStore.exists(personalCuiStorePath());
   const facts = cuiStore ? cuiStore.scopeCounts().cui : undefined; // known only if unlocked
   lockCui(); // zeroize the DEK + drop the store first
-  try { if (existed) rmSync(personalCuiStorePath()); }
+  try { if (existed) withPersonalLock(personalCuiStorePath(), () => rmSync(personalCuiStorePath(), { force: true })); }
   catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
   auditExport("personal_cui_destroyed", { existed, facts: facts ?? null });
   return { ok: true, destroyed: existed, facts };
@@ -491,9 +560,13 @@ function getScanner(): ScannerClient {
 
 /** The <user-profile> recall block for the active compartment, or "" when off/locked.
  *  The agent uses it to tailor responses; it enters the user turn, never the frozen prefix. */
-export function recallPreamble(): string {
+export async function recallPreamble(): Promise<string> {
   const s = load();
   if (!s.personalizationEnabled) return "";
+  if (!owns("personal")) {
+    try { return (await askPersonal<{ block: string }>("recall-preamble", {})).block; }
+    catch (e) { console.error(`[personal] this turn goes without the profile: ${why(e)}`); return ""; }
+  }
   const scope = (s.personalScope ?? "personal") as ScopeView;
   try {
     // Unlocked path: the live <user-profile> recall block (CUI only from its own store; combined never CUI).
@@ -527,6 +600,12 @@ export async function learnFromTurn(
 ): Promise<void> {
   const s = load();
   if (!s.personalizationEnabled || !userText.trim()) return; // off or empty
+  if (!owns("personal")) {
+    // The Rust engine scans, and asks this one for the model over /internal/complete when the setting says so.
+    try { await askPersonal("learn", { userText, assistantText }); }
+    catch (e) { console.error(`[personal] nothing was learned from this turn: ${why(e)}`); }
+    return;
+  }
   const view = (s.personalScope ?? "personal") as ScopeView;
   // Route cui learning to the isolated CUI store; if it's locked, learn NOTHING (fail-closed —
   // a cui-scoped fact must never be written into the main store). Combined defaults to Personal.
@@ -602,6 +681,27 @@ export function agentRecall(q: KgQuery): AgentRecallResult {
 }
 
 export interface AgentRetainResult { ok: boolean; locked?: boolean; id?: string; refused?: string }
+
+// The two routes of the memory tools: lent to this engine while the Rust engine owns the store, because only this one
+// can tell who calls and prove the answer to a held lane.
+/** `memory_recall`: a store that could not be asked reads as locked, with the reason. */
+export async function recallForAgent(q: KgQuery): Promise<AgentRecallResult> {
+  if (owns("personal")) return agentRecall(q);
+  try { return await askPersonal<AgentRecallResult>("agent-recall", q); }
+  catch (e) { return { ok: true, locked: true, hits: [], reason: `The personal knowledge graph could not be searched: ${why(e)}. This does not mean the user has no stored facts.` }; }
+}
+
+/** `memory_retain`: anything but the store's own yes is a refusal. */
+export async function retainForAgent(input: unknown): Promise<AgentRetainResult> {
+  if (owns("personal")) return agentRetain(input);
+  try { return await askPersonal<AgentRetainResult>("agent-retain", { input }); }
+  catch (e) { return { ok: false, refused: `Not stored: ${why(e)}` }; }
+}
+
+/** The import that runs or ran last, for the process list. */
+export async function currentImport(): Promise<ImportJobView | null> {
+  return owns("personal") ? importJobStatus() : askPersonal<ImportJobView | null>("import-status", {});
+}
 
 /** P-KG.3: vet and persist an agent-proposed fact. Every refusal path returns `ok: false` with a reason
  *  written for the model, because reporting a phantom success would teach it that it has memory it does

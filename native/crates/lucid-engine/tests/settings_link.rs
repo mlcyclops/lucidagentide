@@ -729,6 +729,7 @@ mod real {
                 },
                 internal_token: None,
                 chat: std::sync::Arc::default(),
+                personal_key: None,
             };
             let sockets = SocketFolder::new(&data, port).expect("a folder for socket files");
             let table = OwnerTable::embedded().with_owners(r#"{ "settings": "typescript" }"#);

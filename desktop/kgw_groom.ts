@@ -368,8 +368,8 @@ export interface GroomFactWrite {
 /** Where accepted facts go (dev.ts: the unlocked personal store). `ready` names why it cannot take facts now, or
  *  null; `write` stores them all and persists, or throws. */
 export interface GroomFactSink {
-  ready(): string | null;
-  write(facts: readonly GroomFactWrite[]): number;
+  ready(): Promise<string | null>;
+  write(facts: readonly GroomFactWrite[]): Promise<number>;
 }
 
 const KIND_RULES: readonly { re: RegExp; kind: UserKind; entity: string }[] = [
@@ -412,7 +412,7 @@ export async function commitGroom(a: {
   // Facts: the user's explicit accept is the approval; each is re-checked and re-scanned before it is written.
   let factCount = 0;
   if (facts.length) {
-    const why = a.facts.ready();
+    const why = await a.facts.ready();
     if (why) return { ok: false, error: why };
     const writes: GroomFactWrite[] = [];
     for (const f of facts) {
@@ -420,7 +420,7 @@ export async function commitGroom(a: {
       writes.push({ statement: f.statement, ...groomFactKind(f.statement), provenance: `kgw-groom:${p.jobId}:${f.id}`, runId: `kgw-groom:${p.jobId}` });
     }
     if (writes.length) {
-      try { factCount = a.facts.write(writes); }
+      try { factCount = await a.facts.write(writes); }
       catch (e) { return { ok: false, error: `Your facts could not be saved (${oneLine(e instanceof Error ? e.message : String(e), 160)}), so nothing was added.` }; }
     }
   }
