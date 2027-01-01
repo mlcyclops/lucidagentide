@@ -130,8 +130,8 @@ fn object(body: &[u8]) -> Option<Map<String, Value>> {
 impl Market {
     /// The vault is opened at the first request that needs it.
     #[must_use]
-    pub fn new(vault: VaultStore) -> Self {
-        let vault = Arc::new(vault);
+    pub fn new(vault: impl Into<Arc<VaultStore>>) -> Self {
+        let vault = vault.into();
         Self {
             store: MarketAuthStore::new(Arc::clone(&vault)),
             vault,

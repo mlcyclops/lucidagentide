@@ -2129,11 +2129,11 @@ class Backend {
         const denied = !optionId || choice === "deny";
         // P-ENT.2 (ADR-0069): the egress decision as a SecurityEvent. P-ENT.4: distinguish you-blocked from
         // a fail-closed (turn-ended) auto-deny so the audit answers "did I deny it, or did it auto-deny?".
-        emitSecurityEvent({ category: "egress", type: "egress_decision", decision: denied ? "block" : "allow", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `${denied ? gateDenyReason(optionId) : choice} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
-        if (denied) { settle(block()); return; }
         // A local file has no host to remember (allow-once only), so persist nothing for it.
-        if (!localFile) { try { recordEgress(target, choice); } catch { /* best-effort persistence */ } }
-        settle(approve());
+        const lost = denied || localFile ? null : this.notSaved(() => recordEgress(target, choice));
+        const refused = denied || lost !== null;
+        emitSecurityEvent({ category: "egress", type: "egress_decision", decision: refused ? "block" : "allow", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `${denied ? gateDenyReason(optionId) : lost ?? choice} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
+        settle(refused ? block() : approve());
       });
     });
   }
@@ -2285,10 +2285,11 @@ class Backend {
         // P-ENT.2 (ADR-0069): record the human's exec decision as a SecurityEvent (fail-safe). P-ENT.4: the
         // reason distinguishes an explicit "denied by you" from a "fail-closed (turn ended)" auto-deny.
         const denied = !optionId || choice === "deny";
-        emitSecurityEvent({ category: "exec", type: "exec_decision", decision: denied ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
-        if (denied) { settle(block()); return; }
+        const lost = denied || choice === "allow-turn" ? null : this.notSaved(() => recordExec(cls, choice));
+        const refused = denied || lost !== null;
+        emitSecurityEvent({ category: "exec", type: "exec_decision", decision: refused ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : lost ?? choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
+        if (refused) { settle(block()); return; }
         if (choice === "allow-turn") { const scope = turnScope(cls, command); if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true; } // in-memory only
-        else { try { recordExec(cls, choice); } catch { /* best-effort persistence */ } }
         settle(approve());
       });
       // Shown last, so an answer given while the listener runs finds the ask it answers.
@@ -2299,6 +2300,16 @@ class Backend {
       });
     });
   }
+  /** Saves a standing answer. When that fails, the chat says so and why the request is denied: an answer that could not
+   *  be kept is never taken as a yes. Null when it was saved. */
+  private notSaved(save: () => void): string | null {
+    try { save(); return null; } catch (e) {
+      console.error(`[policy] an answer was not saved: ${e instanceof Error ? e.message : String(e)}`);
+      this.emit({ type: "note", text: "Your answer could not be saved, so nothing was saved and the request was denied. Try again." });
+      return "not saved";
+    }
+  }
+
   /** Resolve a parked permission from the UI. `optionId` null/empty ⇒ deny (cancelled). */
   resolvePermission(id: string, optionId: string | null): boolean {
     const fn = this.permPending.get(id);

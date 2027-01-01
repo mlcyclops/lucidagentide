@@ -13,15 +13,16 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
+use lucid_models::local_presets::{
+    LOCAL_MODEL_PRESETS, LocalModelDef, enrich_model_from_catalog, normalize_model_id,
+    preset_for_served_id,
+};
 use lucid_ui::areas::providers::local_model::{
     EndpointListing, LocalHubTarget, LocalProviderDef, LpForm, ResultWindowView, Tone,
     context_field_value, draft_from_form, local_hub_tiles, models_field_value,
     parse_context_window_field, provider_status, provider_subline, provider_with_discovered,
 };
-use lucid_ui::areas::providers::local_presets::{
-    LOCAL_MODEL_PRESETS, LocalModelDef, enrich_model_from_catalog, normalize_model_id,
-    preset_chip_label, preset_chip_tip, preset_for_served_id,
-};
+use lucid_ui::areas::providers::local_presets::{preset_chip_label, preset_chip_tip};
 use lucid_ui::areas::providers::local_ui::{
     ENCLAVE_LABEL, LocalScreen, PH_CTX, PH_KEY, PH_MODELS, PH_NAME, PH_REKEY, PH_URL,
 };

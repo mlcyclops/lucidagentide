@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::Bytes;
 use hyper::header::{HeaderMap, HeaderValue, InvalidHeaderValue};
@@ -42,6 +44,8 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_MAX: usize = 64 * 1024;
 /// For the list of skills, which grows with what is installed.
 const SKILLS_MAX: usize = 4 * 1024 * 1024;
+/// For the recorded activity of a session, which grows with its turns.
+const STEPS_MAX: usize = 32 * 1024 * 1024;
 /// How many records are kept. The oldest goes first.
 const KEPT_MAX: usize = 200;
 /// Before a kept record goes again to an engine that stayed up and did not get it.
@@ -277,6 +281,50 @@ struct Session {
     session_id: Option<String>,
 }
 
+/// One lane of the fleet, as far as it decides who holds a session.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct LiveLane {
+    /// The lane's id.
+    pub id: String,
+    /// The name it is shown by.
+    pub name: String,
+    /// The session it runs, once it has one.
+    pub session_id: Option<String>,
+    /// As the fleet says it; `stopped` and `error` hold nothing.
+    pub status: String,
+}
+
+/// Which sessions the running chats hold, and which engine holds them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Live {
+    /// The version of that engine, which an export names.
+    pub app_version: String,
+    /// The main chat's session.
+    pub session_id: Option<String>,
+    /// Whether the main chat is at work, so that opening another session would stop something.
+    pub busy: bool,
+    /// The session of the lane the main composer drives.
+    pub driven: Option<String>,
+    /// Every lane of the fleet.
+    pub lanes: Vec<LiveLane>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StepsAsk<'a> {
+    session_id: &'a str,
+    user_total: u64,
+}
+
+#[derive(Deserialize)]
+struct Steps {
+    steps: Vec<serde_json::Value>,
+}
+
 #[derive(Deserialize)]
 struct Busy {
     busy: Option<String>,
@@ -284,6 +332,33 @@ struct Busy {
 
 #[derive(Serialize)]
 struct Nothing {}
+
+/// For the text of an attached PDF: up to 4,000,000 UTF-16 units, each at most six bytes of JSON.
+const PDF_MAX: usize = 32 * 1024 * 1024;
+
+/// What the engine's PDF reader made of a file (`PdfTextReply` of `desktop/attachments.ts`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum PdfText {
+    /// Its text, the pages joined, and how many pages it has.
+    Text {
+        /// The text.
+        text: String,
+        /// The page count.
+        pages: u64,
+    },
+    /// The text is over the extraction limit.
+    Over {
+        /// Always true.
+        over: bool,
+    },
+    /// Why there is no text.
+    Unreadable {
+        /// The reader's words.
+        error: String,
+    },
+}
 
 impl InternalCalls {
     /// `token` is the one the engine was handed at its start ([`crate::engine::HandOver::internal_token`]), and
@@ -303,6 +378,14 @@ impl InternalCalls {
     /// See [`CallError`]; the same holds for the other calls.
     pub async fn restart_agent(&self) -> Result<(), CallError> {
         self.done("/internal/agent/restart", &Nothing {}).await
+    }
+
+    /// The workspace was changed here: restarts the agent in it and tells the guests of a shared session.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn workspace_changed(&self) -> Result<(), CallError> {
+        self.done("/internal/workspace/changed", &Nothing {}).await
     }
 
     /// Has the engine read the stored keys again. New ones are set and ones that are gone are removed. Agents started
@@ -373,6 +456,22 @@ impl InternalCalls {
             reason,
         };
         let what = "a commit decision".into();
+        self.record("/internal/security/event", what, &body).await
+    }
+
+    /// Puts into the audit that the user started an app from the preview panel; `reason` is cut to 300 characters.
+    /// `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    pub async fn record_launch(&self, reason: &str) -> Result<(), CallError> {
+        let cut: String = reason.chars().take(150).collect();
+        let body = serde_json::json!({
+            "type": "preview_electron_launch",
+            "tool": "preview",
+            "reason": if reason.encode_utf16().count() > 300 { cut.as_str() } else { reason },
+        });
+        let what = "an app launch".into();
         self.record("/internal/security/event", what, &body).await
     }
 
@@ -451,6 +550,75 @@ impl InternalCalls {
         Ok(session.ok_or_else(no_data)?.session_id)
     }
 
+    /// Which sessions the main chat and the lanes hold.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn live_sessions(&self) -> Result<Live, CallError> {
+        let live = self
+            .data("/internal/history/live", &Nothing {}, SKILLS_MAX)
+            .await?;
+        live.ok_or_else(no_data)
+    }
+
+    /// The activity recorded beside a session, after the recorder of the chat counts on from `user_total`, the user
+    /// messages of its transcript.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn session_steps(
+        &self,
+        session_id: &str,
+        user_total: u64,
+    ) -> Result<Vec<serde_json::Value>, CallError> {
+        let ask = StepsAsk {
+            session_id,
+            user_total,
+        };
+        let found: Option<Steps> = self
+            .data("/internal/history/steps", &ask, STEPS_MAX)
+            .await?;
+        Ok(found.ok_or_else(no_data)?.steps)
+    }
+
+    /// The text of an attached PDF, whose reader is in that engine. It waits as long as the reader takes.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn pdf_text(&self, data: &[u8]) -> Result<PdfText, CallError> {
+        #[derive(Serialize)]
+        struct Pdf {
+            data: String,
+        }
+        let body = Pdf {
+            data: STANDARD.encode(data),
+        };
+        let answer = self.ask("/internal/attachments/pdf", &body, None, PDF_MAX);
+        taken(answer.await?)?.ok_or_else(no_data)
+    }
+
+    /// Records that the scan refused an attached file, in the audit of the security panel. `reason` is 1 to 300
+    /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    pub async fn record_attachment_block(&self, reason: &str) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Refused<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            tool: &'static str,
+            reason: &'a str,
+        }
+        let body = Refused {
+            kind: "scanner_block",
+            tool: "attachment",
+            reason,
+        };
+        let what = "a blocked attachment".into();
+        self.record("/internal/security/event", what, &body).await
+    }
+
     /// What would be cut off if the engine ended now (a chat turn, an import, a render), or `None`.
     ///
     /// # Errors
@@ -458,6 +626,19 @@ impl InternalCalls {
     pub async fn busy(&self) -> Result<Option<String>, CallError> {
         let busy: Option<Busy> = self.data("/internal/busy", &Nothing {}, ANSWER_MAX).await?;
         Ok(busy.ok_or_else(no_data)?.busy)
+    }
+
+    /// The engine that is up, to tell it from a later one.
+    pub(crate) fn who_is_up(&self) -> Option<Arc<Identity>> {
+        match &*self.engine.borrow() {
+            EngineState::Up(engine) => engine.identity(),
+            EngineState::Down(_) => None,
+        }
+    }
+
+    /// Whether the engine answers a call.
+    pub(crate) async fn answers(&self) -> bool {
+        matches!(timeout(BUSY_WAIT, self.busy()).await, Ok(Ok(_)))
     }
 
     /// Whether the engine should be ended now. One that is not up cannot say, and one that is silent hangs. One that
@@ -729,7 +910,8 @@ impl InternalCalls {
             })?,
             None => exchange.await,
         }?;
-        serde_json::from_slice(&body).map_err(|_| {
+        // The engine writes JSON as JavaScript does, which may hold half a surrogate pair.
+        lucid_base::json::from_slice(&body).map_err(|_| {
             if status.is_success() {
                 CallError::NoAnswer("its answer cannot be read".to_owned())
             } else {

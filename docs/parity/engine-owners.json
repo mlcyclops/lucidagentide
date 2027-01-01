@@ -6,6 +6,7 @@
       "step": 0,
       "owner": "rust",
       "routes": [
+        "ANY /api/arcade/games",
         "ANY /api/guides",
         "ANY /vendor/monaco-worker.js",
         "ANY /vendor/monaco/**"
@@ -130,7 +131,6 @@
       "routes": [
         "POST /api/creator/align",
         "POST /api/creator/artifact",
-        "ANY /api/creator/artifacts",
         "ANY /api/creator/avatar/job",
         "POST /api/creator/avatar/render",
         "ANY /api/creator/avatar/templates",
@@ -154,11 +154,8 @@
         "POST /api/creator/gif",
         "POST /api/creator/hyperframes/render",
         "POST /api/creator/image",
-        "ANY /api/creator/jobs",
-        "ANY /api/creator/library",
         "POST /api/creator/manifest",
         "POST /api/creator/mixer/render",
-        "ANY /api/creator/mixer/tracks",
         "ANY /api/creator/models",
         "ANY /api/creator/openfilm/job",
         "POST /api/creator/openfilm/look",
@@ -169,10 +166,8 @@
         "ANY /api/creator/resources",
         "POST /api/creator/sheet",
         "POST /api/creator/target",
-        "ANY /api/creator/track",
         "POST /api/creator/vision/**",
         "ANY /api/creator/vision/job",
-        "ANY /api/design",
         "POST /api/figma/import"
       ],
       "files": [
@@ -211,7 +206,6 @@
         "GET /api/kgw/asset",
         "POST /api/kgw/asset",
         "POST /api/kgw/asset/remove",
-        "GET /api/kgw/assets",
         "POST /api/kgw/chat-file",
         "POST /api/kgw/draft",
         "POST /api/kgw/draft/commit",
@@ -223,12 +217,7 @@
         "GET /api/kgw/groom/result",
         "GET /api/kgw/groom/status",
         "POST /api/kgw/music",
-        "GET /api/kgw/system",
-        "GET /api/kgw/targets",
-        "ANY /api/meetings",
-        "ANY /api/meetings/detail",
-        "POST /api/meetings/pair",
-        "POST /api/meetings/todo"
+        "GET /api/kgw/targets"
       ],
       "files": [
         { "file": "omp:kb_graph.duckdb", "by": ["harness/kb/store.ts", "harness/knowledge/store.ts"] },
@@ -298,7 +287,7 @@
     {
       "name": "settings",
       "step": 3,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/agents",
         "POST /api/agents/remove",
@@ -365,6 +354,20 @@
         "POST /api/voice/endpoints/import",
         "POST /api/voice/endpoints/remove"
       ],
+      "lent": [
+        "GET /api/asksage/datasets",
+        "POST /api/asksage/datasets",
+        "POST /api/asksage/persona",
+        "GET /api/asksage/personas",
+        "POST /api/asksage/personas",
+        "GET /api/asksage/tokens",
+        "POST /api/asksage/tokens",
+        "GET /api/headroom",
+        "POST /api/headroom",
+        "POST /api/local-providers/discover",
+        "POST /api/local-providers/test",
+        "GET /api/ratelimits"
+      ],
       "files": [
         { "file": "settings:lucid-gui.json", "by": ["desktop/settings_store.ts"] },
         { "file": "settings:lucid-engine-vault/secrets.v1.json", "by": ["desktop/engine_vault.ts"] },
@@ -376,6 +379,21 @@
         { "file": "temp:*/*.request.json", "by": ["desktop/vault_destinations.ts"] },
         { "file": "omp:lucid-agents.json", "by": ["harness/mcp/registry.ts"] },
         { "file": "omp:lucid-chatbg.json", "by": ["desktop/chat_bg.ts"] }
+      ]
+    },
+    {
+      "name": "attachments",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/attachments",
+        "POST /api/attachments/describe",
+        "GET /api/attachments/policy",
+        "POST /api/attachments/remove"
+      ],
+      "files": [
+        { "file": "omp:attachments/**", "by": ["desktop/attachments.ts"] },
+        { "file": "omp:attachments/*/*/meta.json", "by": ["desktop/attachments.ts"] }
       ]
     },
     {
@@ -431,13 +449,96 @@
       ]
     },
     {
+      "name": "editor",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/editor/file",
+        "POST /api/editor/save"
+      ],
+      "files": []
+    },
+    {
+      "name": "preview-files",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/preview/electron-detect",
+        "POST /api/preview/electron-launch",
+        "ANY /api/preview/file",
+        "POST /api/preview/image",
+        "ANY /api/preview/probe"
+      ],
+      "lent": ["GET /api/preview/probe"],
+      "files": []
+    },
+    {
+      "name": "network-rules",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/preview/egress-check",
+        "ANY /api/whitelist",
+        "ANY /api/whitelist/posture",
+        "POST /api/whitelist/remove"
+      ],
+      "files": [
+        { "file": "omp:lucid-whitelist.json", "by": ["desktop/network_whitelist.ts"] }
+      ]
+    },
+    {
       "name": "system",
       "step": 4,
       "owner": "rust",
       "routes": [
+        "GET /api/kgw/system",
         "ANY /api/system"
       ],
-      "lent": ["GET /api/system"],
+      "lent": ["GET /api/kgw/system", "GET /api/system"],
+      "files": []
+    },
+    {
+      "name": "design-doc",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/design"
+      ],
+      "files": []
+    },
+    {
+      "name": "kgw-reads",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "GET /api/kgw/assets"
+      ],
+      "files": []
+    },
+    {
+      "name": "creator-reads",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/creator/artifacts",
+        "ANY /api/creator/jobs",
+        "ANY /api/creator/library",
+        "ANY /api/creator/mixer/tracks",
+        "ANY /api/creator/track"
+      ],
+      "lent": ["POST /api/creator/jobs", "POST /api/creator/library"],
+      "files": []
+    },
+    {
+      "name": "meetings",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/meetings",
+        "ANY /api/meetings/detail",
+        "POST /api/meetings/pair",
+        "POST /api/meetings/todo"
+      ],
       "files": []
     },
     {
@@ -463,6 +564,24 @@
       "files": []
     },
     {
+      "name": "workspace",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/repo/choices",
+        "ANY /api/repo/github",
+        "ANY /api/session-mode",
+        "ANY /api/workspace",
+        "POST /api/workspace/agents-init",
+        "POST /api/workspace/clone",
+        "POST /api/workspace/recent-remove",
+        "POST /api/workspace/setup-dismiss",
+        "ANY /api/workspace/setup-profile"
+      ],
+      "lent": ["GET /api/repo/github", "POST /api/repo/github", "POST /api/workspace/clone"],
+      "files": []
+    },
+    {
       "name": "git-ai",
       "step": 2,
       "owner": "rust",
@@ -476,59 +595,94 @@
       "files": []
     },
     {
-      "name": "center",
+      "name": "history",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
+      "routes": [
+        "ANY /api/session",
+        "POST /api/session/restore",
+        "ANY /api/sessions",
+        "ANY /api/sessions/archived",
+        "ANY /api/sessions/export",
+        "ANY /api/sessions/import",
+        "POST /api/sessions/ingest/clear",
+        "ANY /api/sessions/search",
+        "ANY /api/sessions/transfer",
+        "ANY /api/timeline",
+        "POST /api/timeline/session"
+      ],
+      "files": []
+    },
+    {
+      "name": "sign-in",
+      "step": 4,
+      "owner": "rust",
       "routes": [
         "ANY /api/accounts",
         "POST /api/accounts/add",
         "POST /api/accounts/after-limit",
-        "POST /api/accounts/remove",
         "POST /api/accounts/rename",
-        "POST /api/accounts/switch",
+        "POST /api/auth/key",
+        "POST /api/auth/logout-all",
+        "POST /api/auth/relogin-restored"
+      ],
+      "lent": ["GET /api/accounts", "POST /api/accounts", "POST /api/accounts/add", "POST /api/accounts/after-limit", "POST /api/accounts/rename", "POST /api/auth/key", "POST /api/auth/logout-all", "POST /api/auth/relogin-restored"],
+      "files": []
+    },
+    {
+      "name": "agent-builder",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
         "ANY /api/agent",
+        "ANY /api/agent/history",
+        "ANY /api/agent/templates",
+        "ANY /api/agent/trace",
+        "ANY /api/agent/traces",
+        "POST /api/agent/delete",
+        "POST /api/agent/export",
+        "POST /api/agent/history/restore",
+        "POST /api/agent/import",
+        "POST /api/agent/n8n-export",
+        "POST /api/agent/share",
+        "POST /api/agent/template-use",
+        "POST /api/agent/trust"
+      ],
+      "files": [
+        { "file": "workspace:.omp/agents/**", "by": ["harness/agent/file_store.ts"] },
+        { "file": "workspace:.omp/agents/*.trust.json", "by": ["harness/agent/file_store.ts"] }
+      ]
+    },
+    {
+      "name": "center",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "POST /api/accounts/remove",
+        "POST /api/accounts/switch",
         "POST /api/agent-talk",
         "POST /api/agent/beat",
         "ANY /api/cli/attach",
         "ANY /api/tui/attach",
         "POST /api/agent/tool-approval",
         "POST /api/agent/web-read",
-        "POST /api/agent/delete",
-        "POST /api/agent/export",
-        "ANY /api/agent/history",
-        "POST /api/agent/history/restore",
-        "POST /api/agent/import",
-        "POST /api/agent/n8n-export",
         "POST /api/agent/n8n-push",
         "POST /api/agent/run",
         "POST /api/agent/run/approve",
-        "POST /api/agent/share",
-        "POST /api/agent/template-use",
-        "ANY /api/agent/templates",
         "ANY /api/agent/tools",
-        "ANY /api/agent/trace",
-        "ANY /api/agent/traces",
-        "POST /api/agent/trust",
         "POST /api/agents/folder",
         "POST /api/agents/folder/cancel",
         "ANY /api/agents/folder/progress",
         "POST /api/ask-lucid",
         "POST /api/ask-lucid/warm",
-        "POST /api/attachments",
-        "POST /api/attachments/describe",
-        "GET /api/attachments/policy",
-        "POST /api/attachments/remove",
         "ANY /api/attention",
         "ANY /api/attention/ack",
         "ANY /api/audit",
         "ANY /api/auth",
-        "POST /api/auth/key",
         "ANY /api/auth/login-warning",
         "POST /api/auth/logout",
-        "POST /api/auth/logout-all",
         "POST /api/auth/oauth",
         "POST /api/auth/oauth-code",
-        "POST /api/auth/relogin-restored",
         "GET /api/automations",
         "POST /api/automations",
         "POST /api/automations/delete",
@@ -589,8 +743,6 @@
         "ANY /api/controller/status",
         "ANY /api/controller/unpair",
         "ANY /api/dev",
-        "POST /api/editor/file",
-        "POST /api/editor/save",
         "POST /api/engine/shutdown",
         "POST /api/fleet/answer",
         "POST /api/fleet/auto",
@@ -666,16 +818,10 @@
         "POST /api/plugins/stop",
         "POST /api/plugins/uninstall",
         "ANY /api/preview/act",
-        "ANY /api/preview/egress-check",
-        "ANY /api/preview/electron-detect",
-        "POST /api/preview/electron-launch",
-        "ANY /api/preview/file",
-        "POST /api/preview/image",
         "ANY /api/preview/inspect",
         "ANY /api/preview/inspect/next",
         "POST /api/preview/inspect/result",
         "POST /api/preview/open",
-        "ANY /api/preview/probe",
         "ANY /api/preview/serve",
         "ANY /api/preview/shot",
         "POST /api/preview/shot-cache",
@@ -687,9 +833,7 @@
         "POST /api/release-cleanup/ack",
         "ANY /api/remote-spokes",
         "ANY /api/remote-spokes/**",
-        "ANY /api/repo/choices",
         "ANY /api/repo/context",
-        "ANY /api/repo/github",
         "POST /api/sandbox/grant",
         "ANY /api/secret/cancel",
         "ANY /api/secret/fallback",
@@ -709,57 +853,40 @@
         "POST /api/security/sandbox-grant/add",
         "POST /api/security/sandbox-grant/revoke",
         "POST /api/security/sandbox/mode",
-        "ANY /api/session",
         "ANY /api/session-health",
         "POST /api/session-health/tick",
-        "ANY /api/session-mode",
         "POST /api/session/archive",
         "ANY /api/session/busy",
         "POST /api/session/delete",
         "POST /api/session/load",
-        "POST /api/session/restore",
-        "ANY /api/sessions",
         "POST /api/sessions/archive-now",
         "ANY /api/sessions/archive-policy",
-        "ANY /api/sessions/archived",
-        "ANY /api/sessions/export",
-        "ANY /api/sessions/import",
-        "POST /api/sessions/ingest/clear",
-        "ANY /api/sessions/search",
-        "ANY /api/sessions/transfer",
         "POST /api/setConfig",
         "POST /api/skill",
         "POST /api/skill/activated",
         "ANY /api/subagents",
-        "ANY /api/timeline",
-        "POST /api/timeline/session",
         "POST /api/tool/meta",
         "POST /api/uimode",
         "POST /api/viz/artifact",
         "POST /api/viz/artifact/discard",
         "GET /api/viz/artifact/frame",
-        "ANY /api/whitelist",
-        "ANY /api/whitelist/posture",
-        "POST /api/whitelist/remove",
-        "ANY /api/workspace",
-        "POST /api/workspace/agents-init",
-        "POST /api/workspace/clone",
-        "POST /api/workspace/recent-remove",
-        "POST /api/workspace/setup-dismiss",
-        "ANY /api/workspace/setup-profile",
         "GET /api/worlds",
         "GET /api/worlds/export",
         "POST /api/worlds/import",
         "POST /api/worlds/uninstall",
         "ANY /api/worlds/update-notices",
         "ANY /internal/agent/restart",
+        "ANY /internal/attachments/pdf",
         "ANY /internal/busy",
         "ANY /internal/command/event",
         "ANY /internal/credentials/reload",
+        "ANY /internal/history/live",
+        "ANY /internal/history/steps",
         "ANY /internal/security/block",
         "ANY /internal/security/event",
         "ANY /internal/session",
         "ANY /internal/skills/discover",
+        "ANY /internal/workspace/changed",
         "ANY /internal/workspace/clone",
         "GET /worlds/**",
         "HEAD /worlds/**"
@@ -786,16 +913,12 @@
         { "file": "omp:lucid-blocks.jsonl", "by": ["desktop/security_log.ts"] },
         { "file": "omp:lucid-audit.jsonl", "by": ["desktop/audit_export.ts"] },
         { "file": "omp:lucid-sec-acks.jsonl", "by": ["desktop/security_ack.ts"] },
-        { "file": "omp:attachments/**", "by": ["desktop/attachments.ts"] },
-        { "file": "omp:attachments/*/*/meta.json", "by": ["desktop/attachments.ts"] },
         { "file": "omp:ask-lucid/images/**", "by": ["desktop/image_edit.ts", "desktop/dev.ts"] },
         { "file": "workspace:.omp/loops/**", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/loops/*/run-log.jsonl", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/automations.json", "by": ["desktop/automations.ts"] },
         { "file": "workspace:.omp/codegraph-symbol.json", "by": ["desktop/symbol_graph.ts"] },
         { "file": "workspace:.omp/images/**", "by": ["desktop/dev.ts"] },
-        { "file": "workspace:.omp/agents/**", "by": ["harness/agent/file_store.ts"] },
-        { "file": "workspace:.omp/agents/*.trust.json", "by": ["harness/agent/file_store.ts"] },
         { "file": "workspace:.omp/agent-runs/**", "by": ["desktop/agent_run.ts", "harness/agent/runner.ts", "harness/agent/trace.ts"] },
         { "file": "workspace:.omp/agent-runs/*/secrets.env.json", "by": ["desktop/agent_run.ts"] },
         { "file": "workspace:.omp/agent-runs/*/secrets.request.json", "by": ["desktop/agent_run.ts"] },
@@ -823,9 +946,8 @@
         { "file": "omp:lucid-sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
         { "file": "omp:run/contained/**", "by": ["harness/runs/sandbox_exec.ts"] },
         { "file": "omp:run/daemon/", "by": ["harness/runs/sandbox_exec.ts"] },
-        { "file": "omp:lucid-exec.json", "by": ["desktop/exec_policy.ts"] },
+        { "file": "omp:lucid-exec.json", "by": ["desktop/network_whitelist.ts"] },
         { "file": "omp:lucid-egress.json", "by": ["desktop/network_whitelist.ts"] },
-        { "file": "omp:lucid-whitelist.json", "by": ["desktop/network_whitelist.ts"] },
         { "file": "data:secret-intake.json", "by": ["desktop/secret_intake.ts"] },
         { "file": "temp:lucid-secret-*/**", "by": ["desktop/secret_fallback.ts"] },
         { "file": "data:mxc-requests/**", "by": ["desktop/mxc_runtime.ts"] },
@@ -890,7 +1012,6 @@
       "step": 5,
       "owner": "typescript",
       "routes": [
-        "ANY /api/arcade/games",
         "ANY /api/intel-news",
         "ANY /api/trainer",
         "POST /api/trainer/answer",

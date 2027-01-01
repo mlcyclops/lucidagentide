@@ -17,6 +17,16 @@ with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with 
 | `desktop/dev.ts` (the routes this program answers, those of their groups only; the rest is passed on) | `67c42ffd8e491aceccf65da40fe29ba0240f37cc` | checked against `e8f7b1684` |
 | `desktop/engine_recovery.ts` (the checks of the incident routes) | `781e1d37de8dbd352ff30c1abfdb04554dfb25ee` | `c7fbd4fe` |
 | `desktop/lean_start.ts` (`IdleStop`, `WhisperOnDemand`, the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
+| `desktop/attachments.ts` (staging, describing, removing, the retention sweep) | `12d96f5d8a2692ece9c7f2e74af3db07119de8b2` | `c99b27f15` with the change of this port |
+| `harness/agent/file_store.ts` | `b895a6a4670c1642d28e4141f4c4015fcf7f9dfb` | `35a74059e` |
+| `harness/agent/spec.ts` (`validateSpec`) | `41333b9dcb7200bc80841fa03db41b63848789c6` | `35a74059e` |
+| `harness/agent/secret_guard.ts` (`assertSecretFree`) | `91d7d138b4b216ab3f8b141e3496ee54b8fb899c` | `35a74059e` |
+| `harness/agent/import_gate.ts` | `6a1c0f400f72040cba06b8d577b55d699d79b6f1` | `35a74059e` |
+| `harness/agent/portable.ts` | `9bfe893aab72cd69c2b73319a41a19e03848c748` | `35a74059e` |
+| `harness/agent/compiler.ts` | `ab8e881e9044ca658f407a88edb92d32b62d3e09` | `35a74059e` |
+| `harness/agent/export.ts` | `198ba3d7487733c0d3b95b1f3465fc9e461faff7` | `35a74059e` |
+| `harness/agent/n8n.ts` | `f371b3ebcebeca78fb19d317dd8ff23cea8acfee` | `35a74059e` |
+| `harness/agent/trace.ts` (`listTraces`, `loadTrace`) | `551ec29df0e3c16a1a8846886dbbc88823c826b0` | `35a74059e` |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
@@ -36,6 +46,12 @@ carried here by hand.
 The routes come from `desktop/dev.ts`. The meter's parsing and view are `lucid_models::usage_meter`, the AI-written
 lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start_folder.ts`, ported in
 `lucid_cli::start_folder`, and git by those of `desktop/host_git.ts`, ported in `lucid_workspace::host_git`.
+
+## Lent requests
+
+A path with a lent request lends its other methods too (not the other of GET and POST), in every group: a route that
+takes any method in the TypeScript engine answers as it did while that engine owned the group, where this program has
+no part for the method.
 
 ## The group `usage`
 
@@ -207,7 +223,7 @@ TypeScript engine:
 | Restarting the agent after a switch | `/internal/agent/restart`; logged, the switch is stored |
 | Whether a chat turn runs | `GET /api/chat/status` with the UI token; 503 `engine_down` without an answer, and an answer that says neither counts as a running turn |
 
-The TypeScript engine copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
+While the TypeScript engine owns the settings it copies an old settings file to its new place when it starts (`migrateLegacySettings`). Until it
 has come up once in this run, a route that works on the current workspace answers as a request to an engine that is
 starting (503, `engine_down`).
 
@@ -265,6 +281,32 @@ managed `workspaceRoots`, and `POST /api/fs/pickfolder` with the system's folder
 Differences: the one-dialog-at-a-time rule holds in each program by itself, so the TypeScript engine's dialog for a
 sandbox folder grant and this one can be open at once.
 
+## The group `attachments`
+
+The built-in table gives it to this program. It answers `/api/attachments`, `/api/attachments/policy`,
+`/api/attachments/remove` and `/api/attachments/describe` as `desktop/attachments.ts` and `desktop/dev.ts` do, and
+deletes the staged files past the policy's retention, two minutes after its start and then every six hours, while it has
+the group. The folders under `~/.omp/attachments` keep their layout and their records byte for byte: the TypeScript
+engine reads them when a message is sent. Every front door on a data folder may own the group at once.
+
+What it asks of the TypeScript engine:
+
+| What | How, and without an answer |
+|---|---|
+| The text of a PDF, whose reader is there | `/internal/attachments/pdf`; the file is not added |
+| The audit record of a file the scan blocked | `/internal/security/event`; one that did not reach the engine is kept and sent once an engine is up |
+
+Differences:
+
+- The policy is read at the first request and kept, by each program for itself.
+- A record whose `createdAt` is not written as both engines write it is dated by its folder.
+- The words of an error of the operating system differ.
+- A name cut to length ends on a whole character. The TypeScript engine now does the same.
+
+`tests/attachments_door.rs` compares both engines on the same files, and
+`bun native/crates/lucid-engine/tests/real_attachments.ts` (its first lines say how) runs every route with the real
+engine.
+
 ## The group `goal-reads`
 
 The built-in table gives it to this program. It answers `/api/goal/reports`, `resumable`, `stats` and `scopes` from the
@@ -286,6 +328,80 @@ folders write as well, so a lock of the data folder would not keep it to one wri
 Differences: this program lists a folder by name, the TypeScript engine under bun as the system gives it, so nodes and
 edges can come in another order.
 
+## The group `editor`
+
+The built-in table gives it to this program. It answers `/api/editor/file` and `/api/editor/save` (`src/editor.rs`, as
+`desktop/editor.ts`). A save is scanned by the Python scanner first, and a scan that cannot be had refuses it. Paths are
+held to the home folder by name, as there: a link inside it is followed. A save refuses a pipe or a device, and a file on
+disk over 32 MB is a conflict without being read, in both engines. It has no state files.
+
+Differences: a write the system refuses is answered with the system's words, which differ between the runtimes. A read
+of a pipe is answered "That path is not a file." at once, where the TypeScript engine waits for a writer. A body with a lone
+surrogate is no JSON here and gets 500.
+
+## The group `preview-files`
+
+The built-in table gives it to this program. It answers `/api/preview/file`, `/api/preview/probe`,
+`/api/preview/image`, `/api/preview/electron-detect` and `/api/preview/electron-launch` (`src/preview_files.rs`, as
+`desktop/preview_file.ts`, `desktop/preview_electron.ts` and their handlers). A file is read only when its extension is
+one the panel renders, up to 5 MB of text or 25 MB of an image or a PDF, and what is no regular file is refused. An app
+is started only for a folder whose `package.json` names Electron, with this program's environment, not the TypeScript
+engine's, and the start goes into its audit (`/internal/security/event`). `/api/preview/serve`, `shot`, `shot-cache`,
+`open`, `inspect` and `act` stay with the TypeScript engine: the served frame renders markdown with `marked`, and the
+others are the panel's live state.
+
+Differences: a relative target is answered as not found, and holds no app, where the TypeScript engine reads it from its
+own folder. An `https` address of `?remote=1`, and one with a user name, is lent back to the TypeScript engine.
+
+## The group `network-rules`
+
+The built-in table gives it to this program. It answers `/api/whitelist`, `/api/whitelist/remove` and
+`/api/whitelist/posture`, and `/api/preview/egress-check` (`src/network_rules.rs`), over `~/.omp/lucid-whitelist.json` with
+`lucid_policy::network_whitelist`. Several front doors may own the group, and the TypeScript engine writes the file
+too (the entry of a local provider, and the posture when a website question is answered over an unreadable store):
+every writer loads and saves under `lucid-whitelist.json.lock`.
+
+Differences: `lucid-policy` follows the network rules of a later commit (its `PORTING.md`), so an entry whose scope or
+call budget cannot be read is left out, where `desktop/network_whitelist.ts` of this branch reads it as `always` and
+without a budget. The three answers about a name's address that the later rules add are not taken from a request.
+
+Way back for the three: `--owners` with
+`{"editor": "typescript", "preview-files": "typescript", "network-rules": "typescript"}`.
+
+## The groups that only read
+
+`design-doc` (`GET /api/design`, the workspace's `DESIGN.md`), `kgw-reads` (`GET /api/kgw/assets`) and `creator-reads`
+(the artifact, job, library and track lists of Creator; `POST` of jobs and library is lent) write no file. They read
+what the TypeScript engine writes by rename or append. `GET /api/arcade/games` is of `bundled`, `GET /api/kgw/system`
+of `system`. An artifact row that names a file outside the artifacts folder reads as missing, and an oversized asset
+index lists nothing.
+
+## The group `meetings`
+
+`/api/meetings`, `/detail`, `/pair` and `/todo`, over the local Meeting Hub. Only these routes use its token.
+
+## The group `agent-builder`
+
+The built-in table gives it to this program. It answers the file routes of the Agent Builder (`src/agents/`, as
+`harness/agent/file_store.ts`, `spec.ts`, `secret_guard.ts`, `portable.ts`, `compiler.ts`, `export.ts`, `n8n.ts`,
+`import_gate.ts` and their handlers in `desktop/dev.ts`): `/api/agent`, `delete`, `history`, `history/restore`,
+`templates`, `template-use`, `import`, `trust`, `traces`, `trace`, `export`, `share` and `n8n-export`. An imported spec
+is scanned by the Python scanner first, and one it could not look at is saved as quarantined. `/api/agent/run`,
+`run/approve` and `tools` stay with the TypeScript engine (they start omp or ask MCP servers), and so does `n8n-push`,
+which runs the add-on's connector. Every front door on a data folder may own the group at once: each file is written
+beside its place and renamed, and a change holds the lock `agent-builder-write`. The TypeScript engine reads the specs
+to run an agent and writes the run traces.
+
+Differences:
+
+- A spec file that is a link is replaced, not written through.
+- A number too large for a double, or a value nested more than 127 deep, is refused as no JSON. Half an emoji in a
+  text reads as U+FFFD.
+- An import writes the trust label before the spec, so a spec from outside is never on disk without it.
+- The parameters an n8n import quotes are cut before an emoji, not inside it.
+
+Way back: `--owners` with `{"agent-builder": "typescript"}`. Each engine reads the files the other wrote.
+
 ## The group `system`
 
 The built-in table gives it to this program. On Linux it answers `/api/system` from `/proc` and `ps`; on other systems
@@ -299,7 +415,43 @@ The built-in table gives it to this program. It answers the store sign-in and wo
 certificates, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` and the system's proxy settings, no redirect followed.
 
 When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
-the TypeScript engine.
+the TypeScript engine. The vault is that of the group `settings`, opened once for both.
+
+## The group `sign-in`
+
+The built-in table gives it to this program (`src/settings/sign_in.rs`). It answers `/api/accounts`, its `add`, `rename`
+and `after-limit`, and `/api/auth/key`, `/api/auth/logout-all` and `/api/auth/relogin-restored`, as `desktop/dev.ts`.
+It writes the settings through this program's `settings` group, so all its routes are lent: while the TypeScript engine
+has `settings`, each request goes to it unread. A stored key reaches the engine and the agent by
+`/internal/credentials/reload` and then `/internal/agent/restart`. omp's `agent.db` is written by both engines; SQLite's
+own lock holds them apart, and both wait 2 s for it. `src/settings/sign_in_providers.json` is the provider table of
+`auth_status.ts`; the differential tests compare every row.
+
+Staying with the TypeScript engine (group `center`): `/api/accounts/remove` and `switch`, which must ask the running
+agent whether it is busy and change the credential in the same step, then restart it in its session; `/api/auth`, which
+tells what that engine holds in memory about failed sign-ins and updates; `/api/auth/oauth`, `oauth-code` and
+`login-warning`, which run omp or read its modules; `/api/auth/logout`, which runs `omp auth-broker logout`.
+
+Differences: clearing a key whose variable the engine was started with is passed to the engine, which also removes the
+variable from itself; a later answer of this program still shows that variable until the next start. A new key under a
+name no provider has and the engine reserves is stored but not put into the environment. A new account's key is named
+in the vault `account:<id>@<random>` and the file says so (`keyRef`), where the TypeScript owner keeps the implied name;
+both engines read both. A save that fails says "Nothing was saved: ..." as in the group `settings`.
+
+## The group `workspace`
+
+The built-in table gives it to this program (`src/workspaces.rs`): the current workspace and its recents
+(`/api/workspace`, `recent-remove`), the clone, the setup offer (`setup-profile`, `agents-init`, `setup-dismiss`), the
+session mode and the local repository choices. It has no state files of its own. The settings are written through the
+group `settings` (or the engine, when that one owns them), and after a switch of the folder the engine is asked
+(`/internal/workspace/changed`) to start its agent again and to tell the guests of a shared session. The current
+session comes from `GET /api/session/busy`, the lanes' folders from `GET /api/fleet/status`.
+
+A clone runs git here with the token rules of `lucid-workspace` (`clone_token.rs`). Both engines take the lock
+`~/.omp/locks/clone-<hash of the folder>.lock` around it, so the window, a fleet spawn and `/internal/workspace/clone`
+do not write one folder at a time. A folder that holds something and is no repository is never removed to make room,
+in either engine: the clone is refused and says so. Lent to the TypeScript engine: `/api/repo/github`, and a clone that git gave up at a
+redirect while it carried a token (that engine has the HTTPS client that asks where the repository went).
 
 ## The group `net-status`
 
@@ -409,8 +561,7 @@ What goes on in the TypeScript engine while it does not own the group:
 - `/api/report/to-kg`, a route of the group `personal`, reads a brief and writes none.
 - The GitHub repository list and the clone of a lane ask whether `gh` is signed in (`ghAvailable`), which writes
   nothing. Each engine keeps its own answer for a minute.
-- `/api/goal/reports`, and the start's repair of a report move that stopped half way, work on `.omp/loops`, which is
-  `center`'s.
+- The start's repair of a report move that stopped half way works on `.omp/loops`, which is `center`'s.
 - `bun tools/compliance/evidence.ts` is a program of its own and reads what `GET /api/compliance/report` does.
 
 Way back: `--owners` with `{"reports": "typescript"}` gives the group to the TypeScript engine, at the start or, for a
@@ -474,6 +625,15 @@ about the brief among them: one branch's log, the settings that are not read, th
   doors can own the group. When it is not free within 2 seconds, `seen` answers false and `update` null, and nothing is
   deleted.
 
+In the group `workspace`:
+- git gets the environment of this program and of the app's start line. A token from the vault reaches git only as the
+  header for its own address, never as a variable, where the engine's git also has the `LUCID_GIT_PAT*` variables.
+- Repository choices read the repositories again for each request (the engine keeps them for a few seconds), look at
+  the first 60 folders by name where a folder has more (the engine takes the file system's order), and sort names
+  without ICU.
+- A relative folder given to `/api/workspace` is answered joined to the engine's folder.
+- `/api/repo/github` answers only `GET` and `POST`.
+
 ## Comparing before a switch
 
 `LUCID_ENGINE_COMPARE=1` turns it on; it is off otherwise. While the TypeScript engine owns the group (given back with
@@ -508,3 +668,67 @@ the same owners.
 TypeScript replace the DuckDB module with an empty one. The ignored tests start the real engine and need the packages:
 `tests/voice_live.rs` runs a clip through it, `tests/skills_live.rs` compares the group `skills` with `desktop/dev.ts`;
 the head of each says how to run it.
+
+The live tests, `tests/real_*.ts`, run the front door with the real engine. One command builds `lucid-engine-rs` and runs
+all of them, each without a network: `bun tools/live_tests.ts`, from the root (Linux; with the packages of both
+`bun install`, `python3`, `git` and `openssl`; `LUCID_TEST_BUN` picks the bun they run with). It prints a line for each,
+the output of the ones that fail, and exits 1 when one does. A new `real_*.ts` is run without being listed.
+
+## The group `history`
+
+`src/history/` answers the routes that read, search, restore, tidy, export and import saved sessions, as
+`desktop/dev.ts` does. Archive and delete stay with the TypeScript engine.
+
+Where it differs:
+
+- A session file that holds no chat is listed as "Damaged session file", and one that cannot be read right now as
+  "Session file can't be read right now", with its last title if this run has read it. The TypeScript engine lists
+  neither. Both windows say why such a row does not open, and an export names what it left out.
+- A value nested more than 100 deep in a transcript is replaced by "[nested too deeply to keep]", and a number too
+  large for JSON by null. The rest of the line is kept, and an export says so. The TypeScript engine keeps the deep value.
+
+`cargo test --release -p lucid-engine --lib history::differential::speed -- --ignored --nocapture` compares the two on
+18,000 sessions.
+
+## The group `settings`
+
+`src/settings/` answers the routes of the group, and `src/settings/differential.rs` compares them with the TypeScript
+modules, bun beside Rust, on the same files. Who writes the file and what the engine behind this program does is in
+[settings-path.md](../../../docs/parity/settings-path.md). Headroom, the AskSage lists, the persona, the limits probe and the test and search
+of own model servers stay with TypeScript for now (`lent` in the owner table).
+
+What differs on purpose:
+
+- A save that fails says that nothing was saved, and why in the log; the TypeScript engine says `internal error`.
+- `/api/settings` writes all its changes at once.
+- An agents or chat background file that cannot be read is left as it is, and the change is refused. TypeScript takes a
+  damaged agents file for an empty one and replaces it.
+- A list of favorite voices that is no list is refused, and so is a vault name `key:` with a name that no environment
+  variable can have.
+- The files of the voice mailbox are read in the order of their names.
+- After an endpoint for the search is saved, the new key counts at once.
+- The view of the search endpoint writes no lockdown event. The engine still writes one when the endpoint is used.
+- A key store that does not answer within a second is asked on in the background, up to a minute, and the vault is
+  unreadable until then. TypeScript waits only at its start; both keep no key in plain text meanwhile.
+
+- `savedNote` beside `data`: a change is saved, but the TypeScript engine does not answer, so the running agent still has
+  the old setting. The restart is sent once that engine answers (`src/settings/agent.rs`) and dropped when a new one has
+  started. Both windows show the note as a toast.
+
+The same on both sides:
+
+- One lock for each change of the settings file, `locks/settings-file.lock` beside it, keeps several LUCIDs from writing
+  at once ([common-lock.md](../../../docs/parity/common-lock.md)). Whoever does not get it within 5 s saves nothing and says so.
+- A new address for the search endpoint with a stored key is saved after the same yes as an own model server's
+  (`confirm` in the answer, `confirmOrigin` and `confirmVaultRef` in the next request).
+- Secrets stay in the settings file only where there is no key store at all: `secret-tool` or `security` is not installed, or
+  no program offers the Secret Service. When a key store refuses or is silent, a new secret is not saved and the
+  answer says so. Everything else is, and secrets the file holds already stay there.
+- The first copy of an older settings file never replaces a file that is there.
+
+Good to know:
+
+- `/api/asksage/datasets`, `personas` and `tokens` are lent for `GET` and `POST`: the TypeScript engine answers every
+  method there, and checks the token.
+- The journal of filled `.env` files belongs to all LUCIDs on the folder: one that starts or ends blanks the values another one filled in.
+- A keyring prompt that nobody answers for a minute can come up again at the next read.

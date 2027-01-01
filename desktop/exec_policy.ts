@@ -24,7 +24,9 @@
 // a T4 loop dial; Fleet full auto-mode) runs it too: P-AUTO.FULL1 (ADR-0639). Only managed policy stops full auto.
 
 import type { DialRow } from "./goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { readStoreFile, writeStoreFile } from "./network_whitelist.ts";
+import { changePolicy } from "./policy_lock.ts";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { baseName, type Cmd, GIT_RUNS_PROGRAM, type Line, readLine, type Resolved, resolveProgram, type Word, WRAPPERS } from "./command_words.ts";
@@ -1238,15 +1240,20 @@ export function clampExec(store: ExecStore, managed?: ManagedExecPolicy): ExecSt
 export function loadExec(): ExecStore {
   try { return existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {}; } catch { return {}; }
 }
-function saveExec(s: ExecStore): void {
-  try { writeFileSync(FILE, JSON.stringify(s, null, 2), "utf8"); } catch { /* best-effort; never break a turn */ }
-}
 
 /** Read-side: the live (managed-clamped) exec store. */
 export function execStore(): ExecStore {
   return clampExec(loadExec(), managedConfig().config?.security?.exec);
 }
-/** Write-side: persist the user's choice (allow-once/allow-turn/deny are no-ops on disk). */
+/** Write-side: persist the user's choice (allow-once/allow-turn/deny are no-ops on disk). The file is loaded and saved
+ *  under the policy lock; over one that cannot be read, its old text is kept beside it. Throws when the choice was not
+ *  saved: the caller then denies the request. */
 export function recordExec(cls: ExecClass, choice: ExecChoice): void {
-  saveExec(applyExecChoice(loadExec(), cls, choice));
+  if (choice !== "allow-program" && choice !== "danger") return;
+  changePolicy(FILE, () => {
+    const raw = readStoreFile(FILE);
+    const unreadable = raw === null || !!raw && ![raw.allowPrograms ?? [], raw.denyPrograms ?? []].every(Array.isArray);
+    const store: ExecStore = unreadable ? {} : raw ?? {};
+    writeStoreFile(FILE, { ...applyExecChoice(store, cls, choice), unreadable });
+  });
 }

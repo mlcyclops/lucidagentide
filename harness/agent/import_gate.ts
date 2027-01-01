@@ -19,24 +19,16 @@ import { validateSpec, type AgentSpec } from "./spec.ts";
 /** Where a spec came from. "local" = authored in this LUCID; "import" = loaded from an external source. */
 export type SpecSource = "local" | "import";
 
-/** Every piece of model/human-facing FREE TEXT in a spec — the injection surface. Tool names / ids are
- *  validated identifiers, not free text, so they're excluded. */
+/** Every string of a spec, the names of its fields included. The compiler puts nothing into a prompt that is not one
+ *  of them (labels, prompts, tool names, sub-agent ids, edge labels), so no field can be forgotten. */
 export function collectSpecText(spec: AgentSpec): string {
-  const parts: string[] = [spec.name];
-  if (spec.description) parts.push(spec.description);
-  if (spec.persona) parts.push(spec.persona);
-  for (const r of spec.secrets ?? []) {
-    if (r.purpose) parts.push(r.purpose);
-    if (r.provisioning?.instructions) parts.push(r.provisioning.instructions);
-    if (r.provisioning?.ticket?.system) parts.push(r.provisioning.ticket.system);
-    if (r.provisioning?.ticket?.rationale) parts.push(r.provisioning.ticket.rationale);
-    if (r.provisioning?.provider?.ref) parts.push(r.provisioning.provider.ref);
-    for (const v of Object.values(r.provisioning?.ticket?.template ?? {})) parts.push(v);
-  }
-  for (const n of spec.nodes) {
-    parts.push(n.label);
-    if (n.prompt) parts.push(n.prompt);
-  }
+  const parts: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") parts.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") for (const [key, held] of Object.entries(v)) { parts.push(key); walk(held); }
+  };
+  walk(spec);
   return parts.join("\n");
 }
 

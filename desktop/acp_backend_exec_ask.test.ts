@@ -31,6 +31,8 @@ const TURN = ["./tool --version", "make build", "./tool --version", "./tool --he
 
 // Prints one line: for each ask, the program and the outcome the gate recorded, and whether a person was asked.
 const DRIVER = `
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 const { backend } = await import(${url("desktop", "acp_backend.ts")});
 const asks = JSON.parse(process.env.TEST_ASKS);
 const out = {};
@@ -48,13 +50,26 @@ await backend.prompt(turn.map((command) => "[ask " + JSON.stringify({ kind: "exe
   if (e.type === "permission") { backend.resolvePermission(e.id, shown.length ? null : "exec:allow-turn"); shown.push(e.detail); }
 });
 out.turn = shown;
+// Last: from here on the policy lock cannot be had, so an answer that would be kept cannot be saved.
+const omp = join(process.env.HOME, ".omp");
+rmSync(join(omp, "locks"), { recursive: true, force: true });
+writeFileSync(join(omp, "locks"), "");
+const before = readFileSync(join(omp, "lucid-exec.json"), "utf8");
+const said = [];
+let reply = "";
+await backend.prompt("go [ask " + JSON.stringify({ kind: "execute", title: "make", rawInput: { command: "make build" } }) + "]", (e) => {
+  if (e.type === "permission") backend.resolvePermission(e.id, "exec:allow-program");
+  if (e.type === "note") said.push(e.text);
+  if (e.type === "token") reply += e.text;
+});
+out.unsaved = { said, denied: reply.includes('"optionId":"deny"'), kept: readFileSync(join(omp, "lucid-exec.json"), "utf8") === before };
 console.log("RESULT " + JSON.stringify(out));
 backend.restart();
 process.exit(0);
 `;
 
 let root = "";
-let result: Record<string, { program: string; decision: string; asked: boolean }> & { turn?: string[] } = {};
+let result: Record<string, { program: string; decision: string; asked: boolean }> & { turn?: string[]; unsaved?: { said: string[]; denied: boolean; kept: boolean } } = {};
 const onWindows = process.platform === "win32"; // the fake agent is a script with a shebang line
 
 beforeAll(async () => {
@@ -96,4 +111,7 @@ for (const [name, want] of Object.entries(expected)) {
 }
 test.skipIf(onWindows)("allowing one command without a program key for the turn covers that command only", () => {
   expect(result.turn).toEqual(["./tool --version", "make build", "./tool --help"]);
+});
+test.skipIf(onWindows)("an answer that cannot be saved denies the request and says so", () => {
+  expect(result.unsaved).toEqual({ said: ["Your answer could not be saved, so nothing was saved and the request was denied. Try again."], denied: true, kept: true });
 });

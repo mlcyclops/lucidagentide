@@ -435,7 +435,7 @@ impl Real {
         let public = listener.local_addr().expect("bound").port();
         // The engine answers for the group itself: it is what the front door's answers are compared with.
         let owners = OwnerTable::embedded()
-            .with_owners(r#"{ "reports": "typescript" }"#)
+            .with_owners(r#"{ "reports": "typescript", "settings": "typescript" }"#)
             .expect("an owners file");
         let (want, wanted) = watch::channel(owners);
         let (mut switch, served) = OwnerSwitch::new(&data, wanted);
@@ -826,7 +826,7 @@ async fn the_group_answers_as_the_real_engine_does() {
     } = Real::start(&root, &env).await;
 
     let owners = OwnerTable::embedded()
-        .with_owners(r#"{ "reports": "rust" }"#)
+        .with_owners(r#"{ "reports": "rust", "settings": "typescript" }"#)
         .expect("a group");
     let (_, owners) = watch::channel(owners);
     let calls = InternalCalls::new(engine.clone(), public, INTERNAL);

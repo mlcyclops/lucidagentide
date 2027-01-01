@@ -652,7 +652,7 @@ pub fn network_list_problems() -> Vec<String> {
 /// Persists the user's choice (`recordEgress`). See [`record_egress_at`].
 ///
 /// # Errors
-/// The choice was not saved; it then holds for this one request.
+/// The choice was not saved; the request it was about is then denied.
 pub fn record_egress(
     url: &str,
     choice: EgressChoice,
@@ -669,7 +669,7 @@ pub fn record_egress(
 /// [`record_egress`] on the given files. `remember` is what "allow this site" keeps for a name that asked about its
 /// address ([`EgressDecision::remember`]); "always ask" takes every such answer back. When the egress file cannot be
 /// read its always-ask pins are not known: allow-all is turned off first and "danger" is saved for this one site.
-/// Both files are locked before anything is written, so a choice is saved whole or not at all.
+/// The policy lock and both files are locked before anything is written, so a choice is saved whole or not at all.
 ///
 /// # Errors
 /// The choice was not saved: a lock could not be had or was taken over, or a write failed.
@@ -690,6 +690,7 @@ pub fn record_egress_at(
         return Ok(());
     }
     let _one = one_writer();
+    let _policy = store_lock::policy_write(egress)?;
     let egress_lock = store_lock::lock(egress)?;
     let whitelist_lock = store_lock::lock(whitelist)?;
     let store = load_egress(egress);

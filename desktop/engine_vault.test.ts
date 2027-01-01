@@ -125,8 +125,8 @@ describe("vault files", () => {
     expect(() => put(dir, { "key:B": "2" })).toThrow(/unreadable/);
     expect(locked.creates).toBe(0);
     expect(readFileSync(join(dir, SECRETS_FILE)).equals(before)).toBe(true);
-    // Without a secrets file nothing is lost: the same backend reports plain unavailability.
-    expect(vaultStatus(scratch())).toMatchObject({ custody: "plaintext-file", state: "unavailable" });
+    // The same without a secrets file: this machine has a key store, so nothing is kept in plain text.
+    expect(vaultStatus(scratch())).toMatchObject({ custody: "dpapi", state: "unreadable" });
   });
 
   test("an unreadable file is set aside, never overwritten, when a new map is written", () => {
@@ -490,6 +490,28 @@ describe("a keyring that does not store a new key", () => {
       expect(readFileSync(argv, "utf8")).not.toContain(stored);
       expect(readFileSync(argv, "utf8").split("\n").filter((l) => l.startsWith("store "))).toHaveLength(1);
       expect(leftLocks(dir)).toEqual([]);
+    } finally { process.env.PATH = path; }
+  });
+
+  test.skipIf(process.platform !== "linux")("only a machine without a Secret Service has no key store", () => {
+    const bin = mkdtempSync(join(tmpdir(), "lucid-vault-tool-"));
+    dirs.push(bin);
+    const path = process.env.PATH;
+    const state = (script: string | null) => {
+      rmSync(join(bin, "secret-tool"), { force: true });
+      if (script) writeFileSync(join(bin, "secret-tool"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      _setVaultBackendForTest(null);
+      return vaultStatus(scratch()).state;
+    };
+    process.env.PATH = bin;
+    try {
+      expect(state(null)).toBe("unavailable");
+      for (const said of ["Cannot autolaunch D-Bus without X11 $DISPLAY", "Could not connect: No such file or directory", "The name org.freedesktop.secrets was not provided by any .service files"]) {
+        expect(state(`[ "$LC_ALL" = C ] && echo 'secret-tool: ${said}' >&2; exit 1`)).toBe("unavailable");
+      }
+      expect(state("echo 'Cannot create an item in a locked collection' >&2; exit 1")).toBe("unreadable");
+      expect(state(`[ "$1" = search ] && exit 3; exit 1`)).toBe("unreadable");
+      expect(state("exit 0")).toBe("unreadable");
     } finally { process.env.PATH = path; }
   });
 

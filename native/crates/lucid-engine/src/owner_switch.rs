@@ -50,8 +50,12 @@ const SHARED: &[&str] = &[
     "skills",
     "voice",
     "reports",
+    "settings",
     "fleet-boards",
     "code-graph",
+    "network-rules",
+    "attachments",
+    "agent-builder",
 ];
 
 /// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the
@@ -98,10 +102,7 @@ impl Guards {
     ) -> Option<Guard> {
         let guard = timeout(wait, Arc::clone(&self.0).read_owned()).await.ok()?;
         // Asked with the guard held, so that no change comes in between.
-        let ours = served
-            .borrow()
-            .groups()
-            .any(|g| g.name() == group && g.owner() == Owner::Rust);
+        let ours = served.borrow().is_ours(group);
         ours.then_some(Guard(guard))
     }
 

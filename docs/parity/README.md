@@ -159,16 +159,15 @@ field; an engine started by the Electron app owns everything and does nothing of
 | appending to the events, audit and blocks files, recording a new incident | always allowed; deleting old incidents is the owner's work |
 
 `bun tools/engine_owners.ts` fails when a module that writes a file of a group does not ask. `settings` has its own rule
-([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender. `lucid-engine-rs` cannot
-hand that part over yet, so it refuses an owners file that gives `settings` away. The same holds for `center`, without which
-the engine does not start.
+([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender, which `lucid-engine-rs`
+gives it. An owners file that gives `center` away is refused, because the engine does not start without it.
 
 **The locks** ([common-lock.md](common-lock.md)) lie in `locks/` in the data folder. A TypeScript engine with a start line that
 names owners holds `engine-<port>` for its whole run, and then makes sure that nobody holds one of its groups. One without
 such a start line holds the first free `alone-<n>` for its whole run in the same way. `lucid-engine-rs` holds the lock of each group
 with state files that it owns:
 
-- `usage`, `incidents`, `skills`, `voice`, `reports`, `fleet-boards` and `code-graph` stay sound when several processes write their files, so their locks are shared: every
+- `usage`, `incidents`, `skills`, `voice`, `reports`, `settings`, `fleet-boards`, `code-graph` and `network-rules` stay sound when several processes write their files, so their locks are shared: every
   `lucid-engine-rs` on the folder may own them at the same time. A TypeScript engine asks for a group alone, which a shared
   lock refuses. The list is `SHARED` in `native/crates/lucid-engine/src/owner_switch.rs`; a group joins it when its writes
   allow that. The lock of any other group belongs to one `lucid-engine-rs`.
@@ -196,7 +195,7 @@ ones. No other group with state files moves while both run: the user is told the
 start line. A shared group goes back to TypeScript only when no other `lucid-engine-rs` has it; else the engine does not
 start with it and the last owners count again.
 
-An older release of the Rust app, one whose engine still wants `usage`, `incidents`, `skills`, `voice` or `reports` for itself, ends with a message and
+An older release of the Rust app, one whose engine still wants `usage`, `incidents`, `skills`, `voice`, `reports` or `settings` for itself, ends with a message and
 does not start while a newer one runs on the folder. The newer one starts beside an older one that runs already.
 
 An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds

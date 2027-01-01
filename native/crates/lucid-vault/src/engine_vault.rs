@@ -90,6 +90,7 @@ use crate::secret_fallback::resolve;
 pub use crate::vault_types::{Secret, VaultKey, VaultKind, VaultSource, is_env_name};
 
 mod key_store;
+use key_store::NOT_ANSWERED;
 mod lock;
 mod start_mark;
 
@@ -199,7 +200,15 @@ impl VaultError {
 impl fmt::Display for VaultError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoBackend => write!(f, "no OS vault backend on {}", std::env::consts::OS),
+            Self::NoBackend => {
+                // The name Node gives the system, as TypeScript says it.
+                let system = match std::env::consts::OS {
+                    "macos" => "darwin",
+                    "windows" => "win32",
+                    other => other,
+                };
+                write!(f, "no OS vault backend on {system}")
+            }
             Self::Crypto(CryptoError::FipsRequired(why)) => {
                 write!(f, "FIPS mode refused the operation: {why}")
             }
@@ -950,6 +959,14 @@ pub struct VaultRead {
     pub problem: Option<String>,
 }
 
+impl VaultRead {
+    /// Whether the vault does not open only because the keyring has not answered yet.
+    #[must_use]
+    pub fn waits_for_keyring(&self) -> bool {
+        self.problem.as_deref() == Some(NOT_ANSWERED)
+    }
+}
+
 /// A change: refs to set and refs to delete. Every other ref keeps what the vault holds.
 #[derive(Debug, Clone, Default)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
@@ -1037,7 +1054,8 @@ impl fmt::Debug for EngineVault {
 }
 
 impl EngineVault {
-    /// The vault in `dir` with this machine's key store and cryptography.
+    /// The vault in `dir` with this machine's key store and cryptography. A key store that does not answer within a
+    /// second is asked on in the background, and the vault is unreadable until it has.
     pub fn system(dir: &Path) -> EngineVault {
         EngineVault {
             dir: resolve(dir),
@@ -1100,6 +1118,7 @@ impl EngineVault {
         if let Some((read, at, seen)) = &self.cache().master {
             let ttl = Duration::from_secs(match read {
                 Err(MasterMiss::Absent) => 5,
+                Err(miss) if miss.is_silent() => 0,
                 _ => 30,
             });
             if read.is_ok() || (*seen == sig && at.elapsed() < ttl) {
@@ -1165,6 +1184,9 @@ impl EngineVault {
                     return Err(VaultError::Refused(
                         "the master key for this vault is missing".to_owned(),
                     ));
+                }
+                Err(miss) if miss.is_silent() => {
+                    return Err(VaultError::Refused(NOT_ANSWERED.to_owned()));
                 }
                 Err(miss) => {
                     return Err(VaultError::Refused(format!(
@@ -1448,6 +1470,8 @@ impl EngineVault {
                 ),
                 Err(e) => status(custody, VaultState::Unreadable, Some(e.to_string())),
             },
+            // A key store that refuses or is silent: nothing is kept in plain text meanwhile.
+            Err(MasterMiss::Unreadable(why)) => status(custody, VaultState::Unreadable, Some(why)),
             Err(miss) => status(
                 VaultCustody::PlaintextFile,
                 VaultState::Unavailable,

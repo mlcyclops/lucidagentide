@@ -21,10 +21,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { managedConfig, type ManagedEgressPolicy, NO_MATCH, readableEgress } from "./managed_config.ts";
 import {
-  DEFAULT_POSTURE, type EgressPosture, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv4ToInt, ipv6Groups, isMetadataHost, loadWhitelist,
+  DEFAULT_POSTURE, type EgressPosture, editWhitelist, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv4ToInt, ipv6Groups, isMetadataHost, loadWhitelist,
   managedHostProblem, managedListsUnreadable, matchIp, normalizeHost, parseHostEntry, readStoreFile, setPosture, WHITELIST_FILE,
   whitelistMatch, writeStoreFile, type WhitelistContext, type WhitelistEntry, type WhitelistStore,
 } from "./network_whitelist.ts";
+import { changePolicy } from "./policy_lock.ts";
 
 const FILE = join(homedir(), ".omp", "lucid-egress.json");
 
@@ -295,13 +296,13 @@ export function unreadableNetworkFiles(): string[] {
 
 /** Write-side: persist the user's choice (allow-once/deny are no-ops on disk). When the egress file could not be
  *  read, its always-ask pins are not known: allow-all is turned off first and "danger" is saved for this one site, so
- *  a site without a saved choice still asks until the user turns allow-all on again. */
+ *  a site without a saved choice still asks until the user turns allow-all on again. The file is loaded and saved
+ *  under the policy lock. Throws when the choice was not saved: the caller then denies the request. */
 export function recordEgress(url: string, choice: EgressChoice): void {
   if (choice === "allow-once" || choice === "deny") return;
-  try {
+  changePolicy(FILE, () => {
     const store = loadEgress();
-    const whitelist = store.unreadable && loadWhitelist();
-    if (whitelist && whitelist.posture.allowAll) writeStoreFile(WHITELIST_FILE, setPosture(whitelist, { allowAll: false }));
+    if (store.unreadable && loadWhitelist().posture.allowAll) editWhitelist((w) => setPosture(w, { allowAll: false }));
     writeStoreFile(FILE, applyEgressChoice(store, url, store.unreadable && choice === "danger" ? "allow-site" : choice), "; every other site asks until Allow all websites is turned on again in Settings");
-  } catch { /* best-effort; never break a turn */ }
+  });
 }

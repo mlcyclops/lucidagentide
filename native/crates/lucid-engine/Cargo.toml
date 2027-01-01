@@ -30,6 +30,8 @@ lucid-updater.workspace = true
 # The group `incidents` (`src/incidents.rs`): the incident store is ported there.
 lucid-policy.workspace = true
 lucid-session.workspace = true
+# The group `history` (`src/history/`): search and the rules that tell a throwaway session.
+regex = "1"
 # The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
 lucid-media.workspace = true
 # The group `usage` starts omp and git as the TypeScript engine does: the start folder is ported in lucid-cli, host
@@ -39,6 +41,7 @@ lucid-workspace.workspace = true
 rusqlite.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 getrandom.workspace = true
+uuid.workspace = true
 hmac = "0.12"
 http-body-util = "0.1"
 hyper = { version = "1.13", features = ["client", "http1", "server"] }
@@ -51,7 +54,7 @@ tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "ne
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event", "process"] }
+rustix = { version = "1", features = ["event", "process", "system"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

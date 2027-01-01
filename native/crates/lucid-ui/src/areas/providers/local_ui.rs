@@ -27,15 +27,14 @@ use super::local_model::{
     commas, context_field_value, draft_from_form, is_vault_ref, models_field_value, own_vault_ref,
     provider_status, provider_subline, provider_with_discovered,
 };
-use super::local_presets::{
-    CHIPS_LABEL, LOCAL_MODEL_PRESETS, LocalModelDef, preset_chip_label, preset_chip_tip,
-};
+use super::local_presets::{CHIPS_LABEL, preset_chip_label, preset_chip_tip};
 use crate::areas::settings::form::{
     COL_GAP, ROW_GAP, bare_row, field_width, fold_form, icon_btn, name_lines, name_lines_height,
     note_lead, pick, plain_row, rule, saved_row, select_width, split_row, split_row_in_order,
     trail_width,
 };
 use crate::areas::{AreaCtx, EngineCall, EngineError};
+use lucid_models::local_presets::{LOCAL_MODEL_PRESETS, LocalModelDef};
 
 /// Card title and subtitle (`LP_CARD_TITLE`, `LP_CARD_SUB`).
 pub const TITLE: (&str, &str) = (

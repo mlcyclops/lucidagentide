@@ -24,7 +24,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::health::{self, Asked, Identity};
 use crate::link::Place;
+use crate::log::log;
 use crate::owners::OwnerTable;
+use crate::settings::SettingsGroup;
 use crate::voice::Voice;
 
 /// Why no engine may start now.
@@ -89,6 +91,8 @@ pub struct DataFolder {
     whisper_port: Option<u16>,
     /// The group `voice` of this program, which is told before each start whose it is.
     voice: Option<Arc<Voice>>,
+    /// The group `settings` of this program, which has the file in order before an engine reads it.
+    settings: Option<Arc<SettingsGroup>>,
     public_port: u16,
     nonce: String,
     /// Dropped last: whoever gets it next finds the others free.
@@ -122,6 +126,7 @@ impl DataFolder {
             whisper: None,
             whisper_port: None,
             voice: None,
+            settings: None,
             public_port,
             nonce: nonce.to_owned(),
             lock: None,
@@ -133,6 +138,13 @@ impl DataFolder {
     #[must_use]
     pub fn with_voice(mut self, voice: Arc<Voice>) -> Self {
         self.voice = Some(voice);
+        self
+    }
+
+    /// Has `settings` open its file before each start of an engine that does not own it.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<SettingsGroup>) -> Self {
+        self.settings = Some(settings);
         self
     }
 
@@ -260,7 +272,15 @@ impl OldEngine for DataFolder {
     fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
         let port = self.dictation_port();
         let (voice, owners) = (self.voice.clone(), owners.clone());
+        let ours = self.settings.clone().filter(|_| owners.is_ours("settings"));
         async move {
+            if let Some(settings) = ours {
+                let opened = tokio::task::spawn_blocking(move || settings.open());
+                // The next request tries again.
+                if let Err(e) = opened.await {
+                    log(format_args!("settings: not opened: {e}"));
+                }
+            }
             if let Some(voice) = voice {
                 voice.engine_starts(&owners, port).await;
             }

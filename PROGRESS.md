@@ -7339,6 +7339,20 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** a withdrawn release gives way to the one the feed names; an AppImage is replaced only when LUCID runs from it, and the old one comes back when the new one does not start; a user who goes back is told once and left alone; notices say why an install failed; SOCKS proxies work.
 - **stubbed:** a republished version with another hash keeps the card's file until the next start; macOS, MSI, deb and rpm still install by hand.
 - **next:** the preview check by package channel once the installers branch is in; installs by hand on Windows and from a real AppImage.
+## Rust engine: settings and the vault (P-RUST.SETTINGS, ADR-0872)
+- **shipped:** `lucid-engine-rs` answers and owns the group `settings` and the vault's routes; the TypeScript engine behind it sends its changes; a held file on Windows is tried again and a failed save keeps the old file; several LUCIDs change one settings file in turn, and an agent that missed a change gets it later.
+- **stubbed:** nine requests stay with TypeScript (Headroom, the AskSage lists and persona, the limits probe, the test of own model servers).
+- **next:** the chat's groups read settings and keys in Rust; Headroom and the AskSage lists move with them.
+
+## Rust engine: saved sessions (stage 4, group `history`)
+- **shipped:** `lucid-engine-rs` answers 11 session routes (list, search, transcript, timeline, restore, ingest sweep, export, import, transfer); standing answers of the exec and network prompts are saved under one lock in both engines.
+- **stubbed:** archive, delete, archive-now, archive-policy, subagents and session-mode stay with TypeScript, which holds the running chats; the Rust agent turn still saves an "always" answer without the lock.
+- **next:** move archive and delete with the chat; `agent_turn/rule.rs` takes `update_exec` and denies when it fails.
+
+## Rust engine: saved sessions, review fixes (stage 4, group `history`)
+- **shipped:** a session file that can't be read is listed as such and never counted as damaged; both windows say why a damaged or unreadable row does not open; an export names what it left out; 18,000 sessions list, search and open as fast as in TypeScript.
+- **stubbed:** restoring an archived session in the TypeScript engine still reads every head in the sessions folder first (under 1 s at 18,000).
+- **next:** move archive and delete with the chat.
 ## Engine: groups with nothing in their way move to Rust
 - **shipped:** fleet boards, folder list, goal reads, code graph, system reads, store sign-in and the commit panel's status and commit are answered by `lucid-engine-rs`, each in a group of its own (`native/crates/lucid-engine/PORTING.md`); the TypeScript engine still answers all of them under `LUCID_ENGINE_DIRECT=1`.
 - **stubbed:** build-info and net-status stay in TypeScript (no version of one source, no HTTPS client in Rust), as do the routes of `assist` that need a model answer; renewing the store sign-in, the symbol graph and the commit draft are lent to it.
@@ -7347,3 +7361,21 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** installers merged, one version from `desktop/version.ts`; a preview checks no feed; a Setup install beside an MSI installs nothing by itself; `/api/net-status` and the store sign-in renewal are answered by `lucid-engine-rs`.
 - **stubbed:** feed file names are checked against the package sources, not against a downloaded package run; `/api/net-status` without a model is lent to the TypeScript engine.
 - **next:** installs by hand on Windows (Setup over a running app, beside an MSI) and from a real AppImage; a SOCKS proxy with a real mirror.
+- **shipped:** the `history` and `settings` groups are merged on `feat/history-engine` and pass a full Windows run; on Windows a project outside home now gets the same session folder name as in TypeScript, and a held session file is named as in use.
+- **stubbed:** restoring an archived chat still reads every head under the sessions root first, because looking in the archive first would answer differently when both folders hold the id.
+- **next:** the head opens the pull request into `staging/rust-integration`.
+- **shipped:** on `feat/center-engine` the editor, network rules, workspace, preview files, sign-in (seven routes), attachments and Agent Builder file routes are answered by `lucid-engine-rs`, 44 routes out of `center`, each compared with TypeScript; a clone no longer removes a folder that holds something and is no repository, in either engine.
+- **stubbed:** the other sign-in routes, image edit, the browser relay, preview `serve`, the tool catalog, the n8n push and the fleet goal stay in TypeScript (they need omp, an HTTPS client, or state held in that engine); `real_engine`, `real_reports` and `real_voice` fail on the base branch too.
+- **next:** the head reviews the branch and opens the pull request into `staging/rust-integration`.
+- **shipped:** on `feat/center-engine`, review fixes in both engines (agent spec text scan, clone, editor save by replacing the file, sign-out report, app launch variables) and one command for all live tests (`bun tools/live_tests.ts`); full Windows run green at 5a2c411c1.
+- **stubbed:** the other sign-in routes stay in TypeScript; nothing in CI runs the live tests.
+- **next:** the head opens the pull request into `staging/rust-integration` and runs `bun tools/live_tests.ts` before the merge.
+- [CenterEngine t-3] shipped: RevCenter2 fixes in both engines (links with .., second names, ACLs and attributes on save; clone login as typed; credential names kept from launched apps); Preview starts apps again.
+- [CenterEngine t-3] stubbed: macOS ACL check is compiled and linted only, not run.
+- [CenterEngine t-3] next: part 2 on feat/center-engine-2 (agent import history, lent route methods, knowledge, personal, assist and sharing routes).
+- [CenterEngine t-3] shipped: an agent import keeps the user's earlier version; other methods of lent paths reach the engine; 13 read and Meeting Hub routes answered by the front door.
+- [CenterEngine t-3] stubbed: sign-in remainder, knowledge, personal, assist and sharing stay with TypeScript (state or model calls held by that engine).
+- [CenterEngine t-3] next: move them when the chat and the DuckDB stores are the Rust engine's.
+shipped: P-CENTER.2: 13 more requests in the front door; an import, save or restore of an agent keeps a hand edit; the Rust window says why a file did not open; a token-only clone address sends the token as the password.
+stubbed: 369 requests still answered by the TypeScript engine; group personal is on feat/personal-engine.
+next: the route group personal in Rust.

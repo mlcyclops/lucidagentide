@@ -55,6 +55,7 @@ export const NOT_STATE: Record<string, string> = {
   "acp-session-handles.json": "omp writes it",
   "mcp-session.json": "Drift writes it",
   "lucid-app.lock": "the lock of the app, not of an engine",
+  "settings-file.lock": "the lock for one change of the settings file, taken by whoever writes it",
   "design.json": "a file name ending in a type table",
   "lucid-pack-keys.json": "the user places it",
   "lucid-registry-keys.json": "the user places it",
@@ -77,7 +78,9 @@ export const NOT_ASKING: Record<string, string> = {
   "desktop/creator_openfilm.ts": "writes through the object dev.ts gives it, and that asks",
   "desktop/eval_metrics_log.ts": "only POST /api/eval/report calls it, a route of the same group, which an engine without the group refuses",
   "desktop/settings_store.ts": "has parts of its own (docs/parity/settings-path.md); the engine refuses to start when they do not fit the table",
+  "desktop/vault_destinations.ts": "a private folder for each call; every engine pushes the secrets that it stored itself",
   "desktop/engine_vault.ts": "every engine writes it, under a lock of its own",
+  "desktop/network_whitelist.ts": "every engine writes the whitelist, under the lock of the file",
 };
 
 // ---------------------------------------------------------------- tokens
@@ -508,7 +511,7 @@ export function firstWrite(ts: Token[]): string | null {
       continue;
     }
     if (dotted && INJECTED_WRITES.has(t.v)) return hit;
-    if (!dotted && (t.v === "writeAtomic" || t.v === "writeFileAtomic")) return hit;
+    if (!dotted && (t.v === "writeAtomic" || t.v === "writeFileAtomic" || t.v === "replaceFile")) return hit;
     if (dotted && ((object === "Bun" && t.v === "write") || t.v === "writer" || (object === "Db" && t.v === "open") || (object === "DuckDBInstance" && t.v === "create"))) return hit;
     if (!dotted && is(ts[i - 1], "new") && (t.v === "Database" || t.v === "Telemetry")) return hit;
   }

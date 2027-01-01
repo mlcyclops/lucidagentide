@@ -24,7 +24,7 @@ pub mod sender;
 pub mod settings;
 pub mod vault_names;
 
-pub use file::FileError;
+pub use file::{FileError, lock as lock_file};
 
 /// Where one line for the log goes. The lines name settings, never values.
 pub type Log = std::sync::Arc<dyn Fn(&str) + Send + Sync>;

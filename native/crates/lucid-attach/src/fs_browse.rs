@@ -228,7 +228,7 @@ impl Pm {
 }
 
 /// `localeCompare` stand-in: case-insensitive, lowercase first on ties. Not ICU (see PORTING.md).
-fn locale_cmp(a: &str, b: &str) -> Ordering {
+pub fn locale_cmp(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| {
         for (x, y) in a.chars().zip(b.chars()) {
             if x != y {

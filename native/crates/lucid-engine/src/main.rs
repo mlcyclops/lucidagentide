@@ -19,8 +19,8 @@
 //! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
 //! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
 //!
-//! The TypeScript engine owns the settings file (`docs/parity/settings-path.md`). This program sends it its changes with
-//! the settings token of the app's line, or with one it makes for the run.
+//! The owner of the group `settings` writes the settings file (`docs/parity/settings-path.md`). The other engine sends it
+//! its changes with the settings token of the app's line, or with one this program makes for the run.
 //!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started. It knows
 //! no folder and no UI token, so it answers the routes this program owns with 501.
@@ -36,39 +36,52 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::agents::AgentBuilder;
+use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
+use lucid_engine::creator_reads::CreatorReads;
+use lucid_engine::design_doc::DesignDoc;
+use lucid_engine::editor::Editor;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
+use lucid_engine::history::{self, History};
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
+use lucid_engine::kgw_reads::KgwReads;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
 use lucid_engine::market::Market;
+use lucid_engine::meetings::Meetings;
 use lucid_engine::netstat::{NetStatus, system_web};
+use lucid_engine::network_rules::NetworkRules;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
+use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::settings::{self, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::system::System;
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
-use lucid_engine::workspace::settings_file;
+use lucid_engine::workspace::{Workspace, settings_file};
+use lucid_engine::workspaces::Workspaces;
 use lucid_policy::managed_config::PolicySources;
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
-use lucid_vault::vault_store::VaultStore;
+use lucid_vault::meetings_hub::MEETING_HUB_TOKEN_ENV;
 use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
@@ -263,6 +276,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut whisper = None;
+    let mut settings = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -284,7 +298,19 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 served.clone(),
                 switch.guards(),
             );
-            let link = settings_link(&group, &command.folder, &told, state.subscribe())?;
+            let internal = random_hex::<32>()?;
+            let calls = InternalCalls::new(state.subscribe(), port, &internal);
+            let attachments = attachments(
+                &group,
+                &command.folder,
+                calls.clone(),
+                served.clone(),
+                switch.guards(),
+            );
+            let own = settings_group(&group, &command.folder, &told, calls.clone())?;
+            settings = Some(Arc::clone(&own));
+            let link = settings_link(&group, &command.folder, &told, state.subscribe())?
+                .with_own(Arc::clone(&own), served.clone());
             let voice = voice_group(&group, &command.folder, &told.main_token, link.clone());
             whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
@@ -294,21 +320,32 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
-            let internal = random_hex::<32>()?;
-            let calls = InternalCalls::new(state.subscribe(), port, &internal);
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
-            let reports = reports_group(&group, &command.folder, &told, link, &calls);
+            let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
+            let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
+            let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
+            let workspaces =
+                workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
+            let mut locals = local_groups(
+                &group,
+                &command.folder,
+                &told,
+                calls.clone(),
+                &own,
+                attachments,
+            );
+            locals.push(workspaces);
+            locals.push(sign_in);
             door = door
-                .with_internal(calls.clone())
+                .with_internal(calls)
+                .with_settings(Arc::clone(&own))
                 .with_skills(skills)
+                .with_history(history)
                 .with_reports(reports)
-                .with_locals(
-                    told.main_token.clone(),
-                    local_groups(&group, &command.folder, calls),
-                );
+                .with_locals(told.main_token.clone(), locals);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -330,6 +367,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let mut old = DataFolder::new(&folder, port, &nonce);
             if let Some(StopWhisper(voice)) = &whisper {
                 old = old.with_voice(Arc::clone(voice));
+            }
+            if let Some(settings) = &settings {
+                old = old.with_settings(Arc::clone(settings));
             }
             let what = HandOver {
                 public_port: port,
@@ -353,6 +393,11 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(StopWhisper(voice)) = &whisper {
                 let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
             }
+            // Secrets that lie in plain text for a while do not outlast this program.
+            if let Some(settings) = settings {
+                let cleaned = tokio::task::spawn_blocking(move || settings.clean_up());
+                let _ = tokio::time::timeout(LAST_CLEANUP, cleaned).await;
+            }
             // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
             // end of the process, which is when the system lets go of them.
             std::mem::forget((old, switch));
@@ -365,6 +410,43 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// The group `settings`, for the engine installed in `folder` and told what `told` says.
+fn settings_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    calls: InternalCalls,
+) -> Result<Arc<SettingsGroup>, &'static str> {
+    // The add-on lies beside the engine's files, wherever this program is.
+    if let Some(folder) = folder.to_str() {
+        lucid_base::repo_root::look_first_in(folder);
+    }
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, folder, var);
+    let old = group.home.join(".omp").join("lucid-gui.json");
+    let named = var("LUCID_GUI_SETTINGS_FILE").is_some_and(|f| !f.is_empty());
+    let creator = flavor_info(resolve_build_flavor(Some(&group.env), None)).creator_build;
+    // Beside the file that is named, else where it always was: the key's record has its name from this folder.
+    let state = if named { &file } else { &old };
+    let vault = var(VAULT_DIR_ENV).filter(|dir| !dir.is_empty());
+    let vault = vault.map(|dir| folder.join(dir).into_os_string());
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = settings::Config {
+        home: group.home.clone(),
+        settings: file.clone(),
+        before: (!named && !creator && file != old).then(|| old.clone()),
+        vault: EngineVault::system(&engine_vault_dir(state, vault.as_deref())),
+        env,
+        workspace: Workspace::new(group.home.clone(), folder.to_owned(), file.clone()),
+        policy: PolicySources::from_process(),
+        ui_token: told.main_token.clone(),
+        settings_token: told.settings_token.clone().ok_or("no settings token")?,
+        vault_token: told.vault_token.clone().unwrap_or_default(),
+    };
+    Ok(Arc::new(SettingsGroup::new(config, calls)))
 }
 
 /// The one link to the owner of the settings, through which every group of this program changes them.
@@ -412,23 +494,38 @@ fn commit_audit(calls: InternalCalls) -> git_ai::Audit {
     })
 }
 
-/// The vault of saved keys and sign-ins, `keyVaultDir()`: beside the settings file `LUCID_GUI_SETTINGS_FILE` names,
-/// else beside `~/.omp/lucid-gui.json`, which does not move with the data root. Opens nothing yet.
-fn key_vault(home: &Path, folder: &Path) -> EngineVault {
-    let file = std::env::var_os("LUCID_GUI_SETTINGS_FILE")
-        .filter(|file| !file.is_empty())
-        .map_or_else(
-            || home.join(".omp").join("lucid-gui.json"),
-            |file| folder.join(file),
-        );
-    let named = std::env::var_os(VAULT_DIR_ENV)
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| folder.join(dir).into_os_string());
-    EngineVault::system(&engine_vault_dir(&file, named.as_deref()))
+/// The group `workspace`, over the same settings and vault as the group `settings`.
+fn workspace_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    link: SettingsLink,
+    calls: InternalCalls,
+    own: &SettingsGroup,
+) -> Arc<dyn Local> {
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    Arc::new(Workspaces::new(
+        group.home.clone(),
+        folder.to_path_buf(),
+        file,
+        link,
+        calls,
+        own.vault(),
+        env,
+    ))
 }
 
-/// The groups that answer on their own, for the engine installed in `folder`.
-fn local_groups(group: &Config, folder: &Path, calls: InternalCalls) -> Vec<Arc<dyn Local>> {
+/// The groups that answer on their own, for the engine installed in `folder`. `own` has the vault.
+fn local_groups(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    calls: InternalCalls,
+    own: &SettingsGroup,
+    attachments: Arc<Attachments>,
+) -> Vec<Arc<dyn Local>> {
     let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
     let env: HashMap<String, String> = group
         .env
@@ -436,7 +533,12 @@ fn local_groups(group: &Config, folder: &Path, calls: InternalCalls) -> Vec<Arc<
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let settings = settings_file(&group.home, folder, |name| std::env::var_os(name));
-    let (group_env, probe_settings) = (env.clone(), settings.clone());
+    // The Meeting Hub bearer the app kept, which the engine takes out of its start line or its environment.
+    let hub_token = told
+        .credentials
+        .get(MEETING_HUB_TOKEN_ENV)
+        .or_else(|| group.env.get(MEETING_HUB_TOKEN_ENV))
+        .map_or("", String::as_str);
     vec![
         Arc::new(FleetBoards::new(&group.home, folder, data_root)),
         Arc::new(Folders::new(
@@ -444,20 +546,77 @@ fn local_groups(group: &Config, folder: &Path, calls: InternalCalls) -> Vec<Arc<
             folder,
             PolicySources::from_process(),
         )),
-        Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
+        Arc::new(GoalReads::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            env.clone(),
+        )),
         Arc::new(CodeGraphs::new(&group.home, folder, settings.clone())),
         Arc::new(GitAi::new(
             &group.home,
             folder,
-            settings,
+            settings.clone(),
             environment(),
             PolicySources::from_process(),
-            commit_audit(calls),
+            commit_audit(calls.clone()),
+        )),
+        Arc::new(NetworkRules::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            PolicySources::from_process(),
+        )),
+        Arc::new(AgentBuilder::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            env.clone(),
+        )),
+        Arc::new(DesignDoc::new(&group.home, folder, settings.clone())),
+        Arc::new(KgwReads::new(&group.home)),
+        Arc::new(CreatorReads::new(&group.home, folder, &env)),
+        Arc::new(Meetings::new(own.vault(), &group.home, &env, hub_token)),
+        Arc::new(NetStatus::new(&env, settings.clone(), system_web)),
+        Arc::new(PreviewFiles::new(&group.home, folder, settings, env, calls)),
+        Arc::new(Editor::new(
+            &group.home,
+            folder,
+            group.env.clone().into_iter().collect(),
         )),
         Arc::new(System::default()),
-        Arc::new(Market::new(VaultStore::new(key_vault(&group.home, folder)))),
-        Arc::new(NetStatus::new(&group_env, probe_settings, system_web)),
+        Arc::new(Market::new(own.vault())),
+        attachments,
     ]
+}
+
+/// The group `attachments`. A task of its own deletes the expired files whenever this program has the group then.
+fn attachments(
+    group: &Config,
+    folder: &Path,
+    calls: InternalCalls,
+    served: watch::Receiver<OwnerTable>,
+    guards: Guards,
+) -> Arc<Attachments> {
+    let env = group
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let attachments = Arc::new(Attachments::new(
+        &group.home,
+        folder,
+        env,
+        PolicySources::from_process(),
+        calls,
+    ));
+    tokio::spawn(Arc::clone(&attachments).sweep_when_owned(
+        served,
+        guards,
+        SWEEP_FIRST,
+        SWEEP_EVERY,
+    ));
+    attachments
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so
@@ -541,6 +700,23 @@ fn voice_group(group: &Config, folder: &Path, ui_token: &str, link: SettingsLink
     Arc::new(Voice::new(config).with_settings(link))
 }
 
+/// The group `history`, for the engine installed in `folder`.
+fn history_group(
+    group: &Config,
+    folder: &Path,
+    ui_token: &str,
+    calls: InternalCalls,
+) -> Arc<History> {
+    let config = history::Config {
+        env: group.env.clone(),
+        home: group.home.clone(),
+        folder: folder.to_path_buf(),
+        settings: settings_file(&group.home, folder, |name| std::env::var_os(name)),
+        ui_token: ui_token.to_owned(),
+    };
+    Arc::new(History::new(config, calls))
+}
+
 /// The group `skills`, for the engine installed in `folder`.
 fn skills_group(
     group: &Config,
@@ -568,6 +744,9 @@ fn environment() -> HashMap<String, String> {
 
 /// How long the end of this program waits for the server and the downloads of the group `voice` to end.
 const LAST_VOICE: Duration = Duration::from_secs(5);
+
+/// How long the end of this program waits for its secrets to be taken out of the user's files.
+const LAST_CLEANUP: Duration = Duration::from_secs(5);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {

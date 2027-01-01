@@ -31104,3 +31104,20 @@ Relates to ADR-R001, ADR-R002.
 ## ADR-0871: P-BROWSER.APPROVAL, website permissions name a destination, not the browser (2026-12-29)
 
 omp asks about each browser operation, including listing tabs and taking a screenshot. Using the tool name as a destination gave users a website card for `browser browser`; a standing website choice cannot match it. Route structured opens and navigations through the existing site rules. In Agent mode, allow a narrow set of reads of an existing tab without pretending they visit a site. Unknown operations, scripts, explicit attachment of another tab and screenshots that name a file need their own confirmation. Keep CUI lockdown, managed egress, and remote Fleet approvals in force. Never answer omp with a session-wide grant.
+
+## ADR-0872: P-RUST.SETTINGS, the Rust engine owns the settings and answers for the vault (2026-12-31)
+
+**Status:** accepted. Builds on ADR-R001 and `docs/parity/settings-path.md`.
+
+**Context.** The chat, the approvals and Fleet move to the Rust engine after the settings, and each of them reads a setting or a key at every step. While the TypeScript engine owned `lucid-gui.json`, they would have had to ask it.
+
+**Decision.**
+1. The group `settings` goes to Rust. The TypeScript engine behind `lucid-engine-rs` becomes a sender: it reads the file itself and sends its changes to `/internal/settings/change` on the public port, with the token of the settings path. No other path under `/internal/` opens there.
+2. Nine requests of the group stay with TypeScript (`lent`), because the work behind them is still there: Headroom, the AskSage lists and persona, the limits probe, the test of own model servers.
+3. The file, the vault and their formats do not change. An owners file with `"settings": "typescript"` gives the group back, and `LUCID_ENGINE_DIRECT=1` and the Electron app run TypeScript alone as before.
+4. The group's lock is shared, so that two LUCIDs can still run on one data folder. Both writers replace the file whole, so each change of the settings file is made under `locks/settings-file.lock`, in Rust and in TypeScript, and none is lost.
+5. A slow keyring never holds a start or an answer for longer than about a second. Until it has answered the vault counts as unreadable, no master key is made and no key is written in plain text. The same holds for a keyring that refuses: a new secret is not saved then. Plain text is only for a machine with no key store at all.
+
+**Proof.** The differential tests of `lucid-engine` run each route against the TypeScript modules. `settings_link.rs` starts the real engine behind the program, changes settings from both sides, gives the group back to TypeScript and gets the same `GET /api/settings`.
+
+**Consequences.** When `lucid-engine-rs` cannot write the settings file, neither engine can. Automatic backup runs in the engine that stored the secret, and Settings shows only the last one of the owner.

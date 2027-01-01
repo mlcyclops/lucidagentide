@@ -164,7 +164,7 @@ fn an_export_scans_saves_and_reports_where() {
     assert_eq!(text, "{}\n");
     assert!(has(&h, "Exported 2 sessions") && has(&h, "Saved to /tmp/h.json."));
     assert!(!has(&h, "Export session history"));
-    assert!(!has(&h, "Sessions left out"));
+    assert!(!has(&h, "Export report"));
 }
 
 fn lock_hold(engine: &Fake, path: &'static str) {
@@ -208,11 +208,11 @@ fn blocked_sessions_are_named_after_the_export() {
     click(&mut h, "Export");
     assert!(has(&h, "Exported 1 session"));
     assert!(has(&h, "Saved to /tmp/h.json. 1 blocked by the scanner."));
-    assert!(has(&h, "Sessions left out") && has(&h, "Poisoned"));
+    assert!(has(&h, "Export report") && has(&h, "Poisoned"));
     assert!(has(&h, "hidden or deceptive characters (zero-width)"));
     assert!(!has(&h, "Fine"));
     click(&mut h, "OK");
-    assert!(!has(&h, "Sessions left out"));
+    assert!(!has(&h, "Export report"));
 }
 
 #[test]
@@ -223,12 +223,12 @@ fn a_refused_export_says_why_inline_and_lists_what_was_left_out() {
     click(&mut h, "Export");
     assert!(has(&h, "every session was blocked by the scanner"));
     // A session without a title is named by its id.
-    assert!(has(&h, "Sessions left out") && has(&h, "bidi"));
+    assert!(has(&h, "Export report") && has(&h, "bidi"));
     assert_eq!(h.state().dialogs.asked.len(), 0);
     // Escape closes the report first, then the dialog.
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
-    assert!(!has(&h, "Sessions left out") && has(&h, "Export session history"));
+    assert!(!has(&h, "Export report") && has(&h, "Export session history"));
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
     assert!(!has(&h, "Export session history"));
