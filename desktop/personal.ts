@@ -30,7 +30,7 @@ import { load, personalAuditPath, personalCuiArchiveDir, personalCuiStorePath, p
 import { createProtectors, ProtectorError, readProtectors, rewrapPassword, unlockWithPassword, writeProtectors, type ProtectorDoc } from "../harness/personal/protectors.ts";
 import { FipsRequiredError } from "../harness/crypto/fips_crypto.ts";
 import { randomKey } from "../harness/personal/crypto.ts";
-import { removeLeftovers, withPersonalLock } from "../harness/personal/lock.ts";
+import { linkedFile, removeLeftovers, withPersonalLock } from "../harness/personal/lock.ts";
 import { buildRecall, buildRecallFromGraph } from "../harness/personal/recall.ts";
 import { distillTurn, heuristicExtractor, modelExtractor, type CompleteFn, type Extractor } from "../harness/personal/distiller.ts";
 import { isConversationShard, mergeConversationShards, parseExport, type ImportVendor } from "../harness/personal/import_adapters.ts";
@@ -575,7 +575,8 @@ export function destroyCui(): { ok: boolean; error?: string; destroyed?: boolean
     withPersonalLock(personalCuiStorePath(), () => {
       if (PersonalStore.unreachable(personalCuiStorePath())) throw new Error(UNREACHABLE);
       removeLeftovers(personalCuiStorePath());
-      rmSync(personalCuiStorePath(), { force: true });
+      rmSync(linkedFile(personalCuiStorePath()), { force: true }); // the store is the file a link leads to
+      rmSync(personalCuiStorePath(), { force: true }); // then the link
     });
   } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
   auditExport("personal_cui_destroyed", { existed, facts: facts ?? null });

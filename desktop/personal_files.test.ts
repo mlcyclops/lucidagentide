@@ -5,7 +5,7 @@
 // that is not there, a save after lock and a write that fails half way. Every passphrase and fact is made up.
 
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PersonalStore, UNREACHABLE } from "../harness/personal/store.ts";
@@ -94,6 +94,18 @@ test.skipIf(process.platform === "win32")("a store that is a link to a missing f
   }
   expect(lstatSync(main()).isSymbolicLink()).toBe(true);
   expect(lstatSync(cui()).isSymbolicLink()).toBe(true);
+});
+
+test.skipIf(process.platform === "win32")("a destroyed linked store takes the file it leads to with it", () => {
+  expect(setupCui(PASS).ok).toBe(true);
+  lockPersonal();
+  const away = join(dir, "lucid-away.enc");
+  renameSync(cui(), away);
+  symlinkSync(away, cui());
+  const [left] = leaveBeside(away);
+  expect(destroyCui()).toMatchObject({ ok: true, destroyed: true });
+  expect([existsSync(away), existsSync(left)]).toEqual([false, false]);
+  expect(() => lstatSync(cui())).toThrow(); // the link went too
 });
 
 test("a save after lock writes nothing, and the passphrase still opens the store", () => {

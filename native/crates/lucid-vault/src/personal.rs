@@ -467,7 +467,8 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes the CUI store file and what unfinished writes left of it. `false` when there was no store file.
+    /// Deletes the CUI store file and what unfinished writes left of it. Where the store file is a link, the file it
+    /// leads to goes first, then the link. `false` when there was no store file.
     ///
     /// # Errors
     /// [`Error::Unreachable`], [`Error::Leftover`], [`Error::Busy`] or [`Error::Io`].
@@ -478,6 +479,12 @@ impl Store {
             return Err(Error::Unreachable);
         }
         remove_leftovers(&path).map_err(Error::Leftover)?;
+        // The store is the file a link leads to: saves go there.
+        if path.is_symlink() {
+            std::fs::canonicalize(&path)
+                .and_then(std::fs::remove_file)
+                .map_err(Error::Io)?;
+        }
         match std::fs::remove_file(path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),

@@ -215,6 +215,24 @@ fn a_link_to_a_file_that_is_not_there_is_not_written_over() {
     assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_destroyed_linked_store_takes_the_file_it_leads_to_with_it() {
+    let s = Scratch::new("personal-linked-destroy");
+    let store = Store::with_crypto(s.0.join("home"), crypto());
+    store
+        .setup(Which::Cui, &Secret::from("made-up passphrase"))
+        .unwrap();
+    let (file, away) = (store.path(Which::Cui), s.0.join("away.enc"));
+    fs::rename(&file, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &file).unwrap();
+    let [left, _] = leave_beside(&away);
+    assert!(store.destroy_cui().unwrap());
+    assert!(!away.exists(), "the encrypted file stayed");
+    assert!(!left.exists());
+    assert!(fs::symlink_metadata(&file).is_err(), "the link stayed");
+}
+
 /// The envelope is written second: when that write fails, the protector file already has the new passphrase.
 #[cfg(unix)]
 #[test]
