@@ -40,7 +40,7 @@ import { type WebTarget } from "../harness/omp/web_targets.ts";
 import { ALLOWED_ONCE, AnnouncedTools, cardApproval, isAllowed, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { browserPermission } from "./browser_permission.ts";
 import { isLocalFileTarget } from "./egress_policy.ts";
-import { managedConfig } from "./managed_config.ts";
+import { managedPolicyNow } from "./managed_config.ts";
 import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
@@ -1973,7 +1973,7 @@ export class FleetLaneManager {
             }
           }
           if (!lane.remote) {
-            if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return call.answer(ALLOWED_ONCE);
+            if (browser.kind === "inspect" && !managedPolicyNow().config?.security?.egress) return call.answer(ALLOWED_ONCE);
             const allowed = await this.#askUser(lane, shownPart(call.details || "Browser operation", 300), "browser");
             return call.answer(allowed ? ALLOWED_ONCE : null);
           }

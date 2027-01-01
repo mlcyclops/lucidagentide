@@ -18,7 +18,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedConfig, type ManagedEgressPolicy, readableEgress } from "./managed_config.ts";
+import { managedPolicyNow, type ManagedEgressPolicy, readableEgress } from "./managed_config.ts";
 import {
   DEFAULT_POSTURE, type EgressPosture, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv6Groups, isMetadataHost, loadWhitelist,
   managedHostProblem, managedListsUnreadable, matchIp, normalizeHost, parseHostEntry, readStoreFile, setPosture, WHITELIST_FILE,
@@ -212,13 +212,13 @@ function forbidsAllowAll(m: ManagedEgressPolicy): boolean {
 export function egressPosture(): EgressPosture {
   const whitelist = loadWhitelist();
   if (whitelist.unreadable || loadEgress().unreadable) return { allowAll: false, allowWebSearch: false };
-  return clampPosture(whitelist.posture ?? DEFAULT_POSTURE, managedConfig().config?.security?.egress);
+  return clampPosture(whitelist.posture ?? DEFAULT_POSTURE, managedPolicyNow().config?.security?.egress);
 }
 
 /** True when an enterprise-managed policy forces the whitelist on (allow-all is not the user's to toggle) -
  *  the "contact your Support Desk" case; the UI shows the toggle locked. */
 export function egressAllowAllManaged(): boolean {
-  const m = managedConfig().config?.security?.egress;
+  const m = managedPolicyNow().config?.security?.egress;
   return !!m && forbidsAllowAll(m);
 }
 
@@ -248,7 +248,7 @@ export function egressDecide(input: { url: string; whitelist: WhitelistStore | n
 
 /** Read-side, detailed: loads the whitelist, egress store and managed ceiling, then `egressDecide`. */
 export function egressDecisionDetailed(url: string, ctx?: EgressContext): EgressDecision {
-  return egressDecide({ url, whitelist: loadWhitelist(), egress: loadEgress(), managed: managedConfig().config?.security?.egress, ctx });
+  return egressDecide({ url, whitelist: loadWhitelist(), egress: loadEgress(), managed: managedPolicyNow().config?.security?.egress, ctx });
 }
 
 /** Read-side: is this URL allowed without asking? (Verdict only - see egressDecisionDetailed for the entry.) */

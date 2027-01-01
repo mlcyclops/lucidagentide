@@ -29,7 +29,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { baseName, type Cmd, GIT_RUNS_PROGRAM, type Line, readLine, type Resolved, resolveProgram, type Word, WRAPPERS } from "./command_words.ts";
-import { EVERY_PROGRAM, isRiskTier, managedConfig, type ManagedExecPolicy, policyList, type RiskTier, TIER_ORDER } from "./managed_config.ts";
+import { EVERY_PROGRAM, isRiskTier, managedPolicyNow, type ManagedExecPolicy, policyList, type RiskTier, TIER_ORDER } from "./managed_config.ts";
 
 export type { RiskTier } from "./managed_config.ts";
 
@@ -1272,7 +1272,7 @@ function saveExec(s: ExecStore): void {
 
 /** Read-side: the live (managed-clamped) exec store. */
 export function execStore(): ExecStore {
-  return clampExec(loadExec(), managedConfig().config?.security?.exec);
+  return clampExec(loadExec(), managedPolicyNow().config?.security?.exec);
 }
 /** Write-side: persist the user's choice (allow-once/allow-turn/deny are no-ops on disk). */
 export function recordExec(cls: ExecClass, choice: ExecChoice): void {
