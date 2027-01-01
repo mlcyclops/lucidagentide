@@ -539,7 +539,10 @@ fn lay(home: &Path) -> (PathBuf, Vec<Value>) {
     }
     std::fs::write(home.join("outside.png"), "x").expect("written");
     let named = |name: &str| json!(day.join(name));
-    #[cfg_attr(not(unix), expect(unused_mut, reason = "the links are added on unix only"))]
+    #[cfg_attr(
+        not(unix),
+        expect(unused_mut, reason = "the links are added on unix only")
+    )]
     let mut sources = vec![
         Value::Null,
         json!(""),

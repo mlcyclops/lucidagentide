@@ -256,7 +256,10 @@ async fn a_download_outside_the_folder_is_not_found() {
     fs::write(&outside, PNG).expect("written");
     let images = front.images();
     fs::create_dir_all(&images).expect("made");
-    #[cfg_attr(not(unix), expect(unused_mut, reason = "the links are added on unix only"))]
+    #[cfg_attr(
+        not(unix),
+        expect(unused_mut, reason = "the links are added on unix only")
+    )]
     let mut asked = vec![
         outside.clone(),
         images.join("../../../outside.png"),
