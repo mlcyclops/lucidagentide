@@ -164,7 +164,9 @@ impl Host for Fake {
         None
     }
 
-    fn disarmed(&self, _: &Job) {}
+    fn disarmed(&self, _: &Job) -> Value {
+        json!({ "registered": false, "note": "switched off" })
+    }
 
     fn audit(&self, _: &Audit<'_>) {}
 }
@@ -375,6 +377,34 @@ fn an_edit_that_could_not_read_the_list_writes_nothing() {
     // Nothing of the half read list was written: neither over the half list nor over the whole one.
     let left = fs::read_to_string(store.file()).expect("the list");
     assert!(left == whole || left == whole[..whole.len() / 2], "{left}");
+    fs::remove_dir_all(dir).expect("removed");
+}
+
+#[test]
+fn a_job_the_scheduler_switches_off_says_what_became_of_its_task() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("lucid-disarm-{}", std::process::id()));
+    let folder = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir.join(".omp")).expect("a test folder");
+    let store = Store::new(dir.join(".omp/lucid-scheduled-jobs.json"));
+    let scheduler = Scheduler::new(
+        Store::new(store.file().to_path_buf()),
+        Fake {
+            lost: Arc::default(),
+            folder: folder.clone(),
+            runs: Arc::default(),
+            held: Arc::default(),
+        },
+    );
+    let mut edited = due_job(&folder);
+    edited.set("prompt", "do something else");
+    store.save(&[edited]).expect("the list");
+    scheduler.tick();
+    let job = &store.load()[0];
+    assert!(!job.armed());
+    assert_eq!(
+        job.0.get("osTask"),
+        Some(&json!({ "registered": false, "note": "switched off" }))
+    );
     fs::remove_dir_all(dir).expect("removed");
 }
 

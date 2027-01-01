@@ -179,8 +179,8 @@ pub trait Host: Send + Sync + 'static {
     ) -> Result<(String, String), String>;
     /// A report the run itself left in the agent's folder.
     fn own_report(&self, folder: &str, since: i64) -> Option<String>;
-    /// The scheduler switched `job` off, so its OS task goes off too.
-    fn disarmed(&self, job: &Job);
+    /// The scheduler switched `job` off, so its OS task goes off too. What became of that is recorded on the job.
+    fn disarmed(&self, job: &Job) -> Value;
     /// Records what happened.
     fn audit(&self, audit: &Audit<'_>);
 }
@@ -334,7 +334,21 @@ impl<H: Host> Scheduler<H> {
             (true, (armed && !job.armed()).then(|| job.clone()))
         });
         match disarmed {
-            Ok(Some(job)) => self.0.host.disarmed(&job),
+            Ok(Some(job)) => {
+                let task = self.0.host.disarmed(&job);
+                let told = self.edit(|jobs| {
+                    let job = jobs.iter_mut().find(|j| j.id() == id);
+                    job.map_or((false, ()), |job| {
+                        job.set("osTask", task);
+                        (true, ())
+                    })
+                });
+                if let Err(why) = told {
+                    self.0
+                        .host
+                        .log(&format!("jobs: the task of {id} was not recorded: {why}"));
+                }
+            }
             Ok(None) => {}
             Err(why) => self
                 .0

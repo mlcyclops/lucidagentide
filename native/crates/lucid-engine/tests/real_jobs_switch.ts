@@ -95,6 +95,17 @@ await L.run(async () => {
   const edited = await post<Job>("/api/jobs", { ...spec, name: "edited", prompt: "say", target: { name: "edited", cwd: folder("edited") } });
   check("the job has an OS task", (await job(edited.id))?.osTask?.registered, await job(edited.id));
   await sideBySide(edited.id);
+
+  // The list cannot be written: the job is refused, and no task stays behind for it.
+  const list = join(L.home, ".omp", "lucid-scheduled-jobs.json");
+  const whole = readFileSync(list, "utf8");
+  writeFileSync(list, whole.slice(0, whole.length / 2));
+  const before = calls().length;
+  const refused = await (await L.ask("POST", "/api/jobs", { ...spec, name: "refused", prompt: "say", target: { name: "refused", cwd: folder("refused") } })).json() as { ok: boolean };
+  check("a job that cannot be saved is refused", !refused.ok, refused);
+  const last = calls().slice(before).filter((c) => /\b(en|dis)able\b/.test(c)).at(-1);
+  check("a job that cannot be saved leaves no task on", last?.includes("disable"), calls().slice(before));
+  writeFileSync(list, whole);
   await post("/api/jobs/external-wake", { enabled: false });
   rmSync(join(slow, "secret-tool"));
 

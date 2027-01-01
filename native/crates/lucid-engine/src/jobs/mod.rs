@@ -366,12 +366,17 @@ impl JobsGroup {
             let task = self.host().sync_task(&job, "register");
             job.set("osTask", task);
         }
-        self.scheduler
-            .edit(|jobs| {
-                jobs.insert(0, job.clone());
-                (true, ())
-            })
-            .map_err(|e| Outcome::failed(&e))?;
+        let saved = self.scheduler.edit(|jobs| {
+            jobs.insert(0, job.clone());
+            (true, ())
+        });
+        if let Err(e) = saved {
+            // No job is there to own the task that was registered for it.
+            if armed {
+                self.host().sync_task(&job, "remove");
+            }
+            return Err(Outcome::failed(&e));
+        }
         let reason = format!(
             "created {} [{}] {}{}",
             job.text("name"),

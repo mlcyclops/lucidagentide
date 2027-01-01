@@ -410,8 +410,8 @@ impl Host for EngineHost {
             .map(|file| file.to_string_lossy().into_owned())
     }
 
-    fn disarmed(&self, job: &Job) {
-        self.sync_task(job, "disable");
+    fn disarmed(&self, job: &Job) -> Value {
+        self.sync_task(job, "disable")
     }
 
     fn audit(&self, audit: &Audit<'_>) {
