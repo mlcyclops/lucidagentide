@@ -488,6 +488,24 @@
       "files": []
     },
     {
+      "name": "workspace",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/repo/choices",
+        "ANY /api/repo/github",
+        "ANY /api/session-mode",
+        "ANY /api/workspace",
+        "POST /api/workspace/agents-init",
+        "POST /api/workspace/clone",
+        "POST /api/workspace/recent-remove",
+        "POST /api/workspace/setup-dismiss",
+        "ANY /api/workspace/setup-profile"
+      ],
+      "lent": ["GET /api/repo/github", "POST /api/repo/github", "POST /api/workspace/clone"],
+      "files": []
+    },
+    {
       "name": "git-ai",
       "step": 2,
       "owner": "rust",
@@ -730,9 +748,7 @@
         "POST /api/release-cleanup/ack",
         "ANY /api/remote-spokes",
         "ANY /api/remote-spokes/**",
-        "ANY /api/repo/choices",
         "ANY /api/repo/context",
-        "ANY /api/repo/github",
         "POST /api/sandbox/grant",
         "ANY /api/secret/cancel",
         "ANY /api/secret/fallback",
@@ -754,7 +770,6 @@
         "POST /api/security/sandbox/mode",
         "ANY /api/session-health",
         "POST /api/session-health/tick",
-        "ANY /api/session-mode",
         "POST /api/session/archive",
         "ANY /api/session/busy",
         "POST /api/session/delete",
@@ -770,12 +785,6 @@
         "POST /api/viz/artifact",
         "POST /api/viz/artifact/discard",
         "GET /api/viz/artifact/frame",
-        "ANY /api/workspace",
-        "POST /api/workspace/agents-init",
-        "POST /api/workspace/clone",
-        "POST /api/workspace/recent-remove",
-        "POST /api/workspace/setup-dismiss",
-        "ANY /api/workspace/setup-profile",
         "GET /api/worlds",
         "GET /api/worlds/export",
         "POST /api/worlds/import",
@@ -791,6 +800,7 @@
         "ANY /internal/security/event",
         "ANY /internal/session",
         "ANY /internal/skills/discover",
+        "ANY /internal/workspace/changed",
         "ANY /internal/workspace/clone",
         "GET /worlds/**",
         "HEAD /worlds/**"

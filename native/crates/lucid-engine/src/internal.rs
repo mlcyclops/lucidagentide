@@ -351,6 +351,14 @@ impl InternalCalls {
         self.done("/internal/agent/restart", &Nothing {}).await
     }
 
+    /// The workspace was changed here: restarts the agent in it and tells the guests of a shared session.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn workspace_changed(&self) -> Result<(), CallError> {
+        self.done("/internal/workspace/changed", &Nothing {}).await
+    }
+
     /// Has the engine read the stored keys again. New ones are set and ones that are gone are removed. Agents started
     /// after that get them.
     ///

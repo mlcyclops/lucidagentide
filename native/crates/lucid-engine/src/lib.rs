@@ -65,5 +65,6 @@ pub mod system;
 pub mod usage;
 pub mod voice;
 pub mod workspace;
+pub mod workspaces;
 
 use log::log;

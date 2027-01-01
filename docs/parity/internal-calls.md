@@ -9,6 +9,7 @@ While both engines run side by side, a group in Rust sometimes needs something f
 | Path | Body | Answer |
 |---|---|---|
 | `/internal/agent/restart` | `{}` | `{"ok": true, "data": null}`. The agent program ends; the next message starts a new one with what is stored then |
+| `/internal/workspace/changed` | `{}` | `{"ok": true, "data": null}`. The workspace was switched: the agent program ends and starts again in it, and the guests of a shared session are told |
 | `/internal/credentials/reload` | `{}` | `{"ok": true, "data": null}`. The stored keys are read again; ones that are gone are removed. Running agents keep theirs until a restart |
 | `/internal/security/block` | `tool`, `severity`, `findings`, `reason`, optional `sessionId`, all text | `{"ok": true, "data": {"id": "..."}}`. The block is in the Security panel and in the audit. Never the blocked content |
 | `/internal/session` | `{}` | `{"ok": true, "data": {"sessionId": "..."}}`, `null` without a session |

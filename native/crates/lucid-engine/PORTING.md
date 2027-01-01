@@ -324,6 +324,20 @@ The built-in table gives it to this program. It answers the store sign-in and wo
 When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
 the TypeScript engine. The vault is that of the group `settings`, opened once for both.
 
+## The group `workspace`
+
+The built-in table gives it to this program (`src/workspaces.rs`): the current workspace and its recents
+(`/api/workspace`, `recent-remove`), the clone, the setup offer (`setup-profile`, `agents-init`, `setup-dismiss`), the
+session mode and the local repository choices. It has no state files of its own. The settings are written through the
+group `settings` (or the engine, when that one owns them), and after a switch of the folder the engine is asked
+(`/internal/workspace/changed`) to start its agent again and to tell the guests of a shared session. The current
+session comes from `GET /api/session/busy`, the lanes' folders from `GET /api/fleet/status`.
+
+A clone runs git here with the token rules of `lucid-workspace` (`clone_token.rs`). Both engines take the lock
+`~/.omp/locks/clone-<hash of the folder>.lock` around it, so the window, a fleet spawn and `/internal/workspace/clone`
+do not write one folder at a time. Lent to the TypeScript engine: `/api/repo/github`, and a clone that git gave up at a
+redirect while it carried a token (that engine has the HTTPS client that asks where the repository went).
+
 ## The group `git-ai`
 
 The built-in table gives it to this program. It answers `/api/git-ai/status` and `commit` (`src/git_ai.rs`, as
@@ -486,6 +500,15 @@ about the brief among them: one branch's log, the settings that are not read, th
 - `seen`, `update` and that deleting run under the lock `incidents-write` in the incident folder, since several front
   doors can own the group. When it is not free within 2 seconds, `seen` answers false and `update` null, and nothing is
   deleted.
+
+In the group `workspace`:
+- git gets the environment of this program and of the app's start line. A token from the vault reaches git only as the
+  header for its own address, never as a variable, where the engine's git also has the `LUCID_GIT_PAT*` variables.
+- Repository choices read the repositories again for each request (the engine keeps them for a few seconds), look at
+  the first 60 folders by name where a folder has more (the engine takes the file system's order), and sort names
+  without ICU.
+- A relative folder given to `/api/workspace` is answered joined to the engine's folder.
+- `/api/repo/github` answers only `GET` and `POST`.
 
 ## Comparing before a switch
 

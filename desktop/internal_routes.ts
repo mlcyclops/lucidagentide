@@ -13,6 +13,7 @@ import { tokenValid } from "./origin_guard.ts";
 
 export const INTERNAL_HEADER = "x-lucid-internal";
 export const AGENT_RESTART = "/internal/agent/restart";
+export const WORKSPACE_CHANGED = "/internal/workspace/changed";
 export const CREDENTIALS_RELOAD = "/internal/credentials/reload";
 export const BLOCK_RECORD = "/internal/security/block";
 export const CURRENT_SESSION = "/internal/session";
@@ -31,6 +32,8 @@ export interface InternalSkill { name: string; description: string; source: stri
 export interface InternalCalls {
   token: string;
   restartAgent(): void;
+  /** The Rust engine switched the workspace: restart the agent in it and tell the guests of a shared session. */
+  workspaceChanged(): void;
   /** Read the stored keys again: new ones are set, ones that are gone are removed. */
   reloadCredentials(): void;
   recordBlock(b: InternalBlock): { id: string };
@@ -103,6 +106,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let run: (body: Record<string, unknown>) => Response | Promise<Response>;
   switch (path) {
     case AGENT_RESTART: run = () => { calls.restartAgent(); return done(); }; break;
+    case WORKSPACE_CHANGED: run = () => { calls.workspaceChanged(); return done(); }; break;
     case CREDENTIALS_RELOAD: run = () => { calls.reloadCredentials(); return done(); }; break;
     case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;
     case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;

@@ -70,6 +70,7 @@ let session = "s1";
 const calls = {
   token: line.internalToken,
   restartAgent: () => { note("calls", "restart"); session = null; },
+  workspaceChanged: () => note("calls", "workspace"),
   reloadCredentials: () => note("calls", "reload"),
   recordBlock: (b) => { note("calls", JSON.stringify(b)); return { id: "b1" }; },
   securityEvent: (e) => note("calls", JSON.stringify(e)),
@@ -2164,6 +2165,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     let mut client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
     for path in [
         "/internal/agent/restart",
+        "/internal/workspace/changed",
         "/internal/credentials/reload",
         "/internal/security/block",
         "/internal/session",
@@ -2203,6 +2205,8 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.clone_repository("good").await, Ok(data.0.clone()));
     let refused = CallError::Refused("no such repository".to_owned());
     assert_eq!(calls.clone_repository("bad").await, Err(refused));
+    assert_eq!(calls.workspace_changed().await, Ok(()));
+    assert_eq!(lines(&done).last().map(String::as_str), Some("workspace"));
 
     events_are_noted(&calls, &done).await;
     skills_are_found(&calls, &data.0).await;
@@ -2228,7 +2232,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         .restart_agent()
         .await;
     assert!(matches!(gone, Err(CallError::NotSent(_))), "{gone:?}");
-    assert_eq!(lines(&done).len(), 6, "nothing was asked twice");
+    assert_eq!(lines(&done).len(), 7, "nothing was asked twice");
 }
 
 /// The engine is not ended for the change while a record is on its way, which would leave nobody knowing what became of

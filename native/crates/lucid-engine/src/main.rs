@@ -70,6 +70,7 @@ use lucid_engine::system::System;
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::{Workspace, settings_file};
+use lucid_engine::workspaces::Workspaces;
 use lucid_policy::managed_config::PolicySources;
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
 use lucid_workspace::report_copy::CLEAN_BUSY;
@@ -305,20 +306,21 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
-            let reports = reports_group(&group, &command.folder, &told, link, &calls);
+            let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
+            let workspaces =
+                workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
+            let mut locals = local_groups(&group, &command.folder, calls.clone(), &own);
+            locals.push(workspaces);
             door = door
-                .with_internal(calls.clone())
+                .with_internal(calls)
                 .with_settings(Arc::clone(&own))
                 .with_skills(skills)
                 .with_history(history)
                 .with_reports(reports)
-                .with_locals(
-                    told.main_token.clone(),
-                    local_groups(&group, &command.folder, calls, &own),
-                );
+                .with_locals(told.main_token.clone(), locals);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -465,6 +467,29 @@ fn commit_audit(calls: InternalCalls) -> git_ai::Audit {
             log(format_args!("a commit decision is not in the audit: {e}"));
         }
     })
+}
+
+/// The group `workspace`, over the same settings and vault as the group `settings`.
+fn workspace_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    link: SettingsLink,
+    calls: InternalCalls,
+    own: &SettingsGroup,
+) -> Arc<dyn Local> {
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    Arc::new(Workspaces::new(
+        group.home.clone(),
+        folder.to_path_buf(),
+        file,
+        link,
+        calls,
+        own.vault(),
+        env,
+    ))
 }
 
 /// The groups that answer on their own, for the engine installed in `folder`. `own` has the vault.

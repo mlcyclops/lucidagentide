@@ -672,6 +672,13 @@ import { type Automation, automationDigest, createAutomation, deleteAutomation, 
 import { currentWorkspace } from "./workspace.ts";
 import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"; // P-WSSETUP: .agents framework offer
 
+// After a switch of the workspace: the agent starts again in it (its cwd changes), and edit guests of a shared
+// session see the switch (P-COLLAB.14).
+function workspaceChanged(): void {
+  backend.restart();
+  if (collabManager.active) collabManager.refreshOptions();
+}
+
 // P-WSSETUP: remember that this workspace was already offered setup (agents-init or an explicit
 // dismissal), keyed by the exact folder path. Bounded to the 50 most recently asked folders so
 // the map can never grow without limit.
@@ -3298,6 +3305,7 @@ import { emitCommandEvent } from "./user_commands.ts";
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
   restartAgent: () => backend.restart(),
+  workspaceChanged,
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
   securityEvent: emitSecurityEvent,
@@ -6310,7 +6318,7 @@ return Bun.serve({
 
       // workspace (the folder the agent works in; local or cloned remote)
       if (p === "/api/workspace") {
-        if (req.method === "POST") { const b = await readBody<{ path?: unknown }>(req); setWorkspace(String(b.path ?? "")); await settingsSaved(); backend.restart(); if (collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the folder switch to edit guests */ }
+        if (req.method === "POST") { const b = await readBody<{ path?: unknown }>(req); setWorkspace(String(b.path ?? "")); await settingsSaved(); workspaceChanged(); }
         return json({ ok: true, data: workspaceInfo() });
       }
       // P-REPO.1 (ADR-0406): which repo Main works on (from its own tool calls, else the workspace folder)
@@ -6373,7 +6381,7 @@ return Bun.serve({
           r = await cloneWithToken(u, use ? p : undefined);
           if (!r.ok && p && !use) r = { ...r, error: `The saved general token is only for github.com, gitlab.com and Azure DevOps, so it was not sent to this host. Save a token for this host. ${r.error ?? ""}`.trim() };
         } else r = await cloneRepo(u, p, undefined, typeof patHost === "string" ? patHost : undefined);
-        if (r.ok && r.path) { setWorkspace(r.path); await settingsSaved(); backend.restart(); }
+        if (r.ok && r.path) { setWorkspace(r.path); await settingsSaved(); workspaceChanged(); }
         return json({ ok: r.ok, data: { ...workspaceInfo(), cloned: r.ok, error: r.error } });
       }
       // P-WSSETUP: the workspace-initialization offer. Profile the current folder (is it empty?
