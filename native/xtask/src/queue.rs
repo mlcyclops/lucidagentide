@@ -5,7 +5,8 @@
 //! `xtask test-runner` only notes down each program (arguments, folder, environment), and
 //! `cargo xtask test-queue <folder> <jobs>` then runs them, `jobs` at a time. Every one runs, also
 //! after a failure. The few that failed then run once more, alone: one that passes there needed more
-//! of the machine than it got, and is named in a warning. The others are named at the end.
+//! of the machine than it got, and is named as unsteady, in a warning and in the job's summary. The
+//! others are named at the end. The relay's gate runs its tests this way too, one program at a time.
 //!
 //! Doc tests are not noted down: rustdoc deletes their program as soon as the runner returns.
 
@@ -248,6 +249,22 @@ fn again(
     Ok((still, passed))
 }
 
+/// What the job's summary says: nothing when every program passed the first time.
+fn summary(unsteady: &[String], failed: &[String]) -> String {
+    let part = |title: &str, lines: &[String]| {
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!("### {title}\n\n```text\n{}\n```\n", lines.join("\n"))
+        }
+    };
+    [
+        part("Unsteady: passed only when run again alone", unsteady),
+        part("Failed", failed),
+    ]
+    .concat()
+}
+
 /// One line for the log, and one that GitHub shows on the page of the run, also to who cannot read the log.
 fn tell(out: &mut impl std::io::Write, what: &str, level: &str, line: &str) -> std::io::Result<()> {
     writeln!(out, "{what}: {line}")?;
@@ -281,6 +298,14 @@ fn run_queue(queue: &Path, width: usize) -> Result<(), String> {
     }
     for line in &failed {
         tell(&mut out, "FAILED", "error", line).map_err(|e| e.to_string())?;
+    }
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(summary(&unsteady, &failed).as_bytes()))
+            .map_err(|e| format!("GITHUB_STEP_SUMMARY: {e}"))?;
     }
     if failed.is_empty() {
         Ok(())
@@ -369,6 +394,22 @@ mod tests {
         let (still, passed) = again(many, &logs, &mut Vec::new()).expect("writes");
         assert_eq!((still.len(), passed.len()), (FEW + 1, 0));
         std::fs::remove_dir_all(&logs).expect("removes");
+    }
+
+    #[test]
+    fn the_summary_names_the_unsteady_apart_from_the_failed() {
+        assert_eq!(summary(&[], &[]), "");
+        let text = summary(&["a x-1: exit status: 101".to_owned()], &[]);
+        assert!(text.starts_with("### Unsteady"), "{text}");
+        assert!(
+            text.contains("a x-1") && !text.contains("### Failed"),
+            "{text}"
+        );
+        let text = summary(&[], &["b y-2".to_owned()]);
+        assert!(
+            text.starts_with("### Failed") && text.contains("b y-2"),
+            "{text}"
+        );
     }
 
     #[test]

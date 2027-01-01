@@ -193,7 +193,8 @@ await L.run(async () => {
   await until("the server of the share", async () => started().length > before && (await status()).data.running);
   check("a share that guests may drive brings the server up, from the front door", started().length === before + 1 && started().at(-1)!.by === door.pid, [started(), door.pid]);
   await phoneClip(share.data.fullLink);
-  await engine("POST", "/api/collab/stop", {});
+  const ended = await reply("/api/collab/stop", "POST", {});
+  check("and the share is ended by the front door, which hosts it", ended.by === "rust", ended);
 
   console.log("\nthe way to the TypeScript engine");
   const mine = started().at(-1)!.pid;

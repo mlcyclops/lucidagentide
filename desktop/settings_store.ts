@@ -23,7 +23,7 @@
 // (OAuth is handled separately via omp's own credential vault / auth-broker -
 //  that's the more secure path and omp owns the storage there.)
 
-import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -799,7 +799,7 @@ const bakFile = (file: string): string => `${file}.bak`;
  *  tests swap entries through _setSettingsIoForTest to hold a lock or land a concurrent save on cue.
  *  The open is NOT swappable: `openFault` runs just before the real openSync and can only throw, so the
  *  descriptor that is fstat'd and read stays visibly an openSync handle (CodeQL js/file-system-race). */
-const realIo = { renameSync, statSync, openFault: null as ((file: string) => void) | null };
+const realIo = { renameSync, statSync, fsyncSync, openFault: null as ((file: string) => void) | null };
 const io = { ...realIo };
 /** Test-only: replace some of the fs calls above; null restores node:fs. */
 export function _setSettingsIoForTest(patch: Partial<typeof realIo> | null): void { Object.assign(io, realIo, patch ?? {}); }
@@ -830,9 +830,9 @@ function parseSettings(text: string): GuiSettings {
   return v as GuiSettings;
 }
 
-/** Write `data` to `path` atomically (atomic_file.ts), renaming through the test seam above. */
+/** Write `data` to `path` atomically (atomic_file.ts), renaming and syncing through the test seam above. */
 function writeAtomic(path: string, data: string | Uint8Array): { mtimeMs: number; size: number } {
-  return writeFileAtomic(path, data, (from, to) => io.renameSync(from, to));
+  return writeFileAtomic(path, data, (from, to) => io.renameSync(from, to), (fd) => io.fsyncSync(fd));
 }
 
 /** True while `file` is still the exact file whose bytes were read (same identity, size and mtime). */
@@ -1088,7 +1088,7 @@ function persist(file: string, s: GuiSettings, source: VaultSource = "typed", ex
   const st = writeFileAtomic(file, text, (from, to) => {
     if (expires !== undefined && Date.now() > expires) throw new ChangeExpired();
     io.renameSync(from, to);
-  });
+  }, (fd) => io.fsyncSync(fd));
   loadMemo = { file, mtimeMs: st.mtimeMs, size: st.size, s: JSON.parse(text) }; // as a read gives it: without what is `undefined`
   if (vaulted) baselines.set(s, { ...current });
   if (unused.length) removeSecrets(dir, unused);

@@ -7,7 +7,7 @@
 mod lockdown_off;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::accesskit::Role;
 use egui::{Key, Vec2};
@@ -255,6 +255,17 @@ fn window(fake: &Fake) -> Window {
 /// A few frames: replies land, events reach the areas, the dialog is measured.
 fn settle(h: &mut Window) {
     h.run_steps(8);
+}
+
+/// A dropped image is read on a thread of its own, so it is on the strip when that thread has run,
+/// not after a number of frames. Until then Send is refused.
+fn until_image_is_on_the_strip(h: &mut Window) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while h.query_by_label("Remove image").is_none() {
+        assert!(Instant::now() < end, "the dropped image never came");
+        std::thread::sleep(Duration::from_millis(5));
+        h.run_steps(1);
+    }
 }
 
 fn click(h: &mut Window, label: &str) {
@@ -761,6 +772,7 @@ fn security_216_a_prompt_that_never_left_does_not_cancel_the_restore() {
     std::fs::write(&shot, b"\x89PNG\r\n\x1a\nabc").expect("temp image");
     h.input_mut().dropped_files.push(Arc::new(Dropped(shot)));
     settle(&mut h);
+    until_image_is_on_the_strip(&mut h);
     type_and_enter(&mut h, "hello");
     assert!(has(&h, "The engine is not ready yet"), "the message waits");
     lock(&fake.0).down = false;

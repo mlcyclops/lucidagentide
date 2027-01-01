@@ -35,9 +35,10 @@ const STEPS = {
 
 async function run(by: Owner): Promise<Seen[]> {
   const L = await lucid((root) => {
-    const at = (name: string): string => join(root, name);
+    // In the home folder, which the sandbox of a lane leaves open.
+    const at = (name: string): string => join(root, "home", name);
     writeFileSync(at("steps.json"), JSON.stringify(STEPS));
-    const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: at("steps.json"), FAKE_ACP_TRACE: at("trace"), FAKE_ACP_DIR: root };
+    const env = { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: at("steps.json"), FAKE_ACP_TRACE: at("trace"), FAKE_ACP_DIR: join(root, "home") };
     return `Object.assign(process.env, ${JSON.stringify(env)});`;
   });
   asPackage(L.root);
@@ -57,7 +58,8 @@ async function run(by: Owner): Promise<Seen[]> {
     const jobs = async (): Promise<Job[]> => ((await (await L.ask("GET", "/api/jobs")).json()) as { data: { jobs: Job[] } }).data.jobs;
     const ran = (id: string, runs: number) => until(`run ${runs} of ${id}`, async () => {
       const h = (await jobs()).find((j) => j.id === id)?.history ?? [];
-      return h.length >= runs && h.every((r) => r.outcome !== "running");
+      // "waiting" is a run that has not begun: the agent is still busy with the one before.
+      return h.length >= runs && h.every((r) => r.outcome !== "running" && r.outcome !== "waiting");
     });
     const made = async (what: string, spec: unknown): Promise<string> => {
       const answer = (await post(what, "", spec)).data as { id?: string } | undefined; // the new job; checked below

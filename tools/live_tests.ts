@@ -11,7 +11,8 @@
 // Linux only, with cargo, python3, git and openssl, and `bun install` done in the root and in desktop/. LUCID_TEST_BUN
 // names the bun the programs run with (the version the app ships), else it is this one. Their environment has no
 // OMP_*, PI_*, LUCID_* or CLAUDE_CODE_* variable of the caller; only LUCID_HOLDER_BIN is passed on, which adds the held
-// lane to real_engine.ts.
+// lane to real_engine.ts. The lane holder that real_jobs_switch.ts runs its agents under is built here too and named in
+// LUCID_TEST_HOLDER: not at its usual place, where the engine would find it and hold the lanes of every program.
 
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +37,15 @@ function build(): string {
   throw new Error("cargo named no lucid-engine-rs");
 }
 
+/** Builds the lane holder and says where it is. */
+function buildHolder(): string {
+  const holder = join(REPO, "native", "lucid-holder");
+  const target = join(holder, "target", "live-tests");
+  const cargo = Bun.spawnSync(["cargo", "build", "--release", "--target-dir", target], { cwd: holder, stdout: "inherit", stderr: "inherit" });
+  if (cargo.exitCode !== 0) throw new Error(`cargo build of lucid-holder exited ${cargo.exitCode}`);
+  return join(target, "release", "lucid-holder");
+}
+
 async function main(): Promise<number> {
   const offline = offlinePrefix();
   if ("lacks" in offline) {
@@ -45,6 +55,7 @@ async function main(): Promise<number> {
   const bun = process.env.LUCID_TEST_BUN || process.execPath;
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "LUCID_HOLDER_BIN" || !/^(OMP_|PI_|LUCID_|CLAUDE_CODE_)/.test(k)));
   const binary = build();
+  env.LUCID_TEST_HOLDER = buildHolder();
   const files = [...new Bun.Glob("real_*.ts").scanSync(TESTS)].filter((f) => !NOT_TESTS.includes(f)).sort();
   if (!files.length) throw new Error(`no real_*.ts in ${TESTS}`);
   const work = mkdtempSync(join(tmpdir(), "lucid-live-tests-"));

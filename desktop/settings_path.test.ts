@@ -859,6 +859,7 @@ describe("two processes", () => {
   test("neither has a role and both save: none of 600 settings is lost", async () => {
     const file = scratch({ kept: "yes" });
     const [a, b] = [await child("alone", file), await child("alone", file)];
+    await Promise.all([a.tell("ready"), b.tell("ready")]); // both are up, so their saves run at the same time
     expect(await Promise.all([a.tell("write a 300"), b.tell("write b 300")])).toEqual(["wrote 300 failed 0", "wrote 300 failed 0"]);
     expect(Object.keys(onDisk(file)).length).toBe(601);
   }, 60_000);
