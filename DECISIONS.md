@@ -31133,6 +31133,7 @@ omp asks about each browser operation, including listing tabs and taking a scree
 2. A card shows every argument of the call, each under its name, and the exact name of the tool. A command is shown whole up to 64 KiB; a longer one can only be refused.
 3. The policy of the organization and the user's lists are read at each question, not at the start of the engine. A change counts from the next call on.
 4. A folder set to "Restricted" asks every time, also for a read.
+5. A call that changes the settings of LUCID or of omp asks a person in every mode, for a sub-agent too. Full auto refuses it, and so does a turn with nobody there: otherwise one call could rewrite the rules that the next one is judged by. Both engines do this (`own_settings.ts`, `own_settings.rs`, one list of cases). It narrows ADR-0865, where full auto asked about nothing. A command that puts the name of such a file together at run time is not recognized; that needs a protection by the operating system.
 
 An option that omp would keep by itself is not offered in either engine: each call comes back to LUCID's rule.
 
