@@ -792,7 +792,7 @@ fn only_an_omp_lucid_was_tested_with_is_started() {
 }
 
 #[test]
-fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
+fn no_rule_for_commands_and_no_allowed_tool_of_theirs_reaches_omp() {
     let bench = Bench::new();
     let rules = |launch: &Launch| -> Value {
         let start = launch.check().expect("complete");
@@ -800,28 +800,23 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
         let rules = fs::read_to_string(file).expect("rules");
         serde_json::from_str(&rules).expect("JSON")
     };
-    let ask = json!({ "match": "*", "approval": "prompt" });
+    let none = json!({ "patterns": [] });
     let mut launch = bench.chat();
-    assert_eq!(rules(&launch), json!({ "bash": { "patterns": [] } }));
+    assert_eq!(rules(&launch), json!({ "bash": none }));
+    // The list is empty whatever theirs says: the gate refuses what they deny. A tool they allow is LUCID's to ask
+    // about.
     bench.write(
         "home/.omp/agent/config.yml",
         "bash:\n  patterns:\n    - { match: 'git push*', approval: deny }\n    - { match: '*', approval: allow }\n",
     );
     bench.write(
         "ws/.omp/config.yml",
-        "bash:\n  patterns:\n    - match: 'rm *'\n      approval: allow\n    - match: 'curl *'\n      approval: deny\ntools:\n  approval:\n    write: allow\n    bash: deny\n",
+        "tools:\n  approval:\n    write: allow\n    bash: deny\n",
     );
     bench.write("ws/.omp/settings.json", "{ not: [yaml");
-    // Every denial first, then what they allow as rules that ask; a tool they allow is LUCID's to ask about.
-    let kept = json!([
-        { "match": "git push*", "approval": "deny" },
-        { "match": "curl *", "approval": "deny" },
-        ask,
-        { "match": "rm *", "approval": "prompt" },
-    ]);
     assert_eq!(
         rules(&launch),
-        json!({ "bash": { "patterns": kept }, "tools": { "approval": { "write": "lucid" } } })
+        json!({ "bash": none, "tools": { "approval": { "write": "lucid" } } })
     );
     // As omp merges them: the project's `config.yml` over its `settings.json`, and of the user's two files one.
     bench.write(
@@ -843,28 +838,23 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
     // The rules of the profile in use.
     bench.write(
         "home/.omp/profiles/work/agent/config.yml",
-        "bash: { patterns: [{ match: work, approval: deny }] }\n",
+        "tools: { approval: { work: allow } }\n",
     );
     launch
         .base
         .environment
         .user
         .insert("OMP_PROFILE".into(), "work".into());
-    assert_eq!(rules(&launch)["bash"]["patterns"][0]["match"], "work");
+    assert_eq!(rules(&launch)["tools"]["approval"]["work"], "lucid");
     // And of the user's own further files, which omp puts under LUCID's.
-    bench.write(
-        "extra.yml",
-        "bash: { patterns: [{ match: extra, approval: deny }] }\ntools: { approval: { eval: allow } }\n",
-    );
+    bench.write("extra.yml", "tools: { approval: { eval: allow } }\n");
     let extra = bench.0.join("extra.yml").to_string_lossy().into_owned();
     launch
         .base
         .environment
         .user
         .insert("PI_CONFIG_FILES".into(), extra);
-    let with_extra = rules(&launch);
-    assert_eq!(with_extra["bash"]["patterns"][2]["match"], "extra");
-    assert_eq!(with_extra["tools"]["approval"]["eval"], "lucid");
+    assert_eq!(rules(&launch)["tools"]["approval"]["eval"], "lucid");
     // A Bun that does not answer: the rules are not known.
     launch.base.bun = fake_bun(&bench, "1.4.4");
     let error = launch.check().expect_err("refused");

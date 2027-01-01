@@ -175,8 +175,6 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 
 ## Where the Rust code differs
 
-- Rules of the user or the project for shell commands (`bash.patterns`). The TypeScript engine gives omp an empty list
-  and its security gate refuses what they deny (`desktop/bash_rules.ts`), so a sub-agent's allowed command goes to
-  LUCID's own question. Rust has no reading of a command like omp's, so it keeps their denying and asking rules in
-  omp's list, with every other rule as one that asks (`lucid-models/src/omp_start/bash_rules.rs`): once one of them
-  denies or asks, a sub-agent is refused the commands the user allows.
+- A sub-agent's shell command. The TypeScript engine's security gate sends it to the engine, which asks the user. A
+  session Rust starts has no such route yet, and omp, which can ask nobody in a sub-agent, refuses the command. What
+  the user's or a project's rules deny is refused by the gate in both.

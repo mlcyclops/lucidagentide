@@ -162,3 +162,34 @@ test("a path counts after any number of words, and `cd` alone goes home", () => 
     expect(namesSettings("printf x > $PWDX/../.omp/gui.json", ws, env)).toBe("doubt");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+// The engine answers nobody while it looks at a command, so one question is quick whatever the command is, and a
+// command too long to follow counts as one that points there.
+test("a very long command is answered in time, and rightly", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  try {
+    const ws = join(home, "ws"), env = { HOME: home, USERPROFILE: home };
+    mkdirSync(join(ws, ".omp"), { recursive: true });
+    mkdirSync(join(home, ".omp"));
+    symlinkSync(join(home, ".omp"), join(ws, "theirs"), "junction");
+    const n = (count: number, one: (i: number) => string) => Array.from({ length: count }, (_, i) => one(i)).join("; ");
+    const back = n(2000, (i) => `cd d${i} && touch f${i} && cd ..`), chain = n(2000, (i) => `cd d${i} && touch f${i}`);
+    const words = n(20_000, (i) => `: w${i}`), parts = n(20_000, (i) => `: a/w${i}`);
+    const write = "printf x > .omp/gui.json";
+    const cases: [string, string, ("points" | "doubt")][] = [
+      ["2000 cd and back", `${back}; touch .omp/gui.json`, "doubt"],
+      ["2000 cd and back, then home", `${back}; cd ~ && ${write}`, "points"],
+      ["2000 cd, each below the last", `${chain}; touch .omp/gui.json`, "points"], // beyond what is followed
+      ["20000 words", `${words}; ${write}`, "doubt"],
+      ["20000 words and a link", `${words}; printf x > theirs/gui.json`, "points"],
+      ["20000 words, then home", `${words}; printf x > ../.omp/gui.json`, "points"],
+      ["20000 paths", `${parts}; ${write}`, "points"],
+      ["one long word", `${".omp".repeat(40_000)}; ${write}`, "doubt"],
+    ];
+    for (const [what, command, expected] of cases) {
+      const from = performance.now();
+      expect([what, namesSettings(command, ws, env)]).toEqual([what, expected]);
+      expect([what, performance.now() - from < 5000]).toEqual([what, true]);
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 60_000);

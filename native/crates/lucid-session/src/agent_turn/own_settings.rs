@@ -8,7 +8,8 @@
 //!
 //! An agent folder that only one of the user's env files names is not known here; the TypeScript engine reads them.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use lucid_policy::managed_config::env_value;
@@ -130,6 +131,11 @@ fn real(path: &Path) -> PathBuf {
                 for part in target.components().rev() {
                     rest.push_front(part.as_os_str().into());
                 }
+            }
+            // Nothing below what is not there is a link.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                done = next;
+                done.extend(rest.drain(..));
             }
             _ => done = next,
         }
@@ -270,6 +276,55 @@ impl Places {
             && led.iter().any(|p| self.reaches(p))
     }
 
+    /// The folders a command stands in, each once: where it starts and every one it `cd`s to. `None` when one of them
+    /// counts as the user's own.
+    fn folders_of(
+        &self,
+        commands: &[Vec<&str>],
+        here: &Path,
+        walk: &mut Walk<'_>,
+    ) -> Option<BTreeSet<PathBuf>> {
+        let mut folders = BTreeSet::from([here.to_path_buf()]);
+        if walk.leads(here.to_path_buf()) {
+            return None;
+        }
+        let mut at = here.to_path_buf();
+        for words in commands {
+            // Where the next word that is no flag is looked for: never twice over the same words.
+            let mut next = 0;
+            for (i, word) in words.iter().enumerate() {
+                if !matches!(*word, "cd" | "pushd" | "-C") {
+                    continue;
+                }
+                next = next.max(i + 1);
+                while words.get(next).is_some_and(|to| to.starts_with('-')) {
+                    next += 1;
+                }
+                at = match words.get(next) {
+                    Some(to) => self.full(&at, to),
+                    // `cd` alone goes home.
+                    None if *word == "cd" => self.home.clone(),
+                    None => continue,
+                };
+                if walk.leads(at.clone()) {
+                    return None;
+                }
+                folders.insert(at.clone());
+            }
+        }
+        Some(folders)
+    }
+
+    /// A word as a path of a command that stands in `base`.
+    fn full(&self, base: &Path, word: &str) -> PathBuf {
+        match word.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                resolve(&self.home, Path::new(rest.trim_start_matches('/')))
+            }
+            _ => resolve(base, Path::new(word)),
+        }
+    }
+
     /// Whether a word of a command leads into the user's own folder: a path as written, read from the session's folder
     /// and from every folder the command `cd`s to. A project below the user's folder (a clone) is not the user's.
     fn words_lead_there(&self, text: &str, folder: &Path) -> bool {
@@ -286,48 +341,123 @@ impl Places {
                     .collect()
             })
             .collect();
-        let full = |base: &Path, word: &str| match word.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-                resolve(&self.home, Path::new(rest.trim_start_matches('/')))
-            }
-            _ => resolve(base, Path::new(word)),
-        };
-        let mut at = here.clone();
-        let mut bases = BTreeSet::from([here]);
-        for words in &commands {
-            for (i, word) in words.iter().enumerate() {
-                if !matches!(*word, "cd" | "pushd" | "-C") {
-                    continue;
-                }
-                at = match words.iter().skip(i + 1).find(|to| !to.starts_with('-')) {
-                    Some(to) => full(&at, to),
-                    // `cd` alone goes home.
-                    None if *word == "cd" => self.home.clone(),
-                    None => continue,
-                };
-                bases.insert(at.clone());
-            }
-        }
         let home = slashed(&self.home.to_string_lossy());
         let home = home.trim_end_matches('/');
-        let projects: Vec<&String> = self
-            .folder
-            .iter()
-            .filter(|f| f.trim_end_matches('/') != home && !self.users.contains(f))
-            .collect();
+        let mut walk = Walk {
+            users: &self.users,
+            projects: self
+                .folder
+                .iter()
+                .filter(|f| f.trim_end_matches('/') != home && !self.users.contains(f))
+                .collect(),
+            left: MAX_WALK,
+            looked: HashMap::new(),
+        };
+
+        let Some(folders) = self.folders_of(&commands, &here, &mut walk) else {
+            return true;
+        };
+
         // Every word, each once: a path may stand after any number of others.
-        let words: BTreeSet<&str> = commands.iter().flatten().copied().collect();
-        words
+        let mut names = HashSet::new();
+        let mut paths = BTreeSet::new();
+        for word in commands.iter().flatten().copied() {
+            if word.starts_with('-') {
+                continue;
+            }
+            if word == "~" || word.starts_with("~/") || Path::new(word).is_absolute() {
+                if walk.leads(self.full(&here, word)) {
+                    return true;
+                }
+            } else if matches!(word, "." | "..") || word.contains(['/', '\\']) {
+                paths.insert(word);
+            } else {
+                names.insert(word.to_lowercase());
+            }
+        }
+        // A plain name leads there only when it is the user's folder itself, or a link: no name against every folder.
+        let stood: HashSet<&String> = folders
             .iter()
-            .filter(|word| !word.starts_with('-'))
-            .any(|word| {
-                bases.iter().any(|base| {
-                    both(&full(base, word)).iter().any(|path| {
-                        self.users.iter().any(|u| inside(path, u))
-                            && !projects.iter().any(|f| inside(path, f))
-                    })
-                })
+            .filter_map(|folder| walk.looked.get(folder))
+            .flatten()
+            .collect();
+        let itself = self.users.iter().any(|user| {
+            user.rsplit_once('/').is_some_and(|(parent, name)| {
+                let parent = if parent.is_empty() { "/" } else { parent };
+                names.contains(name) && stood.contains(&parent.to_owned())
             })
+        });
+        if itself {
+            return true;
+        }
+        if folders.iter().any(|base| walk.link_leads(base, &names)) {
+            return true;
+        }
+        paths.iter().any(|word| {
+            folders
+                .iter()
+                .any(|base| walk.leads(resolve(base, Path::new(word))))
+        })
+    }
+}
+
+/// How far one command is followed: the names of folders looked up on the disk, and the longest path the system takes.
+/// Beyond either, the command counts as one that points there: the engine answers nobody while it looks, and a limit
+/// must never mean "nothing found".
+const MAX_WALK: usize = 50_000;
+const MAX_PATH: usize = 4096;
+
+struct Walk<'a> {
+    users: &'a [String],
+    projects: Vec<&'a String>,
+    left: usize,
+    /// Each path looked up once: as written and where it leads.
+    looked: HashMap<PathBuf, [String; 2]>,
+}
+
+impl Walk<'_> {
+    fn spend(&mut self, cost: usize) -> bool {
+        let Some(left) = self.left.checked_sub(cost) else {
+            return false;
+        };
+        self.left = left;
+        true
+    }
+
+    /// Whether `base` holds a link by one of the `names` that counts as the user's own.
+    fn link_leads(&mut self, base: &Path, names: &HashSet<String>) -> bool {
+        let Ok(entries) = std::fs::read_dir(base) else {
+            return false; // not there
+        };
+        let mut read = 0_usize;
+        for entry in entries.flatten() {
+            read += 1;
+            let linked = entry.file_type().is_ok_and(|kind| kind.is_symlink())
+                && names.contains(&entry.file_name().to_string_lossy().to_lowercase());
+            if linked && self.leads(entry.path()) {
+                return true;
+            }
+        }
+        !self.spend(1 + (read >> 4))
+    }
+
+    /// Whether the path counts as the user's own: it leads there, or it is beyond the limit.
+    fn leads(&mut self, path: PathBuf) -> bool {
+        if !self.looked.contains_key(&path) {
+            if path.as_os_str().len() > MAX_PATH || !self.spend(path.components().count()) {
+                return true;
+            }
+            let places = both(&path);
+            let theirs = places.iter().any(|p| {
+                self.users.iter().any(|u| inside(p, u))
+                    && !self.projects.iter().any(|f| inside(p, f))
+            });
+            if theirs {
+                return true;
+            }
+            self.looked.insert(path, places);
+        }
+        false
     }
 }
 
@@ -504,13 +634,14 @@ fn named_in_env(text: &str, folder: &Path, env: Env<'_>) -> Option<Named> {
     if one && (users() || own.words_lead_there(text, folder)) {
         return Some(Named::Points);
     }
-    let pattern = |at: usize| {
-        let word = lower[at..].split(word_end).next().unwrap_or_default();
-        word.contains(['*', '?', '{'])
+    // Word by word: looking at the rest of a word from each `.omp` in it takes the square of its length.
+    let pattern = |word: &str| {
+        word.find(".omp")
+            .is_some_and(|at| word[at..].contains(['*', '?', '{']))
     };
     let dot_omp = lower.contains(".omp");
     if !(LUCIDS.iter().any(|name| lower.contains(name))
-        || lower.match_indices(".omp").any(|(at, _)| pattern(at))
+        || lower.split(word_end).any(pattern)
         || (one && dot_omp))
     {
         return None;
@@ -775,5 +906,78 @@ mod tests {
         std::fs::remove_dir_all(&home).expect("removed");
         let points = Some(Named::Points);
         assert_eq!(found, [points, points, points, points, Some(Named::Doubt)]);
+    }
+    /// The engine answers nobody while it looks at a command, so one question is quick whatever the command is, and a
+    /// command too long to follow counts as one that points there.
+    #[cfg(unix)]
+    #[test]
+    fn a_very_long_command_is_answered_in_time_and_rightly() {
+        let home = scratch("very-long");
+        let ws = home.join("ws");
+        std::fs::create_dir_all(ws.join(".omp")).expect("made");
+        std::fs::create_dir(home.join(".omp")).expect("made");
+        std::os::unix::fs::symlink(home.join(".omp"), ws.join("theirs")).expect("a link");
+        let at = home.to_string_lossy().into_owned();
+        let env = |name: &str| (name == "HOME").then(|| at.clone());
+        let n = |count: usize, one: &dyn Fn(usize) -> String| {
+            (0..count).map(one).collect::<Vec<_>>().join("; ")
+        };
+        let back = n(2000, &|i| format!("cd d{i} && touch f{i} && cd .."));
+        let chain = n(2000, &|i| format!("cd d{i} && touch f{i}"));
+        let words = n(20_000, &|i| format!(": w{i}"));
+        let parts = n(20_000, &|i| format!(": a/w{i}"));
+        let write = "printf x > .omp/gui.json";
+        let points = Some(Named::Points);
+        let doubt = Some(Named::Doubt);
+        let cases = [
+            (
+                "2000 cd and back",
+                format!("{back}; touch .omp/gui.json"),
+                doubt,
+            ),
+            (
+                "2000 cd and back, then home",
+                format!("{back}; cd ~ && {write}"),
+                points,
+            ),
+            // Beyond what is followed.
+            (
+                "2000 cd, each below the last",
+                format!("{chain}; touch .omp/gui.json"),
+                points,
+            ),
+            ("20000 words", format!("{words}; {write}"), doubt),
+            (
+                "20000 words and a link",
+                format!("{words}; printf x > theirs/gui.json"),
+                points,
+            ),
+            (
+                "20000 words, then home",
+                format!("{words}; printf x > ../.omp/gui.json"),
+                points,
+            ),
+            ("20000 paths", format!("{parts}; {write}"), points),
+            (
+                "one long word",
+                format!("{}; {write}", ".omp".repeat(40_000)),
+                doubt,
+            ),
+        ];
+        let found: Vec<_> = cases
+            .iter()
+            .map(|(what, command, _)| {
+                let from = std::time::Instant::now();
+                let named = named_in_env(command, &ws, &env);
+                // Generous, so that a busy machine and a build without optimising do not fail it.
+                (*what, named, from.elapsed().as_secs() < 20)
+            })
+            .collect();
+        std::fs::remove_dir_all(&home).expect("removed");
+        let expected: Vec<_> = cases
+            .iter()
+            .map(|(what, _, named)| (*what, *named, true))
+            .collect();
+        assert_eq!(found, expected);
     }
 }
