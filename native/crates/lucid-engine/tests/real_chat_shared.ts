@@ -23,7 +23,7 @@ interface Event { type: string; text?: string; [k: string]: unknown }
 const ROUND = "(it records what's done across iterations).";
 const checks = (command: string): string => `Run this verification command and report whether it passed:\n\n\`\`\`\n${command}\n\`\`\``;
 const L = await lucid((root) => {
-  const steps = join(root, "steps.json");
+  const steps = join(root, "home", "steps.json");
   const asks = (toolCallId: string, name: string, kind: string, rawInput: object): object[] => [
     { update: { sessionUpdate: "tool_call", toolCallId, name, title: name, kind, status: "pending", rawInput } },
     { permission: { toolCallId, name, title: name, kind, rawInput } },
@@ -43,9 +43,10 @@ const L = await lucid((root) => {
       [checks("false")]: [{ chunk: '{"done": false, "reason": "it failed"}' }],
     },
   }));
-  return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "trace") })});`;
+  return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
-const trace = asPackage(L.root);
+asPackage(L.root);
+const trace = join(L.home, "trace");
 writeFileSync(trace, "");
 const traced = (): { method?: string; side: boolean; pid: number; params?: { sessionId?: string; value?: string; prompt?: { text?: string }[] } }[] =>
   readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -283,11 +284,11 @@ async function quiet(door: Door): Promise<void> {
     await give(door, from);
     await data("POST", "/api/uimode", { uiMode: "ask" });
     await run("/api/chat", { text: "hello" });
-    const steps = readFileSync(join(L.root, "steps.json"), "utf8");
-    writeFileSync(join(L.root, "steps.json"), JSON.stringify({ ...JSON.parse(steps), load: "gone" }));
+    const steps = readFileSync(join(L.home, "steps.json"), "utf8");
+    writeFileSync(join(L.home, "steps.json"), JSON.stringify({ ...JSON.parse(steps), load: "gone" }));
     await give(door, to);
     const turn = await run("/api/chat", { text: "hello" });
-    writeFileSync(join(L.root, "steps.json"), steps);
+    writeFileSync(join(L.home, "steps.json"), steps);
     check(`${to}: a session that is gone is told`, turn.some((e) => /^(note|health)$/.test(e.type) && /could not be (loaded|opened)/.test(`${e.text ?? e.reason}`)) && turn.some((e) => e.type === "token"), turn);
     check(`${to}: and the mode is no wider`, (await composer()) === "ask", await composer());
   }

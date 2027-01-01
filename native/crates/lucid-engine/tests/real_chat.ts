@@ -18,7 +18,7 @@ interface Event { type: string; text?: string; [k: string]: unknown }
 const LONG = `npm install ${"x".repeat(10_000)}\ntouch last`;
 const PIXEL = { data: "aGk=", mimeType: "image/png" };
 const L = await lucid((root) => {
-  const steps = join(root, "steps.json");
+  const steps = join(root, "home", "steps.json");
   const call = { sessionUpdate: "tool_call", toolCallId: "c1", title: "Reading a.txt", kind: "read", status: "pending", rawInput: { path: "a.txt" } };
   const settled = { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: "alpha" } }] };
   const start = (toolCallId: string, title: string, kind: string, rawInput: object): object => ({ update: { sessionUpdate: "tool_call", toolCallId, title, kind, status: "pending", rawInput } });
@@ -67,9 +67,10 @@ const L = await lucid((root) => {
       "ask: by form": [{ update: { sessionUpdate: "tool_call", toolCallId: "q12", name: "write", title: "write: a.txt", kind: "edit", status: "pending", rawInput: { path: "a.txt", content: "hello" } } }, { form: "Allow tool: write\nPath: a.txt\nContent:\nhello", options: ["Approve", "Deny"] }],
     },
   }));
-  return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "trace") })});`;
+  return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
-const trace = asPackage(L.root);
+asPackage(L.root);
+const trace = join(L.home, "trace");
 
 const choices = (card: Event): { optionId: string; kind: string }[] => card.options as { optionId: string; kind: string }[];
 

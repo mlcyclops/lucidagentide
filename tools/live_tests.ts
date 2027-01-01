@@ -20,8 +20,9 @@ import { offlinePrefix } from "./engine_tests.ts";
 
 const REPO = join(import.meta.dir, "..");
 const TESTS = join(REPO, "native", "crates", "lucid-engine", "tests");
-/** What the programs import or preload; every other real_*.ts is a test. */
-const NOT_TESTS = ["real_common.ts", "real_settings.ts"];
+/** What the programs import or preload, and the one that needs the network (tests/both_programs.rs runs it); every other
+ *  real_*.ts is a test. */
+const NOT_TESTS = ["real_common.ts", "real_model.ts", "real_settings.ts", "real_chat_contained.ts"];
 const TIMEOUT_MS = 600_000;
 
 /** Builds the front door and says where it is. */
