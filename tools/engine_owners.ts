@@ -23,7 +23,6 @@ export const NOT_OWNING: Record<string, string> = {
   "harness/memory/db.ts": "DuckDB opener; the caller's database",
   "tools/web/data.ts": "opens the database read-only",
   "harness/telemetry/events.ts": "NDJSON sink; the caller's file",
-  "desktop/editor.ts": "saves the user's own project files",
   "desktop/workspace_setup.ts": "scaffolds the user's own project files",
   "desktop/common_lock.ts": "lock files, which stay empty and mean nothing by themselves",
   "desktop/crash_dumps.ts": "only Electron main calls the pruning",
@@ -34,6 +33,7 @@ export const NOT_OWNING: Record<string, string> = {
 
 /** Data file names engine modules spell out that are no state of the engine. */
 export const NOT_STATE: Record<string, string> = {
+  "settings.json": "omp's settings in a project, read for its shell rules",
   "changes.jsonl": "omp's own record of changed files in a session folder; the engine only skips it",
   ":(exclude)*.lock": "a git pathspec",
   "Thumbs.db": "a file the project scan skips",

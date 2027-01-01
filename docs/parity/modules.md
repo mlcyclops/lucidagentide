@@ -14,9 +14,9 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-base` | 34 | 6109 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 8 | 1856 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
-| `lucid-policy` | 26 | 5390 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
+| `lucid-policy` | 25 | 4822 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
-| `lucid-models` | 26 | 4064 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
+| `lucid-models` | 27 | 4124 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
 | `lucid-workspace` | 20 | 5098 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
@@ -178,7 +178,6 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `egress_policy.ts` | 230 | 2 | 28 in egress_policy.test.ts | managed_config, network_whitelist | acp_backend, compliance_report, dev, plugins/install, scripts/demo_p_netwl_1 (+2) |
 | `local_file_target.ts` | 22 | 0 | 3 in egress_policy.test.ts | - | acp_backend, browser_permission, fleet_lanes, preview_file, preview_resolve, scripts/demo_p_egress_2 |
 | `policy_lock.ts` | 31 | 1 | none (lucid-policy `tests/policy_lock.rs`) | common_lock | egress_policy, exec_policy |
-| `exec_policy.ts` | 568 | 2 | 71 in exec_policy.test.ts | managed_config | acp_backend, controller/remote_policy, dev, fleet_lanes, loop_report, scripts/demo_office, scripts/demo_p_exec_1, scripts/demo_p_goal_13 |
 | `command_words.ts` | 355 | 0 | none (policy_cases_more.test.ts) | - | controller/remote_policy, exec_policy |
 | `goal_dial.ts` | 37 | 0 | 3 in goal_dial.test.ts | - | acp_backend, exec_policy, renderer/app |
 | `browser_permission.ts` | 51 | 3 | none (tool_approval.test.ts) | egress_policy, local_file_target, lockdown_route | acp_backend, fleet_lanes |
@@ -229,6 +228,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `market_config.ts` | 43 | 0 | 4 in market_config.test.ts | - | preload |
 | `claude_releases.ts` | 95 | 0 | 9 in claude_releases.test.ts | - | model_pricing, renderer/app |
 | `model_pricing.ts` | 127 | 1 | 23 in model_pricing.test.ts | claude_releases | scripts/demo_p_model_8 |
+| `bash_rules.ts` | 60 | 0 | 3 in bash_rules.test.ts | start_folder | acp_backend |
 | `model_roles.ts` | 60 | 0 | 6 in model_roles.test.ts | - | acp_backend, scripts/demo_p_model_8 |
 | `engine_pf_smoke.ts` | 89 | 1 | 14 in engine_pf_smoke.test.ts | engine_launch, exe_path | scripts/demo_p_winboot_2c |
 | `local_providers_runtime.ts` | 140 | 1 | 10 in local_providers_runtime.test.ts | local_providers, network_whitelist | main, vault_env |
@@ -559,6 +559,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `creator_pipeline.ts` | harness/prompt/untrusted.ts |
 | `dev.ts` | HTTP router |
 | `editor.ts` | harness/security/scanner_client.ts |
+| `exec_policy.ts` | harness/omp/web_targets.ts |
 | `fleet_lanes.ts` | harness/omp/engine_channel.ts |
 | `git_ai.ts` | harness/prompt/untrusted.ts |
 | `harness/agent/import_gate.ts` | harness/security/gate.ts |
@@ -639,6 +640,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/native_session.ts` | harness/omp/native_session.ts |
 | `harness/omp/open_work_extension.ts` | harness/omp/open_work_extension.ts |
 | `harness/omp/openfilm_extension.ts` | harness/omp/openfilm_extension.ts |
+| `harness/omp/own_settings.ts` | harness/omp/own_settings.ts |
 | `harness/omp/preview_extension.ts` | harness/omp/preview_extension.ts |
 | `harness/omp/protection_refusal.ts` | harness/omp/protection_refusal.ts |
 | `harness/omp/refuse_tools_extension.ts` | harness/omp/refuse_tools_extension.ts |

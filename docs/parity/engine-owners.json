@@ -788,6 +788,7 @@
         { "file": "settings:lucid-model-roles.yml", "by": ["desktop/model_roles.ts"] },
         { "file": "settings:lucid-per-call-model.yml", "by": ["desktop/per_call_model.ts"] },
         { "file": "settings:lucid-result-window.yml", "by": ["desktop/result_window_overlay.ts"] },
+        { "file": "settings:lucid-bash-rules-*.json", "by": ["desktop/bash_rules.ts"] },
         { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
         { "file": "settings:lucid-engine-vault/job-arm*", "by": ["desktop/job_arm_key.ts"] },
         { "file": "omp:lucid-acp.log", "by": ["desktop/acp.ts"] },
