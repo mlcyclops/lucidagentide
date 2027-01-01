@@ -87,7 +87,8 @@ function Add-Removal($node, [string] $at) {
     Add-Line "  Delete `"$at\$(Nsis $name)`""
     if ($name.EndsWith('.py', [StringComparison]::OrdinalIgnoreCase)) { $python = $true }
   }
-  foreach ($name in $node.Folders.Keys) {
+  # PSBase: a folder named keys would be what `.Keys` gives.
+  foreach ($name in $node.Folders.PSBase.Keys) {
     $folder = "$at\$(Nsis $name)"
     Add-Folder $folder { Add-Removal $node.Folders[$name] $folder }
   }
@@ -97,7 +98,7 @@ function Add-Removal($node, [string] $at) {
   }
 }
 Add-Line '!macro ProbeProgramFiles'
-foreach ($name in @($tree.Folders.Keys) + @($tree.Files)) {
+foreach ($name in @($tree.Folders.PSBase.Keys) + @($tree.Files)) {
   Add-Line "  Push `"$(Nsis $name)`""
   Add-Line '  Call un.Probe'
 }

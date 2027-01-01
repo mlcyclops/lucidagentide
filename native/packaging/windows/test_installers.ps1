@@ -48,12 +48,19 @@ function Run([string] $file, [string[]] $arguments) {
 }
 # The program's own check of what lies beside it; what it says is the failure's text.
 function Check-Install([string] $folder) {
+  if (-not (Test-Path -LiteralPath "$folder\LucidAgentIDE.exe")) { Check $false "a program is in $folder"; return }
   $said = Join-Path $work 'check-install.txt'
   Use-Blank-Home
   $p = Start-Process "$folder\LucidAgentIDE.exe" '--check-install' -Wait -PassThru -RedirectStandardOutput $said
   Use-Real-Home
   Get-Content $said
   Check ($p.ExitCode -eq 0) "--check-install $(Get-Content $said -Tail 3)"
+}
+# What an uninstaller left, in one note on the run's page: it takes only ten errors from a step.
+function Show-Left([string] $folder) {
+  $left = @(Get-ChildItem -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue)
+  $names = @($left | Select-Object -First 40 | ForEach-Object { $_.FullName.Substring($folder.Length + 1) }) -join '%0A'
+  if ($left.Count) { Write-Host "::notice title=$($left.Count) left in $folder::$names" }
 }
 function Wait-Until([scriptblock] $done, [int] $seconds) {
   for ($i = 0; $i -lt $seconds * 5; $i++) {
@@ -200,8 +207,8 @@ if (Wanted 'update') {
   Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path $uninstaller) } 90) 'the uninstaller ends'
   function Get-Names([string] $folder) { (@(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name) | Sort-Object) -join ' ' }
   $left = "$(Get-Names $app): $(Get-Names "$app\resources")"
-  $more = @(Get-ChildItem -LiteralPath $app -Recurse -Force | Select-Object -First 15 | ForEach-Object { $_.FullName.Substring($app.Length + 1) }) -join ', '
-  Check ($left -eq 'mine.exe resources: software-gl') "only what is not ours is left, $left ($more)"
+  Check ($left -eq 'mine.exe resources: software-gl') "only what is not ours is left, $left"
+  if ($left -ne 'mine.exe resources: software-gl') { Show-Left $app }
   Check ((Test-Path "$theirs\opengl32.dll") -and (Test-Path "$theirs\keep.txt")) 'nothing was removed through the junction'
   Check (-not $mine.HasExited) 'and still runs'
   if (-not $mine.HasExited) { $mine.Kill(); $mine.WaitForExit() }
@@ -224,6 +231,7 @@ if (Wanted 'picked') {
   Check (Test-Path "$picked\LucidAgentIDE\LucidAgentIDE.exe") 'in a folder of its own'
   [void](Run "$picked\LucidAgentIDE\Uninstall LucidAgentIDE.exe" '/currentuser', '/S')
   Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path "$picked\LucidAgentIDE") } 90) 'the uninstaller ends and leaves no program'
+  if (Test-Path "$picked\LucidAgentIDE") { Show-Left "$picked\LucidAgentIDE" }
   Check ((@(Get-ChildItem -LiteralPath $picked -Force | ForEach-Object Name) -join ' ') -eq 'mine.txt') "the user's file is all that is left"
 }
 
@@ -240,14 +248,14 @@ if (Wanted 'disk') {
   if (-not (Test-Path $vhd) -or -not (Test-Path 'V:\')) {
     Write-Host '::warning title=Full disk not tried::no virtual disk could be made here'
   } else {
-    Check ((Run $setup '/S', '/D=V:\') -eq 0) 'Setup installs on the small disk'
-    Check (Test-Path 'V:\LucidAgentIDE\LucidAgentIDE.exe') 'in a folder of its own'
+    Check ((Run $setup '/S', '/D=V:\apps') -eq 0) 'Setup installs on the small disk'
+    Check (Test-Path 'V:\apps\LucidAgentIDE\LucidAgentIDE.exe') 'in a folder of its own'
     $free = ([IO.DriveInfo] 'V:\').AvailableFreeSpace
     fsutil file createnew V:\filler ($free - 200MB) | Out-Null
     Check ((Run $setup '/S', '--updated') -eq 2) 'the update fails on the full disk'
-    Check (-not (Test-Path 'V:\LucidAgentIDE.new')) 'the unpacked copy is removed'
-    Check-Install 'V:\LucidAgentIDE'
-    [void](Run 'V:\LucidAgentIDE\Uninstall LucidAgentIDE.exe' '/currentuser', '/S')
+    Check (-not (Test-Path 'V:\apps\LucidAgentIDE.new')) 'the unpacked copy is removed'
+    Check-Install 'V:\apps\LucidAgentIDE'
+    [void](Run 'V:\apps\LucidAgentIDE\Uninstall LucidAgentIDE.exe' '/currentuser', '/S')
     Check (Wait-Until { -not (Test-Path $uninstallKey) } 90) 'the uninstaller ends'
     Disk "select vdisk file=`"$vhd`"", 'detach vdisk'
   }
