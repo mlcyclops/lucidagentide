@@ -16,6 +16,10 @@ export type Answer = (card: Event, n: number) => string;
 
 const ORDER = "CALL64:";
 export const order = (calls: Call[]): string => ORDER + Buffer.from(JSON.stringify(calls)).toString("base64");
+/** Messages with an answer of their own: 1 MB in 4,096 pieces, and one that never ends. */
+export const LONG = "a long answer", HANGS = "an answer without an end";
+/** 256 characters, others for each `n`: omp stops an answer that repeats itself. */
+const piece = (n: number): string => `${Array.from({ length: 32 }, (_, i) => Bun.hash(`${n} ${i}`).toString(36).slice(0, 7)).join(" ")}\n`;
 const words = (m: Message): string => typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => p.text ?? "").join("\n");
 
 /** What the last request held: the whole conversation as the model gets it. */
@@ -38,6 +42,9 @@ export const model = Bun.serve({
     });
     const done = messages.slice(at + 1).filter((m) => m.role === "assistant" && m.tool_calls).length;
     const next = tools.length > 1 ? calls[done] : undefined;
+    const last = tools.length > 1 ? words(messages.at(-1)!) : "";
+    if (last.endsWith(HANGS)) return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(chunk({ role: "assistant", content: "it begins" }, null))) }), { headers: { "content-type": "text/event-stream" } });
+    if (last.endsWith(LONG)) return new Response(`${chunk({ role: "assistant", content: "" }, null)}${Array.from({ length: 4096 }, (_, i) => chunk({ content: piece(i) }, null)).join("")}${chunk({}, "stop")}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
     const said = next
       ? chunk({ role: "assistant", content: "" }, null) + chunk({ tool_calls: [{ index: 0, id: `${id}_0`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, null) + chunk({}, "tool_calls")
       : chunk({ role: "assistant", content: "finished" }, null) + chunk({}, "stop");
