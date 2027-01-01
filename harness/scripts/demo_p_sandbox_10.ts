@@ -23,7 +23,7 @@ const ok = (cond: boolean, m: string) => { if (!cond) fail(m); console.log(`  ok
 console.log("== #ADR-0387 P-SANDBOX.10: the AppContainer pill needs the real runtime to boot ==\n");
 
 console.log("[1] the bundled bun is one that can run a script inside the AppContainer");
-const src = readFileSync("desktop/build/fetch-runtimes.ts", "utf8");
+const src = readFileSync("native/packaging/scripts/fetch-runtimes.ts", "utf8");
 const ver = /const BUN_VERSION = "(\d+)\.(\d+)\.(\d+)"/.exec(src);
 ok(!!ver, "BUN_VERSION is pinned in fetch-runtimes.ts");
 const [maj, min] = [Number(ver![1]), Number(ver![2])];
@@ -39,7 +39,7 @@ ok(!runtimeProbeVerdict({ exitCode: null, stdout: "", stderr: "", timedOut: true
 
 console.log("\n[3] a Windows CI smoke runs the real contained omp on the bundled bun");
 const wf = readFileSync(".github/workflows/appcontainer-smoke.yml", "utf8");
-ok(wf.includes("runs-on: windows-latest") && wf.includes("BUN_VERSION"), "the smoke runs on Windows with the bun version read from fetch-runtimes.ts");
+ok(wf.includes("runs-on: [self-hosted, windows, r630-win]") && wf.includes("./.github/actions/setup-bundled-bun"), "the smoke runs on Windows with the bun version read from fetch-runtimes.ts");
 ok(readFileSync("harness/scripts/appcontainer_smoke.ps1", "utf8").includes("omp/"), "and fails unless the contained omp prints its version");
 
-console.log(`\n✓ P-SANDBOX.10 demo passed - bun ${ver![1]}.${ver![2]}.${ver![3]} is bundled, the pill needs a booted runtime, and Windows CI proves it on every sandbox change.`);
+console.log(`\n✓ P-SANDBOX.10 demo passed - bun ${ver![1]}.${ver![2]}.${ver![3]} is bundled, the pill needs a booted runtime, and Windows CI proves it on every batched pull request.`);

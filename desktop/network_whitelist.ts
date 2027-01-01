@@ -28,10 +28,11 @@
 // `ctx.loop` is true (inside a goal loop). The per-entry `callBudget` is a per-loop cap the loop RUNNER
 // enforces (it needs mutable per-loop counters), not this pure matcher - see acp_backend.ts.
 
-import { chmodSync, copyFileSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { errCode, writeAtomic } from "./atomic_file.ts";
+import { withFileLock } from "./engine_vault.ts";
 import type { ManagedEgressPolicy } from "./managed_config.ts";
 
 export const WHITELIST_FILE = join(homedir(), ".omp", "lucid-whitelist.json");
@@ -464,7 +465,30 @@ export function loadWhitelist(): WhitelistStore {
   return raw === null ? { ...emptyStore(), posture: { allowAll: false, allowWebSearch: false }, unreadable: true } : sanitizeStore(raw);
 }
 
-/** Save a change the user made. Work nobody asked for must not save a store marked `unreadable`. */
+/** Run `fn` under the lock of the whitelist file, which every writer in both engines takes (the Rust `store_lock`).
+ *  Not reentrant. Throws when the lock cannot be had. */
+export function withWhitelistLock<T>(fn: (stillOurs: () => boolean) => T): T {
+  mkdirSync(dirname(WHITELIST_FILE), { recursive: true });
+  return withFileLock(`${WHITELIST_FILE}.lock`, fn, { timeoutMs: 1500, staleMs: 5000 });
+}
+
+/** Put `store` in place, unless the lock was taken over while this process stood still. */
+function writeWhitelist(store: WhitelistStore, stillOurs: () => boolean): void {
+  if (!stillOurs()) throw new Error("the lock of the network rules was taken over; nothing was saved");
+  writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(store), unreadable: store.unreadable });
+}
+
+/** Replace the whole store, best effort. To change what is there use `editWhitelist`, which loads under the lock. */
 export function saveWhitelist(store: WhitelistStore): void {
-  try { writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(store), unreadable: store.unreadable }); } catch { /* best-effort; never break a turn */ }
+  try { withWhitelistLock((stillOurs) => writeWhitelist(store, stillOurs)); } catch { /* never break a turn */ }
+}
+
+/** Load, change and save a change the user made, under the lock; returns what was saved. Work nobody asked for must
+ *  not save a store marked `unreadable`. Throws when it was not saved. */
+export function editWhitelist(change: (store: WhitelistStore) => WhitelistStore): WhitelistStore {
+  return withWhitelistLock((stillOurs) => {
+    const next = change(loadWhitelist());
+    writeWhitelist(next, stillOurs);
+    return next;
+  });
 }

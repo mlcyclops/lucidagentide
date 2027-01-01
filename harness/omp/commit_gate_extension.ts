@@ -30,13 +30,15 @@
 // an answer without the engine's channel proof (whatever holds the port is not the lane's engine).
 //
 // HOW IT REACHES THE ENGINE: dev.ts convention. LUCID_CHECKOUT_GATE_URL is one complete token'd URL
-// (`/api/checkout/gate?t=<TOKEN>`); `&target=<me>&cwd=<abs>&command=<text>` are appended. The write claim
+// (`/api/checkout/gate?t=<TOKEN>`); `&target=<me>&cwd=<abs>` are appended and the command is the POST body: a
+// command of 16 KB in the URL gets a 431 from the HTTP server before the engine sees it. The write claim
 // is LUCID_CHECKOUT_WRITE_URL (`/api/checkout/write?t=<TOKEN>`) with `&target&cwd&path=<p>...&waitMs`.
 // Identity is LUCID_INTERJECT_TARGET ("master" or the laneId). Each half is live only when its URL and the
 // identity are set; with neither, nothing registers.
 
 import type { createAgentSession } from "@oh-my-pi/pi-coding-agent";
 import { ChannelProofError, engineFetch } from "./engine_channel.ts";
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts";
 
 type SessionOpts = NonNullable<Parameters<typeof createAgentSession>[0]>;
@@ -95,11 +97,12 @@ const commitGateExtension: ExtensionFactory = (pi) => {
   try {
     const gateUrl = checkoutGateUrl();
     const writeUrl = checkoutGateUrl(process.env, "LUCID_CHECKOUT_WRITE_URL");
-    if (!gateUrl && !writeUrl) return;
+    if (!gateUrl && !writeUrl) return markLoaded(pi, "commit_gate_extension"); // nothing to ask: it is loaded and idle
     // ONE handler for both halves: omp runs every registered handler, and one dispatch keeps a tool call
     // to at most one engine round trip.
     pi.on("tool_call", async (event) => {
       let ask: string;
+      let init: RequestInit = {};
       let timeoutMs: number;
       let what: string;
       const paths = writeUrl ? writeTargets(event.toolName, event.input) : [];
@@ -113,12 +116,13 @@ const commitGateExtension: ExtensionFactory = (pi) => {
         const command = input.command;
         if (typeof command !== "string" || !mentionsGit(command)) return undefined;
         // omp 19's bash takes no `cwd`: a command that changes directory says so in its own text.
-        ask = `${gateUrl}&cwd=${encodeURIComponent(process.cwd())}&command=${encodeURIComponent(command)}`;
+        ask = `${gateUrl}&cwd=${encodeURIComponent(process.cwd())}`;
+        init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command }) };
         timeoutMs = FETCH_TIMEOUT_MS;
         what = "command";
       }
       try {
-        const res = await engineFetch(ask, { signal: AbortSignal.timeout(timeoutMs) });
+        const res = await engineFetch(ask, { ...init, signal: AbortSignal.timeout(timeoutMs) });
         // LH-03: an engine that refuses this session's credentials is up and does not know it; whatever answers is
         // not the coordinator this session started under, so its silence is no permission.
         if (res.status === 401 || res.status === 403) return { block: true, reason: unverifiedRefusal(what, `the engine refused this session's credentials (${res.status})`) };
@@ -136,8 +140,9 @@ const commitGateExtension: ExtensionFactory = (pi) => {
         return undefined;
       }
     });
+    markLoaded(pi, "commit_gate_extension");
   } catch {
-    /* a registration failure never breaks omp launch */
+    /* not marked: session_guard_extension.ts ends the start and names this file (ADR-0853) */
   }
 };
 

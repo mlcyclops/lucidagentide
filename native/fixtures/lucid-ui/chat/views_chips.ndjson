@@ -1,0 +1,5 @@
+{"type":"token","text":"I read the parser first.\n\n"}
+{"type":"tool","id":"c1","name":"bash","detail":"cargo test -p lucid-ui","input":"cargo test -p lucid-ui","intent":"Running the chat tests"}
+{"type":"tool-meta","id":"c1","name":"bash","ok":true,"elapsedMs":65000}
+{"type":"token","text":"The tests pass now."}
+{"type":"done"}

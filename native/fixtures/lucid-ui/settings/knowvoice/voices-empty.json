@@ -1,0 +1,1 @@
+{"ok":true,"data":{"provider":"dots-tts","engines":[],"voices":[],"favorites":[],"selected":"","autoSpeak":false,"conversation":false,"note":"No dots.tts service answered at http://127.0.0.1:8084 - bring the SSH forward / VPN up, or fix the URL."}}

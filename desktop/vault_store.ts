@@ -19,7 +19,7 @@ import { cryptoInfo, sha256, type CryptoProviderInfo } from "../harness/crypto/f
 import type { CredView } from "./cred_engine_client.ts";
 import { isValidRef } from "./cred_vault.ts";
 import {
-  isEnvName, isSavedHost, metaOf, mutateVault, readVault, VAULT_KINDS, VAULT_SOURCES, vaultStatus as dirVaultStatus,
+  asRead, isEnvName, isSavedHost, metaOf, mutateVault, readVault, VAULT_KINDS, VAULT_SOURCES, vaultStatus as dirVaultStatus,
   type VaultEntryMeta, type VaultKind, type VaultMetaPatch, type VaultRead, type VaultSource, type VaultStatus,
 } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
@@ -79,9 +79,19 @@ export function vaultList(): VaultEntryMeta[] {
  *  stamps rotatedAt. Throws on any failure (no backend, unreadable master key, FIPS refusal, a failed or
  *  unverified write): fail-closed, never a plaintext fallback. */
 export function vaultPut(input: VaultPutInput): VaultEntryMeta {
-  const { ref, value } = input;
+  if (typeof input.value !== "string" || !input.value) throw new Error("refusing to store an empty value");
+  return write(input, () => input.value, "set-aside")!;
+}
+
+/** vaultPut of what `change` makes of the held value, in one locked write; null removes the ref. A vault that does
+ *  not open refuses and stays as it is. */
+export function vaultUpdate(input: Omit<VaultPutInput, "value">, change: (held: string | undefined) => string | null): void {
+  write(input, change, "refuse");
+}
+
+function write(input: Omit<VaultPutInput, "value">, change: (held: string | undefined) => string | null, unopenable: "set-aside" | "refuse"): VaultEntryMeta | null {
+  const { ref } = input;
   if (!isVaultRef(ref)) throw new Error("invalid vault ref");
-  if (typeof value !== "string" || !value) throw new Error("refusing to store an empty value");
   if (!isKind(input.kind)) throw new Error("unknown secret kind");
   if (!isSource(input.source)) throw new Error("unknown secret source");
   if (input.envName !== undefined && !isEnvName(input.envName)) throw new Error("invalid environment variable name");
@@ -94,11 +104,15 @@ export function vaultPut(input: VaultPutInput): VaultEntryMeta {
     expiresAt: finite(input.expiresAt),
     rotationIntervalDays: finite(input.rotationIntervalDays),
   };
+  let value: string | null = null;
   const entries = mutateVault(keyVaultDir(), (current) => {
     const prev = current[ref];
+    value = change(prev?.value);
+    if (value === null) return { set: {}, del: [ref] };
     const rotated = prev && prev.value !== value ? { rotatedAt: Date.now() } : {};
     return { set: { [ref]: value }, del: [], meta: { [ref]: { ...patch, ...rotated } }, source: input.source };
-  });
+  }, unopenable);
+  if (value === null) return null;
   const stored = entries[ref];
   if (!stored || stored.value !== value) throw new Error("the vault did not keep the value");
   const meta = metaOf(stored);
@@ -166,10 +180,10 @@ export function vaultGet(ref: string): string | undefined {
   return readVault(keyVaultDir()).entries[ref]?.value;
 }
 
-/** Backup path only (P-VAULT-UI.1): every entry with its value. Throws when the vault is unreadable, so
+/** Backup path only (P-VAULT-UI.1): every entry with its value, as this build reads it. Throws when the vault is unreadable, so
  *  a backup can never silently come out empty. */
 export function vaultExportEntries(): VaultExportEntry[] {
-  return Object.values(readable().entries).map((e) => ({ ...e })).sort((a, b) => a.ref.localeCompare(b.ref));
+  return Object.values(readable().entries).map(asRead).sort((a, b) => a.ref.localeCompare(b.ref));
 }
 
 /** Restore path: merge entries into the vault in one locked write. `newer-wins`: a ref the vault lacks is

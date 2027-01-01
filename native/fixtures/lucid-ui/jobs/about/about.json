@@ -1,0 +1,3583 @@
+{
+ "is_newer_version": [
+  {
+   "args": [
+    "1.2.0",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.2.0",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.2.0",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.2.0",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0",
+    " 1.2.0 "
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "1.2.0-beta"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "1.2.0-beta.2"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "1.2.0-beta.10"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta",
+    " 1.2.0 "
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "1.2.0-beta.2"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "1.2.0-beta.10"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.2",
+    " 1.2.0 "
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "1.2.0-beta.10"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.2.0-beta.10",
+    " 1.2.0 "
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "v1.2.0",
+    " 1.2.0 "
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.10.0",
+    "1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.10.0",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.10.0",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.10.0",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.10.0",
+    "v1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.10.0",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.10.0",
+    "1.9.9"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.10.0",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.10.0",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.10.0",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.10.0",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.10.0",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.10.0",
+    " 1.2.0 "
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.9.9",
+    "1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.9.9",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.9.9",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.9.9",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.9.9",
+    "v1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "1.9.9",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.9.9",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.9.9",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.9.9",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.9.9",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.9.9",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.9.9",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "1.9.9",
+    " 1.2.0 "
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "v1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "1.10.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "1.9.9"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    " 1.2.0 "
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "v1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "1.10.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "1.9.9"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "2.8.2-beta.4"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-Beta.4",
+    " 1.2.0 "
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "v1.2.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "1.10.0"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "1.9.9"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "2.8.2-beta.4"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "2.8.2-Beta.4"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "2.8.2-rc.1",
+    " 1.2.0 "
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "junk",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "1.2.0-beta"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "1.2.0-beta.2"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "1.2.0-beta.10"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "junk",
+    " 1.2.0 "
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "1.2.0-beta"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "1.2.0-beta.2"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "1.2.0-beta.10"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "",
+    " 1.2.0 "
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "1.2.0-beta"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "1.2.0-beta.2"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "1.2.0-beta.10"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "v1.2.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "1.10.0"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "1.9.9"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "2.8.2-beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "2.8.2-Beta.4"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "2.8.2-rc.1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    "junk"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    ""
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    " 1.2.0 ",
+    " 1.2.0 "
+   ],
+   "output": false
+  }
+ ],
+ "latest_notes": [
+  {
+   "args": [
+    "2.8.2-beta.4"
+   ],
+   "output": [
+    "2.7.2-beta.7"
+   ]
+  },
+  {
+   "args": [
+    "2.7.2-beta.7"
+   ],
+   "output": [
+    "2.7.2-beta.7"
+   ]
+  },
+  {
+   "args": [
+    "2.7.2-beta.5"
+   ],
+   "output": [
+    "2.7.2-beta.5"
+   ]
+  },
+  {
+   "args": [
+    "2.7.1"
+   ],
+   "output": [
+    "2.7.1"
+   ]
+  },
+  {
+   "args": [
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "99.0.0"
+   ],
+   "output": [
+    "2.7.2-beta.7"
+   ]
+  }
+ ],
+ "notes_since": [
+  {
+   "args": [
+    null,
+    "2.8.2-beta.4"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "2.8.2-beta.4"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.7",
+    "2.8.2-beta.4"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.5",
+    "2.8.2-beta.4"
+   ],
+   "output": [
+    "2.7.2-beta.7"
+   ]
+  },
+  {
+   "args": [
+    "2.7.1",
+    "2.8.2-beta.4"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1"
+   ]
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.8.2-beta.4"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1",
+    "2.7.1"
+   ]
+  },
+  {
+   "args": [
+    "99.0.0",
+    "2.8.2-beta.4"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.4",
+    "2.8.2-beta.4"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5"
+   ]
+  },
+  {
+   "args": [
+    null,
+    "2.7.2-beta.7"
+   ],
+   "output": [
+    "2.7.2-beta.7"
+   ]
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "2.7.2-beta.7"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.7"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.5",
+    "2.7.2-beta.7"
+   ],
+   "output": [
+    "2.7.2-beta.7"
+   ]
+  },
+  {
+   "args": [
+    "2.7.1",
+    "2.7.2-beta.7"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1"
+   ]
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.7.2-beta.7"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1",
+    "2.7.1"
+   ]
+  },
+  {
+   "args": [
+    "99.0.0",
+    "2.7.2-beta.7"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.4",
+    "2.7.2-beta.7"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5"
+   ]
+  },
+  {
+   "args": [
+    null,
+    "2.7.2-beta.5"
+   ],
+   "output": [
+    "2.7.2-beta.5"
+   ]
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "2.7.2-beta.5"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.5",
+    "2.7.2-beta.5"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.1",
+    "2.7.2-beta.5"
+   ],
+   "output": [
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1"
+   ]
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.7.2-beta.5"
+   ],
+   "output": [
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1",
+    "2.7.1"
+   ]
+  },
+  {
+   "args": [
+    "99.0.0",
+    "2.7.2-beta.5"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.4",
+    "2.7.2-beta.5"
+   ],
+   "output": [
+    "2.7.2-beta.5"
+   ]
+  },
+  {
+   "args": [
+    null,
+    "2.7.1"
+   ],
+   "output": [
+    "2.7.1"
+   ]
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "2.7.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.7",
+    "2.7.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.5",
+    "2.7.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.1",
+    "2.7.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.7.1"
+   ],
+   "output": [
+    "2.7.1"
+   ]
+  },
+  {
+   "args": [
+    "99.0.0",
+    "2.7.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.4",
+    "2.7.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    null,
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.7",
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.5",
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.1",
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "0.0.1",
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "99.0.0",
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.4",
+    "0.0.1"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    null,
+    "99.0.0"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.8.2-beta.4",
+    "99.0.0"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.7",
+    "99.0.0"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.5",
+    "99.0.0"
+   ],
+   "output": [
+    "2.7.2-beta.7"
+   ]
+  },
+  {
+   "args": [
+    "2.7.1",
+    "99.0.0"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1"
+   ]
+  },
+  {
+   "args": [
+    "0.0.1",
+    "99.0.0"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5",
+    "2.7.2-beta.4",
+    "2.7.2-beta.3",
+    "2.7.2-beta.2",
+    "2.7.2-beta.1",
+    "2.7.1"
+   ]
+  },
+  {
+   "args": [
+    "99.0.0",
+    "99.0.0"
+   ],
+   "output": []
+  },
+  {
+   "args": [
+    "2.7.2-beta.4",
+    "99.0.0"
+   ],
+   "output": [
+    "2.7.2-beta.7",
+    "2.7.2-beta.5"
+   ]
+  }
+ ],
+ "should_show_whats_new": [
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "show"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "wait"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": null,
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "show"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "wait"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "show"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "wait"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.5",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.7.2-beta.7",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "2.8.2-beta.4",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.7.2-beta.7",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": false,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "none"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": false,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": false
+    }
+   ],
+   "output": "record"
+  },
+  {
+   "args": [
+    {
+     "seen": "99.0.0",
+     "current": "2.8.2-beta.4",
+     "firstRun": true,
+     "onboardingActive": true,
+     "noticeShownThisLaunch": true
+    }
+   ],
+   "output": "record"
+  }
+ ],
+ "whats_new": [
+  {
+   "args": [
+    null,
+    "2.8.2-beta.4"
+   ],
+   "output": {
+    "sub": "",
+    "groups": [],
+    "tags": [],
+    "ids": [],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "2.7.2-beta.3",
+    "2.8.2-beta.4"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.7 · Thirty state worlds, a Sasquatch and day mode",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.7"
+    ],
+    "ids": [
+     "sasquatch",
+     "day-roast",
+     "kgw-tour",
+     "buddy-off",
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo",
+     "state-worlds"
+    ],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.8.2-beta.4"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.7 · Thirty state worlds, a Sasquatch and day mode",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1"
+    ],
+    "ids": [
+     "sasquatch",
+     "day-roast",
+     "kgw-tour",
+     "buddy-off",
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo",
+     "knowledge-world",
+     "world-asks",
+     "world-curate",
+     "reports-period",
+     "lucid-relay",
+     "plugins-premium",
+     "every-lane",
+     "lane-panel",
+     "session-history",
+     "agents-rail",
+     "activate-agent",
+     "schedule-agent",
+     "floating-agents",
+     "state-worlds",
+     "world-camp",
+     "world-avatars",
+     "always-animate",
+     "worlds-service",
+     "worlds-states",
+     "builtin-options",
+     "tray-reactions",
+     "mini-games",
+     "purchases",
+     "world-packs-first",
+     "worlds-every-lane"
+    ],
+    "links": [
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/agents/",
+     "https://docs.lucid-agents.com/agents/activate-an-agent/",
+     "https://docs.lucid-agents.com/agents/schedule-an-agent/",
+     "https://docs.lucid-agents.com/agents/floating-agents/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/"
+    ]
+   }
+  },
+  {
+   "args": [
+    null,
+    "2.7.2-beta.7"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.7 · Thirty state worlds, a Sasquatch and day mode",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7"
+    ],
+    "ids": [
+     "sasquatch",
+     "day-roast",
+     "kgw-tour",
+     "buddy-off",
+     "state-worlds"
+    ],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "2.7.2-beta.3",
+    "2.7.2-beta.7"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.7 · Thirty state worlds, a Sasquatch and day mode",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.7"
+    ],
+    "ids": [
+     "sasquatch",
+     "day-roast",
+     "kgw-tour",
+     "buddy-off",
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo",
+     "state-worlds"
+    ],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.7.2-beta.7"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.7 · Thirty state worlds, a Sasquatch and day mode",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1"
+    ],
+    "ids": [
+     "sasquatch",
+     "day-roast",
+     "kgw-tour",
+     "buddy-off",
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo",
+     "knowledge-world",
+     "world-asks",
+     "world-curate",
+     "reports-period",
+     "lucid-relay",
+     "plugins-premium",
+     "every-lane",
+     "lane-panel",
+     "session-history",
+     "agents-rail",
+     "activate-agent",
+     "schedule-agent",
+     "floating-agents",
+     "state-worlds",
+     "world-camp",
+     "world-avatars",
+     "always-animate",
+     "worlds-service",
+     "worlds-states",
+     "builtin-options",
+     "tray-reactions",
+     "mini-games",
+     "purchases",
+     "world-packs-first",
+     "worlds-every-lane"
+    ],
+    "links": [
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/agents/",
+     "https://docs.lucid-agents.com/agents/activate-an-agent/",
+     "https://docs.lucid-agents.com/agents/schedule-an-agent/",
+     "https://docs.lucid-agents.com/agents/floating-agents/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/"
+    ]
+   }
+  },
+  {
+   "args": [
+    null,
+    "2.7.2-beta.5"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.5 · Google AI Pro sign-in, hand-drawn diagrams and calmer toasts",
+    "groups": [
+     "New features"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5"
+    ],
+    "ids": [
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit"
+    ],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "2.7.2-beta.3",
+    "2.7.2-beta.5"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.5 · Google AI Pro sign-in, hand-drawn diagrams and calmer toasts",
+    "groups": [
+     "New features"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4"
+    ],
+    "ids": [
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo"
+    ],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.7.2-beta.5"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.5 · Google AI Pro sign-in, hand-drawn diagrams and calmer toasts",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1"
+    ],
+    "ids": [
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo",
+     "knowledge-world",
+     "world-asks",
+     "world-curate",
+     "reports-period",
+     "lucid-relay",
+     "plugins-premium",
+     "every-lane",
+     "lane-panel",
+     "session-history",
+     "agents-rail",
+     "activate-agent",
+     "schedule-agent",
+     "floating-agents",
+     "world-camp",
+     "world-avatars",
+     "always-animate",
+     "worlds-service",
+     "worlds-states",
+     "builtin-options",
+     "tray-reactions",
+     "mini-games",
+     "purchases",
+     "world-packs-first",
+     "worlds-every-lane"
+    ],
+    "links": [
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/agents/",
+     "https://docs.lucid-agents.com/agents/activate-an-agent/",
+     "https://docs.lucid-agents.com/agents/schedule-an-agent/",
+     "https://docs.lucid-agents.com/agents/floating-agents/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/"
+    ]
+   }
+  },
+  {
+   "args": [
+    null,
+    "2.7.1"
+   ],
+   "output": {
+    "sub": "v2.7.1 · Agents you can see, schedule and keep light",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1"
+    ],
+    "ids": [
+     "agents-rail",
+     "activate-agent",
+     "schedule-agent",
+     "floating-agents",
+     "world-packs-first",
+     "worlds-every-lane"
+    ],
+    "links": [
+     "https://docs.lucid-agents.com/agents/",
+     "https://docs.lucid-agents.com/agents/activate-an-agent/",
+     "https://docs.lucid-agents.com/agents/schedule-an-agent/",
+     "https://docs.lucid-agents.com/agents/floating-agents/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/"
+    ]
+   }
+  },
+  {
+   "args": [
+    "2.7.2-beta.3",
+    "2.7.1"
+   ],
+   "output": {
+    "sub": "",
+    "groups": [],
+    "tags": [],
+    "ids": [],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "0.0.1",
+    "2.7.1"
+   ],
+   "output": {
+    "sub": "v2.7.1 · Agents you can see, schedule and keep light",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1"
+    ],
+    "ids": [
+     "agents-rail",
+     "activate-agent",
+     "schedule-agent",
+     "floating-agents",
+     "world-packs-first",
+     "worlds-every-lane"
+    ],
+    "links": [
+     "https://docs.lucid-agents.com/agents/",
+     "https://docs.lucid-agents.com/agents/activate-an-agent/",
+     "https://docs.lucid-agents.com/agents/schedule-an-agent/",
+     "https://docs.lucid-agents.com/agents/floating-agents/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/"
+    ]
+   }
+  },
+  {
+   "args": [
+    null,
+    "0.0.1"
+   ],
+   "output": {
+    "sub": "",
+    "groups": [],
+    "tags": [],
+    "ids": [],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "2.7.2-beta.3",
+    "0.0.1"
+   ],
+   "output": {
+    "sub": "",
+    "groups": [],
+    "tags": [],
+    "ids": [],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "0.0.1",
+    "0.0.1"
+   ],
+   "output": {
+    "sub": "",
+    "groups": [],
+    "tags": [],
+    "ids": [],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    null,
+    "99.0.0"
+   ],
+   "output": {
+    "sub": "",
+    "groups": [],
+    "tags": [],
+    "ids": [],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "2.7.2-beta.3",
+    "99.0.0"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.7 · Thirty state worlds, a Sasquatch and day mode",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.7"
+    ],
+    "ids": [
+     "sasquatch",
+     "day-roast",
+     "kgw-tour",
+     "buddy-off",
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo",
+     "state-worlds"
+    ],
+    "links": []
+   }
+  },
+  {
+   "args": [
+    "0.0.1",
+    "99.0.0"
+   ],
+   "output": {
+    "sub": "v2.7.2-beta.7 · Thirty state worlds, a Sasquatch and day mode",
+    "groups": [
+     "New features",
+     "Agent Worlds"
+    ],
+    "tags": [
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.5",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.4",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.1",
+     "New in v2.7.2-beta.7",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.3",
+     "New in v2.7.2-beta.2",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.2-beta.1",
+     "New in v2.7.1",
+     "New in v2.7.1"
+    ],
+    "ids": [
+     "sasquatch",
+     "day-roast",
+     "kgw-tour",
+     "buddy-off",
+     "antigravity",
+     "lucid-sketch",
+     "toasts",
+     "picker-fit",
+     "gemini-4",
+     "chrome-relay",
+     "amazon-ergo",
+     "knowledge-world",
+     "world-asks",
+     "world-curate",
+     "reports-period",
+     "lucid-relay",
+     "plugins-premium",
+     "every-lane",
+     "lane-panel",
+     "session-history",
+     "agents-rail",
+     "activate-agent",
+     "schedule-agent",
+     "floating-agents",
+     "state-worlds",
+     "world-camp",
+     "world-avatars",
+     "always-animate",
+     "worlds-service",
+     "worlds-states",
+     "builtin-options",
+     "tray-reactions",
+     "mini-games",
+     "purchases",
+     "world-packs-first",
+     "worlds-every-lane"
+    ],
+    "links": [
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/agents/",
+     "https://docs.lucid-agents.com/agents/activate-an-agent/",
+     "https://docs.lucid-agents.com/agents/schedule-an-agent/",
+     "https://docs.lucid-agents.com/agents/floating-agents/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/get-worlds/",
+     "https://docs.lucid-agents.com/worlds/open-agent-worlds/"
+    ]
+   }
+  }
+ ],
+ "whats_new_hint": [
+  {
+   "args": [],
+   "output": {
+    "title": "What's new is saved in About",
+    "desc": "Review these notes any time from About > What's new."
+   }
+  }
+ ],
+ "update_card": [
+  {
+   "args": [
+    {
+     "phase": "download",
+     "version": "2.9.0",
+     "fraction": 0.42,
+     "eta": "about 2 min left",
+     "choices": []
+    }
+   ],
+   "output": {
+    "title": "Updating to LUCID 2.9.0",
+    "on": [
+     "download"
+    ],
+    "pct": 42,
+    "meta": "<span>42%</span><span class=\"upd-eta\">about 2 min left</span>",
+    "detail": null,
+    "choices": [],
+    "primary": []
+   }
+  },
+  {
+   "args": [
+    {
+     "phase": "download",
+     "version": "2.9.0",
+     "fraction": -1,
+     "eta": null,
+     "choices": []
+    }
+   ],
+   "output": {
+    "title": "Updating to LUCID 2.9.0",
+    "on": [
+     "download"
+    ],
+    "pct": 0,
+    "meta": "<span>0%</span>",
+    "detail": null,
+    "choices": [],
+    "primary": []
+   }
+  },
+  {
+   "args": [
+    {
+     "phase": "download",
+     "version": "2.9.0",
+     "fraction": 1.7,
+     "eta": "about 2 min left",
+     "choices": []
+    }
+   ],
+   "output": {
+    "title": "Updating to LUCID 2.9.0",
+    "on": [
+     "download"
+    ],
+    "pct": 100,
+    "meta": "<span>100%</span><span class=\"upd-eta\">about 2 min left</span>",
+    "detail": null,
+    "choices": [],
+    "primary": []
+   }
+  },
+  {
+   "args": [
+    {
+     "phase": "download",
+     "version": "2.9.0",
+     "fraction": 0.005,
+     "eta": "about 2 min left",
+     "choices": []
+    }
+   ],
+   "output": {
+    "title": "Updating to LUCID 2.9.0",
+    "on": [
+     "download"
+    ],
+    "pct": 1,
+    "meta": "<span>1%</span><span class=\"upd-eta\">about 2 min left</span>",
+    "detail": null,
+    "choices": [],
+    "primary": []
+   }
+  },
+  {
+   "args": [
+    {
+     "phase": "download",
+     "version": "2.9.0",
+     "fraction": 0.995,
+     "eta": "about 2 min left",
+     "choices": []
+    }
+   ],
+   "output": {
+    "title": "Updating to LUCID 2.9.0",
+    "on": [
+     "download"
+    ],
+    "pct": 100,
+    "meta": "<span>100%</span><span class=\"upd-eta\">about 2 min left</span>",
+    "detail": null,
+    "choices": [],
+    "primary": []
+   }
+  },
+  {
+   "args": [
+    {
+     "phase": "verify",
+     "version": "2.9.0",
+     "fraction": 0.5,
+     "eta": null,
+     "choices": [],
+     "detail": "Checking the signature"
+    }
+   ],
+   "output": {
+    "title": "Updating to LUCID 2.9.0",
+    "on": [
+     "verify"
+    ],
+    "pct": 50,
+    "meta": "<span>50%</span>",
+    "detail": "Checking the signature",
+    "choices": [],
+    "primary": []
+   }
+  },
+  {
+   "args": [
+    {
+     "phase": "ready",
+     "version": "2.9.0",
+     "fraction": 1,
+     "eta": null,
+     "choices": [
+      {
+       "label": "Restart now"
+      },
+      {
+       "label": "Install when lanes finish"
+      },
+      {
+       "label": "Later"
+      }
+     ],
+     "detail": "Two lanes are running.",
+     "manual": true
+    }
+   ],
+   "output": {
+    "title": "LUCID 2.9.0 is ready to install",
+    "on": [
+     "ready"
+    ],
+    "pct": 100,
+    "meta": "<span>100%</span>",
+    "detail": "Two lanes are running.",
+    "choices": [
+     "Restart now",
+     "Install when lanes finish",
+     "Later"
+    ],
+    "primary": [
+     "0"
+    ]
+   }
+  },
+  {
+   "args": [
+    {
+     "phase": "download",
+     "version": "<b>&\"x\"",
+     "fraction": 0.42,
+     "eta": "about 2 min left",
+     "choices": [],
+     "detail": "a < b & c"
+    }
+   ],
+   "output": {
+    "title": "Updating to LUCID &lt;b&gt;&amp;&quot;x&quot;",
+    "on": [
+     "download"
+    ],
+    "pct": 42,
+    "meta": "<span>42%</span><span class=\"upd-eta\">about 2 min left</span>",
+    "detail": "a &lt; b &amp; c",
+    "choices": [],
+    "primary": []
+   }
+  }
+ ]
+}

@@ -81,8 +81,9 @@ export interface ScheduledJob {
    *  another LUCID's key is skipped rather than suspended as edited. */
   armKeyId?: string;
   /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. `launcher`: the
-   *  command line the task was registered with (job_os_task.ts launcherKey), so engine start re-registers a moved one. */
-  osTask?: { platform: string; registered: boolean; reason?: string; launcher?: string };
+   *  command line the task was registered with (job_os_task.ts launcherKey), so engine start re-registers a moved one.
+   *  `owner`: the install that registered it, when that install has a name (job_os_task.ts OsTaskDeps.owner). */
+  osTask?: { platform: string; registered: boolean; reason?: string; launcher?: string; owner?: string };
   history: JobRun[];
 }
 

@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Random scene</title>
+<style>body{margin:0;background:#101320;color:#cfd6ff;font:14px system-ui}canvas{display:block;margin:24px auto;background:#000}p{text-align:center}</style></head>
+<body><p>Driven, but each render uses Math.random, so two passes differ</p><canvas id="c" width="480" height="320"></canvas>
+<script>
+var c=document.getElementById('c'),x=c.getContext('2d');
+window.lucidRenderAt=function(t){x.fillStyle='#0b0e1a';x.fillRect(0,0,480,320);for(var i=0;i<40;i++){x.fillStyle='hsl('+Math.floor(Math.random()*360)+',80%,60%)';x.fillRect(Math.random()*460,Math.random()*300,20,20);}};
+window.lucidRenderAt(0);
+</script></body></html>

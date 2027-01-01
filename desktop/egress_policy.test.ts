@@ -4,7 +4,8 @@
 // desktop/egress_policy.test.ts — pure egress decision + choice-folding (P-EGRESS.1, ADR-0062).
 
 import { describe, expect, test } from "bun:test";
-import { applyEgressChoice, clampEgress, clampPosture, egressAllowAllVerdict, egressVerdict, extractHost, isForeignTld, isLocalFileTarget, isPrivateOrLanHost, type EgressStore } from "./egress_policy.ts";
+import { applyEgressChoice, clampEgress, clampPosture, egressAllowAllVerdict, egressVerdict, extractHost, isForeignTld, isPrivateOrLanHost, type EgressStore } from "./egress_policy.ts";
+import { isLocalFileTarget } from "./local_file_target.ts";
 import * as egress from "./egress_policy.ts";
 import { DEFAULT_POSTURE, type EgressPosture, type WhitelistEntry, type WhitelistStore } from "./network_whitelist.ts";
 

@@ -1,0 +1,537 @@
+{
+ "items": [
+  {
+   "state": {
+    "editable": false,
+    "hasSelection": false,
+    "secret": false
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": false
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": false
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": false
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "editable": false,
+    "hasSelection": false,
+    "secret": true
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": false
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": false
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": false
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "editable": false,
+    "hasSelection": true,
+    "secret": false
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": false
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": true
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": false
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "editable": false,
+    "hasSelection": true,
+    "secret": true
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": false
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": false
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": false
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "editable": true,
+    "hasSelection": false,
+    "secret": false
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": false
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": false
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": true
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "editable": true,
+    "hasSelection": false,
+    "secret": true
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": false
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": false
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": true
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "editable": true,
+    "hasSelection": true,
+    "secret": false
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": true
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": true
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": true
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "editable": true,
+    "hasSelection": true,
+    "secret": true
+   },
+   "items": [
+    {
+     "act": "cut",
+     "label": "Cut",
+     "kbd": "Ctrl+X",
+     "enabled": false
+    },
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": false
+    },
+    {
+     "act": "paste",
+     "label": "Paste",
+     "kbd": "Ctrl+V",
+     "enabled": true
+    },
+    {
+     "act": "selectall",
+     "label": "Select all",
+     "kbd": "Ctrl+A",
+     "enabled": true
+    }
+   ]
+  }
+ ],
+ "readonly": [
+  {
+   "state": {
+    "inCode": false,
+    "hasSelection": false,
+    "inMessage": false
+   },
+   "items": []
+  },
+  {
+   "state": {
+    "inCode": false,
+    "hasSelection": false,
+    "inMessage": true
+   },
+   "items": [
+    {
+     "act": "copymsg",
+     "label": "Copy answer",
+     "kbd": "",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "inCode": false,
+    "hasSelection": true,
+    "inMessage": false
+   },
+   "items": [
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "inCode": false,
+    "hasSelection": true,
+    "inMessage": true
+   },
+   "items": [
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": true
+    },
+    {
+     "act": "copymsg",
+     "label": "Copy answer",
+     "kbd": "",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "inCode": true,
+    "hasSelection": false,
+    "inMessage": false
+   },
+   "items": [
+    {
+     "act": "copycode",
+     "label": "Copy code block",
+     "kbd": "",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "inCode": true,
+    "hasSelection": false,
+    "inMessage": true
+   },
+   "items": [
+    {
+     "act": "copycode",
+     "label": "Copy code block",
+     "kbd": "",
+     "enabled": true
+    },
+    {
+     "act": "copymsg",
+     "label": "Copy answer",
+     "kbd": "",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "inCode": true,
+    "hasSelection": true,
+    "inMessage": false
+   },
+   "items": [
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": true
+    },
+    {
+     "act": "copycode",
+     "label": "Copy code block",
+     "kbd": "",
+     "enabled": true
+    }
+   ]
+  },
+  {
+   "state": {
+    "inCode": true,
+    "hasSelection": true,
+    "inMessage": true
+   },
+   "items": [
+    {
+     "act": "copy",
+     "label": "Copy",
+     "kbd": "Ctrl+C",
+     "enabled": true
+    },
+    {
+     "act": "copycode",
+     "label": "Copy code block",
+     "kbd": "",
+     "enabled": true
+    },
+    {
+     "act": "copymsg",
+     "label": "Copy answer",
+     "kbd": "",
+     "enabled": true
+    }
+   ]
+  }
+ ],
+ "splice": [
+  {
+   "value": "hello world",
+   "start": 5,
+   "end": 5,
+   "insert": ",",
+   "out": {
+    "value": "hello, world",
+    "caret": 6
+   }
+  },
+  {
+   "value": "hello world",
+   "start": 6,
+   "end": 11,
+   "insert": "there",
+   "out": {
+    "value": "hello there",
+    "caret": 11
+   }
+  },
+  {
+   "value": "hello world",
+   "start": 5,
+   "end": 11,
+   "insert": "",
+   "out": {
+    "value": "hello",
+    "caret": 5
+   }
+  },
+  {
+   "value": "abc",
+   "start": 2,
+   "end": 1,
+   "insert": "X",
+   "out": {
+    "value": "aXc",
+    "caret": 2
+   }
+  },
+  {
+   "value": "abc",
+   "start": -5,
+   "end": 99,
+   "insert": "X",
+   "out": {
+    "value": "X",
+    "caret": 1
+   }
+  },
+  {
+   "value": "",
+   "start": 0,
+   "end": 0,
+   "insert": "",
+   "out": {
+    "value": "",
+    "caret": 0
+   }
+  },
+  {
+   "value": "abc",
+   "start": 3,
+   "end": 3,
+   "insert": "é",
+   "out": {
+    "value": "abcé",
+    "caret": 4
+   }
+  },
+  {
+   "value": "abc",
+   "start": 0,
+   "end": 3,
+   "insert": "",
+   "out": {
+    "value": "",
+    "caret": 0
+   }
+  },
+  {
+   "value": "abc",
+   "start": 1,
+   "end": 1,
+   "insert": "",
+   "out": {
+    "value": "abc",
+    "caret": 1
+   }
+  }
+ ],
+ "longPress": [
+  {
+   "dx": 0,
+   "dy": 0,
+   "moved": false
+  },
+  {
+   "dx": 6,
+   "dy": 8,
+   "moved": false
+  },
+  {
+   "dx": 7,
+   "dy": 8,
+   "moved": true
+  },
+  {
+   "dx": 0,
+   "dy": -11,
+   "moved": true
+  },
+  {
+   "dx": 10,
+   "dy": 0,
+   "moved": false
+  },
+  {
+   "dx": -7.1,
+   "dy": 7.1,
+   "moved": true
+  }
+ ]
+}

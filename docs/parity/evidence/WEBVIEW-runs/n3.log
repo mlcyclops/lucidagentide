@@ -1,0 +1,54 @@
+EV 0.000 start
+EV 0.076 gtk backend Some("GdkX11Display")
+EV 0.615 created A build_ms=113 rss_delta_kb=48308
+EV 0.622 created B build_ms=6 rss_delta_kb=40
+EV 0.626 created C build_ms=3 rss_delta_kb=28
+EV 0.626 visible A true Some(Bounds { x: 208, y: 27, w: 220, h: 200 })
+EV 0.626 visible B true Some(Bounds { x: 436, y: 27, w: 220, h: 200 })
+EV 0.626 visible C true Some(Bounds { x: 664, y: 27, w: 220, h: 200 })
+EV 0.951 nav C http://127.0.0.1:8765/page.html?id=C&bg=%232b8c4a&write=1 -> Allow
+EV 0.989 ipc C hello {"id":"C","js":true,"storage":null}
+EV 0.989 nav B http://127.0.0.1:8765/page.html?id=B&bg=%232b6f8c -> Allow
+EV 0.990 nav A http://127.0.0.1:8765/page.html?id=A&bg=%237a2b8c&write=1 -> Allow
+EV 1.010 ipc B hello {"id":"B","js":true,"storage":null}
+EV 1.024 ipc A hello {"id":"A","js":true,"storage":null}
+EV 1.638 ipc C paint {"id":"C","t":671}
+EV 1.763 ipc B paint {"id":"B","t":763}
+EV 1.783 ipc A paint {"id":"A","t":771}
+EV 3.002 reload readers
+EV 3.006 nav B http://127.0.0.1:8765/page.html?id=B&bg=%232b6f8c -> Allow
+EV 3.021 ipc B hello {"id":"B","js":true,"storage":null}
+EV 3.032 ipc B paint {"id":"B","t":25}
+EV 4.595 ipc A input {"id":"A","value":"a"}
+EV 4.617 ipc A input {"id":"A","value":"ab"}
+EV 4.647 ipc A input {"id":"A","value":"abc"}
+EV 5.498 egui-text "x"
+EV 5.527 egui-text "xy"
+EV 5.558 egui-text "xyz"
+EV 6.001 probe sent
+EV 6.004 ipc A probe-got {"echo":1,"id":"A"}
+EV 6.004 ipc C probe-got {"echo":1,"id":"C"}
+EV 6.004 ipc B probe-got {"echo":1,"id":"B"}
+EV 6.005 new-window A https://example.com/popup -> Block
+EV 6.005 new-window C https://example.com/popup -> Block
+EV 6.005 new-window B https://example.com/popup -> Block
+EV 6.007 nav A about:blank -> Block
+EV 6.007 nav C about:blank -> Block
+EV 6.008 nav B about:blank -> Block
+EV 6.018 ipc C child-alert {"id":"C","value":"undefined"}
+EV 6.019 nav C https://example.com/form? -> Block
+EV 6.210 nav C https://example.com/away -> Block
+EV 7.511 ipc C still-here {"href":"http://127.0.0.1:8765/page.html?id=C&bg=%232b8c4a&write=1","id":"C"}
+EV 7.710 ipc C alert-returned {"id":"C","value":"undefined"}
+EV 8.004 visible A false None
+EV 8.004 visible B false None
+EV 8.004 visible C false None
+EV 12.000 visible A true Some(Bounds { x: 208, y: 27, w: 220, h: 200 })
+EV 12.002 visible B true Some(Bounds { x: 436, y: 27, w: 220, h: 200 })
+EV 12.004 visible C true Some(Bounds { x: 664, y: 27, w: 220, h: 200 })
+EV 12.502 scroll 220
+EV 12.502 visible A false None
+EV 12.503 visible B false None
+EV 12.503 visible C false None
+EV 24.001 exit rss_kb=223600 views=3
+exit=0

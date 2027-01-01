@@ -1,0 +1,1514 @@
+{
+ "cwd": [
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": "/a/b",
+   "out": "/a/b"
+  },
+  {
+   "in": "C:\\r.lucid-worktrees\\s\\x",
+   "out": "C:\\r\\x"
+  },
+  {
+   "in": "/r.LUCID-WORKTREES/s",
+   "out": "/r"
+  },
+  {
+   "in": "/r.lucid-worktrees//x",
+   "out": "/r.lucid-worktrees//x"
+  },
+  {
+   "in": "/a/r.lucid-worktrees/s/t.lucid-worktrees/u/v",
+   "out": "/a/r/t/v"
+  },
+  {
+   "in": "r.lucid-worktrees/s",
+   "out": "r"
+  },
+  {
+   "in": "/x.lucid-worktrees/",
+   "out": "/x.lucid-worktrees/"
+  }
+ ],
+ "laneName": [
+  {
+   "kind": "lane",
+   "name": "api",
+   "existing": [],
+   "out": "api-push-1"
+  },
+  {
+   "kind": "lane",
+   "name": " API-Push-7 ",
+   "existing": [
+    "api-push-1"
+   ],
+   "out": "API-push-2"
+  },
+  {
+   "kind": "master",
+   "name": "x",
+   "existing": [
+    "MAIN-PUSH-1",
+    "main-push-2"
+   ],
+   "out": "main-push-3"
+  },
+  {
+   "kind": "lane",
+   "name": "-push-",
+   "existing": [],
+   "out": "-push--push-1"
+  },
+  {
+   "kind": "lane",
+   "name": "-push-3",
+   "existing": [],
+   "out": "lane-push-1"
+  },
+  {
+   "kind": "lane",
+   "name": "a-push-x",
+   "existing": [],
+   "out": "a-push-x-push-1"
+  }
+ ],
+ "recovery": [
+  {
+   "code": "idle",
+   "reason": "",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "send",
+    "title": "Sent as a new prompt",
+    "desc": "The note was refused. Your note was sent as the next prompt instead."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "The turn had already ended",
+    "desc": "The note was refused. Your note is staged above the composer; press Send now to run it."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "The turn was finishing",
+    "desc": "The note was refused. Your note is staged and runs as the next prompt when this one settles."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "The turn was finishing",
+    "desc": "The note was refused. Your note is staged and runs as the next prompt when this one settles."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "x",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "send",
+    "title": "Sent as a new prompt",
+    "desc": "X. Your note was sent as the next prompt instead."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "x",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "The turn had already ended",
+    "desc": "X. Your note is staged above the composer; press Send now to run it."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "x",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "The turn was finishing",
+    "desc": "X. Your note is staged and runs as the next prompt when this one settles."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "x",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "The turn was finishing",
+    "desc": "X. Your note is staged and runs as the next prompt when this one settles."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "élan vital",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "send",
+    "title": "Sent as a new prompt",
+    "desc": "Élan vital. Your note was sent as the next prompt instead."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "élan vital",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "The turn had already ended",
+    "desc": "Élan vital. Your note is staged above the composer; press Send now to run it."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "élan vital",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "The turn was finishing",
+    "desc": "Élan vital. Your note is staged and runs as the next prompt when this one settles."
+   }
+  },
+  {
+   "code": "idle",
+   "reason": "élan vital",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "The turn was finishing",
+    "desc": "Élan vital. Your note is staged and runs as the next prompt when this one settles."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "x",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "x",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "x",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "x",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "élan vital",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "élan vital",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "élan vital",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "cap",
+   "reason": "élan vital",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn instead; right-click it and choose Steer running turn once the agent reaches its next step."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "x",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "x",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "x",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "x",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "élan vital",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "élan vital",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "élan vital",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unreachable",
+   "reason": "élan vital",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged for the next turn; nothing was lost."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "x",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "x",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "x",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "x",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "élan vital",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "élan vital",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "élan vital",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "unknown-target",
+   "reason": "élan vital",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "x",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "x",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "x",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "x",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "élan vital",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "élan vital",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "élan vital",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "too-long",
+   "reason": "élan vital",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "x",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "x",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "x",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "x",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "élan vital",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "élan vital",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "élan vital",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "empty",
+   "reason": "élan vital",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "The note was refused. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "x",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "x",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "x",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "X. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "x",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "X. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "élan vital",
+   "draft": false,
+   "own": false,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "élan vital",
+   "draft": true,
+   "own": false,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "élan vital",
+   "draft": false,
+   "own": true,
+   "out": {
+    "keep": "composer",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your text is back in the composer."
+   }
+  },
+  {
+   "code": "no-target",
+   "reason": "élan vital",
+   "draft": true,
+   "own": true,
+   "out": {
+    "keep": "stage",
+    "title": "Push not delivered",
+    "desc": "Élan vital. Your note is staged above the composer."
+   }
+  }
+ ],
+ "refusal": [
+  {
+   "reason": null,
+   "code": null,
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": null,
+   "code": null,
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": null,
+   "code": null,
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": null,
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "steer",
+    "title": "Steering the running turn instead",
+    "desc": "The engine did not answer. Your prompt goes into the running turn as a steer note."
+   }
+  },
+  {
+   "reason": null,
+   "code": "no-repo",
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": null,
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "The engine did not answer. A steer note cannot carry images, so it stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "",
+   "code": null,
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "",
+   "code": null,
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "",
+   "code": null,
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "",
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "steer",
+    "title": "Steering the running turn instead",
+    "desc": "The engine did not answer. Your prompt goes into the running turn as a steer note."
+   }
+  },
+  {
+   "reason": "",
+   "code": "no-repo",
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "The engine did not answer. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "",
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "The engine did not answer. A steer note cannot carry images, so it stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": " cpu hot.. ",
+   "code": null,
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "Cpu hot.. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": " cpu hot.. ",
+   "code": null,
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "Cpu hot.. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": " cpu hot.. ",
+   "code": null,
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "Cpu hot.. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": " cpu hot.. ",
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "steer",
+    "title": "Steering the running turn instead",
+    "desc": "Cpu hot.. Your prompt goes into the running turn as a steer note."
+   }
+  },
+  {
+   "reason": " cpu hot.. ",
+   "code": "no-repo",
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "Cpu hot.. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": " cpu hot.. ",
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "Cpu hot.. A steer note cannot carry images, so it stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "Already.",
+   "code": null,
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "Already. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "Already.",
+   "code": null,
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "Already. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "Already.",
+   "code": null,
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Not pushed",
+    "desc": "Already. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "Already.",
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 0,
+   "out": {
+    "kind": "steer",
+    "title": "Steering the running turn instead",
+    "desc": "Already. Your prompt goes into the running turn as a steer note."
+   }
+  },
+  {
+   "reason": "Already.",
+   "code": "no-repo",
+   "canSteer": false,
+   "images": 0,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "Already. It stays staged and runs as the next turn."
+   }
+  },
+  {
+   "reason": "Already.",
+   "code": "no-repo",
+   "canSteer": true,
+   "images": 2,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "Already. A steer note cannot carry images, so it stays staged and runs as the next turn."
+   }
+  }
+ ],
+ "route": [
+  {
+   "running": false,
+   "cwd": "",
+   "images": 0,
+   "out": {
+    "kind": "send"
+   }
+  },
+  {
+   "running": true,
+   "cwd": " ",
+   "images": 0,
+   "out": {
+    "kind": "steer",
+    "title": "Steering the running turn instead",
+    "desc": "No workspace folder is open, so there is no repo to give a parallel agent its own worktree. Your prompt goes into the running turn as a steer note."
+   }
+  },
+  {
+   "running": true,
+   "cwd": "",
+   "images": 3,
+   "out": {
+    "kind": "stage",
+    "title": "Push now could not start a parallel agent",
+    "desc": "No workspace folder is open, so there is no repo to give a parallel agent its own worktree. A steer note cannot carry images, so it stays staged and runs as the next turn."
+   }
+  },
+  {
+   "running": true,
+   "cwd": "/r",
+   "images": 1,
+   "out": {
+    "kind": "parallel"
+   }
+  }
+ ],
+ "notice": [
+  {
+   "src": 0,
+   "branch": null,
+   "busy": true,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "api is still working on its current task. Your request is being actioned in parallel by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 0,
+   "branch": null,
+   "busy": false,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "api is not running a turn right now. Your request is being actioned by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 0,
+   "branch": "",
+   "busy": true,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "api is still working on its current task. Your request is being actioned in parallel by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 0,
+   "branch": "",
+   "busy": false,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "api is not running a turn right now. Your request is being actioned by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 0,
+   "branch": "b/1",
+   "busy": true,
+   "out": {
+    "title": "Running in parallel: l-push-1",
+    "desc": "api is still working on its current task. Your request is being actioned in parallel by a new agent, l-push-1, in its own worktree (branch b/1)."
+   }
+  },
+  {
+   "src": 0,
+   "branch": "b/1",
+   "busy": false,
+   "out": {
+    "title": "Running in parallel: l-push-1",
+    "desc": "api is not running a turn right now. Your request is being actioned by a new agent, l-push-1, in its own worktree (branch b/1)."
+   }
+  },
+  {
+   "src": 1,
+   "branch": null,
+   "busy": true,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "The main agent is still working on its current task. Your request is being actioned in parallel by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 1,
+   "branch": null,
+   "busy": false,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "The main agent is not running a turn right now. Your request is being actioned by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 1,
+   "branch": "",
+   "busy": true,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "The main agent is still working on its current task. Your request is being actioned in parallel by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 1,
+   "branch": "",
+   "busy": false,
+   "out": {
+    "title": "Starting l-push-1 in parallel",
+    "desc": "The main agent is not running a turn right now. Your request is being actioned by a new agent, l-push-1, in its own worktree."
+   }
+  },
+  {
+   "src": 1,
+   "branch": "b/1",
+   "busy": true,
+   "out": {
+    "title": "Running in parallel: l-push-1",
+    "desc": "The main agent is still working on its current task. Your request is being actioned in parallel by a new agent, l-push-1, in its own worktree (branch b/1)."
+   }
+  },
+  {
+   "src": 1,
+   "branch": "b/1",
+   "busy": false,
+   "out": {
+    "title": "Running in parallel: l-push-1",
+    "desc": "The main agent is not running a turn right now. Your request is being actioned by a new agent, l-push-1, in its own worktree (branch b/1)."
+   }
+  }
+ ],
+ "prompt": [
+  {
+   "src": 0,
+   "path": null,
+   "out": "[LUCID parallel push] Another agent (agent \"api\") is still working on its own task in the main checkout of this repo. You are a separate agent in your own git worktree of the same repo, on branch br. Complete the request below independently on your branch. Do not edit files in, commit to, or run commands against the other agent's checkout.\n\ndo\nit"
+  },
+  {
+   "src": 0,
+   "path": "",
+   "out": "[LUCID parallel push] Another agent (agent \"api\") is still working on its own task in the main checkout of this repo. You are a separate agent in your own git worktree of the same repo, on branch br. Complete the request below independently on your branch. Do not edit files in, commit to, or run commands against the other agent's checkout.\n\ndo\nit"
+  },
+  {
+   "src": 0,
+   "path": "/w",
+   "out": "[LUCID parallel push] Another agent (agent \"api\") is still working on its own task in the main checkout of this repo. You are a separate agent in your own git worktree of the same repo at /w, on branch br. Complete the request below independently on your branch. Do not edit files in, commit to, or run commands against the other agent's checkout.\n\ndo\nit"
+  },
+  {
+   "src": 1,
+   "path": null,
+   "out": "[LUCID parallel push] Another agent (the main LUCID agent) is still working on its own task in /r. You are a separate agent in your own git worktree of the same repo, on branch br. Complete the request below independently on your branch. Do not edit files in, commit to, or run commands against the other agent's checkout.\n\ndo\nit"
+  },
+  {
+   "src": 1,
+   "path": "",
+   "out": "[LUCID parallel push] Another agent (the main LUCID agent) is still working on its own task in /r. You are a separate agent in your own git worktree of the same repo, on branch br. Complete the request below independently on your branch. Do not edit files in, commit to, or run commands against the other agent's checkout.\n\ndo\nit"
+  },
+  {
+   "src": 1,
+   "path": "/w",
+   "out": "[LUCID parallel push] Another agent (the main LUCID agent) is still working on its own task in /r. You are a separate agent in your own git worktree of the same repo at /w, on branch br. Complete the request below independently on your branch. Do not edit files in, commit to, or run commands against the other agent's checkout.\n\ndo\nit"
+  }
+ ],
+ "sig": [
+  {
+   "text": "",
+   "images": [],
+   "ids": [],
+   "out": "[\"\",[],[]]"
+  },
+  {
+   "text": "a\"\\\n\t\u0001é",
+   "images": [
+    {
+     "data": "QUJD",
+     "mimeType": "image/png"
+    },
+    {
+     "data": "",
+     "mimeType": "x"
+    }
+   ],
+   "ids": [
+    "f1",
+    "f\"2"
+   ],
+   "out": "[\"a\\\"\\\\\\n\\t\\u0001é\",[\"image/png:4\",\"x:0\"],[\"f1\",\"f\\\"2\"]]"
+  }
+ ],
+ "add": [
+  {
+   "text": "",
+   "atts": 0,
+   "ok": false,
+   "reason": "empty prompt",
+   "len": 1
+  },
+  {
+   "text": "  a  ",
+   "atts": 0,
+   "ok": true,
+   "reason": null,
+   "len": 2
+  },
+  {
+   "text": "b",
+   "atts": 0,
+   "ok": false,
+   "reason": "already staged (same as the last item)",
+   "len": 1
+  },
+  {
+   "text": "b",
+   "atts": 1,
+   "ok": true,
+   "reason": null,
+   "len": 2
+  },
+  {
+   "text": "c",
+   "atts": 0,
+   "ok": true,
+   "reason": null,
+   "len": 2
+  }
+ ]
+}

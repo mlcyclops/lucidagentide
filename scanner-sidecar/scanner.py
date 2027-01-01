@@ -11,10 +11,9 @@ dies, the TS gate sees "no scan result" and fails closed.
 Finding `type` values MUST stay in lockstep with FINDING_TYPES in
 harness/contracts.ts (the frozen IPC contract, ADR-0002).
 
-Increment 0 / P2.1 baseline covers: zero-width, Unicode Tag block, bidi
-controls, private-use-area, and other format (Cf) characters. Mixed-script /
-homoglyph detection ("mixed-script-homoglyph") is reserved for P2.1 and is not
-emitted yet.
+Covers: zero-width, Unicode Tag block, bidi controls, private-use-area, other
+format (Cf) characters, and mixed-script look-alikes: a word with Latin letters
+and a Greek or Cyrillic letter that looks Latin ("mixed-script-homoglyph").
 """
 
 from __future__ import annotations

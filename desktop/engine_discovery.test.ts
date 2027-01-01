@@ -7,15 +7,17 @@
 // fail-closed - only a live engine echoing THIS file's nonce counts as ours.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  discoveryDir, discoveryPath, listDiscoveries, listNonceRecords, nonceDir, noncePath, parseDiscovery,
-  parseNonceRecord, pidAlive, pruneStaleDiscovery, readDiscovery, readNonceRecord, removeDiscovery,
-  resolveNonceGroup, verifyDiscovery, writeDiscovery, writeNonceRecord,
+  dataDirKey, discoveryDir, discoveryPath, engineDataDir, engineFilesDir, listDiscoveries, listNonceRecords,
+  makeEngineFilesDir, nonceDir, noncePath, parseDiscovery, parseNonceRecord, pidAlive, pruneStaleDiscovery, readDiscovery, readNonceRecord, removeDiscovery, removeOwnDiscovery,
+  resolveNonceGroup, takeOwnPort, verifyDiscovery, writeDiscovery, writeNonceRecord,
 } from "./engine_discovery.ts";
 import type { EngineDiscovery } from "./engine_discovery.ts";
+import { isolatedHome } from "./scripts/demo_fake_omp.ts";
+import { isUserOnly } from "./secret_fallback.ts";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "lucid-disc-")); });
@@ -103,10 +105,97 @@ describe("engine discovery (P-TUI.0)", () => {
     expect(pidAlive(2 ** 22 + 7)).toBe(false);
   });
 
-  test("the dir is userData when Electron launched us, else ~/.omp", () => {
-    expect(discoveryDir({ LUCID_DATA_ROOT: "/tmp/ud" })).toBe("/tmp/ud");
-    expect(discoveryDir({})).toContain(".omp");
+  test("the data folder is userData when Electron launched us, else ~/.omp", () => {
+    expect(engineDataDir({ LUCID_DATA_ROOT: "/tmp/ud" }, dir)).toBe("/tmp/ud");
+    expect(engineDataDir({}, dir)).toBe(join(dir, ".omp"));
   });
+});
+
+describe("the folder of the token files (ADR-R014)", () => {
+  test("each data folder has its own folder in ~/.lucid-engine, named by its key", () => {
+    const data = join(dir, "no-such-data");
+    expect(discoveryDir({ LUCID_DATA_ROOT: data }, dir)).toBe(join(dir, ".lucid-engine", dataDirKey(data)));
+    expect(discoveryDir({}, dir)).toBe(join(dir, ".lucid-engine", dataDirKey(join(dir, ".omp"))));
+  });
+
+  test("the key is 16 hex digits; separators and case count as the platform's file system counts them", () => {
+    expect(dataDirKey("/home/u/.omp", "linux")).toBe("1d9db837bc60c522");
+    expect(dataDirKey("/home/u/.omp/", "linux")).toBe("1d9db837bc60c522");
+    expect(dataDirKey("/Users/U/.omp", "darwin")).toBe("66b11465e1909e44");
+    expect(dataDirKey("C:\\Users\\U\\.omp\\", "win32")).toBe("3c408c3bea742f93");
+    expect(dataDirKey("c:/users/u/.omp", "win32")).toBe("3c408c3bea742f93");
+    expect(dataDirKey("/home/U/.omp", "linux")).not.toBe("1d9db837bc60c522");
+    expect(dataDirKey("a\\b", "linux")).not.toBe(dataDirKey("a/b", "linux"));
+    expect(dataDirKey("/home/v/.omp", "linux")).toMatch(/^[0-9a-f]{16}$/);
+    expect(dataDirKey("/home/v/.omp", "linux")).not.toBe("1d9db837bc60c522");
+  });
+
+  test("a data folder reached through a link has the key of the real one", () => {
+    const [real, link] = [join(dir, "real"), join(dir, "link")];
+    mkdirSync(real);
+    symlinkSync(real, link, "junction");
+    expect(discoveryDir({ LUCID_DATA_ROOT: link }, dir)).toBe(discoveryDir({ LUCID_DATA_ROOT: real }, dir));
+  });
+
+  test("makeEngineFilesDir makes it 0700 and keeps one that is there; without a home folder there is none", () => {
+    const made = makeEngineFilesDir(dir)!;
+    expect(made).toBe(engineFilesDir(dir));
+    if (process.platform !== "win32") expect(statSync(made).mode & 0o777).toBe(0o700);
+    writeFileSync(join(made, "kept"), "");
+    expect(makeEngineFilesDir(dir)).toBe(made);
+    expect(existsSync(join(made, "kept"))).toBe(true);
+    expect(makeEngineFilesDir(join(dir, "no-home"))).toBeNull();
+    expect(existsSync(join(dir, "no-home"))).toBe(false);
+  });
+
+  test.skipIf(process.platform !== "win32")("on Windows every access entry of the folder it makes is the user's", () => {
+    expect(isUserOnly(makeEngineFilesDir(dir)!)).toBe(true);
+  });
+
+  test("makeEngineFilesDir throws for a link and for a file of that name", () => {
+    const [linked, filed, elsewhere] = [join(dir, "linked"), join(dir, "filed"), join(dir, "elsewhere")];
+    for (const p of [linked, filed, elsewhere]) mkdirSync(p);
+    symlinkSync(elsewhere, engineFilesDir(linked), "junction");
+    writeFileSync(engineFilesDir(filed), "");
+    expect(() => makeEngineFilesDir(linked)).toThrow("is not a folder");
+    expect(() => makeEngineFilesDir(filed)).toThrow("is not a folder");
+    expect(lstatSync(engineFilesDir(linked)).isSymbolicLink()).toBe(true);
+  });
+
+  test("a token file in the data folder itself is not found through discoveryDir", () => {
+    const data = join(dir, "data");
+    mkdirSync(data);
+    const published = discoveryDir({ LUCID_DATA_ROOT: data }, dir);
+    writeDiscovery(discoveryPath(data, 5319), d());
+    expect(listDiscoveries(published)).toEqual([]);
+    writeDiscovery(discoveryPath(published, 5319), d());
+    expect(listDiscoveries(published).map((e) => e.discovery)).toEqual([d()]);
+  });
+
+  test("lucid hub's findEngine ignores a file in the data folder that a live server answers, and finds it in discoveryDir", async () => {
+    const [home, data] = [join(dir, "home"), join(dir, "data")];
+    for (const p of [home, data]) mkdirSync(p);
+    const engine = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ ok: true, nonce: "nonce-a" }) });
+    const env = { LUCID_DATA_ROOT: data };
+    const hub = join(import.meta.dir, "..", "harness", "launcher", "hub_tui.ts");
+    const code = `const { findEngine } = await import(${JSON.stringify(hub)}); console.log(JSON.stringify(await findEngine(${JSON.stringify(env)}))); process.exit(0);`;
+    // findEngine takes os.homedir(), which a process reads from the environment it started with.
+    const find = async (): Promise<unknown> => {
+      const child = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, ...isolatedHome(home) }, stdout: "pipe", stderr: "pipe" });
+      const [out, err, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      expect(exit, err).toBe(0);
+      return JSON.parse(out.trim().split("\n").at(-1)!);
+    };
+    try {
+      const found = d({ port: engine.port! });
+      writeDiscovery(discoveryPath(data, found.port), found);
+      expect(await find()).toBeNull();
+      writeDiscovery(discoveryPath(discoveryDir(env, home), found.port), found);
+      expect(await find()).toEqual(found);
+    } finally {
+      engine.stop(true);
+    }
+  }, 60_000);
 });
 
 // ADR-0503: the nonce-only record a controller client reads. It never carries the UI token, it is
@@ -170,8 +259,8 @@ describe("nonce-only discovery record (ADR-0503)", () => {
   });
 
   test("the record's dir is LUCID_DISCOVERY_NONCE_DIR when named, else beside the token file", () => {
-    expect(nonceDir({ LUCID_DATA_ROOT: "/tmp/ud", LUCID_DISCOVERY_NONCE_DIR: "/run/lucid-discovery" })).toBe("/run/lucid-discovery");
-    expect(nonceDir({ LUCID_DATA_ROOT: "/tmp/ud" })).toBe("/tmp/ud");
+    expect(nonceDir({ LUCID_DATA_ROOT: "/tmp/ud", LUCID_DISCOVERY_NONCE_DIR: "/run/lucid-discovery" }, dir)).toBe("/run/lucid-discovery");
+    expect(nonceDir({ LUCID_DATA_ROOT: "/tmp/ud" }, dir)).toBe(discoveryDir({ LUCID_DATA_ROOT: "/tmp/ud" }, dir));
   });
 
   test("a controller client proves the engine from the record alone; a squatter on the port fails", async () => {
@@ -218,4 +307,40 @@ describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.
       expect(listDiscoveries(dir)).toEqual([]);
     } finally { chmodSync(dir, 0o700); }
   });
+});
+
+describe("the own port of an engine behind a public one", () => {
+  test("is the one PORT names, and children get the public one as PORT", () => {
+    for (const own of ["41000", "0"]) {
+      const env: Record<string, string | undefined> = { PORT: own };
+      expect(takeOwnPort(env, 5319, false)).toBe(Number(own));
+      expect(env).toEqual({ PORT: "5319" });
+    }
+  });
+
+  test("on a socket file there is none, and children get the public one all the same", () => {
+    for (const env of [{ PORT: "0" }, {}] as Record<string, string | undefined>[]) {
+      expect(takeOwnPort(env, 5319, true)).toBeNull();
+      expect(env).toEqual({ PORT: "5319" });
+    }
+  });
+
+  test("without one, or with the public one, the start stops", () => {
+    for (const own of [undefined, ""]) expect(() => takeOwnPort({ PORT: own }, 5319, false)).toThrow("needs PORT");
+    for (const own of ["5319", "05319"]) expect(() => takeOwnPort({ PORT: own }, 5319, false)).toThrow("must differ");
+  });
+});
+
+test("an exit removes a discovery or nonce file only while it names that process", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  try {
+    const d: EngineDiscovery = { v: 1, pid: 4242, port: 5319, nonce: "n", token: "t", version: "1", flavor: "agent", startedAt: "2026-01-01T00:00:00.000Z" };
+    const path = discoveryPath(dir, 5319);
+    writeDiscovery(path, d);
+    removeOwnDiscovery(path, 4243);
+    expect(readDiscovery(path)?.pid).toBe(4242);
+    removeOwnDiscovery(path, 4242);
+    expect(existsSync(path)).toBe(false);
+    removeOwnDiscovery(path, 4242); // gone already
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

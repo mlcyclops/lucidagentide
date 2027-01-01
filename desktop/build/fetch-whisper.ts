@@ -62,7 +62,9 @@ function stage(paths: string[]): void {
 async function extract(archive: string, dest: string): Promise<void> {
   mkdirSync(dest, { recursive: true });
   if (archive.endsWith(".tar.gz")) { await $`tar -xzf ${archive} -C ${dest}`.quiet(); return; }
-  // .zip: bsdtar (Windows 10+ `tar.exe`, macOS) handles it; fall back to `unzip` where present.
+  // .zip: Windows' own bsdtar reads it, by its full path: Git's GNU tar comes first on a runner's PATH and reads no
+  // zip, as in fetch-runtimes.ts. macOS has bsdtar as `tar`; fall back to `unzip` where present.
+  if (process.platform === "win32") { await $`${join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")} -xf ${archive} -C ${dest}`.quiet(); return; }
   try { await $`tar -xf ${archive} -C ${dest}`.quiet(); }
   catch { await $`unzip -q ${archive} -d ${dest}`.quiet(); }
 }

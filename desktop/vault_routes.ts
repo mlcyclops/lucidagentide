@@ -44,8 +44,10 @@ import {
   vaultStatus, workspaceRef,
 } from "./vault_store.ts";
 
-const MAIN_VAULT_TOKEN = process.env.LUCID_VAULT_MAIN_TOKEN ?? "";
+let mainVaultToken = process.env.LUCID_VAULT_MAIN_TOKEN ?? "";
 delete process.env.LUCID_VAULT_MAIN_TOKEN;
+/** The start line decides when there is one (ADR-0861): "" keeps the main-only routes closed, whatever the environment named. */
+export function setMainVaultToken(token: string): void { mainVaultToken = token; }
 
 const FIPS_MAC: MacPrimitives = { hmac: hmacSha256, sha256 };
 export const VAULT_UI_ROUTES: readonly string[] = ["/api/vault/list", "/api/vault/put", "/api/vault/rotate", "/api/vault/delete"];
@@ -240,7 +242,7 @@ export async function handleVaultRoutes(req: Request, p: string, ctx: VaultRoute
   // under the vault token (the token itself is never sent), and every reply to it is signed, so Electron
   // main can tell this engine's answer from any other peer's. A request that fails here gets an unsigned
   // 403, which main treats as a refusal.
-  const token = ctx.mainToken ?? MAIN_VAULT_TOKEN;
+  const token = ctx.mainToken ?? mainVaultToken;
   const nonceHex = req.headers.get(VAULT_NONCE_HEADER) ?? "";
   if (!token || !/^[0-9a-f]{64}$/.test(nonceHex)) return fail(403, "forbidden");
   const nonce = Buffer.from(nonceHex, "hex");

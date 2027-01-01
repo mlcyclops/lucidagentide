@@ -52,7 +52,8 @@ export function clearDisabledCredential(provider: string, dbPath?: string): Reen
   }
 }
 
-export interface DisconnectResult { removed: number; reason?: string }
+/** `failed`: the store was there and did not take the change. */
+export interface DisconnectResult { removed: number; reason?: string; failed?: true }
 
 /** Authoritatively DISCONNECT an OAuth login: DELETE the credential row(s) for `provider`. omp's own
  *  `auth-broker logout` only sets `disabled_cause` (a soft-disable that leaves the token blob in `data`),
@@ -73,7 +74,7 @@ export function disconnectCredential(provider: string, dbPath?: string): Disconn
       return { removed: Number(res.changes ?? 0) };
     } finally { db.close(); }
   } catch (e) {
-    return { removed: 0, reason: String((e as Error)?.message ?? e) };
+    return { removed: 0, reason: String((e as Error)?.message ?? e), failed: true };
   }
 }
 
@@ -92,7 +93,7 @@ export function clearAllOauthCredentials(dbPath?: string): DisconnectResult {
       return { removed: Number(res.changes ?? 0) };
     } finally { db.close(); }
   } catch (e) {
-    return { removed: 0, reason: String((e as Error)?.message ?? e) };
+    return { removed: 0, reason: String((e as Error)?.message ?? e), failed: true };
   }
 }
 

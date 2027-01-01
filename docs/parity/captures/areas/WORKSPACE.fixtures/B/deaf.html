@@ -1,0 +1,6 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Deaf page</title>
+<script>window.addEventListener('message',function(e){e.stopImmediatePropagation();},true);</script>
+<style>body{margin:0;background:#101320;color:#cfd6ff;font:14px system-ui}canvas{display:block;margin:24px auto;background:#223}p{text-align:center}</style></head>
+<body><p>This page swallows every message, so the preview bridge never answers</p><canvas id="c" width="480" height="320"></canvas>
+<script>var x=document.getElementById('c').getContext('2d');x.fillStyle='#ffcc33';x.fillRect(180,110,120,100);</script></body></html>

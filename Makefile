@@ -415,13 +415,13 @@ demo-P-PRIVAI.1: ## P-PRIVAI.1 (ADR-0530): the DGX Loader is now the Private AI 
 
 .PHONY: demo-P-RUNTIME-PY.1
 demo-P-RUNTIME-PY.1: ## P-RUNTIME-PY.1 (ADR-0548): the bundled CPython moves to python-build-standalone 20261026 (3.12.16, OpenSSL 3.5.9); fetch-runtimes runs it and refuses a tree that is not PY_VERSION or whose OpenSSL is below PY_OPENSSL_MIN
-	$(BUN) test $(TEST_IGNORES) desktop/build/python_floor.test.ts
-	cd desktop && $(BUN) run build/fetch-runtimes.ts
+	$(BUN) test $(TEST_IGNORES) native/packaging/scripts/python_floor.test.ts
+	cd desktop && $(BUN) run ../native/packaging/scripts/fetch-runtimes.ts
 
 .PHONY: demo-P-RUNTIME-PY.2
 demo-P-RUNTIME-PY.2: ## P-RUNTIME-PY.2 (ADR-0730): python-build-standalone 20261201 (3.12.16, OpenSSL 3.5.10); a 20261026 tree is refused by PY_OPENSSL_MIN 3.5.10
-	$(BUN) test $(TEST_IGNORES) desktop/build/python_floor.test.ts
-	cd desktop && $(BUN) run build/fetch-runtimes.ts
+	$(BUN) test $(TEST_IGNORES) native/packaging/scripts/python_floor.test.ts
+	cd desktop && $(BUN) run ../native/packaging/scripts/fetch-runtimes.ts
 
 .PHONY: demo-P-AVATAR.4
 demo-P-AVATAR.4: ## P-AVATAR.4 (ADR-0251): the LUCID Agent enter flow - fast-model preference order (Terra > Sonnet 5 > Flash, no pointless switch), one-gap-at-a-time readiness (provider > tts > stt), the one-time KG offer, exit model restoration
@@ -758,6 +758,14 @@ demo-P-BENCH.2a: ## P-BENCH.2a (ADR-0591): the long-context dev set - 24 generat
 bench-devset: ## P-BENCH.2a (ADR-0591): score a local model on the long-context dev set. Usage: make bench-devset ARGS="--base-url http://localhost:11434/v1 --model <id> --context <tokens> [--label <name>] [--lengths 8000,64000] [--mode both] [--out results.json]"
 	$(BUN) run desktop/scripts/bench_devset.ts $(ARGS)
 
+.PHONY: demo-P-PARITY.BENCH1
+demo-P-PARITY.BENCH1: ## P-PARITY.BENCH1: one-iteration smoke of the parity bench against the real Electron release build (PARITY_APP_CMD overrides desktop/release/linux-unpacked/lucidagentide-desktop; ports 7958/9358): exits 0 and the result JSON has every required metric, host fields, a verified 1440x900 window, and nothing left running. Not part of make test.
+	$(BUN) run desktop/scripts/demo_parity_bench_1.mjs
+
+.PHONY: bench-parity
+bench-parity: ## Parity bench (Electron now, Rust later, same command). Usage: make bench-parity ARGS="--app-cmd <binary> --driver electron|none --label <name> --install-dir <dir> [--runs 10] [--out result.json]"
+	$(BUN) run desktop/scripts/bench_parity.mjs $(ARGS)
+
 .PHONY: demo-P-MINI.1
 demo-P-MINI.1: ## P-MINI.1 (ADR-0580): mini Lucid visits and sits down to type - the seated typing scene (hands alternating, lit keys), his seat on the prompt bar top and never over the prompt, the Developer's first new session of a launch always visited, another role visited at most three times a day and never within thirty minutes, and the Off / Sometimes / Always preference with the LUCID Agent role keeping him
 	$(BUN) run desktop/scripts/demo_p_mini_1.ts
@@ -851,7 +859,7 @@ pwa-build: ## P-REMOTE.3 (ADR-0226/0227): bundle the phone guest PWA (tools/remo
 	$(BUN) run tools/remote-pwa/build.ts
 
 .PHONY: demo-P-BRAND.1
-demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_tui.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
+demo-P-BRAND.1: ## P-BRAND.1 (issue #314): the LUCID TUI welcome — lucid_cli.config.yml suppresses omp's welcome (startup.quiet), renderWelcomeLines names LUCID never omp, LUCID_WELCOME=off restores omp's box, fail-OPEN cosmetics never weaken fail-CLOSED, and the welcome -e rides behind the gate + theme -e with the --config overlay
 	$(BUN) run harness/scripts/demo_pbrand1.ts
 
 
@@ -1450,6 +1458,10 @@ demo-P-PREVIEW-YOURS-PAN: ## Companion syntax/isolation gate; actual drag proof:
 demo-P-GATE-PATH.1: ## P-GATE-PATH.1 (ADR-0356): the packaged engine handed omp `B:\~BUN\harness\omp\security_extension.ts` (Bun's VIRTUAL compiled root) on every spawn, so omp logged "Cannot find module" and ran UNGATED while every surface reported healthy. Proves: a virtualized source dir falls through to the on-disk binary's repo (Windows AND posix shapes), the probe tests the gate KEYSTONE not a bare root, a throwing probe is a failed probe, an unresolvable install is unproven + names every path tried, every omp -e asset acp_backend names is really on disk, the refusal is diagnosable from its own message, a gate-less argv refuses a fleet lane BY NAME and leaves no orphan lane, and the forbidden `join(import.meta.dir, "..")` cannot return to any of the four files whose paths cross a process boundary (comment-stripped, with a guard against the stripper going vacuous)
 	$(BUN) test ./desktop/repo_root.test.ts ./desktop/fleet_lanes.test.ts ./harness/launcher/lucid_acp.test.ts
 
+.PHONY: demo-P-OMPPROBE.1
+demo-P-OMPPROBE.1: ## P-OMPPROBE.1: the security gate still sees every tool call - real omp acp, fake model, real gate, proof by files on disk; run it on a new omp version before raising the pin (OMP=x.y.z)
+	$(BUN) run harness/omp/gate_probe/run.ts $(if $(OMP),--omp $(OMP))
+
 .PHONY: demo-P-OMP-BOOT.1
 demo-P-OMP-BOOT.1: ## P-OMP-BOOT.1 (ADR-0357): the v2.2.0 install shipped an omp shim it never proved runnable. `runtime.ts:findOmp()` was `firstExisting([...])` and the packaged shim ALWAYS exists, so needsBootstrap() said there was nothing to do and LUCID_OMP_BIN could name a path nobody had run. (ADR-0358 corrects the attribution: this was a real defect but the field outage was the 6s probe budget, see demo-P-OMP-BOOT.2.) Proves: main's install candidates ride the ONE probed resolver (ordered after envBin, deduped, null/blank dropped), an existing-but-unrunnable bundled shim loses to a managed one, nothing-runnable reports UNPROVEN so provisioning actually runs, the boot report NAMES every path tried and carries the remedy with no stack frames or credential-shaped strings, isOmpSpawnFailure recognizes all three real v2.2.0 messages plus the v2.0.0 target shape while NEVER swallowing an unrelated ENOENT/EPERM (a first pass matched `.omp\agent\agent.db` and would have hidden real errors), and a source guard that runtime.ts cannot return to existence-based resolution or to prepending a relative dir onto the agent's PATH
 	$(BUN) test ./desktop/omp_bin.test.ts
@@ -1566,9 +1578,18 @@ demo-P-SWITCH.3: demo-P-SWITCH.2 ## P-SWITCH.3 (ADR-0410/0411): a new session is
 	$(BUN) test $(TEST_IGNORES) desktop/fleet_lanes.test.ts desktop/renderer/orbit_layout.test.ts harness/mcp/agent_firewall.integration.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-TUI.0
-demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publishes engine-discovery-<port>.json (0600, port + per-launch nonce + UI token) into LUCID_DATA_ROOT (or ~/.omp standalone) on boot and removes it on exit; a terminal client (lucid herd, docs/TUI.md) finds it and must win the ADR-0305 health handshake against the file's own nonce before trusting anything - a stale file, a recycled port or a squatter verifies dead, fail-closed. Proves it against the REAL dev.ts engine: publish, verify, two concurrent token'd clients, squatter refusal, removal on SIGTERM.
+demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publishes engine-discovery-<port>.json (0600, port + per-launch nonce + UI token) into ~/.lucid-engine/<key of its data folder: LUCID_DATA_ROOT, or ~/.omp standalone> (ADR-R014) on boot and removes it on exit; a terminal client (lucid herd, docs/TUI.md) finds it and must win the ADR-0305 health handshake against the file's own nonce before trusting anything - a stale file, a recycled port or a squatter verifies dead, fail-closed. Proves it against the REAL dev.ts engine: publish, verify, two concurrent token'd clients, squatter refusal, removal on SIGTERM.
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
+
+.PHONY: demo-P-CLI.1
+demo-P-CLI.1: ## P-CLI.1 (ADR-0868, ADR-R012; was P-TUI.1): lucid in a terminal attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the session's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops. LUCID_LAUNCHER_BIN=<repo>/bin/lucid runs it against that program (the Rust launcher) in place of the TypeScript one. Addendum 1: with LUCID_CLI_CACHE_DEMO=1 two real turns through the launcher show cacheRead > 0 on turn 2 and no keepalive request (skipped otherwise: needs an omp sign-in).
+	$(BUN) run desktop/scripts/demo_p_cli_1.ts
+	$(BUN) run desktop/scripts/demo_p_cli_1_cache.ts
+	$(BUN) test $(TEST_IGNORES) desktop/cli_attach_route.test.ts harness/launcher/tui_attach.test.ts desktop/master_extensions_parity.test.ts desktop/master_extensions.test.ts desktop/cli_attach.test.ts harness/launcher/tui_cache_bytes.test.ts harness/adr_numbering.test.ts
+
+.PHONY: demo-P-TUI.1
+demo-P-TUI.1: demo-P-CLI.1 ## The earlier name of demo-P-CLI.1, kept for one release (ADR-R012 point 10).
 
 .PHONY: demo-P-HERD.1
 demo-P-HERD.1: ## P-HERD.1 (ADR-0490, ADR-0541): Herd, the optional add-on: a hub server that outlives its terminal, clients that attach, detach and reattach, named instances with their own layout files and snapshots, the `lucid herd` client and server list|start|stop, the runtime host's /healthz, and the staged package.
@@ -1639,7 +1660,7 @@ demo-P-CTRL-REMOTE.2: ## P-CTRL-REMOTE.2 (ADR-0507): user presence on remote app
 	$(BUN) test $(TEST_IGNORES) desktop/controller/remote_approval.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-CTRL-NONCE
-demo-P-CTRL-NONCE: ## P-CTRL-NONCE (ADR-0503): the nonce-only discovery record. Beside the 0600 token-bearing engine-discovery-<port>.json the engine publishes engine-nonce-<port>.json (port, nonce, pid, version, flavor, startedAt; never the UI token), 0600 by default, or chowned to LUCID_DISCOVERY_NONCE_GROUP and made 0640 in LUCID_DISCOVERY_NONCE_DIR; an unknown group or a refused chown publishes nothing. Proves it against the REAL dev.ts engine: the record has no token and the expected mode and group, a controller client wins the ADR-0305 handshake from it and reads /api/controller/lanes with only its controller token, a squatter verifies dead, exit removes both files, the token file is unchanged.
+demo-P-CTRL-NONCE: ## P-CTRL-NONCE (ADR-0503): the nonce-only discovery record. Beside the 0600 token-bearing engine-discovery-<port>.json the engine publishes engine-nonce-<port>.json (port, nonce, pid, version, flavor, startedAt; never the UI token), both in ~/.lucid-engine/<key of the data folder> (ADR-R014), the record 0600 by default, or chowned to LUCID_DISCOVERY_NONCE_GROUP and made 0640 in LUCID_DISCOVERY_NONCE_DIR; an unknown group or a refused chown publishes nothing. Proves it against the REAL dev.ts engine: the record has no token and the expected mode and group, a controller client wins the ADR-0305 handshake from it and reads /api/controller/lanes with only its controller token, a squatter verifies dead, exit removes both files, the token file is unchanged.
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
 
@@ -2235,6 +2256,10 @@ demo-P-SANDBOX.GRANT1: ## P-SANDBOX.GRANT1 (ADR-0824): a sandbox folder approval
 demo-P-SEC.SPAWNPATH1: ## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder - git, gh, omp and every Windows system tool are named by absolute path (System32 or PATH's absolute entries), a git.exe/gh.exe planted in the spawn folder never runs (Windows real-process proof), the sandbox helper and a remote agent command are located by absolute path, the Azure CLI runs from a Program Files (x86) path, and no desktop/, harness/, tools/ or plugins/ source spawns a deny-listed bare name
 	$(BUN) test $(TEST_IGNORES) desktop/exe_path.test.ts desktop/spawn_plant.test.ts desktop/spawn_bare_name.test.ts desktop/omp_bin.test.ts harness/runs/sandbox_exec.test.ts harness/omp/azure_entra.test.ts harness/mcp/acp_client.test.ts harness/launcher/lucid_acp.test.ts tools/appcontainer/lucid_appcontainer.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-SEC.STARTFOLDER1
+demo-P-SEC.STARTFOLDER1: ## P-SEC.STARTFOLDER1 (ADR-0858): omp starts in LUCID's start folder and goes to the workspace with --cwd - the folder's own rule, what each kind of start sees, omp's worker threads and helper processes, the sandbox plans, and a scan over every start of omp and bun
+	$(BUN) test $(TEST_IGNORES) desktop/start_folder.test.ts desktop/start_folder_sites.test.ts harness/omp/start_preload.test.ts harness/omp/dotenv_read.test.ts harness/omp/omp_reentry.test.ts harness/runs/sandbox_start_folder.test.ts desktop/omp_bin.test.ts harness/launcher/lucid_acp.test.ts harness/launcher/launch_env.test.ts harness/launcher/herd_cli.test.ts desktop/browser_relay_host.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-AUTH.RELOGIN1
 demo-P-AUTH.RELOGIN1: ## P-AUTH.RELOGIN1 (ADR-0640): a sign-in omp dropped (or that vanished) gets a callout under the model pill and a Login row under the picker's model name; logging back in restores the displaced model. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_auth_relogin_1.mjs against a seeded QA engine (ADR-0640)
 	$(BUN) test $(TEST_IGNORES) desktop/oauth_relogin.test.ts desktop/renderer/relogin.test.ts desktop/release_cleanup.test.ts desktop/auth_vault.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
@@ -2439,6 +2464,11 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-PARITY-CAPTURE
+demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture harness (desktop/scripts/parity_capture, manifest docs/parity/captures/manifest.json) in stills mode, its default (no video is recorded or encoded): it is interrupted once by SIGTERM and must leave its engine and Chromium ports free, then walks two entries on the electron backend (isolated QA engine on port 7881, managed headless Chromium; one entry's target is below the fold and must be scrolled into view, and it takes an extra still) and the zenity stand-in on the native backend (private Xvfb, AT-SPI), and asserts that every annotated still exists, is 1440x944 and is not blank, that the index says mode stills, and that no clip was written. Linux only; needs node, bun, chromium, ffmpeg (image filters), ImageMagick, Xvfb, xdotool and ~/.agents/skills/frame-stepped-capture (virtual clock)
+	$(BUN) test $(TEST_IGNORES) desktop/scripts/parity_capture
+	node desktop/scripts/demo_p_parity_capture.mjs
 
 .PHONY: demo-P-DESK.POLISH1
 demo-P-DESK.POLISH1: ## P-DESK.POLISH1 (ADR-0860, ADR-0861): a schedule picks its model, keeps 50 runs in view and can write an HTML report (lucid-sketch diagrams, charts, tables); Fleet Side by Side comes back from Minimize as it was; the lane mic is inside the prompt box; plugin apps run at desktop width in Preview or in the OS browser; Preview mute. Real-UI proof (QA engine: QA_AGENT_MODEL=anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5 bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811; Chrome with --use-fake-ui-for-media-stream --use-fake-device-for-media-stream): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_desk_polish_1.mjs

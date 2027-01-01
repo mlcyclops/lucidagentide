@@ -9,7 +9,8 @@
 // rule for network-off profiles on a passthrough backend. Hermetic: `which` is injected everywhere.
 
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appContainerArgs,
@@ -22,12 +23,14 @@ import {
   carriedAgentEnv,
   discoverGitRoot,
   hostGitPath,
+  installFolders,
   laneContainmentRefusal,
   lanePosture,
   WINDOWS_COMMAND_LINE_MAX,
   windowsCommandLineLength,
   windowsCommandLineVerdict,
   parseOmpShellPath,
+  pinnedShell,
   prependPathOverlay,
   proxyChildEnv,
   shellInstallRoot,
@@ -348,7 +351,7 @@ test("carriedAgentEnv (P-SANDBOX.21, ADR-0826 amendment 3): every variable the e
   const ENGINE_SET_UNPREFIXED = ["ASKSAGE_BASE_URL", "ASKSAGE_DATASETS", "ASKSAGE_PERSONA", "ASKSAGE_QUERY_MODEL", "SCANNER_PYTHON"];
   const desktop = join(import.meta.dir, "..", "..", "desktop");
   const set = new Set<string>();
-  for (const f of ["settings_store.ts", "acp_backend.ts", "dev.ts"]) for (const m of readFileSync(join(desktop, f), "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
+  for (const f of ["settings_store.ts", "acp_backend.ts", "dev.ts"]) for (const m of readFileSync(join(desktop, f), "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)|putEnv\("([A-Z][A-Z0-9_]*)"/g)) set.add((m[1] ?? m[2])!);
   for (const m of readFileSync(join(desktop, "runtime.ts"), "utf8").matchAll(/\benv\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
   set.delete("PATH");
   expect([...set].filter((k) => !/^(LUCID|PI|OMP)_/.test(k)).sort()).toEqual(ENGINE_SET_UNPREFIXED);
@@ -524,6 +527,40 @@ test("bwrap binds the packaged install root so execvp can see omp and the bundle
   // the rw workspace bind stays after the ro install bind, so a project inside the install stays writable
   expect(a.indexOf("--ro-bind-try /opt/LucidAgentIDE")).toBeLessThan(a.indexOf("--bind /work/ws"));
   expect(plan.args.slice(plan.args.indexOf("--") + 1)).toEqual([MINT_OMP, "acp", "-e", MINT_GATE]);
+});
+
+// ── LUCID's own folders ───────────────────────────────────────────────────────
+
+test("LUCID's folders are named: a linked checkout by both places, bundled runtimes beside the repo, a lane copy whole", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lucid-install-")));
+  try {
+    const repo = join(root, "res", "repo"), packages = join(root, "packages");
+    for (const d of [repo, packages, join(root, "res", "runtimes")]) mkdirSync(d, { recursive: true });
+    symlinkSync(packages, join(repo, "node_modules"));
+    symlinkSync(repo, join(root, "link"));
+    expect(installFolders(repo, undefined)).toEqual([repo, packages]);
+    expect(installFolders(repo, join(root, "res", "runtimes", "bun"))).toEqual([repo, join(root, "res", "runtimes"), packages]);
+    expect(installFolders(repo, "/home/u/.bun/bin/bun")).toEqual([repo, packages]); // the user's own bun is his
+    expect(installFolders(join(root, "link"), undefined)).toEqual([join(root, "link"), repo, packages]);
+    expect(installFolders(repo, join(root, "res", "runtimes", "bun"), join(root, "res"))).toEqual([join(root, "res"), packages]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("bwrap mounts LUCID's folders read-only after the home folder and before the workspace, and must find them", () => {
+  const { args } = new BwrapBackend(hasBwrap).wrap(ARGV, caps("trusted-local"), { ...CTX, installRoots: ["/home/u/lucid"] });
+  const a = args.join(" ");
+  expect(a).toContain("--ro-bind /home/u/lucid /home/u/lucid"); // not --ro-bind-try
+  expect(a.indexOf("--bind-try /home/u /home/u")).toBeLessThan(a.indexOf("--ro-bind /home/u/lucid"));
+  expect(a.indexOf("--ro-bind /home/u/lucid")).toBeLessThan(a.indexOf("--bind /work/ws"));
+});
+
+test("seatbelt denies writing LUCID's folders, and a workspace inside one stays writable", () => {
+  const p = seatbeltProfile(caps("trusted-local"), { ...CTX, installRoots: ["/Users/u/lucid"] });
+  const deny = p.indexOf('(deny file-write* (subpath "/Users/u/lucid"))');
+  expect(deny).toBeGreaterThan(0);
+  expect(p.indexOf('(allow file-write* (subpath "/work/ws"))')).toBeGreaterThan(deny); // the later rule wins
+  // Without them no write rule of their own: only omp's daemon folders are denied.
+  expect(seatbeltProfile(caps("trusted-local"), CTX)).not.toMatch(/\((allow|deny) file-write\* /);
 });
 
 // ── wrapForProfile: the fail-closed decision point ────────────────────────────
@@ -716,6 +753,22 @@ test("ADR-0837: a shellPath the agent wrote into omp's config never widens the r
   expect(grants("C:\\Users\\usr\\bin\\sh.exe")).toEqual(["C:\\r"]); // its root holds the home folder
   expect(grants("\\\\srv\\share\\bin\\bash.exe")).toEqual(["C:\\r"]); // a share root
   expect(grants("C:\\Users\\U\\scoop\\apps\\git\\current\\bin\\BASH.EXE")).toEqual(["C:\\r", "C:\\Users\\U\\scoop\\apps\\git\\current"]);
+});
+
+test("pinnedShell takes the shell of omp's settings where its file is, by its real place, and none a session can write", () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pinned-shell-"))), home = join(root, "home"), ws = join(root, "ws", "bin");
+  const git = join(root, "git", "bin", "bash.exe");
+  try {
+    for (const d of [join(home, ".omp", "agent"), ws, join(root, "protected"), join(root, "links"), join(root, "git", "bin")]) mkdirSync(d, { recursive: true });
+    for (const f of [git, join(ws, "bash.exe"), join(home, ".omp", "bash.exe"), join(root, "protected", "id")]) writeFileSync(f, "");
+    symlinkSync(git, join(root, "links", "bash.exe"));
+    const shell = (path: string) => { writeFileSync(join(home, ".omp", "agent", "config.yml"), `shellPath: ${path}\n`); return pinnedShell(home, ws); };
+    expect(shell(git)).toBe(git);
+    expect(shell(join(root, "links", "bash.exe"))).toBe(git);
+    for (const none of [join(root, "protected", "bash.exe"), join(root, "missing", "bash.exe"), join(ws, "bash.exe"), join(home, ".omp", "bash.exe"), "bash.exe"]) expect(shell(none)).toBeNull();
+    rmSync(join(home, ".omp"), { recursive: true });
+    expect(pinnedShell(home, ws)).toBeNull();
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 // P-SANDBOX.16 (ADR-0397): git discovery. A fake filesystem keyed by lowercase path.

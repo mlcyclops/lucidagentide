@@ -24,8 +24,32 @@ import sys
 
 from scanner import SCANNER_VERSION, inspect_text
 
+# Objects and arrays open at once in a request, the request itself included. A request nests 2 deep. A fixed
+# limit, the same in native/lucid-scanner, because json's own differs between Python versions.
+MAX_DEPTH = 64
+
+
+def _too_deep(line: str) -> bool:
+    """True when `line` opens more than MAX_DEPTH objects and arrays at once. Only for valid JSON is the
+    count exact; json.loads refuses every other line anyway."""
+    if line.count("[") + line.count("{") <= MAX_DEPTH:
+        return False
+    # Without escaped backslashes and quotes, every second part between quotes is a string.
+    outside = "".join(line.replace("\\\\", "").replace('\\"', "").split('"')[::2])
+    depth = 0
+    for c in outside:
+        if c in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return True
+        elif c in "]}":
+            depth -= 1
+    return False
+
 
 def _handle(line: str) -> dict:
+    if _too_deep(line):
+        return {"id": None, "error": "invalid-json: nesting too deep"}
     try:
         req = json.loads(line)
     except (json.JSONDecodeError, ValueError) as exc:

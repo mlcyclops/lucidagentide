@@ -77,17 +77,17 @@ export function armSnapshot(job: ScheduledJob): string {
   return createHmac("sha256", armKey()).update(canon).digest("hex");
 }
 
-/** Whether GET / may carry the UI token as a meta tag (ADR-0024, P-SANDBOX.15): only in a standalone browser dev
- *  run. Never under an Electron main (it hands the token over IPC), and never in an engine `lucid job wake`
- *  spawned: that one runs unattended with no window, and any local process could read the tag. */
-export function injectTokenMeta(o: { hasMain: boolean; wakeSpawned: boolean }): boolean {
-  return !o.hasMain && !o.wakeSpawned;
+/** Whether GET / carries the UI token as a meta tag (ADR-0024, P-SANDBOX.15): only in a standalone browser dev
+ *  run. Under an Electron main the token comes over IPC. An engine a lucid command started for itself (`lucid job
+ *  wake`, or the lucid CLI) has no page of its own: its clients read the token from its discovery file. */
+export function injectTokenMeta(o: { hasMain: boolean; wakeSpawned: boolean; cliSpawned: boolean }): boolean {
+  return !o.hasMain && !o.wakeSpawned && !o.cliSpawned;
 }
 
-/** Whether this engine may write its token-bearing discovery file (ADR-0419) into `dataRoot`. An engine `lucid job
- *  wake` spawned runs unattended, so it publishes only into the desktop app's data root (job_cli.ts wakeDataRoot sets
- *  LUCID_DATA_ROOT), never ~/.omp, which a contained lane can read (and on Windows AppContainer, write). Unset or
- *  ~/.omp under a wake: no token file; the wake that started it then finds no engine and runs nothing. */
+/** Whether this engine may publish its token-bearing discovery file (ADR-0419) for `dataRoot`. An engine `lucid job
+ *  wake` spawned runs unattended, so it publishes only as the desktop app's engine (job_cli.ts wakeDataRoot sets
+ *  LUCID_DATA_ROOT), never as one on ~/.omp. Unset or ~/.omp under a wake: no token file; the wake that started it
+ *  then finds no engine and runs nothing. */
 export function publishTokenDiscovery(o: { wakeSpawned: boolean; dataRoot: string | undefined; home: string; platform: string }): boolean {
   if (!o.wakeSpawned) return true;
   if (!o.dataRoot) return false;

@@ -1,0 +1,1283 @@
+{
+ "compact": [
+  {
+   "v": "0:00",
+   "out": true
+  },
+  {
+   "v": "3:11",
+   "out": true
+  },
+  {
+   "v": "12:04:59",
+   "out": true
+  },
+  {
+   "v": "9:30 AM",
+   "out": true
+  },
+  {
+   "v": "42",
+   "out": true
+  },
+  {
+   "v": "-3.5",
+   "out": true
+  },
+  {
+   "v": "1,234,567",
+   "out": true
+  },
+  {
+   "v": "$19.99",
+   "out": true
+  },
+  {
+   "v": "87%",
+   "out": true
+  },
+  {
+   "v": "4.2k",
+   "out": true
+  },
+  {
+   "v": "120 ms",
+   "out": true
+  },
+  {
+   "v": "3m 2s",
+   "out": true
+  },
+  {
+   "v": "2026-11-21",
+   "out": true
+  },
+  {
+   "v": "11/21/2026",
+   "out": true
+  },
+  {
+   "v": "v2.5.4",
+   "out": true
+  },
+  {
+   "v": "2.5.4-beta.8",
+   "out": true
+  },
+  {
+   "v": "1.5 GB",
+   "out": true
+  },
+  {
+   "v": "Office, Monday 9 A.M.",
+   "out": false
+  },
+  {
+   "v": "Finale",
+   "out": false
+  },
+  {
+   "v": "Close on the stapler",
+   "out": false
+  },
+  {
+   "v": "anthropic/claude-opus-5-5",
+   "out": false
+  },
+  {
+   "v": "12345678901234567890123456789",
+   "out": false
+  },
+  {
+   "v": "3 agents",
+   "out": false
+  },
+  {
+   "v": "",
+   "out": false
+  },
+  {
+   "v": "  7  ",
+   "out": true
+  },
+  {
+   "v": "~5x",
+   "out": true
+  },
+  {
+   "v": "€3",
+   "out": true
+  },
+  {
+   "v": "12°C",
+   "out": true
+  },
+  {
+   "v": "1h 2m 3s 4ms",
+   "out": false
+  },
+  {
+   "v": "2026-11-21T10:00",
+   "out": true
+  },
+  {
+   "v": "2026-11-21 10:00:05",
+   "out": true
+  },
+  {
+   "v": "9:30 p.m.",
+   "out": true
+  },
+  {
+   "v": "1.2.3.4.5",
+   "out": false
+  },
+  {
+   "v": "100tok",
+   "out": true
+  },
+  {
+   "v": "5 KB",
+   "out": true
+  },
+  {
+   "v": "+1,000.50",
+   "out": true
+  }
+ ],
+ "columns": [
+  {
+   "rows": [
+    [
+     "0:00",
+     "Office, Monday 9 A.M.",
+     "Close on Milton's stapler and the TPS reports"
+    ],
+    [
+     "0:43",
+     "The boss gets an order",
+     "Debate the meaning of life"
+    ],
+    [
+     "3:11",
+     "Finale",
+     "Another live commit and bolt"
+    ]
+   ],
+   "out": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "rows": [
+    [
+     "12",
+     "-"
+    ],
+    [
+     "n/a",
+     ""
+    ],
+    [
+     "7",
+     "--"
+    ]
+   ],
+   "out": [
+    true,
+    false
+   ]
+  },
+  {
+   "rows": [
+    [
+     "12"
+    ],
+    [
+     "about a dozen"
+    ]
+   ],
+   "out": [
+    false
+   ]
+  },
+  {
+   "rows": [
+    [
+     "1",
+     "a"
+    ],
+    [
+     "2"
+    ]
+   ],
+   "out": [
+    true,
+    false
+   ]
+  },
+  {
+   "rows": [],
+   "out": []
+  },
+  {
+   "rows": [
+    [
+     "TBD",
+     "?"
+    ],
+    [
+     "none",
+     "NA"
+    ]
+   ],
+   "out": [
+    false,
+    false
+   ]
+  }
+ ],
+ "sentinels": {
+  "open": "",
+  "close": ""
+ },
+ "math": [
+  {
+   "input": "plain text",
+   "out": "plain text",
+   "store": []
+  },
+  {
+   "input": "$x$",
+   "out": "0",
+   "store": [
+    "I:x"
+   ]
+  },
+  {
+   "input": "Euler: $e^{i\\pi}+1=0$ done",
+   "out": "Euler: 0 done",
+   "store": [
+    "I:e^{i\\pi}+1=0"
+   ]
+  },
+  {
+   "input": "$$\\int_0^1 x\\,dx$$",
+   "out": "0",
+   "store": [
+    "D:\\int_0^1 x\\,dx"
+   ]
+  },
+  {
+   "input": "a $$ x \n y $$ b",
+   "out": "a 0 b",
+   "store": [
+    "D:x \n y"
+   ]
+  },
+  {
+   "input": "\\[a^2+b^2=c^2\\]",
+   "out": "0",
+   "store": [
+    "D:a^2+b^2=c^2"
+   ]
+  },
+  {
+   "input": "\\(\\alpha\\)",
+   "out": "0",
+   "store": [
+    "I:\\alpha"
+   ]
+  },
+  {
+   "input": "cost $5 and $10",
+   "out": "cost $5 and $10",
+   "store": []
+  },
+  {
+   "input": "$5.00$",
+   "out": "$5.00$",
+   "store": []
+  },
+  {
+   "input": "$ x$",
+   "out": "$ x$",
+   "store": []
+  },
+  {
+   "input": "$x $",
+   "out": "$x $",
+   "store": []
+  },
+  {
+   "input": "$x$$",
+   "out": "$x$$",
+   "store": []
+  },
+  {
+   "input": "\\$x$",
+   "out": "\\$x$",
+   "store": []
+  },
+  {
+   "input": "a$x$",
+   "out": "a0",
+   "store": [
+    "I:x"
+   ]
+  },
+  {
+   "input": "$a$ and $b$",
+   "out": "0 and 1",
+   "store": [
+    "I:a",
+    "I:b"
+   ]
+  },
+  {
+   "input": "$x\ny$",
+   "out": "$x\ny$",
+   "store": []
+  },
+  {
+   "input": "\\begin{align}a&=b\\\\c&=d\\end{align}",
+   "out": "0",
+   "store": [
+    "D:\\begin{align}a&=b\\\\c&=d\\end{align}"
+   ]
+  },
+  {
+   "input": "\\begin{pmatrix}1&2\\end{pmatrix}",
+   "out": "0",
+   "store": [
+    "D:\\begin{pmatrix}1&2\\end{pmatrix}"
+   ]
+  },
+  {
+   "input": "\\begin{align}a\\end{aligned}",
+   "out": "\\begin{align}a\\end{aligned}",
+   "store": []
+  },
+  {
+   "input": "$$a$$ then $b$",
+   "out": "0 then 1",
+   "store": [
+    "D:a",
+    "I:b"
+   ]
+  },
+  {
+   "input": "\\(a\\) \\[b\\] $$c$$ $d$",
+   "out": "2 1 0 3",
+   "store": [
+    "D:c",
+    "D:b",
+    "I:a",
+    "I:d"
+   ]
+  },
+  {
+   "input": "$$$x$$$",
+   "out": "0$",
+   "store": [
+    "D:$x"
+   ]
+  },
+  {
+   "input": "$1,000$",
+   "out": "$1,000$",
+   "store": []
+  },
+  {
+   "input": "$$ $$",
+   "out": "0",
+   "store": [
+    "D:"
+   ]
+  },
+  {
+   "input": "$\\frac{a}{b}$",
+   "out": "0",
+   "store": [
+    "I:\\frac{a}{b}"
+   ]
+  },
+  {
+   "input": "price is $3 or $x$",
+   "out": "price is $3 or 0",
+   "store": [
+    "I:x"
+   ]
+  },
+  {
+   "input": "`$x$` in code",
+   "out": "`0` in code",
+   "store": [
+    "I:x"
+   ]
+  },
+  {
+   "input": "$$\n\\sum_{i=1}^n i\n$$",
+   "out": "0",
+   "store": [
+    "D:\\sum_{i=1}^n i"
+   ]
+  }
+ ],
+ "emoji": [
+  {
+   "input": ":rocket: go",
+   "out": "🚀 go"
+  },
+  {
+   "input": ":ROCKET:",
+   "out": "🚀"
+  },
+  {
+   "input": ":nope:",
+   "out": ":nope:"
+  },
+  {
+   "input": "a:x:b",
+   "out": "a❌b"
+  },
+  {
+   "input": ":white_check_mark::tada:",
+   "out": "✅🎉"
+  },
+  {
+   "input": "10:30:45",
+   "out": "10:30:45"
+  },
+  {
+   "input": ":+1:",
+   "out": ":+1:"
+  },
+  {
+   "input": "::",
+   "out": "::"
+  },
+  {
+   "input": ":thumbsup :",
+   "out": ":thumbsup :"
+  }
+ ],
+ "links": [
+  {
+   "href": "https://example.com",
+   "kept": true
+  },
+  {
+   "href": "http://x.y/a?b=c",
+   "kept": true
+  },
+  {
+   "href": "HTTPS://EXAMPLE.COM",
+   "kept": true
+  },
+  {
+   "href": "ftp://h/f",
+   "kept": true
+  },
+  {
+   "href": "ftps://h",
+   "kept": true
+  },
+  {
+   "href": "mailto:a@b.c",
+   "kept": true
+  },
+  {
+   "href": "tel:+1555",
+   "kept": true
+  },
+  {
+   "href": "callto:x",
+   "kept": true
+  },
+  {
+   "href": "sms:1",
+   "kept": true
+  },
+  {
+   "href": "cid:x",
+   "kept": true
+  },
+  {
+   "href": "xmpp:a@b",
+   "kept": true
+  },
+  {
+   "href": "matrix:u/x",
+   "kept": true
+  },
+  {
+   "href": "javascript:alert(1)",
+   "kept": false
+  },
+  {
+   "href": "JaVaScRiPt:alert(1)",
+   "kept": false
+  },
+  {
+   "href": " javascript:alert(1)",
+   "kept": false
+  },
+  {
+   "href": "java\tscript:alert(1)",
+   "kept": false
+  },
+  {
+   "href": "vbscript:x",
+   "kept": false
+  },
+  {
+   "href": "data:text/html,<b>",
+   "kept": false
+  },
+  {
+   "href": "data:image/png;base64,AA",
+   "kept": false
+  },
+  {
+   "href": "file:///etc/passwd",
+   "kept": false
+  },
+  {
+   "href": "/relative/path",
+   "kept": true
+  },
+  {
+   "href": "#frag",
+   "kept": true
+  },
+  {
+   "href": "?q=1",
+   "kept": true
+  },
+  {
+   "href": "./a",
+   "kept": true
+  },
+  {
+   "href": "../b",
+   "kept": true
+  },
+  {
+   "href": "relative",
+   "kept": true
+  },
+  {
+   "href": "a:b",
+   "kept": false
+  },
+  {
+   "href": "foo:bar",
+   "kept": false
+  },
+  {
+   "href": "c+d.e-f:x",
+   "kept": false
+  },
+  {
+   "href": "x1:y",
+   "kept": true
+  },
+  {
+   "href": "",
+   "kept": true
+  },
+  {
+   "href": "  https://a.b  ",
+   "kept": true
+  },
+  {
+   "href": "https://a/b-->",
+   "kept": false
+  },
+  {
+   "href": "https://a/</script>",
+   "kept": false
+  },
+  {
+   "href": "https://a/b/>",
+   "kept": true
+  },
+  {
+   "href": " javascript:x",
+   "kept": false
+  }
+ ],
+ "svgTags": [
+  {
+   "tag": "a",
+   "kept": false
+  },
+  {
+   "tag": "altglyph",
+   "kept": true
+  },
+  {
+   "tag": "altglyphdef",
+   "kept": true
+  },
+  {
+   "tag": "altglyphitem",
+   "kept": true
+  },
+  {
+   "tag": "animatecolor",
+   "kept": false
+  },
+  {
+   "tag": "animatemotion",
+   "kept": false
+  },
+  {
+   "tag": "animatetransform",
+   "kept": false
+  },
+  {
+   "tag": "circle",
+   "kept": true
+  },
+  {
+   "tag": "clippath",
+   "kept": true
+  },
+  {
+   "tag": "defs",
+   "kept": true
+  },
+  {
+   "tag": "desc",
+   "kept": true
+  },
+  {
+   "tag": "ellipse",
+   "kept": true
+  },
+  {
+   "tag": "enterkeyhint",
+   "kept": true
+  },
+  {
+   "tag": "exportparts",
+   "kept": true
+  },
+  {
+   "tag": "filter",
+   "kept": true
+  },
+  {
+   "tag": "font",
+   "kept": true
+  },
+  {
+   "tag": "g",
+   "kept": true
+  },
+  {
+   "tag": "glyph",
+   "kept": true
+  },
+  {
+   "tag": "glyphref",
+   "kept": true
+  },
+  {
+   "tag": "hkern",
+   "kept": true
+  },
+  {
+   "tag": "image",
+   "kept": false
+  },
+  {
+   "tag": "inputmode",
+   "kept": true
+  },
+  {
+   "tag": "line",
+   "kept": true
+  },
+  {
+   "tag": "lineargradient",
+   "kept": true
+  },
+  {
+   "tag": "marker",
+   "kept": true
+  },
+  {
+   "tag": "mask",
+   "kept": true
+  },
+  {
+   "tag": "metadata",
+   "kept": true
+  },
+  {
+   "tag": "mpath",
+   "kept": true
+  },
+  {
+   "tag": "part",
+   "kept": true
+  },
+  {
+   "tag": "path",
+   "kept": true
+  },
+  {
+   "tag": "pattern",
+   "kept": true
+  },
+  {
+   "tag": "polygon",
+   "kept": true
+  },
+  {
+   "tag": "polyline",
+   "kept": true
+  },
+  {
+   "tag": "radialgradient",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "kept": true
+  },
+  {
+   "tag": "stop",
+   "kept": true
+  },
+  {
+   "tag": "style",
+   "kept": false
+  },
+  {
+   "tag": "switch",
+   "kept": true
+  },
+  {
+   "tag": "symbol",
+   "kept": true
+  },
+  {
+   "tag": "text",
+   "kept": true
+  },
+  {
+   "tag": "textpath",
+   "kept": true
+  },
+  {
+   "tag": "title",
+   "kept": true
+  },
+  {
+   "tag": "tref",
+   "kept": true
+  },
+  {
+   "tag": "tspan",
+   "kept": true
+  },
+  {
+   "tag": "view",
+   "kept": true
+  },
+  {
+   "tag": "vkern",
+   "kept": true
+  },
+  {
+   "tag": "feblend",
+   "kept": false
+  },
+  {
+   "tag": "feimage",
+   "kept": false
+  },
+  {
+   "tag": "script",
+   "kept": false
+  },
+  {
+   "tag": "foreignobject",
+   "kept": false
+  },
+  {
+   "tag": "iframe",
+   "kept": false
+  },
+  {
+   "tag": "div",
+   "kept": false
+  },
+  {
+   "tag": "animate",
+   "kept": false
+  },
+  {
+   "tag": "set",
+   "kept": false
+  },
+  {
+   "tag": "use",
+   "kept": false
+  },
+  {
+   "tag": "math",
+   "kept": false
+  },
+  {
+   "tag": "unknowntag",
+   "kept": false
+  }
+ ],
+ "svgAttrs": [
+  {
+   "tag": "path",
+   "name": "d",
+   "value": "M0 0 L10 10",
+   "kept": false
+  },
+  {
+   "tag": "path",
+   "name": "d",
+   "value": "#M0",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "width",
+   "value": "10",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "red",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "#ff0000",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "url(#g)",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "id",
+   "value": "a",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "class",
+   "value": "x y",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "style",
+   "value": "fill:red",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "onclick",
+   "value": "x",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "data-k",
+   "value": "v",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "aria-label",
+   "value": "v",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "href",
+   "value": "#a",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "xlink:href",
+   "value": "#a",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "xlink:href",
+   "value": "javascript:x",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "xmlns",
+   "value": "http://www.w3.org/2000/svg",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "  #fff  ",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "title",
+   "value": "hello",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "#a-->",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "#a/>",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "attributename",
+   "value": "href",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "transform",
+   "value": "rotate(4)",
+   "kept": false
+  },
+  {
+   "tag": "text",
+   "name": "x",
+   "value": "0",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "patchsrc",
+   "value": "#a",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "for",
+   "value": "#a",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "bogus",
+   "value": "#a",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "FILL",
+   "value": "#fff",
+   "kept": true
+  },
+  {
+   "tag": "rect",
+   "name": "role",
+   "value": "img",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "viewbox",
+   "value": "0 0 1 1",
+   "kept": false
+  },
+  {
+   "tag": "rect",
+   "name": "fill",
+   "value": "# x",
+   "kept": true
+  }
+ ],
+ "lists": {
+  "svgTags": [
+   "svg",
+   "a",
+   "altglyph",
+   "altglyphdef",
+   "altglyphitem",
+   "animatecolor",
+   "animatemotion",
+   "animatetransform",
+   "circle",
+   "clippath",
+   "defs",
+   "desc",
+   "ellipse",
+   "enterkeyhint",
+   "exportparts",
+   "filter",
+   "font",
+   "g",
+   "glyph",
+   "glyphref",
+   "hkern",
+   "image",
+   "inputmode",
+   "line",
+   "lineargradient",
+   "marker",
+   "mask",
+   "metadata",
+   "mpath",
+   "part",
+   "path",
+   "pattern",
+   "polygon",
+   "polyline",
+   "radialgradient",
+   "rect",
+   "stop",
+   "style",
+   "switch",
+   "symbol",
+   "text",
+   "textpath",
+   "title",
+   "tref",
+   "tspan",
+   "view",
+   "vkern"
+  ],
+  "svgAttrs": [
+   "accent-height",
+   "accumulate",
+   "additive",
+   "alignment-baseline",
+   "amplitude",
+   "ascent",
+   "attributename",
+   "attributetype",
+   "azimuth",
+   "basefrequency",
+   "baseline-shift",
+   "begin",
+   "bias",
+   "by",
+   "class",
+   "clip",
+   "clippathunits",
+   "clip-path",
+   "clip-rule",
+   "color",
+   "color-interpolation",
+   "color-interpolation-filters",
+   "color-profile",
+   "color-rendering",
+   "cx",
+   "cy",
+   "d",
+   "dx",
+   "dy",
+   "diffuseconstant",
+   "direction",
+   "display",
+   "divisor",
+   "dominant-baseline",
+   "dur",
+   "edgemode",
+   "elevation",
+   "end",
+   "exponent",
+   "fill",
+   "fill-opacity",
+   "fill-rule",
+   "filter",
+   "filterunits",
+   "flood-color",
+   "flood-opacity",
+   "font-family",
+   "font-size",
+   "font-size-adjust",
+   "font-stretch",
+   "font-style",
+   "font-variant",
+   "font-weight",
+   "fx",
+   "fy",
+   "g1",
+   "g2",
+   "glyph-name",
+   "glyphref",
+   "gradientunits",
+   "gradienttransform",
+   "height",
+   "href",
+   "id",
+   "image-rendering",
+   "in",
+   "in2",
+   "intercept",
+   "k",
+   "k1",
+   "k2",
+   "k3",
+   "k4",
+   "kerning",
+   "keypoints",
+   "keysplines",
+   "keytimes",
+   "lang",
+   "lengthadjust",
+   "letter-spacing",
+   "kernelmatrix",
+   "kernelunitlength",
+   "lighting-color",
+   "local",
+   "marker-end",
+   "marker-mid",
+   "marker-start",
+   "markerheight",
+   "markerunits",
+   "markerwidth",
+   "maskcontentunits",
+   "maskunits",
+   "max",
+   "mask",
+   "mask-type",
+   "media",
+   "method",
+   "mode",
+   "min",
+   "name",
+   "numoctaves",
+   "offset",
+   "operator",
+   "opacity",
+   "order",
+   "orient",
+   "orientation",
+   "origin",
+   "overflow",
+   "paint-order",
+   "path",
+   "pathlength",
+   "patterncontentunits",
+   "patterntransform",
+   "patternunits",
+   "pointer-events",
+   "points",
+   "preservealpha",
+   "preserveaspectratio",
+   "primitiveunits",
+   "r",
+   "rx",
+   "ry",
+   "radius",
+   "refx",
+   "refy",
+   "repeatcount",
+   "repeatdur",
+   "restart",
+   "result",
+   "rotate",
+   "scale",
+   "seed",
+   "shape-rendering",
+   "slope",
+   "specularconstant",
+   "specularexponent",
+   "spreadmethod",
+   "startoffset",
+   "stddeviation",
+   "stitchtiles",
+   "stop-color",
+   "stop-opacity",
+   "stroke-dasharray",
+   "stroke-dashoffset",
+   "stroke-linecap",
+   "stroke-linejoin",
+   "stroke-miterlimit",
+   "stroke-opacity",
+   "stroke",
+   "stroke-width",
+   "style",
+   "surfacescale",
+   "systemlanguage",
+   "tabindex",
+   "tablevalues",
+   "targetx",
+   "targety",
+   "transform",
+   "transform-origin",
+   "text-anchor",
+   "text-decoration",
+   "text-orientation",
+   "text-rendering",
+   "textlength",
+   "type",
+   "u1",
+   "u2",
+   "unicode",
+   "values",
+   "vector-effect",
+   "viewbox",
+   "visibility",
+   "version",
+   "vert-adv-y",
+   "vert-origin-x",
+   "vert-origin-y",
+   "width",
+   "word-spacing",
+   "wrap",
+   "writing-mode",
+   "xchannelselector",
+   "ychannelselector",
+   "x",
+   "x1",
+   "x2",
+   "xmlns",
+   "y",
+   "y1",
+   "y2",
+   "z",
+   "zoomandpan"
+  ],
+  "xmlAttrs": [
+   "xlink:href",
+   "xml:id",
+   "xlink:title",
+   "xml:space",
+   "xmlns:xlink"
+  ]
+ }
+}

@@ -1,0 +1,74 @@
+FLEET-ABUILD-BRANCHEDIT FAIL canvas edges carry no choice labels (yes/no appear only in the editor fields)
+FLEET-ABUILD-EXPORT FAIL n8n push toast covers the toolbar, box sits on the toast close x, no Export/Share/n8n actions visible
+FLEET-ABUILD-HISTORY PASS
+FLEET-ABUILD-NODEKINDS FAIL box sits on Delete node, not on the connect-two-next-steps hint
+FLEET-ABUILD-PROMPTNODE PASS
+FLEET-ABUILD-RESIZE FAIL panel left edge is at the same x as in the other builder stills, no narrowing visible
+FLEET-ABUILD-RUN PASS
+FLEET-ABUILD-RUNS PASS
+FLEET-ABUILD-SCHEDULE PASS
+FLEET-ABUILD-SECRETS PASS
+FLEET-ABUILD-TEMPLATES PASS
+FLEET-ABUILD-TOOLS PASS
+FLEET-ABUILD-VALIDATE FAIL Can't save yet toast covers the errors banner and Save, box sits on the toast close x
+FLEET-AGENTCMD-SLASH FAIL no interview prompt visible, reply is about writing 2.4.0 release notes, box sits on the empty composer
+FLEET-AGR-ACTIVATE-FLEET PASS
+FLEET-AGR-ACTIVATE-WORLD FAIL buddy (boxed) is half hidden behind the agent prompt panel
+FLEET-AGR-FOLDER-COPY PASS
+FLEET-AGR-FOLDER-FORM PASS
+FLEET-AGR-MODULE PASS
+FLEET-AGR-REMOVE PASS
+FLEET-AGR-RENAME PASS
+FLEET-AGR-SCHED-FORM PASS
+FLEET-AGR-SCHED-SAVE PASS
+FLEET-AGRAIL-TOGGLE PASS
+FLEET-AGTRAIL-FLEETSTART FAIL box sits on the composer Fleet button, not the new lane card; no spin-up walker
+FLEET-AGTRAIL-MODULE PASS
+FLEET-AGTRAIL-WORLDSTART FAIL box sits on the unselected Worlds tab, not on the lane or its prompt panel
+FLEET-AGTSCHED-FORM PASS
+FLEET-AGTSCHED-SAVE FAIL no empty-instructions refusal shown, only the Scheduled success message
+FLEET-BLDDEL-NODE FAIL only the Start node, no deleted or selected step or Delete node control; box sits on the Agent Builder rail icon
+FLEET-BOARD-HANDLE FAIL no tooltip naming the board shown
+FLEET-BOARD-MENU FAIL only the delete confirm is shown, no Rename or Move left/right menu
+FLEET-BOARD-NEW PASS
+FLEET-BOARD-RENAME PASS
+FLEET-BUDDY-DRAG PASS
+FLEET-BUDDYSET-TOGGLE PASS
+FLEET-DOCK-EMPTY PASS
+FLEET-DOCK-ESC FAIL pill shows 0 agents, so agents keep running is not shown
+FLEET-DOCK-MINIMIZE FAIL 0 agents, one grey dot only, no per-state dots
+FLEET-DOCK-TOGGLE PASS
+FLEET-GOALAUTO-SAVE FAIL no saved automation row, enable toggle or delete visible, only the goal form and a saved toast
+FLEET-HUBMAP-EMPTY PASS
+FLEET-HUBMAP-GOAL-CONTROL PASS
+FLEET-HUBMAP-GOAL-SET PASS
+FLEET-HUBMAP-HEADER PASS
+FLEET-HUBMAP-NEWAGENT-CREATE PASS
+FLEET-HUBMAP-THEME FAIL Settings dialog covers the orbit, hub and lines not visible
+FLEET-HUBMAP-TOOLS FAIL box sits on the title-bar Ask Lucid button, not the orbit header button or the Ask Lucid panel
+FLEET-JOBS-NOAGENT FAIL shows the native "Please select an item in the list." bubble, not the inline pick-an-agent error
+FLEET-JOBSHEET-EMPTY PASS
+FLEET-LANE-APPROVAL PASS
+FLEET-LANE-AUTO FAIL Cancel has no visible focus ring, so Cancel focused is not shown
+FLEET-LANE-BOARDJOIN FAIL stray Dictate hover card covers part of the new lane card
+FLEET-LANE-CHANGES PASS
+FLEET-LANE-CHECKIN PASS
+FLEET-LANE-DONE FAIL no tool chips or copy-reply control plainly in view, transcript scrolled past them
+FLEET-LANE-GROUPS PASS
+FLEET-LANE-PLUS FAIL box and + menu are on the main composer, not the lane composer
+FLEET-LANE-PROMOTE PASS
+FLEET-LANE-RESPAWN PASS
+FLEET-LANE-STOP FAIL x is not visibly relabelled Dismiss and card removal is not shown
+FLEET-LANE-STREAM FAIL no progress strip visible
+FLEET-LAYOUT-FREE-REPO PASS
+FLEET-LAYOUT-GRID4-FOCUS PASS
+FLEET-LUCIDROLE-ENTER PASS
+FLEET-MORE-HOME PASS
+FLEET-MORE-MENU FAIL Focus one hover card covers menu items
+FLEET-MORE-ORBIT FAIL empty fleet: hub only, no spokes
+FLEET-MORE-VISUALIZE FAIL box sits on the unselected Worlds tab, not on the 2D/3D switch or view
+FLEET-SPAWNX-JOBS-WAKE PASS
+FLEET-SPINUP-MAIN FAIL walker nearly faded out with an "is ready" bubble (not starting), box sits on the composer input
+FLEET-SPINUP-SLOW FAIL no walker and no taking-longer message at all, box sits on the composer Fleet button
+FLEET-SPOKE-SCROLLSET PASS
+SHELL-ABOUT-MODAL PASS

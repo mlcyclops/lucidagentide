@@ -1,0 +1,142 @@
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+#
+# The deb and the rpm of a release. `cargo xtask package linux --release` runs nfpm on this file from this folder,
+# with APP (the built app), FILES (the menu entry and the icons) and VERSION set.
+# The package's name, folder and command are those of the released Electron app, so that it is upgraded in place.
+name: lucidagentide-desktop
+arch: amd64
+platform: linux
+version: ${VERSION}
+maintainer: TECHLEAD 187 LLC <support@lucidagentide.com>
+vendor: TECHLEAD 187 LLC
+homepage: https://github.com/mlcyclops/lucidagentide
+license: BUSL-1.1
+section: devel
+priority: optional
+description: Sovereignty-aware, fail-closed AI coding IDE
+
+contents:
+  - src: ${APP}/
+    dst: /opt/LucidAgentIDE
+    type: tree
+    expand: true
+  - src: /opt/LucidAgentIDE/lucidagentide-desktop
+    dst: /usr/bin/lucidagentide-desktop
+    type: symlink
+  - src: ${FILES}/lucidagentide-desktop.desktop
+    dst: /usr/share/applications/lucidagentide-desktop.desktop
+    expand: true
+  - src: ${FILES}/icons/16.png
+    dst: /usr/share/icons/hicolor/16x16/apps/lucidagentide-desktop.png
+    expand: true
+  - src: ${FILES}/icons/24.png
+    dst: /usr/share/icons/hicolor/24x24/apps/lucidagentide-desktop.png
+    expand: true
+  - src: ${FILES}/icons/32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/lucidagentide-desktop.png
+    expand: true
+  - src: ${FILES}/icons/48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/lucidagentide-desktop.png
+    expand: true
+  - src: ${FILES}/icons/64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/lucidagentide-desktop.png
+    expand: true
+  - src: ${FILES}/icons/128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/lucidagentide-desktop.png
+    expand: true
+  - src: ${FILES}/icons/256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/lucidagentide-desktop.png
+    expand: true
+  - src: ${FILES}/icons/512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/lucidagentide-desktop.png
+    expand: true
+
+# What the program (ALSA) and liblucid_webview.so (GTK, WebKitGTK) are linked against, what the app opens while it
+# runs (X11, xkbcommon, Wayland, GL, fontconfig, D-Bus, OpenSSL) and xdg-open. The sandbox, git and the file dialog
+# of a desktop without a portal are recommended: the app runs without them. The program needs glibc 2.35 (Ubuntu
+# 22.04, Debian 12; jammy_sysroot.sh builds against it, and xtask refuses a program that needs more). The deb also
+# pre-depends on it: electron-updater runs `dpkg -i` then `apt-get install -f`, and a dependency dpkg could not meet
+# would have apt remove the app; a pre-dependency keeps dpkg from touching it.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      # whisper-server (speech to text)
+      - libgomp1
+      - libstdc++6
+      - libasound2t64 | libasound2
+      - libfontconfig1
+      - libdbus-1-3
+      - libgtk-3-0
+      - libwebkit2gtk-4.1-0
+      - libxrender1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxrandr2
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libwayland-client0
+      - libwayland-cursor0
+      - libwayland-egl1
+      - libgl1
+      - libegl1
+      - libssl3
+      - xdg-utils
+    recommends:
+      - bubblewrap
+      - xdg-dbus-proxy
+      - git
+      - zenity
+    scripts:
+      postinstall: after-install.sh
+      postremove: after-remove.sh
+  rpm:
+    depends:
+      - glibc >= 2.35
+      - libgcc
+      - libgomp
+      - libstdc++
+      - alsa-lib
+      - fontconfig
+      - dbus-libs
+      - gtk3
+      - webkit2gtk4.1
+      - libXrender
+      - libX11
+      - libX11-xcb
+      - libXcursor
+      - libXi
+      - libXrandr
+      - libxkbcommon
+      - libxkbcommon-x11
+      - libwayland-client
+      - libwayland-cursor
+      - libwayland-egl
+      - libglvnd-glx
+      - libglvnd-egl
+      - openssl-libs
+      - xdg-utils
+    recommends:
+      - bubblewrap
+      - xdg-dbus-proxy
+      - git
+      - zenity
+    # The released app's rpm makes the command in its %post and takes it away in its %postun, which on an upgrade
+    # runs after the new package's %post. %posttrans runs after both.
+    scripts:
+      postinstall: rpm-post.sh
+      postremove: after-remove.sh
+
+deb:
+  compression: zstd
+  predepends:
+    - libc6 (>= 2.35)
+
+rpm:
+  compression: zstd
+  scripts:
+    posttrans: after-install.sh

@@ -1,0 +1,172 @@
+{
+ "running": {
+  "lines": [
+   [
+    "ok",
+    "The Chrome native host sh.omp.browser is registered for this user."
+   ],
+   [
+    "ok",
+    "The host launcher runs /opt/lucid/bun /opt/lucid/lucid_acp.ts (LUCID's gated launcher: side-panel sessions pass the security gate)."
+   ],
+   [
+    "ok",
+    "Chrome admits 1 extension id, including the one below."
+   ],
+   [
+    "ok",
+    "Extension folder: /home/ada/.omp/browser-relay/extension (installed)"
+   ],
+   [
+    "ok",
+    "Relay listening on 127.0.0.1:41873."
+   ]
+  ],
+  "sub": "registered · relay running",
+  "button": "Repair"
+ },
+ "idle": {
+  "lines": [
+   [
+    "ok",
+    "The Chrome native host sh.omp.browser is registered for this user."
+   ],
+   [
+    "ok",
+    "The host launcher runs /opt/lucid/bun /opt/lucid/lucid_acp.ts (LUCID's gated launcher: side-panel sessions pass the security gate)."
+   ],
+   [
+    "ok",
+    "Chrome admits 1 extension id, including the one below."
+   ],
+   [
+    "ok",
+    "Extension folder: /home/ada/.omp/browser-relay/extension (installed)"
+   ],
+   [
+    "off",
+    "No relay is running yet: Chrome starts the host once the extension connects. In Chrome, load the extension folder above (chrome://extensions, Load unpacked) one time."
+   ]
+  ],
+  "sub": "registered · gated",
+  "button": "Repair"
+ },
+ "unregistered": {
+  "lines": [
+   [
+    "off",
+    "The Chrome native host is not registered for this user."
+   ],
+   [
+    "off",
+    "Extension folder: /home/ada/.omp/browser-relay/extension (not installed)"
+   ],
+   [
+    "off",
+    "No relay is running."
+   ]
+  ],
+  "sub": "not installed",
+  "button": "Install"
+ },
+ "needs_repair": {
+  "lines": [
+   [
+    "warn",
+    "The Chrome native host sh.omp.browser is registered but needs repair."
+   ],
+   [
+    "warn",
+    "The host launcher does not run LUCID's gated launcher, so side-panel sessions would skip the security gate."
+   ],
+   [
+    "warn",
+    "The host does not admit the extension in the extension folder."
+   ],
+   [
+    "warn",
+    "The host launcher runs /usr/bin/omp."
+   ],
+   [
+    "warn",
+    "Chrome admits 2 extension ids and not the one below."
+   ],
+   [
+    "ok",
+    "Extension folder: /home/ada/.omp/browser-relay/extension (installed)"
+   ],
+   [
+    "off",
+    "No relay is running."
+   ]
+  ],
+  "sub": "needs repair",
+  "button": "Repair"
+ },
+ "unsupported": {
+  "lines": [
+   [
+    "off",
+    "The browser relay is not available on freebsd."
+   ]
+  ],
+  "sub": "not available here",
+  "button": "Repair"
+ },
+ "policy_off": {
+  "lines": [
+   [
+    "warn",
+    "Your organization has switched the browser relay off."
+   ],
+   [
+    "off",
+    "The Chrome native host is not registered for this user."
+   ],
+   [
+    "off",
+    "Extension folder: /home/ada/.omp/browser-relay/extension (not installed)"
+   ],
+   [
+    "off",
+    "No relay is running."
+   ]
+  ],
+  "sub": "not installed",
+  "button": "Install"
+ },
+ "policy_auto": {
+  "lines": [
+   [
+    "ok",
+    "Your organization installs the browser relay for you."
+   ],
+   [
+    "ok",
+    "The extension folder is fixed by your organization, so its extension id is the same on every machine."
+   ],
+   [
+    "ok",
+    "The Chrome native host sh.omp.browser is registered for this user."
+   ],
+   [
+    "ok",
+    "The host launcher runs /opt/lucid/bun /opt/lucid/lucid_acp.ts (LUCID's gated launcher: side-panel sessions pass the security gate)."
+   ],
+   [
+    "ok",
+    "Chrome admits 1 extension id, including the one below."
+   ],
+   [
+    "ok",
+    "Extension folder: /opt/acme/relay (installed)"
+   ],
+   [
+    "ok",
+    "Relay listening on 127.0.0.1:41873."
+   ]
+  ],
+  "sub": "registered · relay running",
+  "button": "Repair"
+ }
+}

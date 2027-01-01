@@ -1,0 +1,116 @@
+[
+ {
+  "waited": 120000,
+  "pending": [],
+  "phase": "Still waiting on the provider · silent for 2 min",
+  "summary": null,
+  "toast": {
+   "title": "The provider is slow to respond",
+   "desc": "Nothing received for 2 min. Models can be overloaded at peak times; the turn waits as long as it takes so you never lose your place in the queue. Stop cancels it."
+  }
+ },
+ {
+  "waited": 45000,
+  "pending": [],
+  "phase": "Still waiting on the provider · silent for 1 min",
+  "summary": null,
+  "toast": {
+   "title": "The provider is slow to respond",
+   "desc": "Nothing received for 1 min. Models can be overloaded at peak times; the turn waits as long as it takes so you never lose your place in the queue. Stop cancels it."
+  }
+ },
+ {
+  "waited": -5,
+  "pending": [],
+  "phase": "Still waiting on the provider · silent for 1 min",
+  "summary": null,
+  "toast": {
+   "title": "The provider is slow to respond",
+   "desc": "Nothing received for 1 min. Models can be overloaded at peak times; the turn waits as long as it takes so you never lose your place in the queue. Stop cancels it."
+  }
+ },
+ {
+  "waited": 240000,
+  "pending": [
+   {
+    "label": "subagent explore: map callers",
+    "elapsedMs": 720000
+   },
+   {
+    "label": "bash: cargo build",
+    "elapsedMs": 180000
+   }
+  ],
+  "phase": "Working · waiting on 2 tasks · quiet for 4 min",
+  "summary": "Waiting on: subagent explore: map callers (12m) · bash: cargo build (3m)",
+  "toast": {
+   "title": "Long-running work in progress",
+   "desc": "Nothing received for 4 min. The turn is waiting on running tasks and will take as long as the work needs - it is not stuck. Stop cancels it.\nWaiting on: subagent explore: map callers (12m) · bash: cargo build (3m)"
+  }
+ },
+ {
+  "waited": 120000,
+  "pending": [
+   {
+    "label": "subagent explore: map callers",
+    "elapsedMs": 720000
+   }
+  ],
+  "phase": "Working · waiting on 1 task · quiet for 2 min",
+  "summary": "Waiting on: subagent explore: map callers (12m)",
+  "toast": {
+   "title": "Long-running work in progress",
+   "desc": "Nothing received for 2 min. The turn is waiting on running tasks and will take as long as the work needs - it is not stuck. Stop cancels it.\nWaiting on: subagent explore: map callers (12m)"
+  }
+ },
+ {
+  "waited": 3600000,
+  "pending": [
+   {
+    "label": "subagent explore: map callers",
+    "elapsedMs": 720000
+   },
+   {
+    "label": "bash: cargo build",
+    "elapsedMs": 180000
+   },
+   {
+    "label": "read: a",
+    "elapsedMs": 30000
+   },
+   {
+    "label": "read: b",
+    "elapsedMs": 59999
+   }
+  ],
+  "phase": "Working · waiting on 4 tasks · quiet for 60 min",
+  "summary": "Waiting on: subagent explore: map callers (12m) · bash: cargo build (3m) · read: a (<1m) · +1 more",
+  "toast": {
+   "title": "Long-running work in progress",
+   "desc": "Nothing received for 60 min. The turn is waiting on running tasks and will take as long as the work needs - it is not stuck. Stop cancels it.\nWaiting on: subagent explore: map callers (12m) · bash: cargo build (3m) · read: a (<1m) · +1 more"
+  }
+ },
+ {
+  "waited": 0,
+  "pending": [
+   {
+    "label": "subagent explore: map callers",
+    "elapsedMs": 720000
+   },
+   {
+    "label": "bash: cargo build",
+    "elapsedMs": 180000
+   },
+   {
+    "label": "read: a",
+    "elapsedMs": 30000
+   }
+  ],
+  "phase": "Working · waiting on 3 tasks · quiet for 1 min",
+  "summary": "Waiting on: subagent explore: map callers (12m) · bash: cargo build (3m) · read: a (<1m)",
+  "toast": {
+   "title": "Long-running work in progress",
+   "desc": "Nothing received for 1 min. The turn is waiting on running tasks and will take as long as the work needs - it is not stuck. Stop cancels it.\nWaiting on: subagent explore: map callers (12m) · bash: cargo build (3m) · read: a (<1m)"
+  }
+ }
+]

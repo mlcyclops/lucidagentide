@@ -9,11 +9,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const COMMANDS = ["ls", "npm install example", "curl https://example.com -o x", "cd a && make b"];
 
 const agent = (answers: string): string => `#!${process.execPath}
 import { appendFileSync } from "node:fs";
+import { reportStarted } from ${JSON.stringify(pathToFileURL(join(import.meta.dir, "..", "harness", "mcp", "testing", "fake_started.ts")).href)};
 if (process.argv.includes("--version")) { console.log("omp 99.0.0"); process.exit(0); }
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
 const waiting = new Map(); let id = 900; let buf = "";
@@ -22,6 +24,7 @@ async function handle(m) {
   if (m.method === undefined) { waiting.get(m.id)?.(m.result); return; }
   if (m.id === undefined) return;
   if (m.method === "initialize") return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (m.method === "session/new") reportStarted("s1");
   if (m.method === "session/new") return send({ id: m.id, result: { sessionId: "s1", configOptions: [{ id: "model", currentValue: "example/m", options: [{ value: "example/m", name: "m" }] }] } });
   if (m.method === "session/prompt") {
     for (const c of ${JSON.stringify(COMMANDS)}) appendFileSync(${JSON.stringify(answers)}, JSON.stringify([c, (await ask(c))?.outcome?.outcome ?? "none"]) + "\\n");

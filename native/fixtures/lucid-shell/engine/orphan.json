@@ -1,0 +1,308 @@
+{
+  "classify": [
+    {
+      "observed": null,
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "unknown"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "lucid-engine",
+        "startedAt": null,
+        "command": null
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "process name lucid-engine"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": " LUCID-ENGINE.EXE ",
+        "startedAt": null,
+        "command": null
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "process name  LUCID-ENGINE.EXE "
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "bun",
+        "startedAt": null,
+        "command": "/home/u/.bun/bin/bun run desktop/dev.ts"
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "command /home/u/.bun/bin/bun run desktop/dev.ts"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "bun.exe",
+        "startedAt": null,
+        "command": "\"C:\\bun.exe\" run \"desktop\\dev.ts\""
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "command \"C:\\bun.exe\" run \"desktop\\dev.ts\""
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "x",
+        "startedAt": null,
+        "command": "C:\\Program Files\\L\\bin\\lucid-engine.exe --flag"
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "command C:\\Program Files\\L\\bin\\lucid-engine.exe --flag"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "x",
+        "startedAt": null,
+        "command": "/opt/l/bin/lucid-engine"
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "command /opt/l/bin/lucid-engine"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "x",
+        "startedAt": null,
+        "command": "/opt/l/bin/lucid-engine-helper"
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "foreign"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "bun",
+        "startedAt": null,
+        "command": "bun server.ts"
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "foreign"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "bun",
+        "startedAt": null,
+        "command": "bun run desktop/dev.tsx"
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "foreign"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "lucid-engine",
+        "startedAt": null,
+        "command": null,
+        "parentPid": 50
+      },
+      "selfPid": 1,
+      "alive": [
+        50
+      ],
+      "holder": {
+        "kind": "live",
+        "pid": 7,
+        "parentPid": 50,
+        "evidence": "process name lucid-engine"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "lucid-engine",
+        "startedAt": null,
+        "command": null,
+        "parentPid": 50
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "process name lucid-engine"
+      }
+    },
+    {
+      "observed": {
+        "pid": 7,
+        "name": "lucid-engine",
+        "startedAt": null,
+        "command": null,
+        "parentPid": 1
+      },
+      "selfPid": 1,
+      "alive": [
+        1
+      ],
+      "holder": {
+        "kind": "ours",
+        "pid": 7,
+        "evidence": "process name lucid-engine"
+      }
+    },
+    {
+      "observed": {
+        "pid": 1,
+        "name": "lucid-engine",
+        "startedAt": null,
+        "command": null
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "unknown"
+      }
+    },
+    {
+      "observed": {
+        "pid": null,
+        "name": "lucid-engine",
+        "startedAt": null,
+        "command": null
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "unknown"
+      }
+    },
+    {
+      "observed": {
+        "pid": 0,
+        "name": "lucid-engine",
+        "startedAt": null,
+        "command": null
+      },
+      "selfPid": 1,
+      "alive": [],
+      "holder": {
+        "kind": "unknown"
+      }
+    }
+  ],
+  "reapSpec": [
+    {
+      "platform": "win32",
+      "pid": 42,
+      "spec": {
+        "cmd": "C:\\Windows\\System32\\taskkill.exe",
+        "args": [
+          "/PID",
+          "42",
+          "/T",
+          "/F"
+        ]
+      }
+    },
+    {
+      "platform": "linux",
+      "pid": 42,
+      "spec": null
+    },
+    {
+      "platform": "darwin",
+      "pid": 42,
+      "spec": null
+    }
+  ],
+  "dialog": [
+    {
+      "input": {
+        "port": 5319,
+        "productName": "LucidAgentIDE",
+        "observed": {
+          "pid": 7,
+          "name": "lucid-engine",
+          "startedAt": "Mon Sep  7 08:00:00 2026",
+          "command": "/x/lucid-engine"
+        },
+        "evidence": "process name lucid-engine"
+      },
+      "dialog": {
+        "title": "An older LucidAgentIDE engine is still running",
+        "message": "A LucidAgentIDE engine from a previous session (process 7 since Mon Sep  7 08:00:00 2026) is still holding port 5319. It was left behind when LucidAgentIDE closed unexpectedly, and any agent session it was running is already over. Stop it now so this LucidAgentIDE can start?",
+        "detail": "Identified as ours by process name lucid-engine.\n- PID: 7\n- Name: lucid-engine\n- Started: Mon Sep  7 08:00:00 2026\n- Command: /x/lucid-engine\n\nStop it and continue: ends that process and the omp session under it, then starts normally.\nQuit: leaves it running; end it yourself and relaunch LucidAgentIDE.",
+        "buttons": [
+          "Stop it and continue",
+          "Quit"
+        ],
+        "defaultId": 0,
+        "cancelId": 1
+      }
+    },
+    {
+      "input": {
+        "port": 5320,
+        "productName": "LucidCreator",
+        "observed": {
+          "pid": 8,
+          "name": null,
+          "startedAt": null,
+          "command": null
+        },
+        "evidence": "command x"
+      },
+      "dialog": {
+        "title": "An older LucidCreator engine is still running",
+        "message": "A LucidCreator engine from a previous session (process 8) is still holding port 5320. It was left behind when LucidCreator closed unexpectedly, and any agent session it was running is already over. Stop it now so this LucidCreator can start?",
+        "detail": "Identified as ours by command x.\n- PID: 8\n- Name: unknown\n- Started: unknown\n- Command: unknown\n\nStop it and continue: ends that process and the omp session under it, then starts normally.\nQuit: leaves it running; end it yourself and relaunch LucidCreator.",
+        "buttons": [
+          "Stop it and continue",
+          "Quit"
+        ],
+        "defaultId": 0,
+        "cancelId": 1
+      }
+    }
+  ]
+}

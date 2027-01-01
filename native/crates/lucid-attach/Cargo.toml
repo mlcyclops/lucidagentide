@@ -1,0 +1,17 @@
+[package]
+name = "lucid-attach"
+description = "Attachment kinds and Office text, folder browser, preview relay and Visualize artifact gate, ported from desktop/*.ts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = "1"
+getrandom = "0.4"
+lucid-base.workspace = true
+serde_json.workspace = true

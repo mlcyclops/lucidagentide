@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Desk app</title></head><body>
+<div id="app"></div>
+<script>
+const { ipcRenderer } = require('electron');
+ipcRenderer.invoke('load').then((t) => { document.getElementById('app').textContent = t; });
+</script>
+</body></html>

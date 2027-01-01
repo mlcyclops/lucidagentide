@@ -1,0 +1,69 @@
+[package]
+name = "lucid-app"
+description = "The LUCID desktop app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# Windows snapshot test settings; see the script.
+build = "../lucid-ui-kit/build.rs"
+
+[dependencies]
+lucid-base.workspace = true
+# The scripts and the key names of the agent's browser (src/agent_browser.rs).
+lucid-features.workspace = true
+lucid-policy.workspace = true
+lucid-relay-client.workspace = true
+lucid-ui.workspace = true
+lucid-webview.workspace = true
+lucid-api.workspace = true
+lucid-shell.workspace = true
+lucid-updater.workspace = true
+# The update loop keeps the schedule and the estimate (src/update.rs).
+lucid-workspace.workspace = true
+eframe.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+
+# The signals a session's end sends (src/session_end.rs).
+[target.'cfg(unix)'.dependencies]
+tokio = { workspace = true, features = ["rt", "signal"] }
+
+# macOS: the menu's Quit item asks like any close (src/mac_menu.rs). The versions winit has; no
+# crate of this workspace hands the menu out.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.2", features = ["NSNotification", "NSString", "NSThread"] }
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+rfd.workspace = true
+# The window message of a session's end, which winit passes on to nobody (src/session_end.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+winit = "0.30"
+
+[dev-dependencies]
+base64 = "0.22"
+egui_kittest.workspace = true
+lucid-ui-kit = { workspace = true, features = ["kittest"] }
+
+# The X error hook of the window's own toolkit (src/web.rs); the version eframe has.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = "0.30"
+
+# The core smoke test's own desktop (tests/core_smoke): all three are in the app's tree already.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+png.workspace = true
+x11rb = { version = "0.13", features = ["xtest"] }
+zbus = "5"
+
+[[test]]
+name = "core_smoke"
+path = "tests/core_smoke/main.rs"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,292 @@
+{
+  "kinds": [
+    [
+      "open",
+      "Opening the preview"
+    ],
+    [
+      "screenshot",
+      "Reviewing the preview"
+    ],
+    [
+      "inspect",
+      "Inspecting the preview"
+    ],
+    [
+      "act",
+      "Testing the preview"
+    ]
+  ],
+  "titles": [
+    {
+      "t": "preview_screenshot",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "preview_open: /tmp/app.html",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "preview_inspect",
+      "label": "Inspecting the preview",
+      "is": true
+    },
+    {
+      "t": "preview_click",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "preview_type",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "preview_fill",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "preview_press",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "preview_scroll",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "Taking a screenshot of the current preview",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "screenshot of the preview",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "Reviewing the preview",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "Inspecting the DOM of the preview",
+      "label": "Inspecting the preview",
+      "is": true
+    },
+    {
+      "t": "inspect the preview",
+      "label": "Inspecting the preview",
+      "is": true
+    },
+    {
+      "t": "inspecting the dom",
+      "label": "Inspecting the preview",
+      "is": true
+    },
+    {
+      "t": "Testing the UI",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "testing the preview",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "edit",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "bash: ls",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "write",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "Checking the rendered layout",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "Looking at the deck",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "Clicking the submit button",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "PREVIEW_SCREENSHOT",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "Preview_Open",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "xpreview_open",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview_opened",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview_open_",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "my_preview_open",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview-open",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview_clicker",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview_click2",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview_screenshot and preview_open",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "preview_open then preview_click",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "preview_inspect preview_screenshot",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "reviewing the preview of preview_open",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "épreview_open",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "épreview_opené",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "preview_opené",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "preview_open.",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "(preview_open)",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "preview_hover",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview_type_text",
+      "label": null,
+      "is": false
+    },
+    {
+      "t": "preview_scroll\n",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "\tpreview_open",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "screenshot of the previews",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "a screenshot of the preview",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "screenshot of the current preview",
+      "label": "Reviewing the preview",
+      "is": true
+    },
+    {
+      "t": "inspect the dom",
+      "label": "Inspecting the preview",
+      "is": true
+    },
+    {
+      "t": "inspecting the preview",
+      "label": "Inspecting the preview",
+      "is": true
+    },
+    {
+      "t": "testing the ui",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "Testing the Preview now",
+      "label": "Testing the preview",
+      "is": true
+    },
+    {
+      "t": "İpreview_open",
+      "label": "Opening the preview",
+      "is": true
+    },
+    {
+      "t": "PREVIEW_OPENK",
+      "label": null,
+      "is": false
+    }
+  ]
+}

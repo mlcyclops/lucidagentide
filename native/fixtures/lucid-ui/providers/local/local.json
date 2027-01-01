@@ -1,0 +1,1191 @@
+{
+ "normalize": [
+  {
+   "input": "glm-5.3-flash",
+   "output": "glm53flash"
+  },
+  {
+   "input": "zai-org/GLM-5.3-Flash-FP8",
+   "output": "glm53flash"
+  },
+  {
+   "input": "qwen3-coder:30b",
+   "output": "qwen3coder30b"
+  },
+  {
+   "input": "Qwen3-Coder-30B-A3B-Instruct",
+   "output": "qwen3coder30ba3binstruct"
+  },
+  {
+   "input": "meta-llama/Llama-3.3-70B",
+   "output": "llama3370b"
+  },
+  {
+   "input": "llama3.1:8b",
+   "output": "llama318b"
+  },
+  {
+   "input": "qwen",
+   "output": "qwen"
+  },
+  {
+   "input": "gemma-4:q4_k_m",
+   "output": "gemma4"
+  },
+  {
+   "input": "gpt-oss-120b-mlx-4bit",
+   "output": "gptoss120b"
+  },
+  {
+   "input": "amazon/ergo-1.0",
+   "output": "ergo10"
+  },
+  {
+   "input": "",
+   "output": ""
+  },
+  {
+   "input": "DeepSeek-V3.2-latest",
+   "output": "deepseekv32"
+  },
+  {
+   "input": "laguna_2.1_poolside-awq",
+   "output": "laguna21poolside"
+  }
+ ],
+ "presetFor": [
+  {
+   "input": "glm-5.3-flash",
+   "output": "glm-5.3-flash"
+  },
+  {
+   "input": "zai-org/GLM-5.3-Flash-FP8",
+   "output": "glm-5.3-flash"
+  },
+  {
+   "input": "qwen3-coder:30b",
+   "output": "qwen3-coder-30b"
+  },
+  {
+   "input": "Qwen3-Coder-30B-A3B-Instruct",
+   "output": "qwen3-coder-30b"
+  },
+  {
+   "input": "meta-llama/Llama-3.3-70B",
+   "output": "llama-3.3-70b-instruct"
+  },
+  {
+   "input": "llama3.1:8b",
+   "output": null
+  },
+  {
+   "input": "qwen",
+   "output": null
+  },
+  {
+   "input": "gemma-4:q4_k_m",
+   "output": "gemma-4"
+  },
+  {
+   "input": "gpt-oss-120b-mlx-4bit",
+   "output": "gpt-oss-120b"
+  },
+  {
+   "input": "amazon/ergo-1.0",
+   "output": "amazon/ergo-1.0"
+  },
+  {
+   "input": "",
+   "output": null
+  },
+  {
+   "input": "DeepSeek-V3.2-latest",
+   "output": "deepseek-v3.2"
+  },
+  {
+   "input": "laguna_2.1_poolside-awq",
+   "output": "laguna-2.1-poolside"
+  }
+ ],
+ "enrich": [
+  {
+   "input": {
+    "id": "glm-5.3-flash"
+   },
+   "output": {
+    "id": "glm-5.3-flash",
+    "name": "GLM-5.3-Flash",
+    "contextWindow": 524288,
+    "reasoning": true,
+    "compat": {
+     "thinkingFormat": "qwen-chat-template",
+     "reasoningContentField": "reasoning",
+     "supportsReasoningEffort": true
+    }
+   }
+  },
+  {
+   "input": {
+    "id": "zai-org/GLM-5.3-Flash-FP8"
+   },
+   "output": {
+    "id": "zai-org/GLM-5.3-Flash-FP8",
+    "name": "GLM-5.3-Flash",
+    "contextWindow": 524288,
+    "reasoning": true,
+    "compat": {
+     "thinkingFormat": "qwen-chat-template",
+     "reasoningContentField": "reasoning",
+     "supportsReasoningEffort": true
+    }
+   }
+  },
+  {
+   "input": {
+    "id": "qwen3-coder:30b"
+   },
+   "output": {
+    "id": "qwen3-coder:30b",
+    "name": "Qwen3 Coder 30B",
+    "contextWindow": 262144
+   }
+  },
+  {
+   "input": {
+    "id": "Qwen3-Coder-30B-A3B-Instruct"
+   },
+   "output": {
+    "id": "Qwen3-Coder-30B-A3B-Instruct",
+    "name": "Qwen3 Coder 30B",
+    "contextWindow": 262144
+   }
+  },
+  {
+   "input": {
+    "id": "meta-llama/Llama-3.3-70B"
+   },
+   "output": {
+    "id": "meta-llama/Llama-3.3-70B",
+    "name": "Llama 3.3 70B",
+    "contextWindow": 131072
+   }
+  },
+  {
+   "input": {
+    "id": "llama3.1:8b"
+   },
+   "output": {
+    "id": "llama3.1:8b",
+    "name": "llama3.1:8b"
+   }
+  },
+  {
+   "input": {
+    "id": "qwen"
+   },
+   "output": {
+    "id": "qwen",
+    "name": "qwen"
+   }
+  },
+  {
+   "input": {
+    "id": "gemma-4:q4_k_m"
+   },
+   "output": {
+    "id": "gemma-4:q4_k_m",
+    "name": "Gemma 4",
+    "contextWindow": 131072,
+    "vision": true
+   }
+  },
+  {
+   "input": {
+    "id": "gpt-oss-120b-mlx-4bit"
+   },
+   "output": {
+    "id": "gpt-oss-120b-mlx-4bit",
+    "name": "gpt-oss 120B",
+    "contextWindow": 131072,
+    "reasoning": true
+   }
+  },
+  {
+   "input": {
+    "id": "amazon/ergo-1.0"
+   },
+   "output": {
+    "id": "amazon/ergo-1.0",
+    "name": "Amazon Ergo 1.0",
+    "contextWindow": 1048576,
+    "maxTokens": 131072,
+    "reasoning": true
+   }
+  },
+  {
+   "input": {
+    "id": ""
+   },
+   "output": {
+    "id": "",
+    "name": ""
+   }
+  },
+  {
+   "input": {
+    "id": "DeepSeek-V3.2-latest"
+   },
+   "output": {
+    "id": "DeepSeek-V3.2-latest",
+    "name": "DeepSeek V3.2",
+    "contextWindow": 131072,
+    "reasoning": true
+   }
+  },
+  {
+   "input": {
+    "id": "laguna_2.1_poolside-awq"
+   },
+   "output": {
+    "id": "laguna_2.1_poolside-awq",
+    "name": "Laguna 2.1 (Poolside)",
+    "contextWindow": 262144,
+    "reasoning": true
+   }
+  },
+  {
+   "input": {
+    "id": "glm-5.3-flash",
+    "contextWindow": 4096,
+    "name": "  "
+   },
+   "output": {
+    "id": "glm-5.3-flash",
+    "contextWindow": 4096,
+    "name": "GLM-5.3-Flash",
+    "reasoning": true,
+    "compat": {
+     "thinkingFormat": "qwen-chat-template",
+     "reasoningContentField": "reasoning",
+     "supportsReasoningEffort": true
+    }
+   }
+  },
+  {
+   "input": {
+    "id": "amazon/ergo-1.0",
+    "maxTokens": 10,
+    "name": "Mine"
+   },
+   "output": {
+    "id": "amazon/ergo-1.0",
+    "maxTokens": 10,
+    "name": "Mine",
+    "contextWindow": 1048576,
+    "reasoning": true
+   }
+  }
+ ],
+ "ctxField": [
+  {
+   "input": "",
+   "output": {}
+  },
+  {
+   "input": "  ",
+   "output": {}
+  },
+  {
+   "input": "131,072",
+   "output": {
+    "value": 131072
+   }
+  },
+  {
+   "input": "8",
+   "output": {
+    "error": "context window must be a whole number of tokens from 1024 to 100000000"
+   }
+  },
+  {
+   "input": "1024",
+   "output": {
+    "value": 1024
+   }
+  },
+  {
+   "input": "1023",
+   "output": {
+    "error": "context window must be a whole number of tokens from 1024 to 100000000"
+   }
+  },
+  {
+   "input": "100000000",
+   "output": {
+    "value": 100000000
+   }
+  },
+  {
+   "input": "100000001",
+   "output": {
+    "error": "context window must be a whole number of tokens from 1024 to 100000000"
+   }
+  },
+  {
+   "input": "12.5",
+   "output": {
+    "error": "context window must be a whole number of tokens from 1024 to 100000000"
+   }
+  },
+  {
+   "input": "-5",
+   "output": {
+    "error": "context window must be a whole number of tokens from 1024 to 100000000"
+   }
+  },
+  {
+   "input": "1_000_000",
+   "output": {
+    "value": 1000000
+   }
+  },
+  {
+   "input": "abc",
+   "output": {
+    "error": "context window must be a whole number of tokens from 1024 to 100000000"
+   }
+  },
+  {
+   "input": "99999999999999999999",
+   "output": {
+    "error": "context window must be a whole number of tokens from 1024 to 100000000"
+   }
+  }
+ ],
+ "ctxValue": [
+  {
+   "input": [],
+   "output": ""
+  },
+  {
+   "input": [
+    {
+     "id": "a"
+    }
+   ],
+   "output": ""
+  },
+  {
+   "input": [
+    {
+     "id": "a",
+     "contextWindow": 8192
+    },
+    {
+     "id": "b",
+     "contextWindow": 4096
+    }
+   ],
+   "output": "4096"
+  },
+  {
+   "input": [
+    {
+     "id": "a",
+     "contextWindow": 512
+    },
+    {
+     "id": "b",
+     "contextWindow": 8192
+    }
+   ],
+   "output": ""
+  },
+  {
+   "input": [
+    {
+     "id": "a",
+     "contextWindow": 0
+    }
+   ],
+   "output": ""
+  }
+ ],
+ "drafts": [
+  {
+   "input": {
+    "name": "Box",
+    "baseUrl": "http://localhost:11434/v1",
+    "auth": "none",
+    "models": "llama3.1:8b, gemma3:12b"
+   },
+   "output": {
+    "def": {
+     "id": "lp_box_loyw3v28",
+     "name": "Box",
+     "ompProvider": "box",
+     "baseUrl": "http://localhost:11434/v1",
+     "api": "openai-completions",
+     "authKind": "none",
+     "zone": "internal",
+     "models": [
+      {
+       "id": "llama3.1:8b",
+       "name": "llama3.1:8b"
+      },
+      {
+       "id": "gemma3:12b",
+       "name": "gemma3:12b"
+      }
+     ],
+     "enabled": true,
+     "createdAt": 1700000000000,
+     "updatedAt": 1700000000000
+    },
+    "errors": [],
+    "needsKey": false
+   }
+  },
+  {
+   "input": {
+    "name": "  Gateway  ",
+    "baseUrl": " https://gw.lan/v1 ",
+    "auth": "bearer",
+    "models": "zai-org/GLM-5.3-Flash-FP8\nqwen3-coder:30b,,",
+    "contextWindow": "131,072"
+   },
+   "output": {
+    "def": {
+     "id": "lp_gateway_loyw3v28",
+     "name": "Gateway",
+     "ompProvider": "gateway",
+     "baseUrl": "https://gw.lan/v1",
+     "api": "openai-completions",
+     "authKind": "bearer",
+     "zone": "internal",
+     "models": [
+      {
+       "id": "zai-org/GLM-5.3-Flash-FP8",
+       "contextWindow": 131072,
+       "name": "GLM-5.3-Flash",
+       "reasoning": true,
+       "compat": {
+        "thinkingFormat": "qwen-chat-template",
+        "reasoningContentField": "reasoning",
+        "supportsReasoningEffort": true
+       }
+      },
+      {
+       "id": "qwen3-coder:30b",
+       "contextWindow": 131072,
+       "name": "Qwen3 Coder 30B"
+      }
+     ],
+     "enabled": true,
+     "createdAt": 1700000000000,
+     "updatedAt": 1700000000000
+    },
+    "errors": [],
+    "needsKey": true
+   }
+  },
+  {
+   "input": {
+    "name": "OpenAI",
+    "baseUrl": "http://x/v1",
+    "auth": "none",
+    "models": "m"
+   },
+   "output": {
+    "errors": [
+     "provider id \"openai\" is reserved for a built-in provider"
+    ],
+    "needsKey": false
+   }
+  },
+  {
+   "input": {
+    "name": "AskSage Box",
+    "baseUrl": "http://x/v1",
+    "auth": "none",
+    "models": "m"
+   },
+   "output": {
+    "errors": [
+     "provider id \"asksage_box\" is reserved: ids starting with \"asksage\" mean the AskSage gov gateway"
+    ],
+    "needsKey": false
+   }
+  },
+  {
+   "input": {
+    "name": "",
+    "baseUrl": "localhost:11434",
+    "auth": "weird",
+    "models": ""
+   },
+   "output": {
+    "errors": [
+     "name is required",
+     "base URL must be a valid http(s):// URL",
+     "at least one model is required"
+    ],
+    "needsKey": false
+   }
+  },
+  {
+   "input": {
+    "name": "Ctx",
+    "baseUrl": "http://x/v1",
+    "auth": "apikey",
+    "models": "m",
+    "contextWindow": "8"
+   },
+   "output": {
+    "errors": [
+     "context window must be a whole number of tokens from 1024 to 100000000"
+    ],
+    "needsKey": true
+   }
+  },
+  {
+   "input": {
+    "name": "Dup",
+    "baseUrl": "ftp://x/v1",
+    "auth": "none",
+    "models": "a, a"
+   },
+   "output": {
+    "errors": [
+     "base URL must be a valid http(s):// URL",
+     "duplicate model id \"a\""
+    ],
+    "needsKey": false
+   }
+  },
+  {
+   "input": {
+    "name": "Encl",
+    "baseUrl": "http://x/v1",
+    "auth": "none",
+    "models": "m",
+    "external": true,
+    "enclave": true
+   },
+   "output": {
+    "errors": [
+     "a DGX enclave host is internal: a public-internet (external) endpoint cannot be marked as an enclave host"
+    ],
+    "needsKey": false
+   }
+  },
+  {
+   "input": {
+    "name": "Ok Encl",
+    "baseUrl": "HTTP://Box.Local:8000/v1",
+    "auth": "basic",
+    "models": "gemma-4",
+    "enclave": true,
+    "contextWindow": " 32 768 "
+   },
+   "output": {
+    "def": {
+     "id": "lp_ok_encl_loyw3v28",
+     "name": "Ok Encl",
+     "ompProvider": "ok_encl",
+     "baseUrl": "HTTP://Box.Local:8000/v1",
+     "api": "openai-completions",
+     "authKind": "basic",
+     "zone": "internal",
+     "enclave": true,
+     "models": [
+      {
+       "id": "gemma-4",
+       "contextWindow": 32768,
+       "name": "Gemma 4",
+       "vision": true
+      }
+     ],
+     "enabled": true,
+     "createdAt": 1700000000000,
+     "updatedAt": 1700000000000
+    },
+    "errors": [],
+    "needsKey": true
+   }
+  },
+  {
+   "input": {
+    "name": "!!!",
+    "baseUrl": "http://",
+    "auth": "none",
+    "models": "m"
+   },
+   "output": {
+    "errors": [
+     "base URL must be a valid http(s):// URL"
+    ],
+    "needsKey": false
+   }
+  }
+ ],
+ "providers": [
+  {
+   "input": {
+    "id": "lp_box_1",
+    "name": "Box",
+    "ompProvider": "box",
+    "baseUrl": "http://10.0.0.5:8000/v1",
+    "api": "openai-completions",
+    "authKind": "none",
+    "zone": "internal",
+    "models": [
+     {
+      "id": "llama3.1:8b"
+     }
+    ],
+    "enabled": true,
+    "createdAt": 1,
+    "updatedAt": 1
+   },
+   "status": {
+    "label": "open · no key",
+    "tone": "ok"
+   },
+   "sub": "http://10.0.0.5:8000/v1 · 1 model · llama3.1:8b · 1 on default 8K ctx"
+  },
+  {
+   "input": {
+    "id": "lp_dgx_2",
+    "name": "DGX Spark with a rather long name that ellipsizes",
+    "ompProvider": "box",
+    "baseUrl": "http://10.0.0.5:8000/v1",
+    "api": "openai-completions",
+    "authKind": "bearer",
+    "zone": "internal",
+    "models": [
+     {
+      "id": "glm-5.3-flash",
+      "contextWindow": 524288
+     },
+     {
+      "id": "a"
+     },
+     {
+      "id": "b",
+      "contextWindow": 9000
+     },
+     {
+      "id": "c"
+     }
+    ],
+    "enabled": true,
+    "createdAt": 1,
+    "updatedAt": 1,
+    "vaultRef": "lpkey_lp_dgx_2",
+    "enclave": true
+   },
+   "status": {
+    "label": "key in vault",
+    "tone": "ok"
+   },
+   "sub": "http://10.0.0.5:8000/v1 · 4 models · glm-5.3-flash, a, b … · 2 on default 8K ctx"
+  },
+  {
+   "input": {
+    "id": "lp_ext_3",
+    "name": "Ext",
+    "ompProvider": "box",
+    "baseUrl": "http://10.0.0.5:8000/v1",
+    "api": "openai-completions",
+    "authKind": "apikey",
+    "zone": "external",
+    "models": [],
+    "enabled": true,
+    "createdAt": 1,
+    "updatedAt": 1,
+    "vaultRef": "missing_ref"
+   },
+   "status": {
+    "label": "needs a key",
+    "tone": "warn"
+   },
+   "sub": "http://10.0.0.5:8000/v1 · 0 models"
+  },
+  {
+   "input": {
+    "id": "lp_one_4",
+    "name": "One",
+    "ompProvider": "box",
+    "baseUrl": "http://10.0.0.5:8000/v1",
+    "api": "openai-completions",
+    "authKind": "bearer",
+    "zone": "internal",
+    "models": [
+     {
+      "id": "x<y",
+      "contextWindow": 8192
+     },
+     {
+      "id": "z"
+     }
+    ],
+    "enabled": true,
+    "createdAt": 1,
+    "updatedAt": 1
+   },
+   "status": {
+    "label": "needs a key",
+    "tone": "warn"
+   },
+   "sub": "http://10.0.0.5:8000/v1 · 2 models · x<y, z · 1 on default 8K ctx"
+  }
+ ],
+ "vaultRefs": [
+  "lpkey_lp_dgx_2"
+ ],
+ "windows": [
+  {
+   "input": {
+    "setting": "auto",
+    "model": "glm-5.3-flash",
+    "contextTokens": 524288,
+    "window": {
+     "thresholdKb": 32
+    }
+   },
+   "summary": "glm-5.3-flash has a 524,288 token context window, so it gets 32 KB.",
+   "options": [
+    "Automatic (sized to the model)",
+    "omp default (50 KB)",
+    "2 KB (about 512 tokens)",
+    "4 KB (about 1,024 tokens)",
+    "8 KB (about 2,048 tokens)",
+    "16 KB (about 4,096 tokens)",
+    "32 KB (about 8,192 tokens)"
+   ],
+   "selected": [
+    "auto"
+   ]
+  },
+  {
+   "input": {
+    "setting": "auto",
+    "model": "claude",
+    "contextTokens": null,
+    "window": null
+   },
+   "summary": "claude is not a local provider model, so it gets 50 KB (omp's default).",
+   "options": [
+    "Automatic (sized to the model)",
+    "omp default (50 KB)",
+    "2 KB (about 512 tokens)",
+    "4 KB (about 1,024 tokens)",
+    "8 KB (about 2,048 tokens)",
+    "16 KB (about 4,096 tokens)",
+    "32 KB (about 8,192 tokens)"
+   ],
+   "selected": [
+    "auto"
+   ]
+  },
+  {
+   "input": {
+    "setting": "auto",
+    "model": "",
+    "contextTokens": null,
+    "window": null
+   },
+   "summary": "No local model is selected, so the window is 50 KB (omp's default).",
+   "options": [
+    "Automatic (sized to the model)",
+    "omp default (50 KB)",
+    "2 KB (about 512 tokens)",
+    "4 KB (about 1,024 tokens)",
+    "8 KB (about 2,048 tokens)",
+    "16 KB (about 4,096 tokens)",
+    "32 KB (about 8,192 tokens)"
+   ],
+   "selected": [
+    "auto"
+   ]
+  },
+  {
+   "input": {
+    "setting": "omp",
+    "model": "m",
+    "contextTokens": 8192,
+    "window": null
+   },
+   "summary": "Every model gets omp's default of 50 KB.",
+   "options": [
+    "Automatic (sized to the model)",
+    "omp default (50 KB)",
+    "2 KB (about 512 tokens)",
+    "4 KB (about 1,024 tokens)",
+    "8 KB (about 2,048 tokens)",
+    "16 KB (about 4,096 tokens)",
+    "32 KB (about 8,192 tokens)"
+   ],
+   "selected": [
+    "omp"
+   ]
+  },
+  {
+   "input": {
+    "setting": 8,
+    "model": "m",
+    "contextTokens": 8192,
+    "window": {
+     "thresholdKb": 8
+    }
+   },
+   "summary": "Every model gets 8 KB.",
+   "options": [
+    "Automatic (sized to the model)",
+    "omp default (50 KB)",
+    "2 KB (about 512 tokens)",
+    "4 KB (about 1,024 tokens)",
+    "8 KB (about 2,048 tokens)",
+    "16 KB (about 4,096 tokens)",
+    "32 KB (about 8,192 tokens)"
+   ],
+   "selected": [
+    "8"
+   ]
+  },
+  {
+   "input": {
+    "setting": 12,
+    "model": "m",
+    "contextTokens": null,
+    "window": {
+     "thresholdKb": 12
+    }
+   },
+   "summary": "Every model gets 12 KB.",
+   "options": [
+    "Automatic (sized to the model)",
+    "omp default (50 KB)",
+    "2 KB (about 512 tokens)",
+    "4 KB (about 1,024 tokens)",
+    "8 KB (about 2,048 tokens)",
+    "12 KB (about 3,072 tokens)",
+    "16 KB (about 4,096 tokens)",
+    "32 KB (about 8,192 tokens)"
+   ],
+   "selected": [
+    "12"
+   ]
+  }
+ ],
+ "endpoints": {
+  "listing": {
+   "endpoints": [
+    {
+     "kind": "lucid-model-endpoint",
+     "version": 1,
+     "id": "a",
+     "label": "Endpoint a",
+     "engine": "vllm",
+     "baseUrl": "http://a.lan:8000/v1",
+     "zone": "internal",
+     "auth": {
+      "kind": "none"
+     },
+     "models": [
+      {
+       "id": "m1",
+       "contextWindow": 131072
+      }
+     ]
+    },
+    {
+     "kind": "lucid-model-endpoint",
+     "version": 1,
+     "id": "b",
+     "label": "Endpoint b",
+     "engine": "vllm",
+     "baseUrl": "http://b.lan:8000/v1",
+     "zone": "internal",
+     "auth": {
+      "kind": "bearer",
+      "credentialName": "DGX_KEY"
+     },
+     "models": [
+      {
+       "id": "m1",
+       "contextWindow": 8192
+      },
+      {
+       "id": "m2",
+       "contextWindow": 131072
+      },
+      {
+       "id": "m3"
+      },
+      {
+       "id": "m4"
+      }
+     ]
+    },
+    {
+     "kind": "lucid-model-endpoint",
+     "version": 1,
+     "id": "c",
+     "label": "Endpoint c",
+     "engine": "vllm",
+     "baseUrl": "http://c.lan:8000/v1",
+     "zone": "internal",
+     "auth": {
+      "kind": "apikey",
+      "credentialName": "LPKEY_STORED"
+     },
+     "models": [
+      {
+       "id": "m1"
+      }
+     ]
+    },
+    {
+     "kind": "lucid-model-endpoint",
+     "version": 1,
+     "id": "d",
+     "label": "Endpoint d",
+     "engine": "vllm",
+     "baseUrl": "http://d.lan:8000/v1",
+     "zone": "internal",
+     "auth": {
+      "kind": "none"
+     },
+     "models": [
+      {
+       "id": "m1",
+       "contextWindow": 131072
+      }
+     ]
+    },
+    {
+     "kind": "lucid-model-endpoint",
+     "version": 1,
+     "id": "e",
+     "label": "Endpoint e",
+     "engine": "vllm",
+     "baseUrl": "http://e.lan:8000/v1",
+     "zone": "internal",
+     "auth": {
+      "kind": "none"
+     },
+     "models": []
+    }
+   ],
+   "rejects": [
+    {
+     "file": "bad.json",
+     "reason": "not JSON"
+    }
+   ],
+   "overflow": 0,
+   "reviews": [
+    {
+     "id": "a",
+     "origin": "http://10.0.0.9:8000",
+     "host": "localhost:8000",
+     "hostClass": "loopback",
+     "vaultRef": "",
+     "confirm": [],
+     "action": "added",
+     "provider": {
+      "id": "lp_a",
+      "name": "Saved A"
+     }
+    },
+    {
+     "id": "b",
+     "origin": "https://203.0.113.5",
+     "host": "203.0.113.5",
+     "hostClass": "public",
+     "vaultRef": "DGX_KEY",
+     "confirm": [
+      "the host is public",
+      "DGX_KEY is already stored"
+     ],
+     "action": "add"
+    },
+    {
+     "id": "c",
+     "origin": "http://10.0.0.9:8000",
+     "host": "169.254.1.1",
+     "hostClass": "link-local",
+     "vaultRef": "LPKEY_STORED",
+     "confirm": [
+      "rebind"
+     ],
+     "action": "update",
+     "provider": {
+      "id": "lp_c",
+      "name": "Saved C"
+     }
+    },
+    {
+     "id": "e",
+     "origin": "http://10.0.0.9:8000",
+     "host": "10.0.0.9:8000",
+     "hostClass": "private",
+     "vaultRef": "",
+     "confirm": [],
+     "action": "add"
+    }
+   ]
+  },
+  "vaultRefs": [
+   "LPKEY_STORED"
+  ],
+  "names": [
+   "Endpoint a",
+   "Endpoint b",
+   "Endpoint c",
+   "Endpoint e"
+  ],
+  "hostTips": [
+   "localhost:8000: this machine",
+   "203.0.113.5: not this machine or a private-network address",
+   "169.254.1.1: a link-local address",
+   "10.0.0.9:8000: a private-network address"
+  ],
+  "subs": [
+   "no key · http://a.lan:8000/v1 · 1 model · m1 · 131,072 token context",
+   "sends vault entry DGX_KEY (not stored yet) · http://b.lan:8000/v1 · 4 models · m1, m2, m3 … · 8,192 to 131,072 token context",
+   "sends vault entry LPKEY_STORED · http://c.lan:8000/v1 · 1 model · m1 · context window not declared",
+   "no key · http://e.lan:8000/v1 · 0 models ·  · context window not declared"
+  ],
+  "confirms": [
+   null,
+   "Add sends this provider's requests and the key in vault entry DGX_KEY to https://203.0.113.5. Confirm only if you know this host. LUCID asks because the host is public; DGX_KEY is already stored.",
+   "Update sends this provider's requests and the key in vault entry LPKEY_STORED to http://10.0.0.9:8000. Confirm only if you know this host. LUCID asks because rebind.",
+   null
+  ],
+  "notes": [
+   "Model endpoint files in ~/.omp/model_endpoints, written by the Private AI Platform or by any program on this machine. Check the host before you add one: Add puts its models in the picker and sends the key in the vault entry it names to that host.",
+   "Add sends this provider's requests and the key in vault entry DGX_KEY to https://203.0.113.5. Confirm only if you know this host. LUCID asks because the host is public; DGX_KEY is already stored.",
+   "Update sends this provider's requests and the key in vault entry LPKEY_STORED to http://10.0.0.9:8000. Confirm only if you know this host. LUCID asks because rebind.",
+   "Skipped 1 endpoint file: bad.json (not JSON)."
+  ],
+  "skipped": [
+   null,
+   "Skipped 2 endpoint files: a.json (x); b.json (y). 1 more endpoint file was not read: LUCID reads a bounded number per scan.",
+   "3 more endpoint files were not read: LUCID reads a bounded number per scan."
+  ],
+  "empty": ""
+ },
+ "chips": {
+  "labels": [
+   "GLM · GLM-5.3-Flash",
+   "Poolside · Laguna 2.1 (Poolside)",
+   "Gemma · Gemma 4",
+   "Qwen · Qwen 3.8",
+   "gpt-oss · gpt-oss 120B",
+   "DeepSeek · DeepSeek V3.2",
+   "Qwen · Qwen3 Coder 30B",
+   "Llama · Llama 3.3 70B",
+   "Amazon · Amazon Ergo 1.0"
+  ],
+  "tips": [
+   "GLM-5.3-Flash|flash MoE · reasoning · 512K ctx. Zhipu GLM served by vLLM. Carries the chat-template thinking wire format that a LAN endpoint cannot advertise.",
+   "Laguna 2.1 (Poolside)|large coder · reasoning · 256K ctx. Poolside's coding model - point at your self-hosted Laguna endpoint.",
+   "Gemma 4|multimodal · vision · 128K ctx. Google Gemma - multimodal, efficient, strong open weights.",
+   "Qwen 3.8|large · reasoning · 256K ctx. Alibaba Qwen - strong multilingual + tool use.",
+   "gpt-oss 120B|~120B MoE · reasoning · 128K ctx. OpenAI open-weight 120B - needs the M3 Ultra's large unified memory.",
+   "DeepSeek V3.2|~671B MoE · reasoning · 128K ctx. Large MoE - run a quant that fits your memory budget.",
+   "Qwen3 Coder 30B|~30B · 256K ctx. Compact coder - comfortable on the DGX Spark.",
+   "Llama 3.3 70B|~70B · 128K ctx. Meta Llama - solid general-purpose baseline.",
+   "Amazon Ergo 1.0|hosted via OpenRouter · reasoning · 1M ctx. Runs on OpenRouter, not on your hardware. Set the base URL to https://openrouter.ai/api/v1, tick the public-internet box, paste an OpenRouter key, and name the provider something other than OpenRouter (for example Amazon Ergo) so your built-in OpenRouter login is untouched."
+  ]
+ },
+ "discovered": {
+  "def": {
+   "id": "lp_dgx_2",
+   "name": "DGX Spark with a rather long name that ellipsizes",
+   "ompProvider": "box",
+   "baseUrl": "http://10.0.0.5:8000/v1",
+   "api": "openai-completions",
+   "authKind": "bearer",
+   "zone": "internal",
+   "models": [
+    {
+     "id": "glm-5.3-flash",
+     "contextWindow": 524288
+    },
+    {
+     "id": "a"
+    },
+    {
+     "id": "b",
+     "contextWindow": 9000
+    },
+    {
+     "id": "c"
+    }
+   ],
+   "enabled": true,
+   "createdAt": 1,
+   "updatedAt": 1,
+   "vaultRef": "lpkey_lp_dgx_2",
+   "enclave": true
+  },
+  "input": [
+   {
+    "id": "zai-org/GLM-5.3-Flash-FP8",
+    "contextWindow": 262144
+   },
+   {
+    "id": "new-model"
+   }
+  ],
+  "output": {
+   "def": {
+    "id": "lp_dgx_2",
+    "name": "DGX Spark with a rather long name that ellipsizes",
+    "ompProvider": "box",
+    "baseUrl": "http://10.0.0.5:8000/v1",
+    "api": "openai-completions",
+    "authKind": "bearer",
+    "zone": "internal",
+    "models": [
+     {
+      "id": "zai-org/GLM-5.3-Flash-FP8",
+      "contextWindow": 262144,
+      "name": "GLM-5.3-Flash",
+      "reasoning": true,
+      "compat": {
+       "thinkingFormat": "qwen-chat-template",
+       "reasoningContentField": "reasoning",
+       "supportsReasoningEffort": true
+      }
+     },
+     {
+      "id": "new-model",
+      "name": "new-model"
+     }
+    ],
+    "enabled": true,
+    "createdAt": 1,
+    "updatedAt": 1700000000000,
+    "vaultRef": "lpkey_lp_dgx_2",
+    "enclave": true
+   },
+   "added": [
+    "zai-org/GLM-5.3-Flash-FP8",
+    "new-model"
+   ],
+   "removed": [
+    "glm-5.3-flash",
+    "a",
+    "b",
+    "c"
+   ]
+  },
+  "emptyUnchanged": true,
+  "field": "zai-org/GLM-5.3-Flash-FP8, new-model"
+ }
+}

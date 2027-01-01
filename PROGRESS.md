@@ -7256,6 +7256,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **stubbed:** nothing.
 - **next:** nothing planned.
 
+## P-TUI.1: `lucid tui` attaches to the engine (ADR-0868)
+- **shipped (2026-12-26):** the terminal agent gets the engine-backed tools (knowledge, fleet, check-in, traces, memory) on its own channel key, never the agent token; one shared master extension list; `--no-engine` keeps the old launch; `make demo-P-TUI.1`.
+- **stubbed:** request_secret and sandbox_grant stay GUI-only; the beat is not sent from the terminal.
+- **next:** a secret dialog that does not need a master turn, so request_secret can reach the terminal.
 ## P-ASKLUCID.EDGE2: a docked Ask Lucid leaves the dialogs their buttons (#891, ADR-0807)
 - **shipped (2026-12-27):** a dialog opens beside a docked Ask Lucid, on the right and at the bottom, as Settings and the Fleet Orbit already do; the About and boot screens lie above him and keep the window; `make demo-P-ASKLUCID.EDGE2`.
 - **stubbed:** nothing.
@@ -7314,3 +7318,80 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** Browser permissions show the real website and honor saved approvals; Main fits a roughly 400px laptop split without removing the drawers.
 - **stubbed:** nothing in the browser or layout fixes.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
+
+## UX: menus, toasts, focus and right-click in the Rust app
+- **shipped:** Menus open over Ask Lucid and the docks; toasts stay below header rows and wait while the welcome is up; Settings and Session Share give focus back; text fields have a right-click menu; docked Ask Lucid leaves the chat usable at 940x600.
+- **stubbed:** the read-only "whole request" field of an approval has no right-click menu.
+- **next:** a real-desktop check with a window manager.
+- shipped (fix/ux-web): Preview stays painted after being hidden and lays out a page loaded after it was closed, Escape in the video player, zoom in the "..." menu when narrow, a note for a link beside the page, no white slab around a picture, staged Fleet prompt named at close, notification row, side columns fold at large text zoom, code buttons and headings uncovered.
+- stubbed: nothing. Escape does not close Preview, as in the old window (which closes it only over Visualize, not ported).
+- next: owner review of fix/ux-web on a real desktop.
+- shipped (feat/updater): the Rust app updates itself: new crate `lucid-updater` (https feed of GitHub or a mirror, resumable download checked by size and sha512, Authenticode publisher check, NSIS and AppImage install), the loop in `lucid-app` (4 h and after sleep, Later, agents held or stopped, way back after a bad version), `docs/parity/updates.md`.
+- stubbed: macOS, MSI, deb, rpm and folder installs are told how to update and install nothing; no macOS Help menu item; no differential download; CPU load is not read for the estimate. No real release was installed: the feed tests run against a local server.
+- next: a real upgrade on Windows and an AppImage from a published or mirrored release of two versions.
+
+## Engine: restarts, sign-ins and refused prompts
+- **shipped:** An account switched twice, or while the agent starts, keeps the chat's session, mode and model; a model that cannot be set again is named in the chat; Bedrock, Vertex and Azure sign-ins let a prompt out; a refused prompt shows its reason and comes back to the composer; a click on a page's own section never leaves the preview.
+- **stubbed:** a `.env` file in the workspace that only omp reads is not looked at for a sign-in.
+- **next:** the Rust chat shows the reason of a refused attachment, not the "still busy" text.
+
+## Rust updater: review findings
+- **shipped:** a withdrawn release gives way to the one the feed names; an AppImage is replaced only when LUCID runs from it, and the old one comes back when the new one does not start; a user who goes back is told once and left alone; notices say why an install failed; SOCKS proxies work.
+- **stubbed:** a republished version with another hash keeps the card's file until the next start; macOS, MSI, deb and rpm still install by hand.
+- **next:** the preview check by package channel once the installers branch is in; installs by hand on Windows and from a real AppImage.
+## Rust engine: settings and the vault (P-RUST.SETTINGS, ADR-0872)
+- **shipped:** `lucid-engine-rs` answers and owns the group `settings` and the vault's routes; the TypeScript engine behind it sends its changes; a held file on Windows is tried again and a failed save keeps the old file; several LUCIDs change one settings file in turn, and an agent that missed a change gets it later.
+- **stubbed:** nine requests stay with TypeScript (Headroom, the AskSage lists and persona, the limits probe, the test of own model servers).
+- **next:** the chat's groups read settings and keys in Rust; Headroom and the AskSage lists move with them.
+
+## Rust engine: saved sessions (stage 4, group `history`)
+- **shipped:** `lucid-engine-rs` answers 11 session routes (list, search, transcript, timeline, restore, ingest sweep, export, import, transfer); standing answers of the exec and network prompts are saved under one lock in both engines.
+- **stubbed:** archive, delete, archive-now, archive-policy, subagents and session-mode stay with TypeScript, which holds the running chats; the Rust agent turn still saves an "always" answer without the lock.
+- **next:** move archive and delete with the chat; `agent_turn/rule.rs` takes `update_exec` and denies when it fails.
+
+## Rust engine: saved sessions, review fixes (stage 4, group `history`)
+- **shipped:** a session file that can't be read is listed as such and never counted as damaged; both windows say why a damaged or unreadable row does not open; an export names what it left out; 18,000 sessions list, search and open as fast as in TypeScript.
+- **stubbed:** restoring an archived session in the TypeScript engine still reads every head in the sessions folder first (under 1 s at 18,000).
+- **next:** move archive and delete with the chat.
+## Engine: groups with nothing in their way move to Rust
+- **shipped:** fleet boards, folder list, goal reads, code graph, system reads, store sign-in and the commit panel's status and commit are answered by `lucid-engine-rs`, each in a group of its own (`native/crates/lucid-engine/PORTING.md`); the TypeScript engine still answers all of them under `LUCID_ENGINE_DIRECT=1`.
+- **stubbed:** build-info and net-status stay in TypeScript (no version of one source, no HTTPS client in Rust), as do the routes of `assist` that need a model answer; renewing the store sign-in, the symbol graph and the commit draft are lent to it.
+- **next:** a TLS client for the Rust engine, or leave net-status and the sign-in renewal where they are.
+## Rust updater: after the installers, and two routes on its HTTPS client
+- **shipped:** installers merged, one version from `desktop/version.ts`; a preview checks no feed; a Setup install beside an MSI installs nothing by itself; `/api/net-status` and the store sign-in renewal are answered by `lucid-engine-rs`.
+- **stubbed:** feed file names are checked against the package sources, not against a downloaded package run; `/api/net-status` without a model is lent to the TypeScript engine.
+- **next:** installs by hand on Windows (Setup over a running app, beside an MSI) and from a real AppImage; a SOCKS proxy with a real mirror.
+- **shipped:** the `history` and `settings` groups are merged on `feat/history-engine` and pass a full Windows run; on Windows a project outside home now gets the same session folder name as in TypeScript, and a held session file is named as in use.
+- **stubbed:** restoring an archived chat still reads every head under the sessions root first, because looking in the archive first would answer differently when both folders hold the id.
+- **next:** the head opens the pull request into `staging/rust-integration`.
+- **shipped:** on `fix/app-2701` the approval fixes (debugger and other program starters, the card's text, a guest's note, policy read at every question), the settings guard and the folder and file fixes are merged onto staging, with Rust twins where Rust already answers (`lucid-policy`, `lucid-session`, `lucid-features`, `lucid-models`, `lucid-webview`).
+- **stubbed:** the clone, export, trust-note, preview-start and import fixes have no Rust twin because staging's Rust does not answer them; `lucid acp`, `lucid tui` and built agents (`omp -p`) do not get the shell-rules overlay.
+- **next:** after `feat/center-engine` is in staging, merge staging into `fix/app-2701`, take staging's side in the six shared folder and file sources, and open the pull request.
+- **shipped:** on `feat/center-engine` the editor, network rules, workspace, preview files, sign-in (seven routes), attachments and Agent Builder file routes are answered by `lucid-engine-rs`, 44 routes out of `center`, each compared with TypeScript; a clone no longer removes a folder that holds something and is no repository, in either engine.
+- **stubbed:** the other sign-in routes, image edit, the browser relay, preview `serve`, the tool catalog, the n8n push and the fleet goal stay in TypeScript (they need omp, an HTTPS client, or state held in that engine); `real_engine`, `real_reports` and `real_voice` fail on the base branch too.
+- **next:** the head reviews the branch and opens the pull request into `staging/rust-integration`.
+- **shipped:** on `feat/center-engine`, review fixes in both engines (agent spec text scan, clone, editor save by replacing the file, sign-out report, app launch variables) and one command for all live tests (`bun tools/live_tests.ts`); full Windows run green at 5a2c411c1.
+- **stubbed:** the other sign-in routes stay in TypeScript; nothing in CI runs the live tests.
+- **next:** the head opens the pull request into `staging/rust-integration` and runs `bun tools/live_tests.ts` before the merge.
+- [CenterEngine t-3] shipped: RevCenter2 fixes in both engines (links with .., second names, ACLs and attributes on save; clone login as typed; credential names kept from launched apps); Preview starts apps again.
+- [CenterEngine t-3] stubbed: macOS ACL check is compiled and linted only, not run.
+- [CenterEngine t-3] next: part 2 on feat/center-engine-2 (agent import history, lent route methods, knowledge, personal, assist and sharing routes).
+- [StagingFixes t-2] shipped: on `fix/app-2701`, feat/center-engine and staging merged; approval and settings fixes reach the routes Rust answers; a failed clone shows its whole message; RevApp's review findings fixed in both engines.
+- [StagingFixes t-2] stubbed: the Rust approval card does not say that a rule was set aside; a sub-agent is refused, not asked, where a user's or project's rule makes omp ask.
+- [StagingFixes t-2] next: the head opens the pull request into `staging/rust-integration`.
+- [CenterEngine t-3] shipped: an agent import keeps the user's earlier version; other methods of lent paths reach the engine; 13 read and Meeting Hub routes answered by the front door.
+- [CenterEngine t-3] stubbed: sign-in remainder, knowledge, personal, assist and sharing stay with TypeScript (state or model calls held by that engine).
+- [CenterEngine t-3] next: move them when the chat and the DuckDB stores are the Rust engine's.
+shipped: P-CENTER.2: 13 more requests in the front door; an import, save or restore of an agent keeps a hand edit; the Rust window says why a file did not open; a token-only clone address sends the token as the password.
+stubbed: 369 requests still answered by the TypeScript engine; group personal is on feat/personal-engine.
+next: the route group personal in Rust.
+## Installers and updater, one pull request into staging
+- **shipped:** `feat/installers` (caa9b7b58) and `staging/rust-integration` merged into `feat/updater`; the installer test cleanup also resets the runner's temp folder permissions.
+- **stubbed:** nothing is published, signed with a real certificate or released; installs and updates by hand on Windows, macOS and from a real AppImage are untried.
+- **next:** the head opens one pull request into `staging/rust-integration`; `APP_VERSION` goes above 2.8.4 at release.
+shipped: P-CENTER.3: the route group personal in the Rust engine: store, key, gate, import job and a signed door for the TypeScript engine; the memory promotion gate in Rust.
+stubbed: Windows not run for this part; PORTING blob rows for harness/personal wait for the merge.
+next: the Windows run and pull request of personal; then the sign-in remainder.
+shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
+stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
+next: pull request of personal; release note: quit the old version before starting the new one.

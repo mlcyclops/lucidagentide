@@ -41,15 +41,21 @@ env:
 jobs:
   evidence:
     name: SBOM, secrets scan, OSV, evidence report
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # gitleaks scans the whole history
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.4" # desktop/build/fetch-runtimes.ts BUN_VERSION
+          bun-version: "1.4.4" # native/packaging/scripts/fetch-runtimes.ts BUN_VERSION
+
+      # cdxgen is run with npx.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
 
       - name: Install dependencies
         run: bun install

@@ -10,6 +10,8 @@
 // native-only is window controls + crisp text zoom, exposed by the Electron
 // preload as `window.lucid`; in a plain browser those fall back to CSS zoom.
 
+import type { LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
+import { companion, frameAddress, type Companion } from "./companion.ts";
 import type { ChatLink } from "../chat_link.ts";
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
@@ -419,6 +421,7 @@ export type LaneEvent =
   /** P-FLEET.L7: this lane's OWN measured context fill, window, and cost. */
   | { type: "usage"; used: number; size: number; cost: number }
   /** P-HEALTH.1: the harness probed or recovered this lane by itself. */
+  | { type: "permission-resolved"; id: string } // only beside the Rust app (LUCID_COMPANION): answered, in whichever window
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
   | { type: "status"; status: LaneStatus }
   | { type: "done" }
@@ -591,13 +594,13 @@ export interface ModeState { available: ModeOption[]; current: string; ui?: UiMo
 export interface FullAutoState { allowed: boolean; accepted: boolean; guests: boolean }
 export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
-export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
+export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true; damaged?: true; unreadable?: true }
 /** P-SESSXFER.1 (ADR-0682): mirrors desktop/session_transfer.ts and session_transfer_routes.ts. */
 export interface HistoryTransferInfo { project: string; sessions: number; lanes: { id: string; name: string; sessions: number }[] }
 export type HistoryExportScope = { kind: "project" } | { kind: "lane"; laneId: string } | { kind: "sessions"; ids: string[] };
 export interface HistoryExportView {
   ok: boolean; error?: string; stage: string; file?: string; filename?: string; payloadSha256?: string; exported: number; blocked: number;
-  report: { id: string; title: string; status: "exported" | "blocked" | "skipped"; reason?: string }[];
+  report: { id: string; title: string; status: "exported" | "blocked" | "skipped" | "left_out"; reason?: string }[];
 }
 export interface HistoryImportView {
   ok: boolean; error?: string; stage: string; imported: string[]; skipped: string[]; conflicts: string[];
@@ -1440,7 +1443,12 @@ export interface LucidBridge {
    *  the engine itself did not answer (which the indicator reports as "Connecting to the LUCID engine"). */
   netStatus(model: string): Promise<NetView | null>;
   commands(): Promise<OmpCommand[]>;
+  /** The engine's own on/off choices for native skills. Only beside the Rust app (LUCID_COMPANION). */
+  nativeSkillOverrides(): Promise<Record<string, boolean>>;
   skills(): Promise<SkillView[] | null>;
+  /** P-GATE.2 (ADR-0853): program code for omp that LUCID does not use, and the note when it is new. */
+  leftOut(): Promise<LeftOutView | null>;
+  leftOutTold(): Promise<unknown>;
   // P-SKILL.4 (ADR-0097): the directory's per-skill management menu (all confined, all additive).
   skillInspect(name: string): Promise<SkillInspectView | null>;
   skillRescan(name: string): Promise<SkillRescanView | null>;
@@ -1624,7 +1632,8 @@ export interface LucidBridge {
   setSessionMode(mode: "cui" | "search", id?: string): Promise<{ id: string; mode: "cui" | "search" } | null>;
   // ADR-0221: BYO-embeddings config for semantic knowledge search.
   embeddingsConfig(): Promise<{ config: EmbeddingsConfigView | null; active: boolean } | null>;
-  setEmbeddingsConfig(config: EmbeddingsConfigView | null): Promise<{ config: EmbeddingsConfigView | null; active: boolean; error?: string } | null>;
+  /** `confirm` in the answer: nothing is saved until the same call says yes to that host and key. */
+  setEmbeddingsConfig(config: EmbeddingsConfigView | null, yes?: { origin: string; vaultRef: string } | null): Promise<{ config: EmbeddingsConfigView | null; active: boolean; error?: string; confirm?: { origin: string; vaultRef: string } } | null>;
   embeddingsTest(input: { baseUrl: string; model: string; authKind: string; headerName?: string; secret?: string }): Promise<{ ok: boolean; dim?: number; error?: string } | null>;
   embeddingsReindex(): Promise<{ ok: boolean; kgs?: number; pages?: number; stored?: number; error?: string } | null>;
   // P-MEET.1: the Meetings panel's view of the loopback Lucid Meeting Hub (reads, plus marking an action item
@@ -2003,6 +2012,8 @@ interface NativeShell {
   onKgDeviceUnlocked?(cb: (r: KgDeviceReply & { label?: string | null }) => void): void;
   // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked (main already focused the window).
   onAttentionOpen?(cb: (laneId: string) => void): void;
+  /** Only in the Rust app's web view: this window is the second one beside it (companion.ts). */
+  companion?: Companion;
 }
 declare global { interface Window { lucid?: NativeShell } }
 const shell: NativeShell | undefined = typeof window !== "undefined" ? window.lucid : undefined;
@@ -2033,8 +2044,15 @@ async function getData(path: string): Promise<any> {
   try { return (await (await fetch(path, { cache: "no-store", headers: authHeaders() })).json())?.data ?? null; } catch { return null; }
 }
 async function post(path: string, body: unknown): Promise<any> {
-  try { return (await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json())?.data ?? null; } catch { return null; }
+  try {
+    const r = await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json();
+    if (r?.ok === true && typeof r.savedNote === "string") showSavedNote(r.savedNote);
+    return r?.data ?? null;
+  } catch { return null; }
 }
+let showSavedNote: (note: string) => void = () => {};
+/** What the engine says beside the answer to a saved change: the running agent does not have it yet. */
+export function onSavedNote(show: (note: string) => void): void { showSavedNote = show; }
 /** KG4 (ADR-0710): a POST whose refusal reason must reach the user (post() keeps only `data`): the data on
  *  `{ ok: true, data }`, else the engine's `error`, else a generic "no answer". */
 async function postReply<T>(path: string, body: unknown): Promise<KgwReply<T>> {
@@ -2453,7 +2471,11 @@ export const bridge: LucidBridge = {
   setCheckerModel: (value) => post("/api/checker-model", { value }),
   config: async () => (await getData("/api/config")) ?? FALLBACK_CONFIG,
   refreshConfig: async () => (await post("/api/config/refresh", {})) ?? FALLBACK_CONFIG,
-  setConfig: async (id, value) => (await post("/api/setConfig", { configId: id, value })) ?? FALLBACK_CONFIG,
+  setConfig: async (id, value) => {
+    const r = await postReply<ConfigOption[]>("/api/setConfig", { configId: id, value });
+    if (!r.ok) throw new Error(r.error); // the picker says so
+    return r.data;
+  },
   chosenModel: async () => (await getData("/api/model/chosen")) ?? "",
   setChosenModel: (value) => post("/api/model/chosen", { value }),
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2
@@ -2489,7 +2511,11 @@ export const bridge: LucidBridge = {
   repoContext: () => getData("/api/repo/context"), // P-REPO.1 (ADR-0406)
   repoChoices: () => getData("/api/repo/choices"),
   repoGithub: (refresh) => getData(`/api/repo/github${refresh ? "?refresh=1" : ""}`),
-  fleetSpawn: (opts) => post("/api/fleet/spawn", opts),
+  fleetSpawn: async (opts) => {
+    const r = await post("/api/fleet/spawn", opts);
+    if (r?.ok) window.dispatchEvent(new Event("lucid:lane-spawned")); // P-GATE.2 (ADR-0853): app.ts checkLeftOut
+    return r;
+  },
   timelineList: (limit = 100, offset = 0, includeSelfTest = false, kind) => getData(`/api/timeline?limit=${limit}&offset=${offset}${includeSelfTest ? "&selfTest=1" : ""}${kind ? `&kind=${kind}` : ""}`), // P-FLEET.L5
   timelineSession: (id, limit = 40) => post("/api/timeline/session", { id, limit }), // P-FLEET.L5
   fleetPrompt: (laneId, text, onEvent, images, attachments, stageId) => {
@@ -2569,7 +2595,14 @@ export const bridge: LucidBridge = {
   // Bounded above the engine's own 4s probe timeout, so a dead engine reads as null, never a hang.
   netStatus: (model) => getTimed(`/api/net-status?model=${encodeURIComponent(model)}`, 8_000) as Promise<NetView | null>,
   commands: async () => (await getData("/api/commands")) ?? [],
+  nativeSkillOverrides: async () => {
+    const r = await (await fetch("/api/skills/overrides", { cache: "no-store", headers: authHeaders() })).json() as { data?: Record<string, boolean> };
+    if (!r.data) throw new Error("The engine did not give its skill choices.");
+    return r.data;
+  },
   skills: () => getData("/api/skills"),
+  leftOut: () => getData("/api/left-out"),
+  leftOutTold: () => post("/api/left-out", {}),
   userCommands: async () => (await getData("/api/usercommand")) ?? [], // P-CMD.1
   userCommandCreate: (command) => post("/api/usercommand", { command }), // P-CMD.1 (server validates + scans fail-closed)
   userCommandDelete: (name) => post("/api/usercommand/delete", { name }), // P-CMD.1
@@ -2612,7 +2645,7 @@ export const bridge: LucidBridge = {
     const d: unknown = await getData(`/api/kgw/assets${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`);
     return d && typeof d === "object" && "assets" in d && Array.isArray(d.assets) ? (d.assets as KgwAsset[]) : [];
   },
-  kgwAssetUrl: (id) => `/api/kgw/asset?id=${encodeURIComponent(id)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}`,
+  kgwAssetUrl: (id) => frameAddress(`/api/kgw/asset?id=${encodeURIComponent(id)}`, TOKEN),
   kgwAssetRemove: (id) => postReply<{ removed: boolean }>("/api/kgw/asset/remove", { id }),
   kgwMusic: async (input) => assetOf(await postReply<{ asset: KgwAsset }>("/api/kgw/music", input)), // KG7
   kgwChatFile: (file, name) => postBytesReply<{ path: string }>("/api/kgw/chat-file", file, { "x-lucid-filename": encodeURIComponent(name) }), // KG8
@@ -2672,7 +2705,7 @@ export const bridge: LucidBridge = {
       return { ok: false, error: typeof j.error === "string" ? j.error : `the engine answered ${res.status}` };
     } catch { return { ok: false, error: "the LUCID engine could not be reached" }; }
   },
-  worldExportUrl: (id) => `/api/worlds/export?id=${encodeURIComponent(id)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}`,
+  worldExportUrl: (id) => frameAddress(`/api/worlds/export?id=${encodeURIComponent(id)}`, TOKEN),
   worldUninstall: async (id) => ((await post("/api/worlds/uninstall", { id })) as { ok?: unknown } | null)?.ok === true,
   worldUpdateNotices: async () => announcedOf(await getData("/api/worlds/update-notices")),
   setWorldUpdateNotices: async (keys) => announcedOf(await post("/api/worlds/update-notices", { announced: keys })),
@@ -2799,7 +2832,7 @@ export const bridge: LucidBridge = {
   sessionMode: (id) => getData(id ? `/api/session-mode?id=${encodeURIComponent(id)}` : "/api/session-mode"), // ADR-0219
   setSessionMode: (mode, id) => post("/api/session-mode", { mode, ...(id ? { id } : {}) }),
   embeddingsConfig: () => getData("/api/embeddings-config"), // ADR-0221
-  setEmbeddingsConfig: (config) => post("/api/embeddings-config", { config }),
+  setEmbeddingsConfig: (config, yes) => post("/api/embeddings-config", { config, ...(yes ? { confirmOrigin: yes.origin, confirmVaultRef: yes.vaultRef } : {}) }),
   embeddingsTest: (input) => post("/api/embeddings/test", input),
   embeddingsReindex: () => post("/api/embeddings/reindex", {}),
   // P-MEET.1
@@ -2967,7 +3000,10 @@ export const bridge: LucidBridge = {
   // its current value does not renavigate in Chromium, so without it a re-open (or a re-edit of the same
   // file) kept showing the previously served document forever, no matter what was on disk. The server
   // ignores `v`; the response is already no-store, the nonce only defeats the same-URL no-op.
-  previewServeUrl: (path) => `/api/preview/serve?path=${encodeURIComponent(path)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}&v=${Date.now().toString(36)}`,
+  previewServeUrl: (path) => {
+    const address = `/api/preview/serve?path=${encodeURIComponent(path)}`, stamp = `&v=${Date.now().toString(36)}`;
+    return companion() ? frameAddress(address + stamp, TOKEN) : frameAddress(address, TOKEN) + stamp;
+  },
   previewImage: (dataUrl) => post("/api/preview/image", { dataUrl }) as Promise<{ path: string } | null>, // P-IMG.1 (ADR-0208)
   cachePreviewShot: async (png) => { await post("/api/preview/shot-cache", { png }); }, // P-PREVIEW.3a-shot
   previewInspectNext: () => getData("/api/preview/inspect/next"), // P-PREVIEW.6b

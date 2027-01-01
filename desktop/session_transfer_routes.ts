@@ -102,10 +102,11 @@ export async function handleSessionTransferRoutes(req: Request, p: string, ctx: 
     const sel = await scopeIds(b.scope, ctx, cwd, root);
     if (!sel) return fail(400, "scope must be { kind: \"project\" }, { kind: \"lane\", laneId } or { kind: \"sessions\", ids }");
     const sources: ExportSource[] = [];
+    const unread: string[] = [];
     for (const id of new Set(sel.ids)) {
       const file = sessionFilePath(id, root);
       if (!file) continue;
-      try { sources.push({ id, content: readFileSync(file, "utf8") }); } catch { /* unreadable now: it is not in the file */ }
+      try { sources.push({ id, content: readFileSync(file, "utf8") }); } catch { unread.push(id); }
     }
     const r = await exportHistory(sources, {
       createdAt: (ctx.now ?? (() => new Date().toISOString()))(),
@@ -117,6 +118,9 @@ export async function handleSessionTransferRoutes(req: Request, p: string, ctx: 
       skipThrowaways: sel.project,
       decide,
     });
+    // The export names what it could not take.
+    for (const id of unread) r.report.push({ id, title: "", status: "left_out", reason: "the file can't be read right now" });
+    r.report.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return reply(200, { ok: true, data: r });
   }
 

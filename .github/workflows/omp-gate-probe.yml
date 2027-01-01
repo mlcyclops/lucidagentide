@@ -1,0 +1,65 @@
+# P-OMPPROBE.1: the gate probe (harness/omp/gate_probe/) on the pinned omp. It runs when the pin, the
+# gate or the probe changes. It needs no secret and no model: a fake one answers on loopback.
+# The second job starts each omp LUCID was tested with the way the Rust engine does (tests/omp_real.rs).
+
+name: omp gate probe
+
+on:
+  # Any base branch: a pull request that moves the pin can be stacked on another.
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omp-gate-probe-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Gate sees every tool call (Linux)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (omp at the pinned version)
+        run: bun install --frozen-lockfile
+      - name: Probe
+        run: bun run harness/omp/gate_probe/run.ts
+      # A package of the Rust app holds only an omp this probe has passed (tools/omp_pin.ts).
+      - name: The recorded pass is this version's
+        run: bun test ./tools/omp_pin.test.ts
+
+  start:
+    name: The Rust engine starts omp (Linux)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (omp at the pinned version)
+        run: bun install --frozen-lockfile
+      - name: Install the other omp of TESTED_OMP
+        run: |
+          mkdir "$RUNNER_TEMP/omp" && cd "$RUNNER_TEMP/omp"
+          echo '{ "dependencies": { "@oh-my-pi/pi-coding-agent": "19.8.12" } }' > package.json
+          bun install
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      # Both have to be there: with LUCID_TEST_OMP set, a missing one fails instead of being skipped.
+      - name: Start omp
+        working-directory: native
+        env:
+          LUCID_TEST_OMP: ${{ runner.temp }}/omp/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js
+        run: cargo test -p lucid-models --locked --test omp_real -- --nocapture --test-threads 2

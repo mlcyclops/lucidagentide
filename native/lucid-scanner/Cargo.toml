@@ -1,0 +1,21 @@
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+#
+# lucid-scanner (ADR-R008): the Unicode scanner of scanner-sidecar/ in Rust, on the same contract (ADR-0002). It runs
+# beside the Python scanner, which keeps deciding. No dependencies: the request reader has to accept exactly what
+# Python's json accepts, lone surrogates included.
+
+[package]
+name = "lucid-scanner"
+version = "0.1.0"
+edition = "2024"
+license = "BUSL-1.1"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# Not "abort": a panic inside one scan answers that request with an error instead of ending the program.
+panic = "unwind"

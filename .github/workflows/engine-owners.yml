@@ -1,0 +1,50 @@
+# Groups that the TypeScript engine gives up to the Rust engine, the calls between the two and the start line, with the
+# real engine, on Windows. On Linux engine-tests.yml runs these files with all others. No key store of the machine is
+# used and nothing leaves it.
+
+name: Engine owners
+
+on:
+  # Any base branch: port pull requests are stacked on each other.
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
+  pull_request:
+    types: [labeled]
+  push:
+    # `windows/**`: a run by hand, as in rust-app.yml.
+    branches: ["windows/**"]
+    paths:
+      - "desktop/**/*.ts"
+      - "!desktop/renderer/**"
+      - "desktop/package.json"
+      - "harness/**/*.ts"
+      - "tools/engine_owners*.ts"
+      - "tools/memory_data.ts"
+      - "docs/parity/engine-owners.json"
+      - ".github/workflows/engine-owners.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-owners-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Engine owners (Windows)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, windows, r630-win]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (root)
+        run: bun install --frozen-lockfile
+      - name: Install (desktop)
+        working-directory: desktop
+        run: bun install --frozen-lockfile
+      - name: Tests
+        run: bun test --timeout 60000 ./desktop/engine_owners.test.ts ./desktop/engine_handoff_line.test.ts ./desktop/owned_program.test.ts ./desktop/package_files.test.ts ./tools/engine_owners.test.ts

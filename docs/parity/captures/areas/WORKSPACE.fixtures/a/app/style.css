@@ -1,0 +1,8 @@
+body{margin:0;padding:28px 32px;background:#0f1b2d;color:#e6eefc;font:16px/1.5 system-ui,sans-serif}
+.hero{margin:0 0 6px;font-size:34px;color:#7fd1ff;letter-spacing:.5px}
+.lead{margin:0 0 18px;color:#a9b8d0}
+table{border-collapse:collapse;width:100%;max-width:760px}
+td{border:1px solid #2b3d5c;padding:10px 12px;vertical-align:middle}
+td:first-child{color:#c7d3e8;width:48%}
+.ok-css{color:#4ade80}.ok{color:#4ade80}.bad{color:#f87171}
+.bg{display:inline-block;width:160px;height:28px;background:url(stripe.png) repeat-x;border-radius:4px}

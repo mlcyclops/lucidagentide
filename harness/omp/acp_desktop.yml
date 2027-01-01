@@ -8,6 +8,10 @@ tools:
   approval:
     bash: lucid
     eval: lucid
+    debug: lucid
+    security_scan: lucid
+    github: lucid
+    gitlab: lucid
     browser: lucid
     browser_open: lucid
     web_search: lucid

@@ -182,11 +182,11 @@ function placeModules(version: number, stream: number[]): QrMatrix {
   let bitIndex = 0;
   const totalBits = stream.length * 8;
   for (let right = size - 1; right >= 1; right -= 2) {
-    const col0 = right === 6 ? 5 : right; // hop over the timing column
+    if (right === 6) right = 5; // hop over the timing column, and keep pairing from there (3, then 1)
     for (let vert = 0; vert < size; vert++) {
       for (let j = 0; j < 2; j++) {
-        const col = col0 - j;
-        const upward = ((col0 + 1) & 2) === 0;
+        const col = right - j;
+        const upward = ((right + 1) & 2) === 0;
         const row = upward ? size - 1 - vert : vert;
         if (!fixed[row]![col] && bitIndex < totalBits) {
           mods[row]![col] = bit(stream[bitIndex >> 3]!, 7 - (bitIndex & 7));

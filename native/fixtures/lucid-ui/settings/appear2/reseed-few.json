@@ -1,0 +1,1 @@
+{"ok": true, "data": {"usedSources": ["kg"], "model": "claude-sonnet", "ok": false, "questions": [{"topic": "Rust", "q": "Question 0?", "c": ["a", "b", "c", "d"], "a": 0, "x": "Because."}], "count": 1, "reason": "generation produced too few valid questions"}}

@@ -7,12 +7,13 @@ runs:
     # Read the release pin as data, without executing the runtime downloader.
     - name: Read the desktop runtime pin
       id: pin
-      shell: pwsh
+      # bash, on Windows too (Git's): our Linux runners have no pwsh.
+      shell: bash
       run: |
-        $source = Get-Content -LiteralPath desktop/build/fetch-runtimes.ts -Raw
-        $pins = [regex]::Matches($source, '(?m)^const BUN_VERSION = "(\d+\.\d+\.\d+)";')
-        if ($pins.Count -ne 1) { throw 'Expected exactly one desktop BUN_VERSION pin' }
-        "version=$($pins[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+        set -euo pipefail
+        version=$(sed -n 's/^const BUN_VERSION = "\([0-9]*\.[0-9]*\.[0-9]*\)";.*/\1/p' native/packaging/scripts/fetch-runtimes.ts)
+        [ "$(printf '%s\n' "$version" | grep -c .)" = 1 ] || { echo '::error::Expected exactly one desktop BUN_VERSION pin'; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
     - uses: oven-sh/setup-bun@v2
       with:
         bun-version: ${{ steps.pin.outputs.version }}

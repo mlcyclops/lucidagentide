@@ -10,10 +10,12 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { readInstalled, type InstalledPlugin } from "../../desktop/plugins/installed.ts";
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { bunFlags } from "../../desktop/omp_bin.ts";
+import { startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { herdDataRoot } from "./data_root.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -30,23 +32,6 @@ export function herdBun(repo: string, platform: string = process.platform, exist
 }
 
 export interface HerdLaunch { cmd: string; args: string[]; env: Record<string, string | undefined> }
-
-/** Electron's userData folder for the packaged IDE (named after desktop/package.json's name). */
-export const IDE_USER_DATA = "lucidagentide-desktop";
-
-/** The IDE's data root: where it installs plugins and its engine writes discovery. LUCID_DATA_ROOT when
- *  the IDE started this process (it sets it for its children); else the installed IDE's own userData
- *  folder when it exists; else ~/.omp (a standalone dev engine). A plain terminal has no
- *  LUCID_DATA_ROOT, so `lucid herd` used to look in ~/.omp and call an installed Herd missing (found on
- *  the Mac, 2026-11-11; the same on Windows outside the IDE). */
-export function herdDataRoot(env: Env, platform: string = process.platform, home: string = homedir(), exists: (p: string) => boolean = existsSync): string {
-  if (env.LUCID_DATA_ROOT) return env.LUCID_DATA_ROOT;
-  const base = platform === "win32" ? env.APPDATA || join(home, "AppData", "Roaming")
-    : platform === "darwin" ? join(home, "Library", "Application Support")
-    : env.XDG_CONFIG_HOME || join(home, ".config");
-  const ide = join(base, IDE_USER_DATA);
-  return exists(ide) ? ide : join(home, ".omp");
-}
 
 /** The client command for the installed package at `dir`, pure. The client gets the IDE's data root
  *  (`root`, so it finds the running engine's discovery), the add-on's data dir (where every Herd file
@@ -89,7 +74,8 @@ export async function runHerd(argv: readonly string[], env: Env, repo: string, i
   const hold = (): void => { /* the client decides */ };
   process.on("SIGINT", hold);
   try {
-    const child = spawn(plan.cmd, plan.args, { stdio: "inherit", env: plan.env });
+    // dotenv_read.ts: the client loads omp's packages in the user's folder, whose .env sets nothing for it (ADR-0858).
+    const child = spawn(plan.cmd, [...bunFlags(), "--preload", join(repo, "harness", "omp", "dotenv_read.ts"), ...plan.args], { stdio: "inherit", env: startEnv(plan.env) });
     return await new Promise<number>((resolve) => {
       child.on("error", (e) => { process.stderr.write(`[lucid herd] could not start the Herd client: ${e.message}\n`); resolve(1); });
       child.on("close", (code) => resolve(code ?? 1));

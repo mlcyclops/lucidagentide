@@ -1,0 +1,265 @@
+name: Rust app
+
+# Gate for the native/ Cargo workspace of the Rust desktop app (ADR-R001). native/lucid-relay and
+# native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
+# too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
+#
+# The gate is Linux x64 and macOS arm64. Every job here runs on a self-hosted runner.
+# The repo is public, so fork pull requests never run here: every job checks that the head repo is this
+# repo before it takes a runner.
+#
+# Windows is no part of pull request and staging runs. It is tested on a contributor's machines, which
+# report the commit status `windows-x64 (emertins PC)`. Where the behavior on Windows is the point, start
+# the Windows row by hand: `git push origin HEAD:refs/heads/windows/<name>`, and delete the branch after.
+# (workflow_dispatch would need this file on the default branch.) The row runs on our Windows runner and waits
+# until that runner is online. The machine stays between runs: the runner has a cargo folder of its own,
+# the checkout empties the work folder, and the last step deletes the build.
+#
+# Nothing runs on a pull request until it carries the label ci-batch. Then it runs the tests of the crates it
+# changes and of their dependents (`cargo xtask affected`, rules in native/xtask/src/affected.rs), and nothing in
+# the Rust rows when it changes documents only. A run by hand (workflow_dispatch) tests everything, and so does a
+# stacked pull request: its HEAD^1 is the layer below, so a comparison would miss what the lower layers change.
+
+on:
+  # Any base branch: port pull requests are stacked on each other, and a stacked one must be checked too.
+  # The full CI runs once, on the batched PR that is ready: put the label ci-batch on it (again after a new push).
+  pull_request:
+    types: [labeled]
+  push:
+    branches: ["windows/**"]
+    paths:
+      - "native/**"
+      - "docs/parity/**"
+      - "tools/parity_inventory_check*.ts"
+      # Tested against the Rust side by crates/lucid-base/tests/common_lock.rs.
+      - "desktop/common_lock.ts"
+      - "desktop/scripts/common_lock_child.ts"
+      # Run by the tests of crates/lucid-engine.
+      - "desktop/engine_handoff*"
+      - "desktop/engine_owners.ts"
+      - "desktop/internal_routes.ts"
+      - "tools/port_drift*.ts"
+      # The sandbox of both launchers, run for real by the step "omp inside the sandbox".
+      - "harness/runs/sandbox_*.ts"
+      - "desktop/engine_discovery.ts"
+      - ".github/workflows/rust-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Putting the label on again replaces the pull request's run. Another label has a group of its own.
+concurrency:
+  group: rust-app-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The Windows machine stays and its runners share one rustup: another job may change the default toolchain.
+  RUSTUP_TOOLCHAIN: "1.100"
+  # No debug info: about 90 test binaries with it are tens of GB per run, and several runs at once
+  # stalled the runner host on disk (load 200, 45-minute timeouts). Panics still name file and line.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+defaults:
+  run:
+    working-directory: native
+
+jobs:
+  test:
+    name: fmt, clippy, test, doc (${{ matrix.name }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: ${{ matrix.timeout || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(startsWith(github.ref, 'refs/heads/windows/')
+          && '[{"name": "windows-x64", "runs-on": ["self-hosted", "windows", "r630-win"], "timeout": 120}]'
+          || '[{"name": "linux-x64", "runs-on": ["self-hosted", "Linux", "X64"]},
+          {"name": "macos-arm64", "runs-on": ["self-hosted", "macOS", "ARM64"]}]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The pull request's merge commit and its parents: HEAD^1 is the target branch.
+          fetch-depth: 2
+      # The two Mac runners are one user on one machine and shared a cargo folder: one job's clean-up
+      # removed sources the other was compiling. Each runner gets its own, beside its work folder. The Windows
+      # runner sets its own.
+      - name: own CARGO_HOME (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup cargo
+          echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+          components: clippy, rustfmt
+      # Without a base, on a push, everything is chosen.
+      - name: choose the tests
+        id: tests
+        shell: bash
+        run: cargo xtask affected ${{ github.event_name == 'pull_request' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
+      # Linux runners start empty, so the cache saves them the downloads and the dependency check. Only
+      # staging writes it: a cache per pull request overran GitHub's 10 GB and evicted each other.
+      # Not on the Mac or Windows: those machines stay, and their registry with them. On the Mac the cache saved
+      # half a minute of compiling for an upload as long; a Windows run is on windows/**, which writes none.
+      # cache-bin off: on a persistent runner rust-cache deletes the image's rustup from CARGO_HOME/bin.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
+        with:
+          workspaces: native
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/staging/rust-integration' }}
+      # lucid-base's addon_seam differential test runs real connectors through bun, as the TS oracle did, and
+      # lucid-models starts omp with the Bun it was tested with.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.tests.outputs.scope != 'none'
+        with:
+          bun-version: "1.4.4" # native/packaging/scripts/fetch-runtimes.ts BUN_VERSION
+      # crates/lucid-base/tests/common_lock.rs runs Node against the Rust lock too where it finds one, and leaves
+      # it out without saying so where it does not (docs/parity/common-lock.md, "Tested on"). The Windows runner
+      # has no Node of its own.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: runner.os == 'Windows' && steps.tests.outputs.scope != 'none'
+        with:
+          node-version: 22
+      # Not on Windows: cargo passes every file in one command line, longer than Windows allows.
+      - name: fmt
+        if: runner.os != 'Windows' && steps.tests.outputs.scope != 'none'
+        run: cargo fmt --all -- --check
+      # lucid-audio links ALSA on Linux, and the runner images do not carry its headers. lucid-cli's tests
+      # start omp inside bubblewrap.
+      - name: ALSA headers and bubblewrap
+        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev bubblewrap
+      # The runner's home folder may be written to by others. lucid makes its start folder below no such folder,
+      # and the tests of the lucid CLI work below this checkout.
+      - name: the home folder is the runner's alone (Linux)
+        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
+        run: chmod go-w "$HOME"
+      - name: clippy (-D warnings)
+        if: steps.tests.outputs.scope != 'none'
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # Always builds the whole workspace, so features resolve as on a push. The config makes cargo
+      # start only the affected packages' doc tests and note down their test programs; test-queue then
+      # runs those side by side: sixteen at a time on Linux, where they mostly wait, four elsewhere.
+      # Both go on after a failure and name every program that failed.
+      - name: test
+        if: steps.tests.outputs.scope != 'none'
+        shell: bash
+        env:
+          RUNNER_CONFIG: ${{ steps.tests.outputs.config }}
+          QUEUE: ${{ steps.tests.outputs.queue }}
+        run: |
+          built=0
+          cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
+          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 16 || runner.os == 'Windows' && 8 || 4 }}
+          exit "$built"
+      # The tests of lucid-cli that run the TypeScript launcher beside the built program need this checkout's
+      # packages. They are installed only now: with them, the tests of lucid-models that start a real omp run
+      # too, and omp's sub-agents do not come up beside three other test programs on 4 CPUs. Everything is
+      # built by now. No dependency's install script is needed. LUCID_BOTH_PROGRAMS: nothing missing may skip.
+      - name: lucid CLI beside the TypeScript launcher (Linux)
+        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
+        shell: bash
+        env:
+          LUCID_BOTH_PROGRAMS: "1"
+        run: |
+          (cd .. && bun install --frozen-lockfile --ignore-scripts)
+          cargo test --workspace --all-features --locked --test both_programs --test run
+      # A real omp in the sandbox both launchers start it in: bubblewrap here, Seatbelt on the Mac. The homes it works in
+      # are temporary folders. Nothing missing may skip, as above.
+      - name: omp inside the sandbox (Linux, macOS)
+        if: runner.os != 'Windows' && steps.tests.outputs.scope != 'none'
+        shell: bash
+        working-directory: .
+        env:
+          LUCID_BOTH_PROGRAMS: "1"
+          # The two Mac runners are one user, as with CARGO_HOME: each its own package cache.
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun test harness/runs/sandbox_omp_daemon.test.ts harness/runs/sandbox_engine_files.test.ts
+      # The process list is read from the system, so its tests pass where `ps` may not run, as in a sandbox, and so
+      # do the vault's tests of the lock, which holds the start of its owner.
+      # Everything is built by then: this only starts the test programs again.
+      - name: process tests where ps is forbidden (macOS)
+        if: runner.os == 'macOS' && steps.tests.outputs.scope != 'none'
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile='(version 1)(allow default)(deny process-exec (literal "/bin/ps"))'
+          if sandbox-exec -p "$profile" /bin/ps >/dev/null 2>&1; then echo 'ps still runs'; exit 1; fi
+          sandbox-exec -p "$profile" cargo test --workspace --all-features --locked --tests -- \
+            real:: owned_child::tests:: engine::discovery::tests:: \
+            steps_the_change_of_a_process_that_still_runs_is_left_alone \
+            this_process_and_its_child arguments_read_as_ps a_reaped_child only_no_such_process \
+            an_engine_whose_path_is_not_ascii \
+            a_lock_says_when_its_holder_started a_live_pid_that_started_at_another_time_owns_no_lock \
+            a_live_owner_keeps_its_lock_however_old_it_is a_live_owners_lock_is_never_stolen \
+            the_start_of_this_process_reads_as_ps_prints_it
+      - name: doc (-D warnings)
+        if: steps.tests.outputs.scope != 'none'
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --locked
+      # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008).
+      - name: lucid-scanner fmt, clippy, test, doc
+        if: steps.tests.outputs.scope != 'none'
+        working-directory: native/lucid-scanner
+        shell: bash
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo doc --no-deps --locked
+      - name: lucid-app --version smoke
+        if: steps.tests.outputs.smoke != 'false'
+        shell: bash
+        run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(sed -n 's/^export const APP_VERSION = "\([^"]*\)";.*/\1/p' ../desktop/version.ts)"
+      - name: delete the build (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        run: rm -rf target lucid-scanner/target
+
+  deny:
+    name: cargo-deny
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      - name: install cargo-deny (pinned, sha256 checked)
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          # From the release's published .sha256 file:
+          # https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz.sha256
+          DENY_VERSION: "0.22.3"
+          DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          set -euo pipefail
+          name="cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o "$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/$name.tar.gz"
+          echo "${DENY_SHA256}  $name.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: cargo-deny check
+        run: |
+          cargo-deny check advisories licenses bans sources
+          cargo-deny --manifest-path lucid-scanner/Cargo.toml check advisories licenses bans sources

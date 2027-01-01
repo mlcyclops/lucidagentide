@@ -1,0 +1,1 @@
+{"ok":true,"data":{"providers":[{"id":"ollama","name":"Ollama","baseUrl":"http://127.0.0.1:11434","enabled":true},{"id":"vllm","name":"vLLM box","baseUrl":"http://10.0.0.5:8000","enabled":true}]}}

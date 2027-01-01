@@ -1,0 +1,1 @@
+{"ok":true,"data":{"id":"ra-3","name":"Lab","kind":"acp","command":"uvx","args":["my-agent","acp"],"permissionPolicy":"deny","enabled":true}}

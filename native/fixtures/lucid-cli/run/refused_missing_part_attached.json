@@ -1,0 +1,66 @@
+{
+ "source": {
+  "exporter": "native/fixtures/lucid-cli/export_run.ts",
+  "blobs": {
+   "harness/launcher/lucid_acp.ts": "0c5458443563521b14513d1e901a503e0874b375",
+   "harness/launcher/omp_start.ts": "626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0",
+   "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
+   "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
+   "harness/runs/profiles.ts": "00c149168365cbd13a9659b67cbedc66bf9e870c",
+   "harness/runs/sandbox_exec.ts": "5a0f0dc5a5be004ff99d8d8ce0f29cbb8dcb0f09",
+   "desktop/master_extensions.ts": "d7053df6b7c9569d2f6c793b3d3c5747819d970c",
+   "desktop/omp_bin.ts": "09f8a7f6826243f23a5cbc89b5ea154406855727",
+   "desktop/start_folder.ts": "9f7f1a8a5988f83384446cf7718055810c84da23"
+  }
+ },
+ "mode": "refused_missing_part_attached",
+ "argv": [],
+ "env": {
+  "BUN_OPTIONS": "--smol",
+  "HOME": "<home>",
+  "LUCID_BROWSER_URL": "http://127.0.0.1:9/inherited/browser",
+  "LUCID_BUN_BIN": "<bun>",
+  "LUCID_DATA_ROOT": "<home>/data",
+  "LUCID_GIT_URL": "http://127.0.0.1:9/inherited/git",
+  "PATH": "<home>/bin",
+  "TERM": "xterm-256color"
+ },
+ "cwd": "<ws>",
+ "stubs": {
+  "preflight": null,
+  "absent": [
+   "harness/omp/convenience_extensions.ts"
+  ],
+  "sandbox": "none",
+  "proxy": null,
+  "engine": {
+   "clientId": "tui-0123456789abcdef",
+   "env": {
+    "LUCID_LANE_CHANNEL": "fixture-channel-key",
+    "LUCID_INTERJECT_TARGET": "tui-0123456789abcdef",
+    "LUCID_ENGINE_ENDPOINT": "<home>/data/engine-endpoint.json",
+    "LUCID_INTERJECT_URL": "http://127.0.0.1:45990/api/interject",
+    "LUCID_KG_RECALL_URL": "http://127.0.0.1:45990/api/kg/recall"
+   },
+   "capabilities": {
+    "browser": false,
+    "secretIntake": false,
+    "creator": false,
+    "codeGraphAgent": false
+   }
+  },
+  "plainOmp": false,
+  "files": {},
+  "child": 0
+ },
+ "calls": [
+  "preflight",
+  "attach",
+  "detach"
+ ],
+ "spawn": null,
+ "stderr": [
+  "[lucid tui] FAIL-CLOSED: LUCID did not start this session: a part that protects it did not load: the loader of LUCID's tools (convenience_extensions). Reinstall LUCID to repair it: your settings and sessions stay."
+ ],
+ "exit": 1
+}

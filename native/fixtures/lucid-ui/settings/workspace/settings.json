@@ -1,0 +1,1 @@
+{"ok":true,"data":{"username":"Ada","email":"ada@acme.com","attribution":{"identity":"ada@acme.com","source":"email","email":"ada@acme.com","workstation":"ada-mbp","decided":true,"managed":true,"orgName":"Acme","requireEmail":true,"allowSkip":false,"allowedDomains":["acme.com"]},"role":"developer","tourSeen":true,"govconCui":false,"theme":"","whatsNewSeen":null}}

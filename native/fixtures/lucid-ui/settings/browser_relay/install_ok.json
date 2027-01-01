@@ -1,0 +1,39 @@
+{
+ "ok": true,
+ "data": {
+  "ok": true,
+  "how": "omp",
+  "message": "The Chrome browser relay is installed.",
+  "extensionDir": "/home/ada/.omp/browser-relay/extension",
+  "extensionId": "abcdefghijklmnopabcdefghijklmnop",
+  "status": {
+   "supported": true,
+   "platform": "linux",
+   "hostName": "sh.omp.browser",
+   "registered": true,
+   "manifestPath": "/home/ada/.config/google-chrome/NativeMessagingHosts/sh.omp.browser.json",
+   "launcherTarget": [
+    "/opt/lucid/bun",
+    "/opt/lucid/lucid_acp.ts"
+   ],
+   "launcherGated": true,
+   "allowedExtensionIds": [
+    "abcdefghijklmnopabcdefghijklmnop"
+   ],
+   "extensionDir": "/home/ada/.omp/browser-relay/extension",
+   "extensionId": "abcdefghijklmnopabcdefghijklmnop",
+   "extensionIdAllowed": true,
+   "extensionInstalled": true,
+   "endpoints": [
+    "http://127.0.0.1:41873"
+   ],
+   "policy": {
+    "mode": "user",
+    "extensionDir": null,
+    "managed": false
+   },
+   "state": "ready",
+   "problems": []
+  }
+ }
+}

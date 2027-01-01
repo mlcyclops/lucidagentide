@@ -33,7 +33,7 @@ Corrected items are marked. Do not re-derive these; read the audit.
 - CORRECTED. The scanner sidecar is NOT PyInstaller, wheels, or an embedded
   interpreter. It is a **relocatable CPython from astral-sh/python-build-standalone**
   (tag `20260623`, CPython `3.12.13`, `install_only` archive), fetched and
-  SHA-256-verified by `desktop/build/fetch-runtimes.ts:41-48` alongside static
+  SHA-256-verified by `native/packaging/scripts/fetch-runtimes.ts:41-48` alongside static
   `bun` 1.3.14 and `uv` 0.11.23. The scanner has **zero** runtime Python deps
   (`scanner-sidecar/pyproject.toml:9`), so a bare interpreter suffices and there
   are no wheels to source for aarch64. This makes the sidecar the CHEAPEST item

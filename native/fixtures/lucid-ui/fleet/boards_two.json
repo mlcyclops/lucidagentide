@@ -1,0 +1,1 @@
+{"ok":true,"data":{"v":1,"next":3,"boards":[{"id":"b1","name":"Backend","agents":["lane-4","lane-1"],"layout":"side"},{"id":"b2","name":"Ops","agents":["rs:node9:t1"],"layout":"grid4","focus":"rs:node9:t1"}],"everything":{"layout":"side"}}}

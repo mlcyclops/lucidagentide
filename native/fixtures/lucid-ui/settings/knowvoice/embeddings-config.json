@@ -1,0 +1,1 @@
+{"ok":true,"data":{"config":{"enabled":true,"baseUrl":"http://localhost:11434/v1","model":"nomic-embed-text","dim":768,"authKind":"none"},"active":true}}

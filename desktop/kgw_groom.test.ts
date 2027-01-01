@@ -251,7 +251,7 @@ function fakeStore() {
 
 function fakeSink(ready: string | null = null) {
   const written: GroomFactWrite[] = [];
-  const sink: GroomFactSink = { ready: () => ready, write: (f) => { written.push(...f); return f.length; } };
+  const sink: GroomFactSink = { ready: async () => ready, write: async (f) => { written.push(...f); return f.length; } };
   return { sink, written };
 }
 

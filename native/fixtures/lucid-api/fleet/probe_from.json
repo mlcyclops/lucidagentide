@@ -1,0 +1,818 @@
+[
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": false,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": false,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": true,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": false
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": "true"
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {}
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": false,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": false,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": true,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": false
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": "true"
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {}
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": null
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": false,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": true,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": false
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": "true"
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {}
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": true,
+     "exhausted": false
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": true,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": false,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": true,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": false
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": "true"
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {}
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": {
+     "dead": "yes",
+     "exhausted": true
+    }
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": true
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": false,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": null
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": true,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": false
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": false,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {
+    "running": "true"
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": true,
+   "data": {}
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ },
+ {
+  "health": {
+   "reached": true,
+   "data": {
+    "master": null
+   }
+  },
+  "status": {
+   "reached": true,
+   "ok": false,
+   "data": {
+    "running": true
+   }
+  },
+  "expected": {
+   "engineReachable": true,
+   "turnRunning": null,
+   "masterDead": false,
+   "exhausted": false
+  }
+ }
+]

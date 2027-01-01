@@ -1,0 +1,1 @@
+{"ok":true,"data":{"specs":[{"spec_id":"agent_triage","name":"Issue triage","mode":"built-agent","self_edit":"individual","updated_at":1790000000000,"trust_label":"untrusted","trust_reason":"Imported from a shared file. Review every step before running."}]}}

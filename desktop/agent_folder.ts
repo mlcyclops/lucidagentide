@@ -549,7 +549,9 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
     /** Restart Main in the folder the settings name now. */
     restart(): void;
   };
-  settings: { load(): S; save(s: S): void };
+  /** `saved` resolves once a save is on disk (another program may own the file); `undo` puts back what differs between
+   *  the settings before and after this change. */
+  settings: { load(): S; save(s: S): void; undo?(before: S, after: S): void; saved?(): Promise<void> };
   jobs: { load(): J[]; save(jobs: J[]): void };
   /** Re-key the chat sessions whose recorded folder `map` moves (sessions.rekeySessions). */
   sessions(map: (cwd: string) => string | null): Promise<{ moved: number; failed: number }>;
@@ -564,17 +566,34 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
 
 type StateMoved = { mainMoved: boolean; jobsMoved: number; sessionsMoved: number };
 
+/** The settings may name the new folder and are not known to be set back: their save was not confirmed, or the jobs
+ *  could not be saved and the way back for the settings was not confirmed. */
+class SettingsNotSetBack extends Error {}
+
 /** Write LUCID's state for a change whose disk part has happened. Throws only before anything is half written: a
- *  failed jobs write puts the settings back. Sessions and the ledger are best effort (a session left behind is still
- *  on disk, under the old folder). Idempotent: run again, nothing more moves. */
+ *  failed jobs write puts the settings back and waits until that is on disk; when it is not, or when the save of the
+ *  settings itself is not confirmed, it throws SettingsNotSetBack and the caller leaves the folder where the settings
+ *  may name it. Sessions and the ledger are best
+ *  effort (a session left behind is still on disk, under the old folder). Idempotent: run again, nothing more moves. */
 async function commitState<S extends FolderState, J extends JobLike>(from: string, to: string, mode: FolderMode, deps: FolderRunDeps<S, J>): Promise<StateMoved> {
   const fromGone = !existsSync(from);
   const prev = deps.settings.load();
   const next = repointState(prev, deps.jobs.load(), from, to, mode, fromGone);
-  if (mode !== "copy") deps.settings.save(next.settings);
-  if (next.jobsMoved) {
-    try { deps.jobs.save(next.jobs); } catch (e) {
-      if (mode !== "copy") { try { deps.settings.save(prev); } catch { /* the error below is what the user sees */ } }
+  if (mode !== "copy") {
+    deps.settings.save(next.settings); // throws: nothing was written
+    try { if (deps.settings.saved) await deps.settings.saved(); } catch (e) {
+      throw new SettingsNotSetBack(errCode(e) ?? (e instanceof Error ? e.message : String(e)), { cause: e });
+    }
+  }
+  const { jobs, jobsMoved } = repointState(prev, deps.jobs.load(), from, to, mode, fromGone); // read after the wait: others change jobs too
+  if (jobsMoved) {
+    try { deps.jobs.save(jobs); } catch (e) {
+      if (mode !== "copy") {
+        try {
+          if (deps.settings.undo) deps.settings.undo(prev, next.settings); else deps.settings.save(prev);
+          if (deps.settings.saved) await deps.settings.saved();
+        } catch { throw new SettingsNotSetBack(errCode(e) ?? (e instanceof Error ? e.message : String(e)), { cause: e }); }
+      }
       throw e;
     }
   }
@@ -584,7 +603,7 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
     try { sessionsMoved = (await deps.sessions(map)).moved; } catch { /* best effort, see above */ }
     try { deps.ledger(map); } catch { /* fail-quiet, like every ledger write */ }
   }
-  return { mainMoved: next.mainMoved, jobsMoved: next.jobsMoved, sessionsMoved };
+  return { mainMoved: next.mainMoved, jobsMoved, sessionsMoved };
 }
 
 const BUSY_MSG = "Another folder change is running on this folder. Wait for it to finish.";
@@ -642,8 +661,12 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
   if (how) note({ ...base, phase: "commit", how, at: Date.now() });
   let moved: StateMoved;
   try { moved = await commitState(from, to, mode, deps); } catch (e) {
+    // The settings may still name the new folder: it stays there, and so does the journal.
+    if (e instanceof SettingsNotSetBack) throw new FolderError(`LUCID could not save the Agent's new folder (${e.message}) and could not set its settings back. The folder is at ${to}: choose Point at to use it there.`);
     const back = undo ? await undo().then(() => true, () => false) : true;
-    if (back) note(null); // else the journal stays: the next start writes the state for where the folder is
+    // Else the journal stays: the next start writes the state for where the folder is. A change that wrote none
+    // (Point at) leaves the one an earlier change left.
+    if (back && how) note(null);
     const why = errCode(e) ?? (e instanceof Error ? e.message : String(e));
     throw new FolderError(back
       ? `LUCID could not save the Agent's new folder (${why}), so the change was undone. Nothing changed.`
@@ -700,7 +723,9 @@ export class FolderChanges {
       if (live.ctl.signal.aborted) return { ok: false, error: STOPPED_EARLY_MSG };
       const work = (): Promise<FolderChangeView> => applyChange(req, from, to, deps, live);
       const data = req.mode === "move" && within(deps.main.folder(), from) ? await deps.main.hold(work) : await work();
-      if (data.mainMoved) deps.main.restart();
+      // Point at a folder the settings already name, after a move whose state was not confirmed: Main still runs
+      // in the folder that is gone.
+      if (data.mainMoved || (req.mode === "point" && !existsSync(from) && within(deps.main.folder(), to))) deps.main.restart();
       deps.audit({ mode: req.mode, ok: true, reason: `${req.mode}: ${data.files.length} agent files repointed${data.unchanged.length ? `, ${data.unchanged.length} not writable` : ""}, ${data.jobsMoved} jobs and ${data.sessionsMoved} sessions followed${data.removedOld ? ", old folder removed" : ""}` });
       return { ok: true, data };
     } catch (e) {

@@ -264,7 +264,7 @@ export interface UpdatePolicy {
 // ── The type and the strictest value of every setting (P-POLICY.5, ADR-0844) ─────────────────────
 
 /** Matches no program, host, relay, model or email domain (RFC 2606 reserves .invalid). */
-const NO_MATCH = "policy-unreadable.invalid";
+export const NO_MATCH = "policy-unreadable.invalid";
 /** The `denylist` entry that stands for every program (exec_policy.ts). */
 export const EVERY_PROGRAM = "*";
 
@@ -951,7 +951,7 @@ export function clampToManaged(userTier: RiskTier | undefined, ceiling: RiskTier
 
 /** Whether the "allow-all" danger mode is permitted for a knob (a managed `disableDangerMode` forbids
  *  it — tighten only). */
-export function dangerModeAllowed(kind: "exec" | "egress", mc: ManagedConfig | null = managedConfig().config): boolean {
+export function dangerModeAllowed(kind: "exec" | "egress", mc: ManagedConfig | null = managedPolicyNow().config): boolean {
   const s = mc?.security;
   return kind === "exec" ? !s?.exec?.disableDangerMode : !s?.egress?.disableDangerMode;
 }

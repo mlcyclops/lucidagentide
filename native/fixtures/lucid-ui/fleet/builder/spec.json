@@ -1,0 +1,20 @@
+{"ok":true,"data":{"spec":{
+ "spec_id":"agent_triage","spec_version":2,"name":"Issue triage","description":"Sort new GitHub issues by severity","mode":"built-agent","selfEdit":"individual","created_at":1790000000000,"updated_at":1790000000000,
+ "nodes":[
+  {"id":"n1","kind":"prompt","label":"Start","prompt":"Read the new issues in the repo."},
+  {"id":"n2","kind":"tool","label":"Fetch issues","tool":"github","retry":{"max":2},"timeoutMs":60000},
+  {"id":"n3","kind":"branch","label":"How severe?"},
+  {"id":"n4","kind":"approval","label":"Escalate to on-call"},
+  {"id":"n5","kind":"prompt","label":"Summarize for the weekly digest","prompt":"Write a short summary."}
+ ],
+ "edges":[
+  {"id":"e1","from":"n1","to":"n2"},{"id":"e2","from":"n2","to":"n3"},
+  {"id":"e3","from":"n3","to":"n4","label":"urgent"},{"id":"e4","from":"n3","to":"n5","label":"routine"}
+ ],
+ "tools":["github","read"],
+ "egress":["api.github.com","hooks.slack.com"],
+ "secrets":[
+  {"name":"GITHUB_TOKEN","kind":"apikey","purpose":"Read issues in the triage repo","provisioning":{"method":"jit-ticket","ticket":{"system":"ServiceNow","rationale":"Triage bot needs read access","template":{"Scope":"repo:read"}}}},
+  {"name":"SLACK_WEBHOOK","kind":"webhook","purpose":"Post the digest"}
+ ]
+}}}

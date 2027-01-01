@@ -1,0 +1,334 @@
+{
+  "health": [
+    {
+      "nonce": "abc",
+      "ok": false,
+      "body": "{\"ok\":true,\"nonce\":\"abc\"}",
+      "verdict": "not-ready"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "{\"ok\":true,\"nonce\":\"abc\"}",
+      "verdict": "ours"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "{\"ok\":true,\"nonce\":\"zzz\"}",
+      "verdict": "foreign-wrong-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "{\"ok\":true,\"nonce\":null}",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "{\"ok\":true}",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "{\"ok\":\"true\",\"nonce\":\"abc\"}",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "{\"ok\":false,\"nonce\":\"abc\"}",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "{\"ok\":true,\"nonce\":7}",
+      "verdict": "foreign-wrong-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "[{\"ok\":true,\"nonce\":\"abc\"}]",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "null",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "<html>sign in</html>",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "abc",
+      "ok": true,
+      "body": "\"abc\"",
+      "verdict": "foreign-missing-nonce"
+    },
+    {
+      "nonce": "",
+      "ok": true,
+      "body": "{\"ok\":true,\"nonce\":\"\"}",
+      "verdict": "ours"
+    }
+  ],
+  "ownerProbeSpec": [
+    {
+      "platform": "win32",
+      "port": 5319,
+      "spec": {
+        "cmd": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-Command",
+          "$c = Get-NetTCPConnection -State Listen -LocalPort 5319 -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; $w = Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.OwningProcess)\" -ErrorAction SilentlyContinue; if ($p) { [pscustomobject]@{ Id = $p.Id; ProcessName = $p.ProcessName; StartTime = $p.StartTime; Path = $p.Path; CommandLine = $w.CommandLine; ParentProcessId = $w.ParentProcessId } | ConvertTo-Json } }"
+        ]
+      }
+    },
+    {
+      "platform": "linux",
+      "port": 5319,
+      "spec": {
+        "cmd": "sh",
+        "args": [
+          "-c",
+          "pid=\"$(lsof -tnP -iTCP:5319 -sTCP:LISTEN 2>/dev/null | head -n 1)\" && [ -n \"$pid\" ] && ps -p \"$pid\" -o pid=,ppid=,lstart=,command="
+        ]
+      }
+    },
+    {
+      "platform": "darwin",
+      "port": 1,
+      "spec": {
+        "cmd": "sh",
+        "args": [
+          "-c",
+          "pid=\"$(lsof -tnP -iTCP:1 -sTCP:LISTEN 2>/dev/null | head -n 1)\" && [ -n \"$pid\" ] && ps -p \"$pid\" -o pid=,ppid=,lstart=,command="
+        ]
+      }
+    },
+    {
+      "platform": "freebsd",
+      "port": 5319,
+      "spec": null
+    }
+  ],
+  "parseOwnerProbe": [
+    {
+      "platform": "linux",
+      "stdout": " 40409     1 Wed Aug 27 09:14:02 2026 bun server.ts --port 5319\n",
+      "info": {
+        "pid": 40409,
+        "name": "bun",
+        "startedAt": "Wed Aug 27 09:14:02 2026",
+        "command": "bun server.ts --port 5319",
+        "parentPid": 1
+      }
+    },
+    {
+      "platform": "darwin",
+      "stdout": "312 77 Mon Sep  7 08:00:00 2026 /usr/local/bin/node dist/index.js",
+      "info": {
+        "pid": 312,
+        "name": "node",
+        "startedAt": "Mon Sep 7 08:00:00 2026",
+        "command": "/usr/local/bin/node dist/index.js",
+        "parentPid": 77
+      }
+    },
+    {
+      "platform": "linux",
+      "stdout": "  12  3 Mon Sep  7 08:00:00 2026 C:\\x\\lucid-engine.exe  --a b  \nsecond line",
+      "info": {
+        "pid": 12,
+        "name": "lucid-engine.exe",
+        "startedAt": "Mon Sep 7 08:00:00 2026",
+        "command": "C:\\x\\lucid-engine.exe  --a b",
+        "parentPid": 3
+      }
+    },
+    {
+      "platform": "linux",
+      "stdout": "usage: ps [-AaCcEefhjlMmrSTvwXx]",
+      "info": null
+    },
+    {
+      "platform": "linux",
+      "stdout": "   \n",
+      "info": null
+    },
+    {
+      "platform": "freebsd",
+      "stdout": "1 1 Mon Sep  7 08:00:00 2026 x",
+      "info": null
+    },
+    {
+      "platform": "win32",
+      "stdout": "[{\"Id\":40409,\"ProcessName\":\"bun\",\"StartTime\":\"\\/Date(1756300000000)\\/\",\"Path\":\"C:\\\\Users\\\\dev\\\\.bun\\\\bin\\\\bun.exe\"},{\"Id\":1}]",
+      "info": {
+        "pid": 40409,
+        "name": "bun",
+        "startedAt": "2025-08-27T13:06:40.000Z",
+        "command": "C:\\Users\\dev\\.bun\\bin\\bun.exe",
+        "parentPid": null
+      }
+    },
+    {
+      "platform": "win32",
+      "stdout": "{\"Id\":5,\"ProcessName\":\"lucid-engine\",\"StartTime\":\"2026-08-27T09:14:02+02:00\",\"Path\":\"C:\\\\a.exe\",\"CommandLine\":\"\\\"C:\\\\a.exe\\\" --x\",\"ParentProcessId\":4}",
+      "info": {
+        "pid": 5,
+        "name": "lucid-engine",
+        "startedAt": "2026-08-27T09:14:02+02:00",
+        "command": "\"C:\\a.exe\" --x",
+        "parentPid": 4
+      }
+    },
+    {
+      "platform": "win32",
+      "stdout": "{\"Id\":5,\"StartTime\":\"/Date(-1000)/\",\"CommandLine\":\"\",\"Path\":\"\"}",
+      "info": {
+        "pid": 5,
+        "name": null,
+        "startedAt": "1969-12-31T23:59:59.000Z",
+        "command": null,
+        "parentPid": null
+      }
+    },
+    {
+      "platform": "win32",
+      "stdout": "{\"Id\":5,\"StartTime\":\"\",\"ParentProcessId\":\"9\"}",
+      "info": {
+        "pid": 5,
+        "name": null,
+        "startedAt": null,
+        "command": null,
+        "parentPid": null
+      }
+    },
+    {
+      "platform": "win32",
+      "stdout": "{\"ProcessName\":\"bun\"}",
+      "info": null
+    },
+    {
+      "platform": "win32",
+      "stdout": "{\"Id\":5.5,\"ProcessName\":\"bun\"}",
+      "info": {
+        "pid": 5.5,
+        "name": "bun",
+        "startedAt": null,
+        "command": null,
+        "parentPid": null
+      }
+    },
+    {
+      "platform": "win32",
+      "stdout": "{\"Id\":",
+      "info": null
+    },
+    {
+      "platform": "win32",
+      "stdout": "[]",
+      "info": null
+    },
+    {
+      "platform": "win32",
+      "stdout": "\"text\"",
+      "info": null
+    }
+  ],
+  "formatSquatter": [
+    {
+      "observed": null,
+      "lines": [
+        "- Observed listener: process attribution FAILED (the owner probe returned nothing usable). Something is answering this port, but the listening process could not be identified."
+      ]
+    },
+    {
+      "observed": {
+        "pid": 9,
+        "name": "bun",
+        "startedAt": "Wed Aug 27 09:14:02 2026",
+        "command": "bun server.ts"
+      },
+      "lines": [
+        "- Observed listener:",
+        "  - Name: bun",
+        "  - PID: 9",
+        "  - Started: Wed Aug 27 09:14:02 2026",
+        "  - Command: bun server.ts"
+      ]
+    },
+    {
+      "observed": {
+        "pid": null,
+        "name": null,
+        "startedAt": null,
+        "command": null
+      },
+      "lines": [
+        "- Observed listener:",
+        "  - Name: unknown",
+        "  - PID: unknown",
+        "  - Started: unknown",
+        "  - Command: unknown"
+      ]
+    }
+  ],
+  "formatPortIncident": [
+    {
+      "input": {
+        "port": 5319,
+        "productName": "LucidAgentIDE",
+        "appVersion": "1.2.3",
+        "platform": "linux",
+        "engineDescription": "bun run desktop/dev.ts",
+        "verdict": "foreign-wrong-nonce",
+        "observed": null
+      },
+      "text": "### LUCID port incident report (ADR-0305 engine handshake)\n\n- Product: LucidAgentIDE 1.2.3\n- Platform: linux\n- Port: 5319\n- Expected engine: bun run desktop/dev.ts\n- Health-nonce verdict: foreign-wrong-nonce\n- Observed listener: process attribution FAILED (the owner probe returned nothing usable). Something is answering this port, but the listening process could not be identified.\n"
+    },
+    {
+      "input": {
+        "port": 5319,
+        "productName": "LucidAgentIDE",
+        "appVersion": "1.2.3",
+        "platform": "linux",
+        "engineDescription": "bun run desktop/dev.ts",
+        "verdict": "foreign-wrong-nonce",
+        "observed": {
+          "pid": 9,
+          "name": "bun",
+          "startedAt": "Wed Aug 27 09:14:02 2026",
+          "command": "bun server.ts"
+        }
+      },
+      "text": "### LUCID port incident report (ADR-0305 engine handshake)\n\n- Product: LucidAgentIDE 1.2.3\n- Platform: linux\n- Port: 5319\n- Expected engine: bun run desktop/dev.ts\n- Health-nonce verdict: foreign-wrong-nonce\n- Observed listener:\n  - Name: bun\n  - PID: 9\n  - Started: Wed Aug 27 09:14:02 2026\n  - Command: bun server.ts\n"
+    },
+    {
+      "input": {
+        "port": 5319,
+        "productName": "LucidAgentIDE",
+        "appVersion": "1.2.3",
+        "platform": "linux",
+        "engineDescription": "bun run desktop/dev.ts",
+        "verdict": "foreign-wrong-nonce",
+        "observed": {
+          "pid": null,
+          "name": null,
+          "startedAt": null,
+          "command": null
+        }
+      },
+      "text": "### LUCID port incident report (ADR-0305 engine handshake)\n\n- Product: LucidAgentIDE 1.2.3\n- Platform: linux\n- Port: 5319\n- Expected engine: bun run desktop/dev.ts\n- Health-nonce verdict: foreign-wrong-nonce\n- Observed listener:\n  - Name: unknown\n  - PID: unknown\n  - Started: unknown\n  - Command: unknown\n"
+    }
+  ]
+}

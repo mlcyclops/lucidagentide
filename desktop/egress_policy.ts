@@ -16,14 +16,16 @@
 //   danger      → "danger is my middle name": auto-allow ALL egress from now on (except ask-site pins).
 //   deny        → block this call (no persistence).
 
+import { BlockList, isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedConfig, type ManagedEgressPolicy, readableEgress } from "./managed_config.ts";
+import { managedPolicyNow, type ManagedEgressPolicy, NO_MATCH, readableEgress } from "./managed_config.ts";
 import {
-  DEFAULT_POSTURE, type EgressPosture, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv6Groups, isMetadataHost, loadWhitelist,
+  DEFAULT_POSTURE, type EgressPosture, editWhitelist, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv4ToInt, ipv6Groups, isMetadataHost, loadWhitelist,
   managedHostProblem, managedListsUnreadable, matchIp, normalizeHost, parseHostEntry, readStoreFile, setPosture, WHITELIST_FILE,
   whitelistMatch, writeStoreFile, type WhitelistContext, type WhitelistEntry, type WhitelistStore,
 } from "./network_whitelist.ts";
+import { changePolicy } from "./policy_lock.ts";
 
 const FILE = join(homedir(), ".omp", "lucid-egress.json");
 
@@ -39,24 +41,6 @@ export interface EgressStore {
 
 /** The per-site key of a target: the one host function (network_whitelist.ts). */
 export const extractHost = normalizeHost;
-
-/** P-EGRESS.2 (ADR-0094): a browser/open tool may be pointed at a LOCAL file (a filesystem path or a
- *  `file://` URL) rather than a website. That is not a network reach in the usual sense — but a rendered
- *  local HTML page CAN still load remote resources, so we keep PROMPTING; we just present it accurately
- *  (a local-file open, not a website visit) and never persist a host decision for it. Pure, conservative:
- *  only an explicit `file://` or a clearly-absolute local path counts; anything ambiguous (a bare host, a
- *  relative path, any other scheme) is NOT local, so it falls through to the normal egress prompt. */
-export function isLocalFileTarget(target: string): boolean {
-  if (!target) return false;
-  const t = target.trim();
-  if (/^file:\/\//i.test(t)) return true;             // explicit file URL
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return false; // any other scheme (http(s), ftp, …) → not local
-  if (/^[A-Za-z]:[\\/]/.test(t)) return true;          // Windows drive path: C:\… or C:/…
-  if (/^\\\\/.test(t)) return true;                    // Windows UNC: \\server\share
-  if (/^~[\\/]/.test(t)) return true;                  // home-relative: ~/…
-  if (/^\//.test(t)) return true;                      // POSIX absolute: /…
-  return false;
-}
 
 /** Pure decision: does this URL auto-allow, or must we PROMPT? Fail-closed to prompt on anything unknown
  *  (including an unparseable URL — we can't reason about a site we can't name). `ask-site` pins win over
@@ -122,6 +106,55 @@ export function clampEgress(store: EgressStore, managed?: ManagedEgressPolicy): 
   // A restrictive allow-list or an explicit disable both kill allow-all (tighten only).
   const danger = managed.disableDangerMode || listed(managed.allowedHosts).length ? false : store.dangerMode ?? false;
   return { ...store, dangerMode: danger, allowHosts: allow, alwaysAskHosts: [...new Set([...(store.alwaysAskHosts ?? []), ...listed(managed.deniedHosts)])] };
+}
+
+/** The address rule of the organization's `deniedHosts`, for what a name resolves to. An entry that is an address
+ *  (any spelling a URL accepts) or a block (`base/bits`) is covered; an IPv4 entry also covers the `::ffff:` and
+ *  `64:ff9b::` forms of its addresses. A name adds no address rule. An entry is a URL only when it starts with
+ *  `scheme://`, and only a web scheme is readable. With any address or block in the list the unspecified addresses
+ *  are denied too (dialing them reaches this machine). Undefined when no entry is an address, null when the list
+ *  cannot be read (a wrong type, or an entry that is neither a name, an address nor a block). The returned check
+ *  counts text that is not an address as denied. Pure. */
+export function deniedAddresses(managed: ManagedEgressPolicy | undefined): ((address: string) => boolean) | null | undefined {
+  const list = new BlockList();
+  let some = false;
+  try {
+    for (const raw of readableEgress(managed)?.deniedHosts ?? []) {
+      if (raw === NO_MATCH) return null;
+      const t = raw.trim().replace(/^\*?\./, "");
+      const web = /^(?:https?|wss?):/i.test(t);
+      // another scheme; a dotted name or `localhost` before `://` is a host with an empty port, not a scheme
+      if (!web && /^(?!localhost:)[a-z][a-z0-9+-]*:\/\//i.test(t)) return null;
+      const cut = web ? -1 : t.indexOf("/");
+      const base = cut < 0 ? t : t.slice(0, cut);
+      const v6 = /^[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*$/i.test(base);
+      const host = new URL(web ? t : `http://${v6 ? `[${base}]` : base}`).hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+      const v = isIP(host);
+      if (!v) {
+        if (!/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(host)) return null;
+        continue;
+      }
+      const bits = cut < 0 ? (v === 4 ? "32" : "128") : t.slice(cut + 1);
+      if (!/^\d{1,3}$/.test(bits) || (v === 4 && cut >= 0 && ipv4ToInt(base) === null)) return null;
+      const ip = v === 4 && cut >= 0 ? base.split(".").map(Number).join(".") : host;
+      list.addSubnet(ip, Number(bits), v === 4 ? "ipv4" : "ipv6"); // throws when the prefix is too long
+      if (v === 4) list.addSubnet(`64:ff9b::${ip}`, 96 + Number(bits), "ipv6");
+      // `::ffff:a.b.c.d` is that IPv4 address
+      else if (host.startsWith("::ffff:") && Number(bits) >= 96) list.addSubnet(`64:ff9b::${host.slice(7)}`, Number(bits), "ipv6");
+      some = true;
+    }
+  } catch {
+    return null;
+  }
+  if (!some) return undefined;
+  list.addAddress("0.0.0.0", "ipv4"); // and `::ffff:0.0.0.0`
+  list.addAddress("::", "ipv6");
+  list.addAddress("64:ff9b::", "ipv6");
+  return (address) => {
+    const a = address.split("%")[0]!; // without a zone
+    const v = isIP(a);
+    return !v || list.check(a, v === 4 ? "ipv4" : "ipv6");
+  };
 }
 
 // ── thin persistence (machine-level, like settings) ─────────────────────────────────────────────────
@@ -212,13 +245,13 @@ function forbidsAllowAll(m: ManagedEgressPolicy): boolean {
 export function egressPosture(): EgressPosture {
   const whitelist = loadWhitelist();
   if (whitelist.unreadable || loadEgress().unreadable) return { allowAll: false, allowWebSearch: false };
-  return clampPosture(whitelist.posture ?? DEFAULT_POSTURE, managedConfig().config?.security?.egress);
+  return clampPosture(whitelist.posture ?? DEFAULT_POSTURE, managedPolicyNow().config?.security?.egress);
 }
 
 /** True when an enterprise-managed policy forces the whitelist on (allow-all is not the user's to toggle) -
  *  the "contact your Support Desk" case; the UI shows the toggle locked. */
 export function egressAllowAllManaged(): boolean {
-  const m = managedConfig().config?.security?.egress;
+  const m = managedPolicyNow().config?.security?.egress;
   return !!m && forbidsAllowAll(m);
 }
 
@@ -248,7 +281,7 @@ export function egressDecide(input: { url: string; whitelist: WhitelistStore | n
 
 /** Read-side, detailed: loads the whitelist, egress store and managed ceiling, then `egressDecide`. */
 export function egressDecisionDetailed(url: string, ctx?: EgressContext): EgressDecision {
-  return egressDecide({ url, whitelist: loadWhitelist(), egress: loadEgress(), managed: managedConfig().config?.security?.egress, ctx });
+  return egressDecide({ url, whitelist: loadWhitelist(), egress: loadEgress(), managed: managedPolicyNow().config?.security?.egress, ctx });
 }
 
 /** Read-side: is this URL allowed without asking? (Verdict only - see egressDecisionDetailed for the entry.) */
@@ -263,13 +296,13 @@ export function unreadableNetworkFiles(): string[] {
 
 /** Write-side: persist the user's choice (allow-once/deny are no-ops on disk). When the egress file could not be
  *  read, its always-ask pins are not known: allow-all is turned off first and "danger" is saved for this one site, so
- *  a site without a saved choice still asks until the user turns allow-all on again. */
+ *  a site without a saved choice still asks until the user turns allow-all on again. The file is loaded and saved
+ *  under the policy lock. Throws when the choice was not saved: the caller then denies the request. */
 export function recordEgress(url: string, choice: EgressChoice): void {
   if (choice === "allow-once" || choice === "deny") return;
-  try {
+  changePolicy(FILE, () => {
     const store = loadEgress();
-    const whitelist = store.unreadable && loadWhitelist();
-    if (whitelist && whitelist.posture.allowAll) writeStoreFile(WHITELIST_FILE, setPosture(whitelist, { allowAll: false }));
+    if (store.unreadable && loadWhitelist().posture.allowAll) editWhitelist((w) => setPosture(w, { allowAll: false }));
     writeStoreFile(FILE, applyEgressChoice(store, url, store.unreadable && choice === "danger" ? "allow-site" : choice), "; every other site asks until Allow all websites is turned on again in Settings");
-  } catch { /* best-effort; never break a turn */ }
+  });
 }

@@ -1,5 +1,5 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-  <!-- Lucid Creator app icon (P-SETUX.1, ADR-0618): a derivative of build/icon.svg. Same tile, lens orbit
+  <!-- Lucid Creator app icon (P-SETUX.1, ADR-0618): a derivative of native/packaging/icon.svg. Same tile, lens orbit
        and pi core, so the two products read as one family; the Creator identity is the warm studio palette
        (amber #ffb547, coral #ff6a3d, rose #e0479e) and a four-point "creative spark" in place of the
        travelling agent node. Colour carries the difference at 16px; the spark carries it at large sizes.

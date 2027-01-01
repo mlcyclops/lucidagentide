@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Multi-file app</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<h1 class="hero">Multi-file app</h1>
+<p class="lead">index.html with style.css, game.js and two images next to it.</p>
+<table>
+<tr><td>style.css (link rel=stylesheet)</td><td><b class="ok-css">inlined: this cell is green</b></td></tr>
+<tr><td>game.js (script type=module)</td><td><b id="js" class="bad">did not run</b></td></tr>
+<tr><td>sprite.png (img src)</td><td><img src="sprite.png" alt="sprite" width="48" height="48"></td></tr>
+<tr><td>stripe.png (CSS url() background)</td><td><span class="bg"></span></td></tr>
+<tr><td>../outside.js (outside the folder)</td><td><b id="outside" class="ok">not inlined, did not run</b></td></tr>
+<tr><td>localStorage</td><td><b id="ls" class="bad">not tried</b></td></tr>
+</table>
+<script type="module" src="game.js"></script>
+<script src="../outside.js"></script>
+</body></html>

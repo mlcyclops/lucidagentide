@@ -1,0 +1,68 @@
+WORKSPACE-A-PREVIEW-APP FAIL preview pane shows file not found or unreadable, nothing inlined or rendered
+WORKSPACE-A-PREVIEW-BLOCKED FAIL blocked-resources banner still visible, the x has not dismissed it
+WORKSPACE-A-PREVIEW-ELECTRON-NORUNTIME FAIL notice says require is not defined script error, no npx electron command text anywhere
+WORKSPACE-A-PREVIEW-FRESH FAIL preview pane shows file not found or unreadable, no new content
+WORKSPACE-A-PREVIEW-KINDS FAIL preview shows "file not found or unreadable" error, not an opened .pdf
+WORKSPACE-A-PREVIEW-LIMITS FAIL preview shows "file not found or unreadable" error, not the .scss not-previewable message
+WORKSPACE-A-PREVIEW-LINKS FAIL no external-link confirm prompt or cancel result visible; still is a blank preview panel
+WORKSPACE-A-PREVIEW-MARKDOWN PASS dark rendered doc, raw <script> as text, javascript link as text, data: image rendered
+WORKSPACE-A-PREVIEW-NOT-A-PATH PASS
+WORKSPACE-A-PREVIEW-PATH-FORMS FAIL caption says a quoted path previews but the still shows an error: Can't preview this file - file not found or unreadable
+WORKSPACE-A-PREVIEW-REMOTE FAIL caption says plain http is never loaded/not approved but the field holds an https URL and the pane is blank with no approval or rejection shown
+WORKSPACE-A-PREVIEW-SANDBOX PASS
+WORKSPACE-A-PREVIEW-SCRIPT-ERROR FAIL the red stopped-early banner is not shown, the preview renders clean
+WORKSPACE-A-PREVIEW-SHOT-BROWSER PASS
+WORKSPACE-A-RELAY-CARD PASS
+WORKSPACE-ARCHIVED PASS
+WORKSPACE-B-CHIP-DISMISS FAIL red box region is empty and a "Save as .md" hover tooltip covers it; no Preview tab visible
+WORKSPACE-B-CHIP-MAIN PASS
+WORKSPACE-B-CHIP-MORE PASS
+WORKSPACE-B-CHIP-ORBIT PASS
+WORKSPACE-B-LANE-MD-NOTAB PASS
+WORKSPACE-B-LUCID-PICTURE PASS
+WORKSPACE-B-PATH-QUOTED FAIL pane shows error "Can't preview this file - not a local file path", page did not open
+WORKSPACE-B-PICK-CLICK FAIL Pick hint card "Pick element" still visible, caption says hint gone
+WORKSPACE-B-ZOOM-WIDE PASS
+WORKSPACE-CODEGRAPH-PICKER PASS
+WORKSPACE-COMMIT-EMPTY PASS
+WORKSPACE-COMMIT-HOOK PASS
+WORKSPACE-COMMIT-MANY PASS
+WORKSPACE-D-CG-AGENT PASS
+WORKSPACE-D-CLONE PASS
+WORKSPACE-D-CLONE-FAIL PASS
+WORKSPACE-D-CODEGRAPH-CAP PASS
+WORKSPACE-D-CODEGRAPH-OPEN PASS
+WORKSPACE-D-GITPAT PASS
+WORKSPACE-D-IMPORT FAIL graph area not redrawn: shows "Graph rendering is paused to save power" overlay and blank panel
+WORKSPACE-D-LANE-CHIP PASS
+WORKSPACE-D-REPO-CHIP PASS
+WORKSPACE-D-REPO-WORKTREE PASS
+WORKSPACE-D-SETUP-EMPTY PASS
+WORKSPACE-D-SETUP-SCAN PASS
+WORKSPACE-D-SYMBOL-EMPTY PASS
+WORKSPACE-DELETE-CONFIRM PASS
+WORKSPACE-EXPORT-DIALOG PASS
+WORKSPACE-FIND-REPOS PASS
+WORKSPACE-HISTORY-MENU PASS
+WORKSPACE-NEW-SESSION PASS
+WORKSPACE-ORBIT-REPO-URL PASS
+WORKSPACE-PREVIEW-BAD-PATH PASS
+WORKSPACE-PREVIEW-MORE PASS
+WORKSPACE-PREVIEW-OPEN PASS
+WORKSPACE-PREVIEW-REMOTE FAIL no visible rejection message, preview body is blank grey loading area
+WORKSPACE-RELAY-CARD PASS
+WORKSPACE-REPO-CHIP PASS
+WORKSPACE-REPORTS-REPOS PASS
+WORKSPACE-SESS-AGENT-ASK PASS
+WORKSPACE-SESS-ARCHRULE PASS
+WORKSPACE-SESS-EXPORT-BLOCKED PASS
+WORKSPACE-SESS-EXPORT-OK FAIL toast reads Exported 2 sessions, caption and title say Exported 1 session
+WORKSPACE-SESS-INGEST PASS
+WORKSPACE-SESS-LONG PASS
+WORKSPACE-SESS-MANY FAIL no visible match counter (50 of 51) anywhere in the still; red box sits over the titlebar model tab, not the session list
+WORKSPACE-SESS-PALETTE FAIL palette shows empty state "Nothing matches login form", no session listed
+WORKSPACE-SESSION-ROW PASS
+WORKSPACE-SESSION-SEARCH PASS
+WORKSPACE-SETTINGS-WORKSPACE PASS
+WORKSPACE-SIDEBAR PASS
+WORKSPACE-SPAWN-REPO-URL FAIL clone already failed with fatal error (could not connect to 127.0.0.1:9), not a running Cloning state

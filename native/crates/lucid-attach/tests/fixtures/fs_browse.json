@@ -1,0 +1,4952 @@
+{
+  "computer": "computer:",
+  "cases": [
+    {
+      "name": "posix_null_lands_home",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": null,
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": "/home",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_empty_lands_home",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": "/home",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_home_exact",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": "/home",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_root",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "etc",
+            "path": "/etc",
+            "isGit": false
+          },
+          {
+            "name": "home",
+            "path": "/home",
+            "isGit": false
+          },
+          {
+            "name": "srv",
+            "path": "/srv",
+            "isGit": false
+          },
+          {
+            "name": "tmp",
+            "path": "/tmp",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_above_home",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home",
+        "parent": "/",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "u",
+            "path": "/home/u",
+            "isGit": false
+          },
+          {
+            "name": "u-evil",
+            "path": "/home/u-evil",
+            "isGit": false
+          },
+          {
+            "name": "user",
+            "path": "/home/user",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_git_dir",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/proj",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/proj",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "src",
+            "path": "/home/u/proj/src",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_dotdot",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/proj/../alpha",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/alpha",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": []
+      }
+    },
+    {
+      "name": "posix_trailing_slash",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/proj/",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/proj",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "src",
+            "path": "/home/u/proj/src",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_missing_falls_home",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/nope/none",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": "/home",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_file_target_falls_home",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/afile.txt",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": "/home",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_etc",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/etc",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/etc",
+        "parent": "/",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "ssl",
+            "path": "/etc/ssl",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_double_slash",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home//u//proj",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/proj",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "src",
+            "path": "/home/u/proj/src",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_dot_segments",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/./u/./beta",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/beta",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": []
+      }
+    },
+    {
+      "name": "posix_leaf_empty",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/beta",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/beta",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": []
+      }
+    },
+    {
+      "name": "posix_dotdir_target",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/.config",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/.config",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": []
+      }
+    },
+    {
+      "name": "posix_unreadable_dir",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/user",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/user",
+        "parent": "/home",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": []
+      }
+    },
+    {
+      "name": "posix_root_git",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/srv/data",
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/srv/data",
+        "parent": "/srv",
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": []
+      }
+    },
+    {
+      "name": "posix_managed_outside_snaps",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/etc",
+      "allowedRoots": [
+        "/home/u"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_root_no_parent",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u",
+      "allowedRoots": [
+        "/home/u"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_inside",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/proj",
+      "allowedRoots": [
+        "/home/u"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/proj",
+        "parent": "/home/u",
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "src",
+            "path": "/home/u/proj/src",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_sibling_prefix",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u-evil/x",
+      "allowedRoots": [
+        "/home/u"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_null_want",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": null,
+      "allowedRoots": [
+        "/home/u/proj"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u/proj",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "src",
+            "path": "/home/u/proj/src",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_multi_root",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/srv/data",
+      "allowedRoots": [
+        "/home/u",
+        "/srv/data"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/srv/data",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": true,
+        "dirs": []
+      }
+    },
+    {
+      "name": "posix_managed_multi_outside",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/tmp",
+      "allowedRoots": [
+        "/home/u",
+        "/srv/data"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_dotdot_escape",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/../../etc",
+      "allowedRoots": [
+        "/home/u"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_trailing_slash_root",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u",
+      "allowedRoots": [
+        "/home/u/"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_missing_in_root",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/home/u/nope",
+      "allowedRoots": [
+        "/home/u"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/home/u",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "alpha",
+            "path": "/home/u/alpha",
+            "isGit": true
+          },
+          {
+            "name": "beta",
+            "path": "/home/u/beta",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "/home/u/proj",
+            "isGit": true
+          },
+          {
+            "name": "Zeta",
+            "path": "/home/u/Zeta",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_root_is_fs_root",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/etc",
+      "allowedRoots": [
+        "/"
+      ],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/",
+        "parent": null,
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "etc",
+            "path": "/etc",
+            "isGit": false
+          },
+          {
+            "name": "home",
+            "path": "/home",
+            "isGit": false
+          },
+          {
+            "name": "srv",
+            "path": "/srv",
+            "isGit": false
+          },
+          {
+            "name": "tmp",
+            "path": "/tmp",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "posix_managed_empty_list_unmanaged",
+      "platform": "posix",
+      "home": "/home/u",
+      "want": "/etc",
+      "allowedRoots": [],
+      "fs": {
+        "dirs": [
+          "/",
+          "/etc",
+          "/etc/ssl",
+          "/home",
+          "/home/u",
+          "/home/u-evil",
+          "/home/u-evil/x",
+          "/home/u/.config",
+          "/home/u/Zeta",
+          "/home/u/alpha",
+          "/home/u/alpha/.git",
+          "/home/u/beta",
+          "/home/u/proj",
+          "/home/u/proj/.git",
+          "/home/u/proj/src",
+          "/home/user",
+          "/srv",
+          "/srv/data",
+          "/srv/data/.git",
+          "/tmp"
+        ],
+        "files": [
+          "/etc/passwd",
+          "/home/u/afile.txt",
+          "/home/u/proj/README.md"
+        ],
+        "children": {
+          "/home/u/proj": [
+            ".git",
+            "src",
+            "README.md"
+          ],
+          "/home/u": [
+            "proj",
+            "Zeta",
+            "alpha",
+            ".config",
+            "beta",
+            "afile.txt"
+          ],
+          "/home": [
+            "u",
+            "u-evil",
+            "user"
+          ],
+          "/": [
+            "home",
+            "etc",
+            "tmp",
+            "srv"
+          ],
+          "/home/u/alpha": [
+            ".git"
+          ],
+          "/home/u-evil": [
+            "x"
+          ],
+          "/etc": [
+            "ssl",
+            "passwd"
+          ],
+          "/srv/data": [
+            ".git"
+          ],
+          "/srv": [
+            "data"
+          ]
+        },
+        "drives": []
+      },
+      "out": {
+        "path": "/etc",
+        "parent": "/",
+        "home": "/home/u",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "ssl",
+            "path": "/etc/ssl",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_computer",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "computer:",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "computer:",
+        "parent": null,
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "C:",
+            "path": "C:\\",
+            "isGit": true
+          },
+          {
+            "name": "D:",
+            "path": "D:\\",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_computer_managed",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "computer:",
+      "allowedRoots": [
+        "D:\\data",
+        "C:\\Users\\me"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "computer:",
+        "parent": null,
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "C:\\Users\\me",
+            "path": "C:\\Users\\me",
+            "isGit": false
+          },
+          {
+            "name": "D:\\data",
+            "path": "D:\\data",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_null_lands_home",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": null,
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": "C:\\Users",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_drive_root_c",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\",
+        "parent": "computer:",
+        "home": "C:\\Users\\me",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "Users",
+            "path": "C:\\Users",
+            "isGit": false
+          },
+          {
+            "name": "Windows",
+            "path": "C:\\Windows",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_drive_root_slash",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:/",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\",
+        "parent": "computer:",
+        "home": "C:\\Users\\me",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "Users",
+            "path": "C:\\Users",
+            "isGit": false
+          },
+          {
+            "name": "Windows",
+            "path": "C:\\Windows",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_drive_root_d",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "D:\\",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "D:\\",
+        "parent": "computer:",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Alpha",
+            "path": "D:\\Alpha",
+            "isGit": false
+          },
+          {
+            "name": "data",
+            "path": "D:\\data",
+            "isGit": true
+          },
+          {
+            "name": "games",
+            "path": "D:\\games",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_home_exact",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users\\me",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": "C:\\Users",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_forward_slashes",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:/Users/me/proj",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me\\proj",
+        "parent": "C:\\Users\\me",
+        "home": "C:\\Users\\me",
+        "isGit": true,
+        "dirs": []
+      }
+    },
+    {
+      "name": "win32_dotdot",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users\\me\\Docs\\..\\proj",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me\\proj",
+        "parent": "C:\\Users\\me",
+        "home": "C:\\Users\\me",
+        "isGit": true,
+        "dirs": []
+      }
+    },
+    {
+      "name": "win32_lower_drive",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "c:\\Users\\me",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": "C:\\Users",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_missing_falls_home",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "Z:\\nope",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": "C:\\Users",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_above_home",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users",
+        "parent": "C:\\",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "me",
+            "path": "C:\\Users\\me",
+            "isGit": false
+          },
+          {
+            "name": "me-evil",
+            "path": "C:\\Users\\me-evil",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_system32",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Windows\\System32",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Windows\\System32",
+        "parent": "C:\\Windows",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": []
+      }
+    },
+    {
+      "name": "win32_trailing_backslash",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users\\me\\proj\\",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me\\proj",
+        "parent": "C:\\Users\\me",
+        "home": "C:\\Users\\me",
+        "isGit": true,
+        "dirs": []
+      }
+    },
+    {
+      "name": "win32_file_target",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users\\me\\a.txt",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": "C:\\Users",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_managed_outside",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "D:\\games",
+      "allowedRoots": [
+        "C:\\Users\\me"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": null,
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_managed_sibling_prefix",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users\\me-evil\\x",
+      "allowedRoots": [
+        "C:\\Users\\me"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": null,
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_managed_root_no_parent",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users\\me",
+      "allowedRoots": [
+        "C:\\Users\\me"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": null,
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_managed_inside",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\Users\\me\\proj",
+      "allowedRoots": [
+        "C:\\Users\\me"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me\\proj",
+        "parent": "C:\\Users\\me",
+        "home": "C:\\Users\\me",
+        "isGit": true,
+        "dirs": []
+      }
+    },
+    {
+      "name": "win32_managed_drive_root",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "D:\\",
+      "allowedRoots": [
+        "D:\\"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "D:\\",
+        "parent": null,
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Alpha",
+            "path": "D:\\Alpha",
+            "isGit": false
+          },
+          {
+            "name": "data",
+            "path": "D:\\data",
+            "isGit": true
+          },
+          {
+            "name": "games",
+            "path": "D:\\games",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_managed_case",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\users\\me",
+      "allowedRoots": [
+        "C:\\Users\\me"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": null,
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_empty_want",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\Users\\me",
+        "parent": "C:\\Users",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Docs",
+            "path": "C:\\Users\\me\\Docs",
+            "isGit": false
+          },
+          {
+            "name": "proj",
+            "path": "C:\\Users\\me\\proj",
+            "isGit": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_d_alpha_sort",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "D:\\",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "D:\\",
+        "parent": "computer:",
+        "home": "C:\\Users\\me",
+        "isGit": false,
+        "dirs": [
+          {
+            "name": "Alpha",
+            "path": "D:\\Alpha",
+            "isGit": false
+          },
+          {
+            "name": "data",
+            "path": "D:\\data",
+            "isGit": true
+          },
+          {
+            "name": "games",
+            "path": "D:\\games",
+            "isGit": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "win32_git_drive",
+      "platform": "win32",
+      "home": "C:\\Users\\me",
+      "want": "C:\\",
+      "fs": {
+        "dirs": [
+          "C:\\",
+          "C:\\.git",
+          "C:\\Users",
+          "C:\\Users\\me",
+          "C:\\Users\\me-evil",
+          "C:\\Users\\me-evil\\x",
+          "C:\\Users\\me\\.cache",
+          "C:\\Users\\me\\Docs",
+          "C:\\Users\\me\\proj",
+          "C:\\Users\\me\\proj\\.git",
+          "C:\\Windows",
+          "C:\\Windows\\System32",
+          "D:\\",
+          "D:\\Alpha",
+          "D:\\data",
+          "D:\\data\\.git",
+          "D:\\games"
+        ],
+        "files": [
+          "C:\\Users\\me\\a.txt",
+          "C:\\pagefile.sys"
+        ],
+        "children": {
+          "C:\\Users\\me\\proj": [
+            ".git"
+          ],
+          "C:\\Users\\me": [
+            "proj",
+            "Docs",
+            ".cache",
+            "a.txt"
+          ],
+          "C:\\Users": [
+            "me",
+            "me-evil"
+          ],
+          "C:\\": [
+            "Users",
+            "Windows",
+            ".git",
+            "pagefile.sys"
+          ],
+          "C:\\Users\\me-evil": [
+            "x"
+          ],
+          "C:\\Windows": [
+            "System32"
+          ],
+          "D:\\data": [
+            ".git"
+          ],
+          "D:\\": [
+            "data",
+            "games",
+            "Alpha"
+          ]
+        },
+        "drives": [
+          "C:\\",
+          "D:\\"
+        ]
+      },
+      "out": {
+        "path": "C:\\",
+        "parent": "computer:",
+        "home": "C:\\Users\\me",
+        "isGit": true,
+        "dirs": [
+          {
+            "name": "Users",
+            "path": "C:\\Users",
+            "isGit": false
+          },
+          {
+            "name": "Windows",
+            "path": "C:\\Windows",
+            "isGit": false
+          }
+        ]
+      }
+    }
+  ]
+}

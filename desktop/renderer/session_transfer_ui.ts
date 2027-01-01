@@ -91,23 +91,26 @@ async function openExportDialog(): Promise<void> {
     btn.disabled = false;
     btn.textContent = "Export";
     if (!r) { say("The engine did not answer."); return; }
-    if (!r.ok || !r.file || !r.filename) { say(r.error ?? "Nothing was exported."); if (r.blocked) showExportReport(r); return; }
+    if (!r.ok || !r.file || !r.filename) { say(r.error ?? "Nothing was exported."); if (toReport(r).length) showExportReport(r); return; }
     const saved = await saveHistory(r.file, r.filename);
     if ("error" in saved) { say(`Not saved: ${saved.error}`); return; }
     if (!saved.saved) return; // the save dialog was canceled: the user can try again
     close();
     showToast({ tone: "ok", title: `Exported ${r.exported} session${r.exported === 1 ? "" : "s"}`, desc: `Saved to ${saved.where}.${r.blocked ? ` ${r.blocked} blocked by the scanner.` : ""}`, timeout: 6000 });
-    if (r.blocked) showExportReport(r);
+    if (toReport(r).length) showExportReport(r);
   });
   ($("[data-sx-scope]", ov) as HTMLElement).focus();
 }
 
+/** The sessions an export has something to say about: not in the file, or in it with a value replaced. */
+const toReport = (r: HistoryExportView): HistoryExportView["report"] => r.report.filter((x) => x.status === "blocked" || x.status === "left_out" || (x.status === "exported" && !!x.reason));
+
 function showExportReport(r: HistoryExportView): void {
-  const rows = r.report.filter((x) => x.status === "blocked").map((x) => rowHtml(x.title || x.id, x.reason ?? "blocked")).join("");
+  const rows = toReport(r).map((x) => rowHtml(x.title || x.id, x.reason ?? "blocked")).join("");
   const { ov, close } = modal("sxReport", `
       <div class="modal-icon">${icon("shield", 24)}</div>
-      <h2 class="modal-title" id="sxReportTitle">Sessions left out</h2>
-      <p class="modal-desc">The scanner found hidden or deceptive characters in these sessions, so they are not in the file. Each is logged in the Security panel.</p>
+      <h2 class="modal-title" id="sxReportTitle">Export report</h2>
+      <p class="modal-desc">These sessions are not in the file as they are here. One the scanner blocked is logged in the Security panel.</p>
       <div class="sx-list">${rows}</div>
       <div class="modal-actions"><button class="btn-mini ok" type="button" data-sx-act="ok">OK</button></div>`);
   ov.addEventListener("click", (ev) => { if ((ev.target as HTMLElement).closest("[data-sx-act='ok']")) close(); });

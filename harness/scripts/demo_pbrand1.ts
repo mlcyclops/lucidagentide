@@ -4,12 +4,12 @@
 // harness/scripts/demo_pbrand1.ts
 //
 // P-BRAND.1 (issue #314): the LUCID TUI welcome branding. Proves, without a live model:
-// (1) harness/omp/lucid_tui.config.yml is a nested `startup.quiet: true` overlay — the supported knob
+// (1) harness/omp/lucid_cli.config.yml is a nested `startup.quiet: true` overlay — the supported knob
 //     that suppresses omp's own welcome box (the block-Π logo + the "omp v…" title);
 // (2) renderWelcomeLines names LUCID and NEVER omp, and carries the LUCID version + model when known;
 // (3) FAIL-OPEN: LUCID_WELCOME=off disables the welcome, a throwing setWidget degrades to "not applied"
 //     (never throws), and fail-CLOSED is untouched (a dead scanner still => exit 1, zero omp spawns);
-// (4) `lucid tui` argv: the welcome `-e` rides AFTER the mandatory gate `-e` and the theme `-e`, with the
+// (4) `lucid tui` argv: the welcome loads after the mandatory gate and the theme, with the
 //     `--config` suppression overlay present; policy + passthru unmoved.
 //
 // Run: bun run harness/scripts/demo_pbrand1.ts
@@ -32,9 +32,9 @@ const fail: (m: string) => never = (m) => {
 const ok = (m: string): void => console.log(`   ok — ${m}`);
 const IDENTITY: WelcomePaint = { accent: (s) => s, muted: (s) => s, bold: (s) => s };
 
-console.log("1) lucid_tui.config.yml — a nested startup.quiet:true overlay suppresses omp's welcome box");
+console.log("1) lucid_cli.config.yml — a nested startup.quiet:true overlay suppresses omp's welcome box");
 {
-  const yml = readFileSync(assets().lucidTuiConfig, "utf8");
+  const yml = readFileSync(assets().lucidCliConfig, "utf8");
   if (!/^startup:\s*$/m.test(yml) || !/^\s+quiet:\s*true\s*$/m.test(yml)) {
     fail("overlay must set startup.quiet: true (nested — omp resolves the key as ['startup','quiet'])");
   }
@@ -104,24 +104,15 @@ console.log("3) FAIL-OPEN cosmetics — but fail-CLOSED security is untouched");
   ok("throwing setWidget → not applied (no throw); LUCID_WELCOME=off disables; dead scanner → 0 spawns");
 }
 
-console.log("4) lucid tui argv — the welcome -e rides BEHIND the gate + theme -e, with --config suppression");
+console.log("4) lucid tui argv: the welcome loads after the gate and the theme, with --config suppression");
 {
-  const a = assets("/repo");
-  const args = buildTuiArgs({
-    gate: a.gate,
-    mcpResultGate: a.mcpResultGate,
-    asksage: a.asksage,
-    lucidTheme: a.lucidTheme,
-    lucidWelcome: a.lucidWelcome,
-    quietConfig: a.lucidTuiConfig,
-    passthru: ["-p", "hi"],
-  });
-  if (args[0] !== "-e" || args[1] !== a.gate) fail("the security gate must be the first -e");
-  const iTheme = args.indexOf(a.lucidTheme);
-  const iWelcome = args.indexOf(a.lucidWelcome);
-  if (!(iTheme > 0 && iWelcome > iTheme)) fail("the welcome -e must ride AFTER the theme -e (and the gate)");
+  const a = assets();
+  const args = buildTuiArgs({ repo: a.repo, welcome: true, passthru: ["-p", "hi"] });
+  if (args[0] !== "--trusted-extension" || args[1] !== a.gate) fail("the security gate must be the first extension");
+  const names = (args[args.indexOf("--lucid-extensions") + 1] ?? "").split(",");
+  if (names.slice(-2).join() !== "lucid_theme_extension,lucid_welcome_extension") fail("the welcome must come after the theme");
   const iCfg = args.indexOf("--config");
-  if (iCfg < 0 || args[iCfg + 1] !== a.lucidTuiConfig) fail("--config <startup.quiet overlay> must be present");
+  if (iCfg < 0 || args[iCfg + 1] !== a.lucidCliConfig) fail("--config <startup.quiet overlay> must be present");
   if (!args.includes("--append-system-prompt")) fail("the appended policy must be intact");
   if (args[args.length - 2] !== "-p" || args[args.length - 1] !== "hi") fail("user passthru must stay last");
   ok("gate → theme → welcome; --config quiet overlay present; policy + passthru intact");

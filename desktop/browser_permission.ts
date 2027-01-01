@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-import { isLocalFileTarget } from "./egress_policy.ts";
+import { isLocalFileTarget } from "./local_file_target.ts";
 import { httpHost } from "./lockdown_route.ts";
 
 export type BrowserPermission =

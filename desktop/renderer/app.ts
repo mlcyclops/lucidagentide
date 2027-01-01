@@ -8,7 +8,7 @@
 // agent turn. Same renderer in Electron (real omp ACP via window.lucid) and in
 // the browser dev server (simulated). Pure DOM, no framework.
 
-import { bridge, saveNativeSkillOverrides, type UiModeId, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
+import { bridge, onSavedNote, saveNativeSkillOverrides, type UiModeId, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
 import type { TurnStatus } from "./chat_events.ts";
 import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, switchOutcome, switchSheetCopy } from "./session_switch.ts"; // P-SWITCH.1 (ADR-0403), P-SWITCH.2 (ADR-0404)
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
@@ -17,7 +17,7 @@ import { newlyStuck } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0
 import { attentionSettingChange, attentionSettingsHtml, initAttentionBell } from "./attention_bell.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" bell
 import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatus } from "./turn_restore.ts";
 // P-RECOVER.1 (ADR-0385): the pure recovery supervisor + the thread-tail recovery notice / incident Submit dialog.
-import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
+import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, SEND_REFUSED_BUSY, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
 import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNotice, showRecoveryNotice, type NoticeAction } from "./incident_notice.ts";
 import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
@@ -28,6 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
+import { companion, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -139,7 +140,7 @@ import { acceptAttachment, promptImageBlocks, thumbStripHtml, MAX_ATTACHMENT_BYT
 import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline render + download of tool images
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
-import { openSessionWithConsent } from "./session_consent.ts";
+import { openSessionWithConsent, whyClosed } from "./session_consent.ts";
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
 import { cadenceToCron, externalWakeHtml, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, nextThree, osTaskToast, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798), P-WAKE.1 (ADR-0483)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
@@ -208,8 +209,9 @@ import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0
 import { installVaultEnvPanel, offerVaultEnvImport, VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_panel.ts"; // P-VAULT-ENV.1 (ADR-0477)
 import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, SETTINGS_SECTIONS, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId, type SettingsSectionDef } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
-import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
+import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, adoptNativeSkillOverrides, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
+import { isStartRefusal, leftOutSection, noteLeftOut, startRefusedCard, type LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
 import { speakable } from "../../harness/brief/engineering_update.ts"; // P-REPORT.7: make read-aloud text TTS-friendly
@@ -394,6 +396,7 @@ const state = {
   asksageTokens: null as { used: number; remaining: number | null; limit: number } | null,
   asksageDatasetList: [] as string[], // ADR-0219: the account's full dataset list for the titlebar Datasets picker
   sessionMode: "cui" as "cui" | "search", // ADR-0219: this chat session's CUI (no web search) vs Search mode
+  sessionModeId: "" as string, // the session that mode was read for; "" until the engine named one
   dodAck: false as boolean, // ADR-0219: the DoD/STIG Notice & Consent banner has been acknowledged this launch
   chinaAck: false as boolean, // P-IDE.1c: user acknowledged the China-origin data-sovereignty warning (Settings unlock)
   thirdPartyAck: false as boolean, // user acknowledged the third-party / non-U.S. "More providers" warning
@@ -886,15 +889,20 @@ function sessRow(s: SessionInfo & { snippet?: string }, active: boolean, query =
   // The row can come from the localStorage cache, so `turns` is untyped data: render it only as a number.
   const turns = Math.max(0, Math.trunc(Number(s.turns)) || 0);
   const turnsText = `${turns} turn${turns === 1 ? "" : "s"}`;
-  return `<div class="sess ${active ? "active" : ""}" data-sid="${esc(s.id)}"${s.imported ? " data-imported" : ""} data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
+  // A file that cannot be opened says why. One that cannot be read right now may be whole: no button removes it.
+  const why = whyClosed(s);
+  const badLine = why ? `<div class="sess-live sess-bad">${esc(why)}</div>` : "";
+  const badAttr = s.damaged ? ` data-bad="damaged"` : s.unreadable ? ` data-bad="unreadable"` : "";
+  return `<div class="sess ${active && !why ? "active" : ""}" data-sid="${esc(s.id)}"${s.imported ? " data-imported" : ""}${badAttr} data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
       <div class="t">${query ? markTerms(s.title, query) : esc(s.title)}</div>
       <div class="m"><b>${esc(modelLabel(s.model))}</b> · ${turnsText} · ${relTime(s.updatedAt)}</div>
       ${badge ? `<div class="sess-live sess-live-${badge.tone}">${esc(badge.text)}</div>` : spokeLine}
       ${archLine}
       ${impLine}
+      ${badLine}
       ${s.snippet ? `<div class="sess-snip">${markTerms(s.snippet, query)}</div>` : ""}
-      ${badge ? "" : archBtn}
-      <button class="sess-del" data-del="${esc(s.id)}" data-tip="Delete session" aria-label="Delete session" tabindex="-1">${icon("trash", 13)}</button>
+      ${badge || s.unreadable ? "" : archBtn}
+      ${s.unreadable ? "" : `<button class="sess-del" data-del="${esc(s.id)}" data-tip="Delete session" aria-label="Delete session" tabindex="-1">${icon("trash", 13)}</button>`}
     </div>`;
 }
 
@@ -1979,6 +1987,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
         </span></div>
       <div class="perm-tldr-out" hidden></div>
       ${e.reason || e.program ? `<div class="perm-exec-why">${e.program ? `<code class="perm-prog">${esc(e.program)}</code> · ` : ""}${esc(e.reason ?? "")}</div>` : ""}
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions perm-actions-col">${btns}</div>
     </div>`);
     const copyBtn = $(".perm-copy", win) as HTMLElement | null;
@@ -2011,6 +2020,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
     win = el(`<div class="perm" data-streaming="1">
       <div class="perm-head">${icon("shield", 14)}<span>Approve tool call?</span></div>
       <div class="perm-body"><b>${esc(e.tool)}</b>${e.detail ? ` · <span class="perm-d">${esc(e.detail)}</span>` : ""}</div>
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions">${btns}</div>
       <div class="perm-result" hidden></div>
     </div>`);
@@ -2815,11 +2825,15 @@ async function send(): Promise<void> {
   // A refusal (the lane is busy with a card or queue turn) arrives on the prompt stream as a lone error and
   // never on the watch, so a turn that produced nothing else releases the watch at once instead of hiding
   // the running turn's output for the grace period.
-  let laneRan = false;
+  let laneRan = false, laneFailed = false; // the `done` behind an error is no sign that the turn ran
   try { await renderChatTurn(text, (onEvent) => lane
     // P-FLEET.L19: pasted images ride the lane prompt as ACP image blocks (the lane's P-FLEET.L3 wire).
-    ? bridge.fleetPrompt(lane.laneId, sendText, (e: LaneEvent) => { if (e.type !== "error") { laneRan = true; settleFiles(true); } (onEvent as (e: LaneEvent) => void)(e); }, images.map((b) => ({ data: b.data, mimeType: b.mimeType })), withFiles)
-    : bridge.sendPrompt(sendText, (e: ChatEvent) => { if (e.type === "turn-snapshot") settleFiles(true); onEvent(e); }, images, turnFrom ?? undefined, p2pShare, withFiles), { laneId: lane?.laneId }); }
+    ? bridge.fleetPrompt(lane.laneId, sendText, (e: LaneEvent) => { if (e.type === "error") laneFailed = true; else if (!laneFailed) { laneRan = true; settleFiles(true); } (onEvent as (e: LaneEvent) => void)(e); }, images.map((b) => ({ data: b.data, mimeType: b.mimeType })), withFiles)
+    : bridge.sendPrompt(sendText, (e: ChatEvent) => {
+      if (e.type === "turn-snapshot") settleFiles(true);
+      if (e.type === "note" && e.returned) { settleFiles(false); returnToBox(text, atts); }
+      onEvent(e);
+    }, images, turnFrom ?? undefined, p2pShare, withFiles), { laneId: lane?.laneId }); }
   finally {
     settleFiles(false);
     const release = (): void => { if (ownedGen === laneOwnedGen) laneOwnedTail = false; };
@@ -2833,14 +2847,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   activeTurnView?.detach();
   const owns = () => owner === turnViewEpoch;
   let turnId = opts.turnId;
+  if (turnId && !opts.laneId) shownTurn = turnId;
   let terminal = false, stopped = false, settled = false, connecting = false;
   let adopted = !!opts.turnId;
   // The stream re-joined a running turn (adopted on open, or re-attached after a drop). Only then may a
   // turn-snapshot say "Reconnected": a fresh send's own stream opens with a snapshot too.
   let rejoined = adopted;
   // P-RECOVER.1 (ADR-0385): a real prompt always opens with a turn-snapshot, so a stream error BEFORE one
-  // means the engine refused the send ("A chat turn is already running") and no turn exists.
-  let sawSnapshot = false, refused = false;
+  // means the engine refused the send and no turn exists. `failure` is that error, or one that ended a running turn.
+  let sawSnapshot = false, failure = "";
   state.streaming = true; state.streamStartedAt = Date.now(); setSendEnabled();
   renderQueued(); // a stack that came back with the composer says "Push now" while this turn runs
 
@@ -3140,16 +3155,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       if (!opts.laneId) superviseRecovery({ kind: "connection", state: e.state }, true, turnHooks);
       return;
     }
-    // The engine's stream-failure envelope ({type:"error"}) is outside ChatEvent, so compare the wire string.
-    const wireType: string = e.type;
-    if (wireType === "error" && !sawSnapshot && !adopted && !opts.laneId) { refused = true; return; }
+    if (e.type === "done" && terminal) return; // the `done` behind an error that already ended the turn here
+    if (e.type === "error" && !opts.laneId && !isStartRefusal(e.message)) { failure = e.message || "The chat stream failed."; return; }
     // A LANE turn ends on its own error with no `done` (fleet_lanes.prompt): a refusal (busy, stopped,
     // recovery failed) before anything ran, or a turn that died mid-way. Both were dropped here before, so
     // the bubble sat on "Connection lost; turn status unknown" and Send stayed blocked for a turn that
     // did not exist.
-    if (wireType === "error" && opts.laneId) {
+    if (e.type === "error" && opts.laneId) {
       terminal = true;
-      const why = ("message" in e && typeof e.message === "string" && e.message) || "the agent did not accept the prompt";
+      const why = e.message || "the agent did not accept the prompt";
       const started = buf.trim() || sawTool;
       stopThinkingCues(); finishHud(); setPhase(started ? "Failed" : "Not sent"); paintHud();
       if (started) { buf += `\n\n[turn ended in error: ${why}]`; (node as MsgNode)._md = buf; renderAnswerBody(streamEl, buf, marks); }
@@ -3157,20 +3171,23 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       state.streaming = false; setSendEnabled();
       return;
     }
-    if (e.type === "done" && refused) {
+    if (e.type === "done" && failure && !sawSnapshot && !adopted) {
       terminal = true;
       stopThinkingCues(); finishHud(); setPhase("Not sent"); paintHud();
-      streamEl.textContent = "Not sent: the engine reported that another turn was still running. Checking the engine.";
+      const busy = failure === SEND_REFUSED_BUSY;
+      streamEl.textContent = busy ? "Not sent: the engine reported that another turn was still running. Checking the engine." : `Not sent: ${failure}`;
       state.streaming = false; setSendEnabled();
-      superviseRecovery({ kind: "send-failed", reason: "already-running" }, false, masterRecoveryHooks(owner, {
-        onDone: () => {
-          const ta = $("#input") as HTMLTextAreaElement | null;
-          if (!ta || ta.value.trim() || !text) return undefined;
-          ta.value = text; autosize(ta); setSendEnabled();
-          return "Your message is back in the composer. Send it again when you are ready.";
-        },
+      const giveBack = (): string | undefined => {
+        const ta = $("#input") as HTMLTextAreaElement | null;
+        if (!ta || ta.value.trim() || !text) return undefined;
+        ta.value = text; autosize(ta); setSendEnabled();
+        return "Your message is back in the composer. Send it again when you are ready.";
+      };
+      if (busy) superviseRecovery({ kind: "send-failed", reason: "already-running" }, false, masterRecoveryHooks(owner, {
+        onDone: giveBack,
         retry: undefined, // the user's next send is the retry
       }));
+      else giveBack();
       return;
     }
     // P-TURN-RECOVERY-SNAPSHOT: canonical state replaces deltas and never becomes speech or P2P input.
@@ -3178,6 +3195,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       sawSnapshot = true;
       const snapshot = e.snapshot;
       turnId = snapshot.turnId;
+      if (!opts.laneId) shownTurn = turnId;
       if (adopted) {
         const prior = priorTurnContext(opts.context ?? [], snapshot.prompt);
         node.remove();
@@ -3294,6 +3312,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       setPhase("Needs approval"); paintHud();
       noteSpokeAsk(opts.laneId, { id: String(ask.id ?? ""), summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
     }
+    else if (e.type === "permission-resolved") { // beside the Rust app: the other window answered it
+      if (answeredPermissions.has(e.id)) return;
+      answeredPermissions.add(e.id);
+      permCards.get(e.id)?.el.remove(); permCards.delete(e.id);
+      if (voiceApproval?.id === e.id) voiceApproval = null;
+      chatAsks.delete(e.id); openMainPerms.delete(e.id);
+      vizBus.emit("main", "chat", e);
+      setPhase(""); paintHud();
+    }
     else if (e.type === "permission") {
       // P-VIZ.APPROVE1 (ADR-0655): Visualize took the tapped ask; a replay of one already answered leaves it again.
       const resolved: { type: string; id: string } = { type: "permission-resolved", id: e.id };
@@ -3336,15 +3363,18 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       liveTurn.pending = e.pending ?? []; liveTurn.pendingAt = Date.now(); // P-INTERJECT.3: the freshest pending-call snapshot, aged locally by the Check-in card
       if (!slowNoticed) { slowNoticed = true; const c = slowToastCopy(e.waitedMs, e.pending); showToast({ tone: "warn", title: c.title, desc: c.desc, timeout: 9000 }); }
     }
+    else if (e.type === "note") { if (e.text) addNoteChip(e.text); }
     // P-HEALTH.1: the harness noticed this session go quiet and acted on it. Same treatment as `slow` - the
     // phase line names the wait; the transcript gets a note only when the user must act (P-HEALTH.3).
     else if (e.type === "health") { setPhase(e.action === "recover" ? "Recovering the session" : "Checking on the session"); paintHud(); noteHealth(e); }
     // P-NORESP.1: the model produced nothing (overloaded/oversubscribed). Replace the empty bubble with a
     // clear notice + a recommended fallback the user can switch to and retry.
     else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason, false, e.usageLimit && !opts.laneId ? text : undefined); scrollChat(); }
+    else if (e.type === "error" && isStartRefusal(e.message)) { terminal = true; noResponse = true; stopThinkingCues(); finishHud(); hud.remove(); /* its line is for a turn that ran */ streamEl.innerHTML = startRefusedCard(e.message); scrollChat(); } // P-GATE.2 (ADR-0853): the stream ends on "error"; settle() frees the composer
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);
+      if (failure) buf = `${buf}\n\n[turn ended in error: ${failure}]`.trim();
       if (!noResponse) netResend = null; // P-NETSTAT.1: a turn that answered ends any resend budget
       // Don't clobber the no-response notice with an empty answer body.
       if (!(noResponse && !buf.trim())) { const chipped = renderAnswerBody(streamEl, buf, marks); /* P-CHAT.A sections / P-CHAT.B chips */ if (chipped) dropThoughtsWindow(); }
@@ -3693,6 +3723,15 @@ function loadComposer(item: QueuedItem): void {
   queuedFiles.delete(item);
 }
 
+/** The engine took nothing of the message that was sent: its images go back into the composer, before those of a newer
+ *  draft, and its text too unless the user is writing something new (the transcript keeps the text either way). */
+function returnToBox(text: string, atts: Attachment[]): void {
+  const ta = $("#input") as HTMLTextAreaElement | null; if (!ta) return;
+  if (!ta.value.trim()) { ta.value = text; autosize(ta); }
+  state.attachments = [...atts, ...state.attachments];
+  renderComposerThumbs(); // also refreshes send-enabled
+}
+
 /** P-QUEUE-IMG.1 (ADR-0469): Update re-stages at the old slot - just ahead of the item that followed the
  *  one pulled out (null: it was last). Consumed by the next stage; cleared by a send that does not stage. */
 let restageBefore: QueuedItem | null = null;
@@ -3814,6 +3853,8 @@ let parkedMasterThread: { role: string; text: string }[] | null = null;
  *  finished reply never showed and the agent read as asleep. Consumed by recoverMasterTurn, which reloads
  *  the thread from the session. */
 let masterThreadStale = false;
+/** ADR-R010: the last turn of Main this window has shown; undefined until the window beside the Rust app has looked once. */
+let shownTurn: string | null | undefined;
 /** The assistant node the WATCH is filling in, when the lane is streaming a turn this composer did not ask
  *  for. Null whenever we own the turn - `send()` renders that one. P-SCROLL.1: the bubble is a run of
  *  SEGMENTS in arrival order (reasoning, text, a tool chip, more text), so text that follows a tool call
@@ -6548,7 +6589,7 @@ const KEY_NOT_SAVED = "The OS vault could not store it, so nothing was saved. Ch
 const KEY_VAULT_NAMES: Record<"dpapi" | "keychain" | "libsecret", string> = { dpapi: "Windows DPAPI", keychain: "macOS Keychain", libsecret: "Linux Secret Service" };
 function keyCustodyNote(v: KeyVaultStatus | undefined): string {
   if (!v) return "";
-  if (v.state === "unreadable") return `<div class="set-note warn">${icon("shield", 12)} Saved keys could not be decrypted on this account. Re-enter them to store them again.</div>`;
+  if (v.state === "unreadable") return `<div class="set-note warn">${icon("shield", 12)} Saved keys could not be read from the OS vault. Unlock it, or enter them again.</div>`;
   if (v.state === "ok" && v.custody !== "plaintext-file") return `<div class="set-note">${icon("shield", 12)} Keys are encrypted by the OS vault (${KEY_VAULT_NAMES[v.custody]}).</div>`;
   return `<div class="set-note">${icon("info", 12)} No OS vault on this system: keys are kept in a user-only file.</div>`;
 }
@@ -7508,6 +7549,8 @@ function secEmbeddings(cfg: import("./bridge.ts").EmbeddingsConfigView | null, a
     ${active ? `<div class="prov-row"><button class="btn-mini" id="embReindex">${icon("refresh", 13)} Re-index knowledge graphs</button><span class="set-sub" style="align-self:center">Rebuild every KG's semantic index from its compiled pages.</span></div>` : ""}
     <div class="set-sub">A local no-auth endpoint applies immediately; a cloud key is vaulted and takes effect on the next launch. Test checks connectivity + fills in the model's dimension. Re-ingest (or re-index) a knowledge graph to build its semantic index.</div>`, true);
 }
+/** The host and key the engine asked about: the next Save says yes to them. */
+let embAsked: { origin: string; vaultRef: string } | null = null;
 async function saveEmbeddings(): Promise<void> {
   const body = $("#setBody")!;
   const val = (id: string) => ($(`#${id}`, body) as HTMLInputElement | null)?.value ?? "";
@@ -7524,7 +7567,16 @@ async function saveEmbeddings(): Promise<void> {
     if (r && "error" in r) { showToast({ tone: "danger", title: "Couldn't save key", desc: String(r.error), timeout: 5000 }); return; }
     vaultRef = "embeddings_key";
   }
-  const res = await bridge.setEmbeddingsConfig({ enabled, baseUrl, model, dim, authKind, ...(vaultRef ? { vaultRef } : {}) });
+  const config = { enabled, baseUrl, model, dim, authKind, ...(vaultRef ? { vaultRef } : {}) };
+  const yes = embAsked; embAsked = null;
+  let res = await bridge.setEmbeddingsConfig(config, yes);
+  // A key typed beside the address says yes to it.
+  if (res?.confirm && key) res = await bridge.setEmbeddingsConfig(config, res.confirm);
+  if (res?.confirm) {
+    embAsked = res.confirm;
+    showToast({ tone: "warn", title: "Not saved yet: confirm the host", desc: `The stored key would go to ${res.confirm.origin}, which does not have it yet. If you know this host, press Save again to send it there.`, timeout: 9000 });
+    return;
+  }
   if (res && "error" in res && res.error) { showToast({ tone: "danger", title: "Not saved", desc: String(res.error), timeout: 5000 }); return; }
   hydrateSettings();
   const needsRelaunch = enabled && (authKind === "bearer" || authKind === "apikey") && !!key;
@@ -10123,6 +10175,9 @@ let skillsOpen = false;
 // P-SKILL.6 (ADR-0243): signature of the last-painted Skills directory, so the SWR revalidation repaints only
 // on a real change (a toggle, a re-scan verdict, an added/removed skill) - never a needless flicker.
 let lastSkillsSig = "";
+let leftOut: LeftOutView["items"] = []; // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use
+function checkLeftOut(): void { void noteLeftOut(bridge.leftOut, bridge.leftOutTold, () => { goToLeftOut = true; openSkills(); }); }
+let goToLeftOut = false; // the note's "Show the list": the view opens at that list
 function openSkills(): void {
   skillsOpen = true;
   closeSettings(); closeKnowledge(); closePreview(); closeAgentBuilder(); closeIde();
@@ -10156,9 +10211,9 @@ function skillRowsFrom(discovered: SkillView[]): SkillDirRow[] {
 }
 /** Paint the directory (studio CTA + optional "updating" chip + rows) and record the rendered signature. */
 function paintSkills(body: HTMLElement, rows: SkillDirRow[], updating: boolean): void {
-  lastSkillsSig = skillsDirSig(rows);
+  lastSkillsSig = skillsDirSig(rows) + leftOut.map((x) => x.path).join();
   const chip = updating ? `<span class="skdir-updating" id="skillsUpdating">${icon("refresh", 11)} updating\u2026</span>` : "";
-  body.innerHTML = `<div class="skdir-top"><button class="btn-mini skdir-studio-cta" id="skillStudioBtn" data-tip="Skill Studio - analyze your recent work and draft new skills (each scanned before it saves)">${icon("spark", 13)} Draft skills from recent work</button>${chip}</div>` + renderSkillsDirectory(rows);
+  body.innerHTML = `<div class="skdir-top"><button class="btn-mini skdir-studio-cta" id="skillStudioBtn" data-tip="Skill Studio - analyze your recent work and draft new skills (each scanned before it saves)">${icon("spark", 13)} Draft skills from recent work</button>${chip}</div>` + renderSkillsDirectory(rows) + leftOutSection(leftOut);
 }
 /** P-SKILL.6 (ADR-0243): stale-while-revalidate. Paint the CACHED discovered-skills list instantly (bundled
  *  skills are inline, always instant), or a loading spinner on a cold first open - never a blank panel - then
@@ -10168,11 +10223,15 @@ async function renderSkills(): Promise<void> {
   const cached = cachedSkills<SkillView[]>();
   if (cached) paintSkills(body, skillRowsFrom(cached), true);
   else if (!body.querySelector(".skdir-row")) body.innerHTML = `<div class="skdir-loading">${icon("refresh", 14)} Loading skills\u2026</div>`;
+  leftOut = (await bridge.leftOut().catch(() => null))?.items ?? leftOut;
   await loadSkills(); // refresh state.skills (discovered on-disk skills); bundled are inline
   setCachedSkills(state.skills); // seed the next open's instant paint
   const rows = skillRowsFrom(state.skills);
-  if (skillsDirSig(rows) !== lastSkillsSig || body.querySelector(".skdir-loading")) paintSkills(body, rows, false);
+  if (skillsDirSig(rows) + leftOut.map((x) => x.path).join() !== lastSkillsSig || body.querySelector(".skdir-loading")) paintSkills(body, rows, false);
   else $("#skillsUpdating")?.remove(); // unchanged: just drop the "updating" chip
+  const list = goToLeftOut && $("#leftOut");
+  goToLeftOut = false;
+  if (list) { list.scrollIntoView({ block: "start" }); list.focus({ preventScroll: true }); }
 }
 /** Event-delegated per-row menu: toggle enable, inspect, re-scan, remove. */
 async function onSkillAction(e: Event): Promise<void> {
@@ -13878,15 +13937,26 @@ function renderCodeSide(id: string | null): void {
   </div>`;
   syncKgSideOpen();
 }
+/** The engine answers nothing for a sign-out the credential store did not take. */
+function signOutFailed(): void {
+  showToast({ tone: "warn", title: "Not signed out", desc: "The saved logins could not be changed. Close other programs that use them and try again.", actions: [{ label: "OK" }], timeout: 6000 });
+}
+/** Open the file at `abs` in the Monaco IDE panel. False, and the reason shown, when the engine cannot read it. */
+async function openFileInIde(abs: string): Promise<boolean> {
+  const r = await bridge.editorRead(abs).catch(() => null);
+  if (!r?.ok || typeof r.content !== "string") {
+    showToast({ tone: "warn", title: "Couldn't open the file", desc: r?.error ?? "The engine did not answer. Try again in a moment.", timeout: 4000 });
+    return false;
+  }
+  await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime });
+  return true;
+}
 /** Open a code-graph file (relative to the workspace root) in the Monaco IDE panel. */
 async function openCodeFile(id: string): Promise<void> {
   const rel = (id || "").split("#")[0]!; // a symbol id is `file#symbol` - open the file
   if (!rel) return;
   if (!codeGraphRoot) { showToast({ tone: "warn", title: "Can't open", desc: "The workspace root is unknown - re-run the code graph.", timeout: 2600 }); return; }
-  const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
-  const r = await bridge.editorRead(abs).catch(() => null);
-  if (r?.ok && typeof r.content === "string") { await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime }); return; }
-  showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
+  await openFileInIde(`${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`);
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
 // Validates (non-empty), warns on Caps Lock, and has a show/hide toggle. On success the graph mounts.
@@ -14629,6 +14699,7 @@ function adoptWorkspace(info: WorkspaceInfo | null): void {
   renderWorkspaceBar();
   void refreshTitlebarRepo();
   seedThread(); state.liveUsage = null; renderStatus(); renderMetricsRail();
+  checkLeftOut();
   void renderSessions(); void renderSettings();
   if (p2pHostActive()) setP2PHostOptions(buildRendererCollabOptions()); // P-COLLAB.14: mirror the folder switch to direct-P2P edit guests
 }
@@ -15569,6 +15640,7 @@ function showDodBanner(): void {
 async function loadSessionMode(): Promise<void> {
   const r = await bridge.sessionMode().catch(() => null);
   state.sessionMode = r?.mode === "search" ? "search" : "cui";
+  state.sessionModeId = r?.id ?? ""; // the session this mode was read for: a change names it
   renderSessionMode();
 }
 /** Sync the titlebar CUI/Search toggle + the violet CUI banner. Both appear ONLY under AskSage lockdown. */
@@ -15588,7 +15660,7 @@ async function applySessionMode(mode: "cui" | "search"): Promise<void> {
   if (mode === "search") { confirmSwitchToSearch(); return; }
   state.sessionMode = "cui";
   renderSessionMode();
-  await bridge.setSessionMode("cui").catch(() => null);
+  await bridge.setSessionMode("cui", state.sessionModeId || undefined).catch(() => null);
 }
 /** The spillage warning before enabling Search on a session that may hold CUI. */
 function confirmSwitchToSearch(): void {
@@ -15600,6 +15672,7 @@ function confirmSwitchToSearch(): void {
   </div>`);
   document.body.append(scrim, box);
   const close = () => { scrim.remove(); box.remove(); };
+  const asked = state.sessionModeId; // the question is about this session
   box.addEventListener("click", async (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-yes]")) {
@@ -15609,9 +15682,10 @@ function confirmSwitchToSearch(): void {
     }
     if (t.closest("[data-no]")) {
       close();
+      if (asked !== state.sessionModeId) return; // another session is open now: it was not asked about
       state.sessionMode = "search";
       renderSessionMode();
-      await bridge.setSessionMode("search").catch(() => null);
+      await bridge.setSessionMode("search", asked || undefined).catch(() => null);
       showToast({ tone: "ok", title: "Search enabled for this session", desc: "Web search is on for this chat. Do NOT select CUI datasets here.", timeout: 4200 });
     }
   });
@@ -15867,6 +15941,7 @@ function openRagPersonaDropdown(anchor: HTMLElement): void {
 // guidance delivered in the user turn) and PROJECT (omp-discovered, invoked via /skill:<name>). The picker
 // opens from the composer "+" menu (Skills) and the command palette; the left rail holds the directory.
 async function loadSkills(): Promise<void> {
+  if (companion()) adoptNativeSkillOverrides(await bridge.nativeSkillOverrides()); // a failed read stops here: nothing is sent back
   await syncNativeSkillOverrides(saveNativeSkillOverrides);
   state.skills = (await bridge.skills()) ?? [];
   updateSkillButton();
@@ -19502,6 +19577,11 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
 // P-KGPACK.5 (ADR-0205): the Role KG Packs storefront (public SKU surface). A scrim
 // modal with live search; "Get pack" opens the product page; "Import a pack you own" routes a .lkgpack
 // through the P-KGPACK.4 gate (importPackFlow). The packs themselves live in the private add-on repo.
+/** The tab of a plugin that already runs. */
+async function openRunningPlugin(id: string): Promise<void> {
+  const p = (await bridge.pluginsList().catch(() => null))?.plugins.find((x) => x.id === id);
+  if (p?.url) openPluginTab(p.id, p.name, p.url); else openPluginsDrawer("installed");
+}
 function openKgPacks(): void {
   if ($("#kgpackModal")) return; // already open - don't stack
   const ov = el(`<div id="kgpackModal" class="mkt-scrim">${kgPacksHtml(KG_PACKS, "")}</div>`);
@@ -20983,7 +21063,8 @@ function wire(): void {
       showToast({ title: "Cloning…", desc: "Fetching the repo - this can take a moment.", timeout: 2500 });
       const info = await bridge.cloneWorkspace(url, pat);
       if (info?.cloned) { state.workspace = info; mainRepo = null; renderWorkspaceBar(); void refreshTitlebarRepo(); seedThread(); void renderSessions(); void renderSettings(); showToast({ title: "Cloned & opened", desc: `Agent now works in ${info.name}.`, actions: [{ label: "OK" }], timeout: 3000 }); void maybeOfferWorkspaceSetup(); /* P-WSSETUP: clone does not funnel through applyWorkspace */ }
-      else showToast({ tone: "danger", title: "Clone failed", desc: (info?.error ?? "Check the URL and your git access.").slice(0, 180), actions: [{ label: "OK" }], timeout: 6000 });
+      // Whole, and until it is closed: what to do about it is at the end of the message.
+      else showToast({ tone: "danger", title: "Clone failed", desc: info?.error ?? "Check the URL and your git access.", actions: [{ label: "OK" }] });
       return;
     }
     const wsRm = t.closest("[data-ws-remove]") as HTMLElement | null;
@@ -21385,7 +21466,7 @@ function wire(): void {
     // actually appear in Settings (they only ever rendered in the hub before).
     if (oauth) { await startProviderOauth(oauth.dataset.oauth!, (oauth.closest(".prov-body") ?? oauth.closest(".set-card")) as HTMLElement | null, () => void renderSettings()); return; }
     const logout = t.closest("[data-oauth-logout]") as HTMLElement | null;
-    if (logout) { await bridge.oauthLogout(logout.dataset.oauthLogout!); void renderSettings(); return; }
+    if (logout) { if (!await bridge.oauthLogout(logout.dataset.oauthLogout!)) signOutFailed(); void renderSettings(); return; }
     const logoutAll = t.closest("[data-oauth-logout-all]") as HTMLElement | null;
     if (logoutAll) {
       // Destructive + reaches invisible orphaned logins, so confirm first. API keys are untouched.
@@ -21395,9 +21476,10 @@ function wire(): void {
         desc: "Deletes every saved OAuth login, including any stale or orphaned ones. Your API keys are kept; you'll just reconnect providers next time you need them.",
         actions: [
           { label: "Sign out of all", kind: "danger", run: () => void (async () => {
-            await bridge.oauthLogoutAll();
+            const done = await bridge.oauthLogoutAll();
             void renderSettings();
-            showToast({ tone: "ok", title: "Signed out of all providers", desc: "All OAuth logins cleared.", actions: [{ label: "OK" }], timeout: 3000 });
+            if (done) showToast({ tone: "ok", title: "Signed out of all providers", desc: "All OAuth logins cleared.", actions: [{ label: "OK" }], timeout: 3000 });
+            else signOutFailed();
           })() },
           { label: "Cancel" },
         ],
@@ -21751,7 +21833,8 @@ function wire(): void {
     if (!s?.dataset.sid) return;
     const sid = s.dataset.sid;
     // P-SESSXFER.1 (ADR-0682): an imported session asks first (session_consent.ts). P-SWITCH.1: so does a busy Main.
-    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined }, (id) => { setCompactRail(null); void openSession(id); }, showToast);
+    const bad = s.dataset.bad;
+    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined, damaged: bad === "damaged" || undefined, unreadable: bad === "unreadable" || undefined }, (id) => { setCompactRail(null); void openSession(id); }, showToast);
   });
   $("#sessHistory")?.addEventListener("click", (e) => openHistoryMenu(e.currentTarget as HTMLElement, () => void renderSessions()));
   // P-SESS-SEARCH.1 (ADR-0515): search box (debounced; Esc clears) and the persisted Spokes toggle.
@@ -23253,7 +23336,7 @@ function openProviderHub(onClose?: () => void, focusId?: string): void {
     const oauth = t.closest("[data-oauth]") as HTMLElement | null;
     if (oauth) { await startProviderOauth(oauth.dataset.oauth!, oauth.closest(".provhub-config"), () => { void refreshAuth().then(redraw); }); return; }
     const logout = t.closest("[data-oauth-logout]") as HTMLElement | null;
-    if (logout) { await bridge.oauthLogout(logout.dataset.oauthLogout!); await refreshAuth(); redraw(); return; }
+    if (logout) { if (!await bridge.oauthLogout(logout.dataset.oauthLogout!)) signOutFailed(); await refreshAuth(); redraw(); return; }
     // P-LOCAL.4: a preset tile pre-fills the add form (via pendingLocalPreset); a configured tile / the
     // "Add a custom endpoint" tile just opens Settings -> Local Providers. All route to the one add form.
     const lpPresetTile = t.closest("[data-hub-local-preset]") as HTMLElement | null;
@@ -23578,7 +23661,9 @@ initZoom();
 initResize();
 seedThread();
 void recoverMasterTurn();
-void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
+const beside = companion(); // ADR-R010: the second window beside the Rust app, which has done its own start
+document.documentElement.classList.toggle("beside", !!beside);
+if (!beside) void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
 // Sessions panel: remember your choice across launches; default OPEN so a past
 // conversation is one click away (it used to start collapsed → expand-then-click felt like
@@ -23588,7 +23673,10 @@ setInspectorRail(true); // start with the right inspector slid into the metrics 
 initCompactRails();
 renderStatus();
 loadCachedConfig(); renderStatus(); // P-IDE.1d: paint the cached model immediately, then refresh live
+onSavedNote((note) => showToast({ tone: "warn", title: "Saved, but not in use yet", desc: note, timeout: 9000 }));
 void loadConfig().then(renderStatus);
+checkLeftOut();
+window.addEventListener("lucid:lane-spawned", checkLeftOut); // an agent in another folder has that folder's files
 // P-NETSTAT.1 (ADR-0423): the network indicator probes the host the CURRENT model's turns travel to. While
 // the boot is still waiting on the live model list and the link has just become stable, re-arm a warm
 // cycle (at most every 15s): a cold start on a bad connection spends loadConfig's retry budget while the
@@ -23729,7 +23817,7 @@ void bridge.getSettings().then((s) => { // your saved name → the "You" label o
   void bridge.managed().catch(() => null).then((m) => {
     if (m) state.managed = m;
     announcePolicy(); // P-POLICY.5 (ADR-0844): before the first-run questions, which read the policy
-    runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+    if (!beside) runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
   });
 });
 refresh();
@@ -23765,3 +23853,47 @@ adaptivePoll(4000, () => { if (refreshNeeded() || refreshBeat++ % 8 === 0) void 
 adaptivePoll(1000, renderStatus);
 adaptivePoll(15000, () => void renderSessions());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); renderStatus(); void renderSessions(); } });
+// ADR-R010: beside the Rust app this window opens at one place, and a turn the other window starts shows here too.
+if (beside) {
+  const pause = (ms: number): Promise<void> => { const p = Promise.withResolvers<void>(); window.setTimeout(p.resolve, ms); return p.promise; };
+  const go = async (place: string): Promise<void> => {
+    const open = await openPlace(place, (sel) => document.querySelector<HTMLElement>(sel), pause, {
+      file: (path) => void openFileInIde(path),
+      kgpacks: openKgPacks,
+      orbit: openFleetOrbit,
+      plugin: (id) => void openRunningPlugin(id),
+      resources: () => void openResourcePanelLive(),
+      settings: openSettingsTo,
+      tour: () => startTour(state.userRole ?? "developer"),
+    });
+    if (!open) showToast({ tone: "warn", title: "This page is not in this build", desc: place.startsWith("creator") || place === "design" ? "Creator Studio comes with the Creator build of LUCID." : "Close this window to go back.", timeout: 8000 });
+  };
+  void go(beside.openAt);
+  beside.on("open", (place) => {
+    closeDockedViews();
+    for (const sel of ["[data-kgw-close]", "[data-viz-close]"]) $<HTMLElement>(sel)?.click();
+    void go(place);
+  });
+  beside.on("leave", () => {
+    const toLane = isLaneTarget(state.composerTarget), file = $("#ideDot");
+    const lost = file && !file.hidden ? "The open file has changes that are not saved."
+      : dictatingBar() ? "A dictation is running."
+      : toLane && nextHold(state.queuedItems).item ? "A staged prompt waits for the agent's turn to end."
+      : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
+    return {
+      lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "",
+      pictures: state.attachments.map(({ dataUrl, name }) => ({ dataUrl, name })), files: composerTray?.ids() ?? [],
+      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q), toLane, parkedStacks.get("master")?.items ?? []),
+    };
+  });
+  adaptivePoll(2000, () => {
+    if (state.streaming || activeTurnView || isLaneTarget(state.composerTarget)) return;
+    void bridge.chatStatus().then((s) => {
+      if (state.streaming || activeTurnView) return;
+      const what = turnToShow(s, shownTurn);
+      if (what !== "follow") shownTurn = s?.turnId ?? null; // also when showing it fails: it is not asked for every two seconds
+      if (what === "follow") void recoverMasterTurn();
+      else if (what === "show") void settleMasterAfterReturn(s, turnViewEpoch); // the engine keeps a turn that has ended until the next one
+    }).catch(() => { /* the net monitor speaks for a silent engine */ });
+  });
+}

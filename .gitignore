@@ -76,7 +76,7 @@ lucid-agents.json
 # desktop electron-builder output
 desktop/release/
 
-# generated app icons (source of truth is desktop/build/icon.svg;
+# generated app icons (source of truth is native/packaging/icon.svg;
 # the `icons` script / CI regenerates these from it)
 desktop/build/icon.png
 desktop/build/icon.ico
@@ -117,6 +117,10 @@ tools/seed_personal_facts.ts
 /native/lucid-holder/target/
 # ADR-0540: the Rust relay's build output.
 /native/lucid-relay/target/
+# ADR-R008: the Rust scanner's build output.
+/native/lucid-scanner/target/
+# The native/ workspace build output (lucid-app and crates); #1046 untracked it.
+/native/target/
 netwatch.log
 
 # Machine-generated memory/fact extraction scratch (local analysis artifacts, never source)
@@ -162,7 +166,7 @@ lucidaddon_audit/
 lucid-support-*.zip
 tools/lucid-support-*.zip
 
-# bundled Microsoft eXecution Container executors (ADR-0441): staged per-arch by build/fetch-mxc.ts, never committed
+# bundled Microsoft eXecution Container executors (ADR-0441): staged per-arch by native/packaging/scripts/fetch-mxc.ts, never committed
 desktop/mxc/*
 !desktop/mxc/.gitkeep
 

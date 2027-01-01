@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "data": {
+    "state": "online",
+    "target": "api.anthropic.com",
+    "loss": 0,
+    "stable": true,
+    "lastOkAt": 4,
+    "lastMs": 101,
+    "medianMs": 98,
+    "jitterMs": 24,
+    "samples": 4,
+    "checkedAt": 4,
+    "history": [
+      80,
+      120,
+      95,
+      101
+    ]
+  }
+}

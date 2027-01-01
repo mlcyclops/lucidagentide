@@ -48,7 +48,8 @@ ask:
 # permission requests (acp_backend onRequest) and shows the per-website approval dialog; a standing user
 # decision (allow-this-site / danger mode) can still auto-allow without prompting.
 # P-ASK.2 (ADR-0863): omp asks about all of these but bash with a form, not with session/request_permission. The
-# list is RULED_TOOLS in harness/omp/web_targets.ts too, and a test keeps the two equal. The master session and lanes
+# list is RULED_TOOLS in harness/omp/web_targets.ts too, with browser_open from browser_approval.yml (ADR-0868), and a
+# test keeps the two equal. The master session and lanes
 # also start omp with `--approval-mode always-ask`, so every other writing or running tool asks as well.
 tools:
   approval:
@@ -56,18 +57,17 @@ tools:
     web_search: prompt
     web: prompt
     fetch: prompt
-    # P-BROWSER.1 (wave 2): the agent-controlled VISIBLE browser window is still an egress - force the
-    # opening call to PROMPT in every approval mode (omp's default `yolo` auto-approves even exec-tier
-    # tools, so the tool's own approval:"exec" is not enough on its own). The desktop routes this to the
-    # per-website approval dialog (the request carries the https target). The iterate tools
-    # (browser_screenshot/scroll/close) stay read-tier: they only observe the already-approved window.
-    browser_open: prompt
     # P-EXEC.1 (ADR-0066): force the exec tools to PROMPT too. omp's default auto-runs bash/eval in Agent
     # mode; the desktop intercepts these (acp_backend onRequest → askExec) and classifies the command —
     # read-only commands auto-approve, risky ones gate, a catastrophic set (rm -rf, sudo, pipe-to-shell,
     # …) always prompts. Defense in depth ON TOP OF the scanner, which still scans every call fail-closed.
     bash: prompt
     eval: prompt
+    # Each of these starts a program: the one a debugger is given, the code host's own, a scanner.
+    debug: prompt
+    security_scan: prompt
+    github: prompt
+    gitlab: prompt
     # P-SANDBOX.8: a standing directory grant is a persistent host DACL change - force the PROMPT in
     # every approval mode. The desktop intercepts it (acp_backend onRequest → askSandboxGrant), shows the
     # grant dialog, and parks the approved {path,mode} for the loopback endpoint to consume; without an
@@ -78,32 +78,19 @@ tools:
   # enabled tool stays a top-level tool call, so each keeps its own approval rule, gate and ACP card.
   commands: false
 
+# A language server is a program. Which one runs is up to the user and the machine, never to a file in the project (the
+# agent can write one), and `lsp` runs no checker of the project unasked: a command does that, by its own rule.
+lsp:
+  projectConfig: false
+  workspaceDiagnostics: false
+
 # P-EGRESS.3 (ADR-0864): the security gate holds a call that names a web address until the user answered, and omp ends
 # a hook (as a block) after this time. Longer than a card stays open (5 minutes); the scanner has its own 5 seconds.
 extensionHandlers:
   toolCallTimeoutMs: 330000
 
-# P-MODEL.12 (ADR-0828): GPT-6.3 Astra on Codex (ChatGPT plans) opens at a 272K window; OpenAI documents 922K
-# input (1.05M total) there, and omp keeps the larger window behind an opt-in. A token entry past the standard
-# window opts this one model in and stands in for the window when omp sizes compaction, so compaction scales to
-# 922K instead of firing near 231K. Global `extendedContext` stays off, so no other model's window or pricing tier
-# moves. 922000 is the ceiling: omp clamps Codex windows to it, and a larger base would plan compaction past the
-# window Codex accepts.
-# `idleEnabled: false` keeps the behavior LUCID had before omp 19.5, which turned idle compaction on by default:
-# once the prompt cache goes cold, a session over a FIXED 200K tokens compacts before the next prompt. That would
-# undo the 922K window above for any paused long session, and it changes every 1M-context model the same way.
-compaction:
-  idleEnabled: false
-  modelThresholds:
-    openai-codex/gpt-6.3-astra: 922000
-
-# P-MODEL.12 (ADR-0828): omp 19.5 also turned on `cacheKeepalive` for Claude subscriptions by default. It renews the
-# prompt cache with a request every 30 seconds while the user is active, and while renewed the cache lapses about 5
-# minutes after the last renewal instead of 1 hour after the last request. Off keeps the pre-19.5 behavior: no
-# background requests LUCID did not choose, and the 1-hour cache.
-providers:
-  anthropic:
-    cacheKeepalive: false
+# Prompt-cache and compaction settings (compaction.*, providers.anthropic.cacheKeepalive) live in cache_config.yml
+# (ADR-0868), loaded after this file by every LUCID omp session.
 
 # P-OMP.1941 (ADR-0723): omp's auto-QA `report_issue` tool (a top-level tool since omp 19) records tool
 # complaints and, once a user consents, posts them to the omp maintainers' collector. LUCID ships no consent

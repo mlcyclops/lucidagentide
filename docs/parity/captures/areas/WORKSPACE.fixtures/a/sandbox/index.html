@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Sandbox probe</title>
+<style>body{margin:0;padding:24px 28px;background:#0b1220;color:#e2e8f0;font:15px/1.5 system-ui,sans-serif}h1{margin:0 0 4px;color:#a5b4fc;font-size:26px}p{margin:0 0 14px;color:#94a3b8}
+table{border-collapse:collapse;width:100%;max-width:780px}td{border:1px solid #1e293b;padding:9px 12px}td:first-child{width:42%;color:#cbd5e1}b{color:#fbbf24}</style>
+</head><body>
+<h1>Sandbox probe</h1>
+<p>Each row is what this page's own script observed inside the Preview frame.</p>
+<table id="t"></table>
+<script>
+var t = document.getElementById('t');
+function row(k, v){ var id = 'r' + t.rows.length; t.insertAdjacentHTML('beforeend', '<tr><td>' + k + '</td><td><b id="' + id + '">' + v + '</b></td></tr>'); return id; }
+function set(id, v){ document.getElementById(id).textContent = v; }
+row('Scripts', 'run (this table is built by script)');
+row('Origin of this frame', String(self.origin) + (self.origin === 'null' ? ' (opaque: no same-origin access)' : ''));
+var w = null; try { w = window.open('about:blank'); } catch (e) {}
+row('window.open popup', w ? 'opened' : 'blocked (returned null)');
+var f = row('fetch https://example.com/', 'pending');
+fetch('https://example.com/').then(function(){ set(f, 'loaded'); }).catch(function(e){ set(f, 'blocked: ' + e.name); });
+var ws = row('WebSocket wss://example.com/', 'pending');
+try { var s = new WebSocket('wss://example.com/'); s.onerror = function(){ set(ws, 'blocked (error event)'); }; s.onopen = function(){ set(ws, 'connected'); }; } catch (e) { set(ws, 'blocked: ' + e.name); }
+var im = row('Remote image', 'pending');
+var img = new Image(); img.onload = function(){ set(im, 'loaded'); }; img.onerror = function(){ set(im, 'blocked (error event)'); }; img.src = 'https://example.com/a.png';
+var cam = row('Camera (getUserMedia)', 'pending');
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) navigator.mediaDevices.getUserMedia({ video: true }).then(function(){ set(cam, 'granted'); }).catch(function(e){ set(cam, 'denied: ' + e.name); }); else set(cam, 'denied: API not exposed');
+var mic = row('Microphone (getUserMedia)', 'pending');
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) navigator.mediaDevices.getUserMedia({ audio: true }).then(function(){ set(mic, 'granted'); }).catch(function(e){ set(mic, 'denied: ' + e.name); }); else set(mic, 'denied: API not exposed');
+var geo = row('Geolocation', 'pending');
+if (navigator.geolocation) navigator.geolocation.getCurrentPosition(function(){ set(geo, 'granted'); }, function(e){ set(geo, 'denied: code ' + e.code + ' ' + (e.message || '')); }); else set(geo, 'denied: API not exposed');
+</script>
+</body></html>

@@ -1,0 +1,1 @@
+{"ok":true,"data":{"config":{"enabled":true,"baseUrl":"https://api.openai.com/v1","model":"text-embedding-3-small","authKind":"bearer"},"active":false}}

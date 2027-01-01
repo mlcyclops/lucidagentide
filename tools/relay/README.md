@@ -131,7 +131,10 @@ it. Hosts start a share; guests paste the invite link and connect through this b
 | `RELAY_METADATA_TOKEN_URL` / `RELAY_FIRESTORE_URL` | (none) | Cloud Run metadata server / `https://firestore.googleapis.com` | override for an emulator or a conformance run |
 
 The same broker also ships as a Rust binary (ADR-0540): `lucid-relay collab` takes the same flags and
-environment, so the unit's `ExecStart` or the image's `ENTRYPOINT` swaps only the program.
+environment, so the unit's `ExecStart` or the image's `ENTRYPOINT` swaps only the program. It also obeys a
+managed policy file (`LUCID_MANAGED_CONFIG`, else the machine's `managed-config.json`): with `collab.allowServe`
+off, or a non-loopback `HOST` that `collab.allowedBinds` does not list, it exits with `relay bind refused: ...`
+before listening. A Windows Group Policy registry value is not read.
 
 ## Identity gate (`RELAY_AUTH=firebase`)
 

@@ -11,11 +11,13 @@
 // a squatter all fail the handshake instead of being trusted. Fail-closed throughout: any parse,
 // read, fetch or shape problem is "no engine", never "probably fine".
 //
-// Security posture: the file carries the UI token, so it is written 0600 (owner-only) into the
-// install's userData (LUCID_DATA_ROOT) or ~/.omp - the same same-user trust boundary that already
-// holds omp's credential vault (ADR-0022 threat model: loopback + same OS user). The token is
-// per-launch and dies with the process; the engine removes the file on exit, and a leftover file
-// verifies as dead the moment anyone checks it against /api/health.
+// Security posture: the file carries the UI token, so it is written 0600 (owner-only) into
+// ~/.lucid-engine (0700, ADR-R014), the one folder every sandbox plan covers whole: a contained
+// session neither reads nor writes in it, whenever a file there is written. Each data folder
+// (LUCID_DATA_ROOT, else ~/.omp) has a folder of its own in it, so a client finds the engine of the
+// install it means. No client reads a token file anywhere else. The token is per-launch and dies with
+// the process; the engine removes the file on exit, and a leftover file verifies as dead the moment
+// anyone checks it against /api/health.
 //
 // ADR-0503: the engine ALSO publishes a nonce-only record, engine-nonce-<port>.json: the same
 // coordinates WITHOUT the UI token. It is what a controller client (one that holds only a controller
@@ -25,10 +27,12 @@
 // a directory (LUCID_DISCOVERY_NONCE_DIR) and a group (LUCID_DISCOVERY_NONCE_GROUP, a name or a gid);
 // the record is then chowned to that group and made 0640. The token file never changes: 0600, owner.
 
-import { chmodSync, chownSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { healthVerdict } from "./port_guard.ts";
+import { isUserOnly, restrictToUser } from "./secret_fallback.ts";
 
 /** The nonce-only record (ADR-0503): enough to find and prove the engine, nothing that opens a route. */
 export interface EngineNonceRecord {
@@ -54,23 +58,76 @@ const NONCE_FILE_RE = /^engine-nonce-(\d+)\.json$/;
 /** Exactly the keys a nonce record may carry: a record with a `token` (or anything else) is off-shape. */
 const NONCE_KEYS = ["v", "pid", "port", "nonce", "version", "flavor", "startedAt"] as const;
 
-/** Where discovery files live: the install's userData when Electron launched us, else ~/.omp. */
-export function discoveryDir(env: Readonly<Record<string, string | undefined>>): string {
-  return env.LUCID_DATA_ROOT || join(homedir(), ".omp");
+/** The engine's data folder: the install's userData when Electron launched us, else ~/.omp. It tells one of the
+ *  user's engines from another. The token files lie in engineFilesDir. */
+export function engineDataDir(env: Readonly<Record<string, string | undefined>>, home: string = homedir()): string {
+  return env.LUCID_DATA_ROOT || join(home, ".omp");
 }
 
-/** One file per bound port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */
+/** The folder of every engine's token files (ADR-R014). Directly in the home folder: a sandbox mounts that one, so
+ *  no folder on the way can be renamed from inside. */
+export function engineFilesDir(home: string = homedir()): string {
+  return join(home, ".lucid-engine");
+}
+
+/** Make engineFilesDir (0700; on Windows the user is its only entry, also in one that is there) when it is not there,
+ *  for the engine that writes in it and for a sandbox that covers it: an absent folder cannot be covered. Null when
+ *  there is no home folder to hold it. Throws when it cannot be made or restricted, or something else has its name. */
+export function makeEngineFilesDir(home: string = homedir()): string | null {
+  if (!existsSync(home)) return null;
+  const dir = engineFilesDir(home);
+  let made = true;
+  try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; made = false; }
+  if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a folder; remove it`);
+  if (process.platform === "win32" && (made || !isUserOnly(dir, "win32"))) {
+    try { restrictToUser(dir, "win32", "engine folder"); } catch (e) {
+      if (made) try { rmdirSync(dir); } catch { /* something is in it by now */ }
+      throw e;
+    }
+  }
+  return dir;
+}
+
+/** The name of a data folder in engineFilesDir: 16 hex digits of the SHA-256 of its real path, in lower case where the
+ *  file system ignores case. The Rust clients compute the same (lucid-models engine_discovery.rs). */
+export function dataDirKey(realDir: string, platform: string = process.platform): string {
+  let p = platform === "win32" ? realDir.replace(/\\/g, "/") : realDir;
+  p = p.replace(/\/+$/, "");
+  if (platform === "win32" || platform === "darwin") p = p.toLowerCase();
+  return createHash("sha256").update(p).digest("hex").slice(0, 16);
+}
+
+/** Where the token files of the engines on this data folder live. The engine makes its data folder before it asks: the
+ *  real path of a folder that is not there cannot be told. */
+export function discoveryDir(env: Readonly<Record<string, string | undefined>>, home: string = homedir()): string {
+  let real = engineDataDir(env, home);
+  try { real = realpathSync.native(real); } catch { /* not there: no engine runs on it */ }
+  return join(engineFilesDir(home), dataDirKey(real));
+}
+
+/** The engine's own port when a program in front of it listens on `publicPort`: the one PORT names (0 lets the system
+ *  pick one), which must differ; null when it listens on a socket file. `env` then names the public port, for the
+ *  programs the engine starts. */
+export function takeOwnPort(env: Record<string, string | undefined>, publicPort: number, onSocket: boolean): number | null {
+  const own = onSocket ? null : Number(env.PORT);
+  if (!onSocket && !env.PORT) throw new Error("[engine] a public port needs PORT, the engine's own port");
+  if (own === publicPort) throw new Error(`[engine] PORT and the public port are both ${publicPort}; the engine's own port must differ`);
+  env.PORT = String(publicPort);
+  return own;
+}
+
+/** One file per given-out port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */
 export function discoveryPath(dir: string, port: number): string {
   return join(dir, `engine-discovery-${port}.json`);
 }
 
 /** Where the nonce-only record lives: LUCID_DISCOVERY_NONCE_DIR when the operator names one, else beside
  *  the token file. */
-export function nonceDir(env: Readonly<Record<string, string | undefined>>): string {
-  return env.LUCID_DISCOVERY_NONCE_DIR || discoveryDir(env);
+export function nonceDir(env: Readonly<Record<string, string | undefined>>, home: string = homedir()): string {
+  return env.LUCID_DISCOVERY_NONCE_DIR || discoveryDir(env, home);
 }
 
-/** One nonce record per bound port, named apart from the token file so no reader can confuse the two. */
+/** One nonce record per given-out port, named apart from the token file so no reader can confuse the two. */
 export function noncePath(dir: string, port: number): string {
   return join(dir, `engine-nonce-${port}.json`);
 }
@@ -113,11 +170,18 @@ export function parseNonceRecord(raw: string): EngineNonceRecord | null {
 
 /** Write the file 0600 via tmp + rename, so a concurrent reader sees the old file or the new one,
  *  never a torn write. The tmp name carries the pid: two engines on different ports never collide,
- *  and a crashed write leaves only a junk tmp that FILE_RE ignores. */
+ *  and a crashed write leaves only a junk tmp that FILE_RE ignores. An engine that ends removes its empty folder
+ *  (dev.ts), so a folder that vanished before the write is made once more. */
 export function writeDiscovery(path: string, d: EngineDiscovery): void {
-  mkdirSync(join(path, ".."), { recursive: true });
   const tmp = `${path}.tmp-${d.pid}`;
-  writeFileSync(tmp, JSON.stringify(d, null, 2) + "\n", { mode: 0o600 });
+  const write = () => {
+    mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(tmp, JSON.stringify(d, null, 2) + "\n", { mode: 0o600 });
+  };
+  try { write(); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    write();
+  }
   renameSync(tmp, path);
 }
 
@@ -170,8 +234,8 @@ export function readNonceRecord(path: string): EngineNonceRecord | null {
 
 /** POSIX: a record (or its dir) owned by another user, or writable by others, may be forged to point a client
  *  at a foreign port, which would then receive the token or a job's wake nonce. Never trusted. A file must not
- *  be group-writable either; a dir may be (umask 002 makes ~/.omp 0775): a group member can add files there,
- *  but never one this uid owns, and every file is checked. */
+ *  be group-writable either; a dir may be: a group member can add files there, but never one this uid owns, and
+ *  every file is checked. */
 function trustedOnPosix(path: string, mask: number = 0o022): boolean {
   if (process.platform === "win32") return true;
   try {
@@ -226,6 +290,13 @@ export async function verifyDiscovery(
  *  or a dir that vanished, is fine - a leftover file fails verifyDiscovery anyway. */
 export function removeDiscovery(path: string): void {
   try { rmSync(path, { force: true }); } catch { /* verification catches leftovers */ }
+}
+
+/** The exit-time removal of a discovery or nonce file: only while it still names this process. Another engine that
+ *  started since under the same given-out port owns the file now. */
+export function removeOwnDiscovery(path: string, pid: number = process.pid): void {
+  try { if (parseObject(readFileSync(path, "utf8"))?.pid !== pid) return; } catch { return; }
+  removeDiscovery(path);
 }
 
 /** Whether a process with this pid exists: signal 0 probes without signaling, and EPERM means it

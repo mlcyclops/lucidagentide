@@ -35,12 +35,15 @@ import { isEngineWorktree, type EngineWorktree, type LaneGitScope } from "./git_
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // P-FLEET.L15 (ADR-0338): the SHARED answerer for omp's form elicitation. The lane used to hand-roll this
 // and got both the options path and the response shape wrong, denying every gated tool call.
-import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { askToolName, classifyExecAsk, execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { dangerModeAllowed } from "./managed_config.ts";
+import { setAside } from "./bash_rules.ts";
+import { CHANGES_SETTINGS, changesSettings, settingsCall } from "../harness/omp/own_settings.ts";
 import { type WebTarget } from "../harness/omp/web_targets.ts";
 import { ALLOWED_ONCE, AnnouncedTools, cardApproval, isAllowed, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { browserPermission } from "./browser_permission.ts";
-import { isLocalFileTarget } from "./egress_policy.ts";
-import { managedConfig } from "./managed_config.ts";
+import { isLocalFileTarget } from "./local_file_target.ts";
+import { managedPolicyNow } from "./managed_config.ts";
 import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
@@ -301,8 +304,8 @@ export interface LaneSessionRecord {
 }
 
 export interface FleetLaneDeps {
-  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). */
-  argv: (cwd: string) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
+  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). `running`: for an agent that runs already. */
+  argv: (cwd: string, running?: boolean) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
   /** P-SANDBOX.21 (ADR-0826): puts a lane's spawn in the sandbox the main session uses (built by acp_backend).
    *  `copy` is the lane runtime copy a held lane's spawn was mapped onto, else null. Throws to refuse the lane.
    *  Amendment 3: `spawn.env` is the lane's whole environment, without the engine's agent token and with its channel
@@ -726,7 +729,7 @@ export class FleetLaneManager {
       return forget(`its agent exited (code ${link.hello.exited}) while no engine was attached`);
     }
     let plan: { cmd: string; args: string[] };
-    try { plan = await this.#deps.argv(rec.cwd); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
+    try { plan = await this.#deps.argv(rec.cwd, true); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
     const t = this.#deps.now();
     const lane: Lane = {
       id: rec.laneId, name: rec.name, cwd: rec.cwd, model: rec.model, status: "starting", createdAt: rec.createdAt, lastActivityAt: t,
@@ -755,6 +758,8 @@ export class FleetLaneManager {
     for (const obs of this.#observers) this.#attachObserver(obs, lane);
     this.#wire(lane);
     lane.client.reserveIds(rec.lastRequestId);
+    // A record without `started` is from an engine that did not check: the next prompt starts that agent again.
+    if (rec.started && rec.sessionId) lane.client.adoptSession(rec.sessionId);
     const answered = new Set(rec.inFlight?.answered ?? []);
     lane.client.skipRequest = (id) => answered.has(id);
     if (rec.inFlight) {
@@ -797,7 +802,7 @@ export class FleetLaneManager {
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
     if (lane.busy) { sink({ type: "error", message: "agent is busy - one turn at a time per agent" }); return; }
     if (lane.status === "stopped") { sink({ type: "error", message: "agent is stopped - respawn it to continue" }); return; }
-    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId) {
+    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId || !lane.client.hasStarted(lane.sessionId)) {
       const r = await this.#recover(lane);
       if (!r.ok) { sink({ type: "error", message: r.reason ?? "agent recovery failed" }); return; }
       // Other prompts can be waiting on the same recovery. Only one may take the new connection.
@@ -1454,6 +1459,14 @@ export class FleetLaneManager {
     }, signal).then((a) => (a.allow && lane.autoApprove && !lane.remote && !cuiLocked(lane.sessionId) ? { ...a, anySite: true } : a));
   }
 
+  /** As the main session's precheckCall: full auto-mode refuses a change of the settings, and the agent learns why. */
+  precheckCall(laneId: string, tool: string, input: unknown): WebAnswer {
+    const lane = this.#lanes.get(laneId);
+    if (!lane) return { allow: false, reason: "this agent is gone" };
+    const refused = lane.autoApprove && settingsCall(tool, classifyExecAsk(questionAbout(tool, input).toolCall, tool), input, lane.cwd, true);
+    return { allow: !refused, reason: refused ? `${CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it` : "" };
+  }
+
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of this lane, or a web search, that omp does not ask about. Decided
    *  as if omp had asked: full auto-mode answers it, a session grant may, else the lane's card asks. */
   async approveCall(laneId: string, tool: string, input: unknown): Promise<WebAnswer> {
@@ -1463,7 +1476,8 @@ export class FleetLaneManager {
     const search = tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
     if (search === "block") return no;
     if (search === "allow" && !lane.remote) return { allow: true, reason: "" };
-    return isAllowed(await lane.client.onRequest("session/request_permission", questionAbout(tool, input))) ? { allow: true, reason: "" } : no;
+    const refused = this.precheckCall(laneId, tool, input);
+    return isAllowed(await lane.client.onRequest("session/request_permission", questionAbout(tool, input))) ? { allow: true, reason: "" } : refused.allow ? no : refused;
   }
 
   laneRunning(laneId: string): boolean | null {
@@ -1629,7 +1643,7 @@ export class FleetLaneManager {
     if (pool) {
       // P-HOLDER.1: the same command, cwd and environment, owned by a holder instead of this process.
       await lane.client.startHeld(async (cmd, args, cwd, env) => {
-        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined);
+        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined, lane.cwd);
         if (lane.status === "stopped") {
           await h.link.kill();
           throw new Error("Agent stopped during launch.");
@@ -1807,6 +1821,13 @@ export class FleetLaneManager {
       // minutes is alive, and the harness must not treat it as silent.
       lane.health = onActivity(lane.health, lane.lastActivityAt);
       switch (u?.sessionUpdate) {
+        case "config_option_update": {
+          // omp moved the lane to another model by itself: the card names the one that answers. Before the handshake has
+          // set the lane's model, omp reports its own default.
+          const model = Array.isArray(u.configOptions) ? u.configOptions.find((c: { id?: unknown } | null) => c?.id === "model")?.currentValue : undefined;
+          if (lane.status !== "starting" && typeof model === "string" && model && model !== lane.model) { lane.model = model; this.#saveHeld(lane); }
+          break;
+        }
         case "agent_message_chunk":
           if (u.content?.type === "text") {
             const text = lane.stepText.text(String(u.content.text));
@@ -1937,15 +1958,33 @@ export class FleetLaneManager {
         // policy denies; the catastrophic patterns no longer stop it (the owner turned that #612 floor off for
         // auto-mode: a lane under it asked for a human all day). A session grant is narrower and keeps the whole
         // #612 floor. Either way the in-omp security gate still scans every tool call (invariant 4).
+        const shown = classifyExecAsk(tc, askToolName(tc, params?.tool, params?.toolName));
+        // Organization policy may forbid full auto while it is on; a lane then asks as any other.
+        const auto = lane.autoApprove && dangerModeAllowed("exec");
+        // A person decides about a change of the settings. Full auto-mode asks nothing, so it refuses.
+        if (settingsCall(String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), shown, tc.rawInput, lane.cwd, lane.autoApprove)) {
+          if (lane.autoApprove) this.#emit(lane, { type: "policy", verdict: "blocked", summary, tier: "T4", reason: CHANGES_SETTINGS });
+          const yes = !lane.autoApprove && await this.#askUser(lane, `${shownPart(summary, 200)} (always asks: ${CHANGES_SETTINGS})`.slice(0, 300), kind, undefined, true);
+          return yes ? pick() : { outcome: { outcome: "cancelled" } };
+        }
         const store = execStore();
         const managed = execManagedDeny(tc, store, params?.tool, params?.toolName);
         const floor = managed ?? execFloor(tc, store, params?.tool, params?.toolName);
-        if (managed === null && (lane.autoApprove || (lane.sessionAllow.has(kind) && floor === null))) {
-          this.#emit(lane, { type: "auto-approved", summary, mode: lane.autoApprove ? "auto" : "session" });
+        if (managed === null && (auto || (lane.sessionAllow.has(kind) && floor === null))) {
+          this.#emit(lane, { type: "auto-approved", summary, mode: auto ? "auto" : "session" });
           return pick();
         }
-        const allow = await this.#askUser(lane, floor ? `${shownPart(summary, 200)} (always asks: ${floor})`.slice(0, 300) : summary, kind, undefined, managed !== null);
+        const command = typeof tc.rawInput?.command === "string" ? tc.rawInput.command : null;
+        const note = setAside(lane.cwd, String(params?.tool ?? (command === null ? tc.kind : "bash")), command);
+        const asked = floor ? `${shownPart(summary, 200)} (always asks: ${floor})`.slice(0, 300) : summary;
+        const allow = await this.#askUser(lane, note ? `${asked} (${note})` : asked, kind, undefined, managed !== null);
         if (!allow) return { outcome: { outcome: "cancelled" } };
+        // The rules again: what the organization forbade while the card was open does not run.
+        const since = managed === null ? execManagedDeny(tc, execStore(), params?.tool, params?.toolName) : null;
+        if (since !== null) {
+          this.#emit(lane, { type: "policy", verdict: "blocked", summary, tier: "T4", reason: since });
+          return { outcome: { outcome: "cancelled" } };
+        }
         return pick();
       }
       // P-ASK.2 (ADR-0863): every approval that is not bash, a delete or a move (tool_approval.ts). A lane works like
@@ -1973,7 +2012,7 @@ export class FleetLaneManager {
             }
           }
           if (!lane.remote) {
-            if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return call.answer(ALLOWED_ONCE);
+            if (browser.kind === "inspect" && !managedPolicyNow().config?.security?.egress) return call.answer(ALLOWED_ONCE);
             const allowed = await this.#askUser(lane, shownPart(call.details || "Browser operation", 300), "browser");
             return call.answer(allowed ? ALLOWED_ONCE : null);
           }
@@ -1981,7 +2020,7 @@ export class FleetLaneManager {
         if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
         const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
         if (search === "block") return call.answer(null);
-        if (search === "allow" || !call.ruled) return call.answer(ALLOWED_ONCE);
+        if (search === "allow" || (!call.ruled && !changesSettings(call.tool, call.request.toolCall.rawInput, lane.cwd))) return call.answer(ALLOWED_ONCE);
         return call.answer(await lane.client.onRequest("session/request_permission", call.request));
       }
       return {};
@@ -2008,7 +2047,7 @@ export class FleetLaneManager {
       pool.save({
         v: 1, laneId: lane.id, holderId: lane.held.holderId, endpoint: lane.held.endpoint, token: lane.held.token,
         pid: lane.held.pid, childPid: lane.held.childPid, start: lane.held.start, childStart: lane.held.childStart, channel: lane.held.channel, name: lane.name, cwd: lane.cwd, model: lane.model,
-        sessionId: lane.sessionId, canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
+        sessionId: lane.sessionId, started: lane.sessionId !== null && lane.client.hasStarted(lane.sessionId), canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
         supervised: lane.supervised, autoApprove: lane.autoApprove, remote: lane.remote, hubSessionId: lane.hubSessionId, createdAt: lane.createdAt,
         consumed: lane.client.consumedOffset, lastRequestId: lane.client.lastRequestId, inFlight: lane.held.inFlight, runtime: lane.held.runtime,
         worktree: lane.worktree,

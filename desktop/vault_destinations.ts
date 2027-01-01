@@ -573,7 +573,8 @@ function startFlush(): void {
   if (refs.length) backupChain = backupChain.then(() => runAutoBackup(refs));
 }
 
-/** vault_store.ts write observer: queue the stored ref for every auto-backup destination. */
+/** vault_store.ts write observer: queue the stored ref for every auto-backup destination. Every engine writes the vault,
+ *  and backs up what it stored itself (docs/parity/settings-path.md). */
 function queueAutoBackup(meta: VaultEntryMeta): void {
   let any = false;
   try { any = listVaultDestinations().some((d) => d.autoBackup === true); } catch { return; }

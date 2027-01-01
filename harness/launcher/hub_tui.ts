@@ -47,8 +47,9 @@ import chalk from "@oh-my-pi/pi-utils/chalk";
 import { matchesKey, parseSgrMouse, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
 import { join } from "node:path";
 import { ASK_CHANGED } from "../../desktop/collab/fleet_status.ts";
-import { discoveryDir, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
+import { discoveryDir, engineDataDir, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
 import { agentPrioritiesPath, agentRailLine, HubAgentsPanel, laneLocations, statusGlyph, type AgentRow, type AgentsPanelRow, type GlyphHue, type LaneAttention } from "./hub_agents_panel.ts";
+import { startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { createHubExecutor } from "./hub_control.ts";
 import { buildPaletteItems, filterPalette, type PaletteItem } from "./hub_palette.ts";
 import { HubOpError, leaves, slotLabel, Spaces, spacePanes, type PaneDeck, type PaneLeaf, type PaneNode } from "./hub_spaces.ts";
@@ -740,7 +741,7 @@ export class HubComponent implements Component {
         void this.refresh();
       },
       cancel: (id, name) => { void this.#cancelLaneById(id, name); },
-      path: opts.prioritiesPath ?? agentPrioritiesPath(discoveryDir(process.env)),
+      path: opts.prioritiesPath ?? agentPrioritiesPath(engineDataDir(process.env)),
       ...(opts.attention ? { attention: opts.attention } : {}),
     });
     this.agentsPanel = this.#agents;
@@ -2022,9 +2023,10 @@ export function fitHint(hint: string, max: number): string {
 
 // ---- entry -------------------------------------------------------------------------------------
 
-/** Find and PROVE an engine via the discovery seam; null when none verifies (fail-closed). */
-export async function findEngine(env: Readonly<Record<string, string | undefined>>): Promise<EngineDiscovery | null> {
-  for (const { path, discovery } of listDiscoveries(discoveryDir(env))) {
+/** Find and PROVE an engine via the discovery seam; null when none verifies (fail-closed). `home`: the home folder of
+ *  that engine when it is not this process's (a demo starts one on a scratch home). */
+export async function findEngine(env: Readonly<Record<string, string | undefined>>, home?: string): Promise<EngineDiscovery | null> {
+  for (const { path, discovery } of listDiscoveries(discoveryDir(env, home))) {
     if (await verifyDiscovery(discovery)) return discovery;
     pruneStaleDiscovery(path, discovery); // a killed engine's file goes once its process is gone
   }
@@ -2037,14 +2039,15 @@ export interface AttachedEngine { engine: EngineDiscovery; spawned: boolean; chi
  *  child belongs to the hub: quit the hub, the engine goes with it (and removes its own file).
  *  `repo` is the checkout whose desktop/dev.ts is spawned; null attaches only (the Herd add-on when
  *  the IDE's plugin runtime started it, ADR-0541, where the IDE's engine is the one to find). `spawn` overrides
- *  the command (`lucid job wake` passes bin/lucid-engine in a packaged install, ADR-0483). */
-export async function attachOrSpawnEngine(env: Readonly<Record<string, string | undefined>>, repo: string | null = join(import.meta.dir, "..", ".."), spawn?: { cmd: string[]; cwd: string }): Promise<AttachedEngine | null> {
+ *  the command (`lucid job wake` passes bin/lucid-engine in a packaged install, ADR-0483); `spawn.exited` gets the
+ *  exit code of a spawned engine that ended before any engine published. */
+export async function attachOrSpawnEngine(env: Readonly<Record<string, string | undefined>>, repo: string | null = join(import.meta.dir, "..", ".."), spawn?: { cmd: string[]; cwd: string; exited?: (code: number) => void }): Promise<AttachedEngine | null> {
   const running = await findEngine(env);
   if (running) return { engine: running, spawned: false, child: null };
   if (repo === null) return null;
   const child = Bun.spawn(spawn?.cmd ?? [process.execPath, join(repo, "desktop", "dev.ts")], {
     cwd: spawn?.cwd ?? repo,
-    env: { ...env } as Record<string, string | undefined>,
+    env: startEnv(env),
     stdout: "ignore",
     stderr: "ignore",
   });
@@ -2052,7 +2055,10 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
   while (Date.now() < deadline) {
     const engine = await findEngine(env);
     if (engine) return { engine, spawned: true, child };
-    if (child.exitCode !== null) break; // engine died (port busy, missing deps) - fail honestly
+    if (child.exitCode !== null) { // engine died (port busy, missing deps) - fail honestly
+      spawn?.exited?.(child.exitCode);
+      break;
+    }
     const { promise, resolve } = Promise.withResolvers<void>();
     setTimeout(resolve, 250);
     await promise;

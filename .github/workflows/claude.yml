@@ -24,13 +24,18 @@ on:
 
 jobs:
   claude:
-    # Only run when @claude is mentioned.
+    # Only when mentioned, only by an owner, member or collaborator, and only code of this repository runs here:
+    # a review event names the pull request's head repository; a pull request comment does not, so the first step asks.
     if: |
+      (
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
       (github.event_name == 'issues' && contains(github.event.issue.body, '@claude'))
-    runs-on: ubuntu-latest
+      ) &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association || github.event.review.author_association || github.event.issue.author_association) &&
+      (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, Linux, X64]
     permissions:
       contents: write
       pull-requests: write
@@ -38,6 +43,15 @@ jobs:
       id-token: write
       actions: read
     steps:
+      - name: Pull request of this repository
+        if: github.event.issue.pull_request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.issue.pull_request.url }}
+        run: |
+          head=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$PR_URL" | jq -r '.head.repo.full_name')
+          [ "$head" = "$GITHUB_REPOSITORY" ] || { echo "::error::only code of this repository runs here"; exit 1; }
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -49,6 +63,10 @@ jobs:
         uses: oven-sh/setup-bun@v2
       - name: Install uv
         uses: astral-sh/setup-uv@v7
+
+      # ADR-R008: harness/security/scanner_beside.test.ts runs the real program (and fails under CI when it is missing).
+      - name: Build lucid-scanner (Rust)
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
 
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1

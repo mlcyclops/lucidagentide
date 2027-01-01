@@ -18,6 +18,7 @@
 // following it), and a file that is not a real file is never read.
 
 import { createHash, randomBytes } from "node:crypto";
+import { mustOwn } from "./engine_owners.ts";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -147,6 +148,7 @@ export function storeAsset(
   if (!file) return { ok: false, error: "The asset folder is out of bounds." };
 
   try {
+    mustOwn("knowledge");
     mkdirSync(root, { recursive: true });
   } catch (e) {
     return { ok: false, error: `The asset could not be stored: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400) };
@@ -214,6 +216,7 @@ export async function saveChatUpload(
   root: string = kgwImportsRoot(),
   max: number = KGW_CHAT_FILE_MAX_BYTES,
 ): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  mustOwn("knowledge");
   const ext = /\.zip$/i.test(filename) ? "zip" : /\.json$/i.test(filename) ? "json" : "";
   if (!ext) return { ok: false, error: "Choose the export .zip (or the .json inside it)." };
   if (!body) return { ok: false, error: "The upload was empty." };
@@ -255,6 +258,7 @@ export async function saveChatUpload(
 
 /** Delete one asset (its file and its index entry). False when the id is malformed or unknown. */
 export function removeAsset(id: string, root: string = kgwAssetRoot()): boolean {
+  mustOwn("knowledge");
   if (!isKgwAssetId(id) || !realDir(root)) return false;
   const file = pathWithin(root, id);
   if (!file) return false;

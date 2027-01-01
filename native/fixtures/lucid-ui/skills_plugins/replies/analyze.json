@@ -1,0 +1,1 @@
+{"ok":true,"data":{"window":"today","model":"claude-sonnet-5","candidates":[{"name":"triage-ci","description":"Sort red CI checks by root cause; use when a PR goes red.","body":"---\nname: triage-ci\n---\nRead the failing job log first.","rationale":"You did this three times today."}]}}

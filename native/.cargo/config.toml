@@ -1,0 +1,9 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+[env]
+# The snapshot tests draw on lavapipe. It starts one thread per CPU of the machine, not per CPU the
+# runner may use: 32 on a 4-CPU runner, for every device, and tests make many at once. Device creation
+# then failed or never returned in about half the runs under load. 0 draws on the calling thread.
+# A value already set in the environment wins.
+LP_NUM_THREADS = "0"

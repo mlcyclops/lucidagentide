@@ -1,0 +1,1369 @@
+{
+  "configured": [
+    {
+      "input": {
+        "id": "a",
+        "name": "a",
+        "env": "A_KEY",
+        "oauthId": "",
+        "canOauth": false,
+        "oauthActive": true,
+        "keySet": false
+      },
+      "output": true
+    },
+    {
+      "input": {
+        "id": "b",
+        "name": "b",
+        "env": "B_KEY",
+        "oauthId": "",
+        "canOauth": false,
+        "oauthActive": false,
+        "keySet": true
+      },
+      "output": true
+    },
+    {
+      "input": {
+        "id": "c",
+        "name": "c",
+        "env": "C_KEY",
+        "oauthId": "",
+        "canOauth": false,
+        "oauthActive": false,
+        "keySet": false,
+        "fields": [
+          {
+            "env": "X",
+            "label": "x",
+            "set": true
+          }
+        ]
+      },
+      "output": true
+    },
+    {
+      "input": {
+        "id": "d",
+        "name": "d",
+        "env": "D_KEY",
+        "oauthId": "",
+        "canOauth": false,
+        "oauthActive": false,
+        "keySet": false
+      },
+      "output": false
+    },
+    {
+      "input": {
+        "id": "e",
+        "name": "e",
+        "env": "E_KEY",
+        "oauthId": "",
+        "canOauth": false,
+        "oauthActive": false,
+        "keySet": false,
+        "fields": [
+          {
+            "env": "X",
+            "label": "x",
+            "set": false
+          }
+        ]
+      },
+      "output": false
+    },
+    {
+      "input": {
+        "id": "f",
+        "name": "f",
+        "env": "F_KEY",
+        "oauthId": "",
+        "canOauth": false,
+        "oauthActive": false,
+        "keySet": false,
+        "fields": []
+      },
+      "output": false
+    }
+  ],
+  "cases": [
+    {
+      "name": "null/ack=false",
+      "auth": null,
+      "ack": false,
+      "sections": [
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "null/ack=true",
+      "auth": null,
+      "ack": true,
+      "sections": [
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": []
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "test_auth/ack=false",
+      "auth": {
+        "gateway": [
+          {
+            "id": "asksage",
+            "name": "asksage",
+            "env": "ASKSAGE_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "majors": [
+          {
+            "id": "openai",
+            "name": "openai",
+            "env": "OPENAI_KEY",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": true,
+            "keySet": false
+          },
+          {
+            "id": "anthropic",
+            "name": "anthropic",
+            "env": "ANTHROPIC_KEY",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "others": [
+          {
+            "id": "qwen-portal",
+            "name": "qwen-portal",
+            "env": "QWEN-PORTAL_KEY",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "zai",
+            "name": "zai",
+            "env": "ZAI_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "minimax",
+            "name": "minimax",
+            "env": "MINIMAX_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "elevenlabs",
+            "name": "elevenlabs",
+            "env": "ELEVENLABS_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          }
+        ]
+      },
+      "ack": false,
+      "sections": [
+        {
+          "key": "gateway",
+          "title": "Government gateway",
+          "subtitle": "accredited gov proxy · AskSage",
+          "locked": false,
+          "providers": [
+            {
+              "id": "asksage",
+              "name": "asksage",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "openai",
+              "name": "openai",
+              "configured": true,
+              "canOauth": true,
+              "oauthOnly": false
+            },
+            {
+              "id": "anthropic",
+              "name": "anthropic",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [
+        "elevenlabs",
+        "openai"
+      ],
+      "count": 1
+    },
+    {
+      "name": "test_auth/ack=true",
+      "auth": {
+        "gateway": [
+          {
+            "id": "asksage",
+            "name": "asksage",
+            "env": "ASKSAGE_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "majors": [
+          {
+            "id": "openai",
+            "name": "openai",
+            "env": "OPENAI_KEY",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": true,
+            "keySet": false
+          },
+          {
+            "id": "anthropic",
+            "name": "anthropic",
+            "env": "ANTHROPIC_KEY",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "others": [
+          {
+            "id": "qwen-portal",
+            "name": "qwen-portal",
+            "env": "QWEN-PORTAL_KEY",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "zai",
+            "name": "zai",
+            "env": "ZAI_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "minimax",
+            "name": "minimax",
+            "env": "MINIMAX_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "elevenlabs",
+            "name": "elevenlabs",
+            "env": "ELEVENLABS_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          }
+        ]
+      },
+      "ack": true,
+      "sections": [
+        {
+          "key": "gateway",
+          "title": "Government gateway",
+          "subtitle": "accredited gov proxy · AskSage",
+          "locked": false,
+          "providers": [
+            {
+              "id": "asksage",
+              "name": "asksage",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "openai",
+              "name": "openai",
+              "configured": true,
+              "canOauth": true,
+              "oauthOnly": false
+            },
+            {
+              "id": "anthropic",
+              "name": "anthropic",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": [
+            {
+              "id": "qwen-portal",
+              "name": "qwen-portal",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": false
+            },
+            {
+              "id": "zai",
+              "name": "zai",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "minimax",
+              "name": "minimax",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        }
+      ],
+      "credentialed": [
+        "elevenlabs",
+        "openai"
+      ],
+      "count": 1
+    },
+    {
+      "name": "antigravity/ack=false",
+      "auth": {
+        "gateway": [],
+        "others": [],
+        "majors": [
+          {
+            "id": "antigravity-cli",
+            "name": "antigravity-cli",
+            "env": "",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ]
+      },
+      "ack": false,
+      "sections": [
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "antigravity-cli",
+              "name": "antigravity-cli",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": true
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "antigravity/ack=true",
+      "auth": {
+        "gateway": [],
+        "others": [],
+        "majors": [
+          {
+            "id": "antigravity-cli",
+            "name": "antigravity-cli",
+            "env": "",
+            "oauthId": "",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ]
+      },
+      "ack": true,
+      "sections": [
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "antigravity-cli",
+              "name": "antigravity-cli",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": true
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": []
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "credentialed/ack=false",
+      "auth": {
+        "gateway": [],
+        "others": [],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "anthropic",
+            "env": "ANTHROPIC_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": true,
+            "keySet": false
+          },
+          {
+            "id": "amazon-bedrock",
+            "name": "amazon-bedrock",
+            "env": "AMAZON-BEDROCK_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "AWS_ACCESS_KEY_ID",
+                "label": "k",
+                "secret": true,
+                "set": true
+              },
+              {
+                "env": "AWS_REGION",
+                "label": "r",
+                "set": true
+              }
+            ]
+          },
+          {
+            "id": "google-vertex",
+            "name": "google-vertex",
+            "env": "GOOGLE-VERTEX_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "GOOGLE_CLOUD_PROJECT",
+                "label": "p",
+                "set": true
+              }
+            ]
+          },
+          {
+            "id": "openai",
+            "name": "openai",
+            "env": "OPENAI_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          }
+        ]
+      },
+      "ack": false,
+      "sections": [
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "anthropic",
+              "name": "anthropic",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "amazon-bedrock",
+              "name": "amazon-bedrock",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "google-vertex",
+              "name": "google-vertex",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "openai",
+              "name": "openai",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [
+        "amazon-bedrock",
+        "anthropic",
+        "openai"
+      ],
+      "count": 4
+    },
+    {
+      "name": "credentialed/ack=true",
+      "auth": {
+        "gateway": [],
+        "others": [],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "anthropic",
+            "env": "ANTHROPIC_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": true,
+            "keySet": false
+          },
+          {
+            "id": "amazon-bedrock",
+            "name": "amazon-bedrock",
+            "env": "AMAZON-BEDROCK_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "AWS_ACCESS_KEY_ID",
+                "label": "k",
+                "secret": true,
+                "set": true
+              },
+              {
+                "env": "AWS_REGION",
+                "label": "r",
+                "set": true
+              }
+            ]
+          },
+          {
+            "id": "google-vertex",
+            "name": "google-vertex",
+            "env": "GOOGLE-VERTEX_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "GOOGLE_CLOUD_PROJECT",
+                "label": "p",
+                "set": true
+              }
+            ]
+          },
+          {
+            "id": "openai",
+            "name": "openai",
+            "env": "OPENAI_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          }
+        ]
+      },
+      "ack": true,
+      "sections": [
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "anthropic",
+              "name": "anthropic",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "amazon-bedrock",
+              "name": "amazon-bedrock",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "google-vertex",
+              "name": "google-vertex",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "openai",
+              "name": "openai",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": []
+        }
+      ],
+      "credentialed": [
+        "amazon-bedrock",
+        "anthropic",
+        "openai"
+      ],
+      "count": 4
+    },
+    {
+      "name": "empty/ack=false",
+      "auth": {
+        "gateway": [],
+        "majors": [],
+        "others": []
+      },
+      "ack": false,
+      "sections": [
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "empty/ack=true",
+      "auth": {
+        "gateway": [],
+        "majors": [],
+        "others": []
+      },
+      "ack": true,
+      "sections": [
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": []
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "excluded_only/ack=false",
+      "auth": {
+        "gateway": [],
+        "majors": [],
+        "others": [
+          {
+            "id": "elevenlabs",
+            "name": "elevenlabs",
+            "env": "ELEVENLABS_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          },
+          {
+            "id": "typesafe",
+            "name": "typesafe",
+            "env": "TYPESAFE_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          }
+        ]
+      },
+      "ack": false,
+      "sections": [
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [
+        "elevenlabs",
+        "typesafe"
+      ],
+      "count": 0
+    },
+    {
+      "name": "excluded_only/ack=true",
+      "auth": {
+        "gateway": [],
+        "majors": [],
+        "others": [
+          {
+            "id": "elevenlabs",
+            "name": "elevenlabs",
+            "env": "ELEVENLABS_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          },
+          {
+            "id": "typesafe",
+            "name": "typesafe",
+            "env": "TYPESAFE_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true
+          }
+        ]
+      },
+      "ack": true,
+      "sections": [
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": []
+        }
+      ],
+      "credentialed": [
+        "elevenlabs",
+        "typesafe"
+      ],
+      "count": 0
+    },
+    {
+      "name": "fields_unset/ack=false",
+      "auth": {
+        "gateway": [],
+        "others": [
+          {
+            "id": "deepseek",
+            "name": "deepseek",
+            "env": "DEEPSEEK_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "X",
+                "label": "x",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "majors": [
+          {
+            "id": "e",
+            "name": "e",
+            "env": "E_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "X",
+                "label": "x",
+                "secret": true,
+                "set": false
+              }
+            ]
+          }
+        ]
+      },
+      "ack": false,
+      "sections": [
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "e",
+              "name": "e",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "fields_unset/ack=true",
+      "auth": {
+        "gateway": [],
+        "others": [
+          {
+            "id": "deepseek",
+            "name": "deepseek",
+            "env": "DEEPSEEK_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "X",
+                "label": "x",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "majors": [
+          {
+            "id": "e",
+            "name": "e",
+            "env": "E_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "X",
+                "label": "x",
+                "secret": true,
+                "set": false
+              }
+            ]
+          }
+        ]
+      },
+      "ack": true,
+      "sections": [
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "e",
+              "name": "e",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": [
+            {
+              "id": "deepseek",
+              "name": "deepseek",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        }
+      ],
+      "credentialed": [],
+      "count": 0
+    },
+    {
+      "name": "sample/ack=false",
+      "auth": {
+        "gateway": [
+          {
+            "id": "asksage",
+            "name": "AskSage",
+            "env": "ASKSAGE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "ASKSAGE_BASE_URL",
+                "label": "Base URL",
+                "placeholder": "https://api.asksage.ai",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "ANTHROPIC_API_KEY",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": true,
+            "oauthIdentity": "alex@example.com",
+            "keySet": false
+          },
+          {
+            "id": "openai",
+            "name": "OpenAI · ChatGPT",
+            "env": "OPENAI_API_KEY",
+            "oauthId": "openai-codex",
+            "canOauth": true,
+            "deviceOauthId": "openai-codex-device",
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "9xQa"
+          },
+          {
+            "id": "google",
+            "name": "Google · Gemini",
+            "env": "GEMINI_API_KEY",
+            "oauthId": "google-gemini-cli",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired",
+              "detail": "refresh failed"
+            },
+            "restoreModel": "google-gemini-cli/gemini-3-pro"
+          }
+        ],
+        "others": [
+          {
+            "id": "deepseek",
+            "name": "DeepSeek",
+            "env": "DEEPSEEK_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "openrouter",
+            "name": "OpenRouter",
+            "env": "OPENROUTER_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "r0ut"
+          },
+          {
+            "id": "qwen-portal",
+            "name": "Alibaba · Qwen",
+            "env": "",
+            "oauthId": "qwen-portal",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "elevenlabs",
+            "name": "ElevenLabs",
+            "env": "ELEVENLABS_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "ab12"
+          },
+          {
+            "id": "typesafe",
+            "name": "TypeSafe",
+            "env": "TYPESAFE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "vault": {
+          "custody": "libsecret",
+          "state": "ok"
+        },
+        "upgradedFrom": "2.5.4-beta.7"
+      },
+      "ack": false,
+      "sections": [
+        {
+          "key": "gateway",
+          "title": "Government gateway",
+          "subtitle": "accredited gov proxy · AskSage",
+          "locked": false,
+          "providers": [
+            {
+              "id": "asksage",
+              "name": "AskSage",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "anthropic",
+              "name": "Anthropic · Claude",
+              "configured": true,
+              "canOauth": true,
+              "oauthOnly": false
+            },
+            {
+              "id": "openai",
+              "name": "OpenAI · ChatGPT",
+              "configured": true,
+              "canOauth": true,
+              "oauthOnly": false
+            },
+            {
+              "id": "google",
+              "name": "Google · Gemini",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": true,
+          "providers": []
+        }
+      ],
+      "credentialed": [
+        "anthropic",
+        "elevenlabs",
+        "openai",
+        "openrouter"
+      ],
+      "count": 3
+    },
+    {
+      "name": "sample/ack=true",
+      "auth": {
+        "gateway": [
+          {
+            "id": "asksage",
+            "name": "AskSage",
+            "env": "ASKSAGE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "ASKSAGE_BASE_URL",
+                "label": "Base URL",
+                "placeholder": "https://api.asksage.ai",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "ANTHROPIC_API_KEY",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": true,
+            "oauthIdentity": "alex@example.com",
+            "keySet": false
+          },
+          {
+            "id": "openai",
+            "name": "OpenAI · ChatGPT",
+            "env": "OPENAI_API_KEY",
+            "oauthId": "openai-codex",
+            "canOauth": true,
+            "deviceOauthId": "openai-codex-device",
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "9xQa"
+          },
+          {
+            "id": "google",
+            "name": "Google · Gemini",
+            "env": "GEMINI_API_KEY",
+            "oauthId": "google-gemini-cli",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired",
+              "detail": "refresh failed"
+            },
+            "restoreModel": "google-gemini-cli/gemini-3-pro"
+          }
+        ],
+        "others": [
+          {
+            "id": "deepseek",
+            "name": "DeepSeek",
+            "env": "DEEPSEEK_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "openrouter",
+            "name": "OpenRouter",
+            "env": "OPENROUTER_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "r0ut"
+          },
+          {
+            "id": "qwen-portal",
+            "name": "Alibaba · Qwen",
+            "env": "",
+            "oauthId": "qwen-portal",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "elevenlabs",
+            "name": "ElevenLabs",
+            "env": "ELEVENLABS_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "ab12"
+          },
+          {
+            "id": "typesafe",
+            "name": "TypeSafe",
+            "env": "TYPESAFE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "vault": {
+          "custody": "libsecret",
+          "state": "ok"
+        },
+        "upgradedFrom": "2.5.4-beta.7"
+      },
+      "ack": true,
+      "sections": [
+        {
+          "key": "gateway",
+          "title": "Government gateway",
+          "subtitle": "accredited gov proxy · AskSage",
+          "locked": false,
+          "providers": [
+            {
+              "id": "asksage",
+              "name": "AskSage",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "frontier",
+          "title": "Frontier providers",
+          "subtitle": "U.S. labs · sign in or paste a key",
+          "locked": false,
+          "providers": [
+            {
+              "id": "anthropic",
+              "name": "Anthropic · Claude",
+              "configured": true,
+              "canOauth": true,
+              "oauthOnly": false
+            },
+            {
+              "id": "openai",
+              "name": "OpenAI · ChatGPT",
+              "configured": true,
+              "canOauth": true,
+              "oauthOnly": false
+            },
+            {
+              "id": "google",
+              "name": "Google · Gemini",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": false
+            }
+          ]
+        },
+        {
+          "key": "open",
+          "title": "Open-weight & regional",
+          "subtitle": "third-party · non-U.S. / custom",
+          "locked": false,
+          "providers": [
+            {
+              "id": "deepseek",
+              "name": "DeepSeek",
+              "configured": false,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "openrouter",
+              "name": "OpenRouter",
+              "configured": true,
+              "canOauth": false,
+              "oauthOnly": false
+            },
+            {
+              "id": "qwen-portal",
+              "name": "Alibaba · Qwen",
+              "configured": false,
+              "canOauth": true,
+              "oauthOnly": true
+            }
+          ]
+        }
+      ],
+      "credentialed": [
+        "anthropic",
+        "elevenlabs",
+        "openai",
+        "openrouter"
+      ],
+      "count": 3
+    }
+  ]
+}

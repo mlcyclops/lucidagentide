@@ -54,6 +54,9 @@
    In the same run, `auditBoxes` from `desktop/scripts/demo_p_spacing_1.mjs` must pass on the changed
    surface: no two boxes touch, stacked fields share a width, cards sit one even gap apart (ADR-0633).
    Settings changes run `make demo-P-SPACING.1` (both layouts, every card).
+   In the Rust app the same proof is an `egui_kittest` test with real pointer and key events in every
+   layout, kept in `native/crates/<crate>/tests/`, with `audit_harness` clean on the changed surface
+   (`docs/UX-PR-CHECKLIST.md`, items 10 to 12).
 1. Append exactly 3 lines to PROGRESS.md: shipped / stubbed / next.
 
 **RELEASES**
@@ -72,8 +75,8 @@ increment is the exact failure this whole structure exists to prevent.
 ## The architecture in one paragraph
 
 We are building a security/provenance/memory layer **around** oh-my-pi (omp),
-not from scratch. The harness is **TypeScript on Bun, in-process with omp**. The
-**only** Python is `scanner-sidecar/` (the pure Unicode scanner). We extend omp
+not from scratch. The harness that runs today is **TypeScript on Bun, in-process
+with omp**; the engine moves to Rust (ADR-R001 amendment 3). The **only** Python is `scanner-sidecar/` (the pure Unicode scanner). We extend omp
 through hooks, custom tools, and its SDK. See DECISIONS.md ADR-0001.
 
 -----
@@ -97,14 +100,15 @@ before forking anything.
 
 ### 2. The language boundary is fixed.
 
-The harness is TypeScript. The ONLY directory containing Python is
+The running harness is TypeScript. The ONLY directory containing Python is
 `scanner-sidecar/`. Never add a `.py` file anywhere else. Never reimplement the
 scanner in TypeScript. If a second Python surface seems necessary, that’s a
 drift signal — stop and write an ADR.
 
-Native sidecars the engine launches may be Rust, one crate per folder under
-`native/` only (ADR-0533). They hold no policy: hooks, tools, the gate and the
-engine stay TypeScript.
+Rust lives under `native/` only: the sidecars the engine launches (ADR-0533) and
+the app and engine crates (ADR-R001). The engine moves to Rust (ADR-R001
+amendment 3). While the TypeScript engine runs, its hooks, tools and gate stay
+TypeScript. A sidecar holds no policy.
 
 ### 3. Fail-closed is law.
 
@@ -181,10 +185,12 @@ prose is this same bug wearing a costume, which is exactly how it slipped back i
 
 ### 12. UI/UX changes pass the UX gate.
 
-A PR that touches `desktop/renderer/**` (not tests), `desktop/*.html` or `mockups/**`
-carries the ticked "UX review" checklist from `.github/pull_request_template.md`
+A PR that touches `desktop/renderer/**` (not tests), `desktop/*.html`, `mockups/**` or the Rust app's UI
+(`native/crates/{lucid-app,lucid-ui,lucid-ui-kit,lucid-webview}/src/**` and the kit's `fonts/`, not tests
+or notes) carries the ticked "UX review" checklist from `.github/pull_request_template.md`
 (rules: `docs/UX-PR-CHECKLIST.md`, baseline: `docs/UX-REVIEW.md`) or one line
-`UX: N/A (reason)`. Every added control, card or overlay pays for itself in the
+`UX: N/A (reason)`; on a Rust UI change the reason says nothing visible changes, naming only the place
+("Rust only") does not count. Every added control, card or overlay pays for itself in the
 complexity budget. CI runs `tools/ux_pr_gate.ts`, which also fails on any em dash
 in an added UI line (ADR-0617).
 
@@ -198,6 +204,7 @@ the others until checked, and a feature added to one is offered on every bar who
 goal includes it. Each bar uses the shared pipeline (`attach_ui.ts`, POST
 `/api/attachments`, `desktop/attachments.ts`), never a private copy.
 
+- The registry's `rust` and `shared` entries name the Rust app's prompt-bar files.
 - A PR that changes prompt-bar code carries one `Prompt bars:` line naming every
   bar id, with what the PR did for it or why it is outside that bar's goal (or
   `Prompt bars: all`). CI (`tools/ux_pr_gate.ts`) fails the PR without it.

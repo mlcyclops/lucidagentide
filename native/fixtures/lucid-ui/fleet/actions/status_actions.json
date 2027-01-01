@@ -1,0 +1,13 @@
+{"ok":true,"data":{"lanes":[
+{"id":"lane-1","name":"api-server","cwd":"/home/alex/projects/api","model":"claude-sonnet","status":"needs-approval","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":3,"canRetry":true,"respawns":0,"sessionId":"s1","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0,"usage":{"used":150000,"size":200000,"cost":0.42},"pendingApproval":{"summary":"Run: cargo test --workspace","kind":"bash"}}
+,
+{"id":"lane-2","name":"web-frontend","cwd":"/home/alex/projects/web","model":"claude-sonnet","status":"working","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":7,"canRetry":true,"respawns":1,"sessionId":"s2","hubSessionId":null,"autoApprove":true,"sessionAllow":[],"queued":[{"text":"Then add the dark theme toggle","images":0},{"text":"Write tests for the settings overlay and every panel in it","images":2,"files":1}],"promoted":false,"openCalls":0,"lastHealth":{"action":"probe","reason":"no output for 4 minutes","at":1766300300000},"progress":{"elapsedMs":42000,"lastSignalMs":800,"liveness":{"state":"working","label":"working","detail":""}}}
+,
+{"id":"lane-3","name":"docs","cwd":"/home/alex/projects/docs","model":"gpt-5","status":"error","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":2,"canRetry":true,"respawns":0,"sessionId":"s3","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0}
+,
+{"id":"lane-4","name":"migrations","cwd":"/home/alex/projects/db","model":"claude-sonnet","status":"working","createdAt":1766300000000,"lastActivityAt":1766300230000,"turns":5,"canRetry":true,"respawns":0,"sessionId":"s4","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":1,"stuck":true,"progress":{"elapsedMs":200000,"lastSignalMs":170000,"liveness":{"state":"stuck","label":"likely stuck","detail":"","canStopCall":true}}}
+,
+{"id":"lane-5","name":"scratch","cwd":"/home/alex/scratch","model":"claude-sonnet","status":"stopped","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":1,"canRetry":false,"respawns":0,"sessionId":"s5","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0}
+,
+{"id":"lane-6","name":"release","cwd":"/home/alex/projects/release","model":"","status":"done","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":4,"canRetry":true,"respawns":0,"sessionId":"s6","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0}
+],"resources":{"cpuPct":41,"memPct":38,"pressurePct":90,"sustainMs":30000,"cpuHotMs":0,"memHotMs":0}}}

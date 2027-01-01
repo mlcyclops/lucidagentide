@@ -1,0 +1,415 @@
+{
+  "with_actions": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"reply\",\"data\":{\"ok\":true,\"reply\":\"I can start an agent and add a task.\",\"model\":\"claude-haiku-4-5\",\"timing\":{\"readMs\":2500,\"scanMs\":1250,\"modelMs\":1250,\"totalMs\":6250},\"seen\":{\"lanes\":2,\"tasks\":1,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[{\"id\":\"a1\",\"kind\":\"spawn_lane\",\"label\":\"Start a docs agent\",\"why\":\"Nobody is on the docs.\",\"risk\":\"write\",\"params\":{\"name\":\"docs\",\"prompt\":\"Write the README.\\nKeep it short.\"}},{\"id\":\"a2\",\"kind\":\"add_orbit_task\",\"label\":\"Add task \\\"Add tests\\\"\",\"why\":\"The goal needs tests.\",\"risk\":\"command\",\"params\":{\"title\":\"Add tests\",\"prompt\":\"Cover the parser.\",\"outputContract\":\"A green test run\",\"checks\":[\"tests pass\",\"$ cargo test\"],\"assignee\":\"l1\",\"dependsOn\":[\"t1\"]}},{\"id\":\"a3\",\"kind\":\"open_view\",\"label\":\"Open the fleet view\",\"why\":\"\",\"risk\":\"low\",\"params\":{\"view\":\"fleet\"}}],\"actionsDropped\":1}}\n",
+    "reply": {
+      "ok": true,
+      "reply": "I can start an agent and add a task.",
+      "model": "claude-haiku-4-5",
+      "timing": {
+        "readMs": 2500,
+        "scanMs": 1250,
+        "modelMs": 1250,
+        "totalMs": 6250
+      },
+      "seen": {
+        "lanes": 2,
+        "tasks": 1,
+        "hits": 0,
+        "screen": 0,
+        "activity": 0,
+        "sessions": 0
+      },
+      "withheld": [],
+      "actions": [
+        {
+          "id": "a1",
+          "kind": "spawn_lane",
+          "label": "Start a docs agent",
+          "why": "Nobody is on the docs.",
+          "risk": "write",
+          "params": {
+            "name": "docs",
+            "prompt": "Write the README.\nKeep it short."
+          }
+        },
+        {
+          "id": "a2",
+          "kind": "add_orbit_task",
+          "label": "Add task \"Add tests\"",
+          "why": "The goal needs tests.",
+          "risk": "command",
+          "params": {
+            "title": "Add tests",
+            "prompt": "Cover the parser.",
+            "outputContract": "A green test run",
+            "checks": [
+              "tests pass",
+              "$ cargo test"
+            ],
+            "assignee": "l1",
+            "dependsOn": [
+              "t1"
+            ]
+          }
+        },
+        {
+          "id": "a3",
+          "kind": "open_view",
+          "label": "Open the fleet view",
+          "why": "",
+          "risk": "low",
+          "params": {
+            "view": "fleet"
+          }
+        }
+      ],
+      "actionsDropped": 1
+    }
+  },
+  "actions_only": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"reply\",\"data\":{\"ok\":true,\"reply\":\"Here is what I can set up. Nothing runs until you confirm it.\",\"model\":\"claude-haiku-4-5\",\"timing\":{\"readMs\":2500,\"scanMs\":1250,\"modelMs\":1250,\"totalMs\":6250},\"seen\":{\"lanes\":2,\"tasks\":1,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[{\"id\":\"a1\",\"kind\":\"prompt_lane\",\"label\":\"Nudge ui\",\"why\":\"It is idle.\",\"risk\":\"write\",\"params\":{\"laneId\":\"l2\",\"text\":\"Run the tests.\"}},{\"id\":\"a2\",\"kind\":\"set_setting\",\"label\":\"Set Auto-archive old sessions to on\",\"why\":\"You asked.\",\"risk\":\"setting\",\"params\":{\"key\":\"sessions.autoArchive\",\"value\":\"on\"}},{\"id\":\"a3\",\"kind\":\"set_setting\",\"label\":\"Set Tool output window to 8\",\"why\":\"\",\"risk\":\"setting\",\"params\":{\"key\":\"toolOutput.window\",\"value\":\"8\"}}],\"actionsDropped\":0}}\n",
+    "reply": {
+      "ok": true,
+      "reply": "Here is what I can set up. Nothing runs until you confirm it.",
+      "model": "claude-haiku-4-5",
+      "timing": {
+        "readMs": 2500,
+        "scanMs": 1250,
+        "modelMs": 1250,
+        "totalMs": 6250
+      },
+      "seen": {
+        "lanes": 2,
+        "tasks": 1,
+        "hits": 0,
+        "screen": 0,
+        "activity": 0,
+        "sessions": 0
+      },
+      "withheld": [],
+      "actions": [
+        {
+          "id": "a1",
+          "kind": "prompt_lane",
+          "label": "Nudge ui",
+          "why": "It is idle.",
+          "risk": "write",
+          "params": {
+            "laneId": "l2",
+            "text": "Run the tests."
+          }
+        },
+        {
+          "id": "a2",
+          "kind": "set_setting",
+          "label": "Set Auto-archive old sessions to on",
+          "why": "You asked.",
+          "risk": "setting",
+          "params": {
+            "key": "sessions.autoArchive",
+            "value": "on"
+          }
+        },
+        {
+          "id": "a3",
+          "kind": "set_setting",
+          "label": "Set Tool output window to 8",
+          "why": "",
+          "risk": "setting",
+          "params": {
+            "key": "toolOutput.window",
+            "value": "8"
+          }
+        }
+      ],
+      "actionsDropped": 0
+    }
+  },
+  "edit_image": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"reply\",\"data\":{\"ok\":true,\"reply\":\"I can make it blue.\",\"model\":\"claude-haiku-4-5\",\"timing\":{\"readMs\":2500,\"scanMs\":1250,\"modelMs\":1250,\"totalMs\":6250},\"seen\":{\"lanes\":2,\"tasks\":1,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"attached\":\"sent\",\"actions\":[{\"id\":\"a1\",\"kind\":\"edit_image\",\"label\":\"Edit image 1\",\"why\":\"You asked for blue.\",\"risk\":\"external\",\"params\":{\"image\":1,\"instruction\":\"Make the sky blue\"}}],\"actionsDropped\":0}}\n",
+    "reply": {
+      "ok": true,
+      "reply": "I can make it blue.",
+      "model": "claude-haiku-4-5",
+      "timing": {
+        "readMs": 2500,
+        "scanMs": 1250,
+        "modelMs": 1250,
+        "totalMs": 6250
+      },
+      "seen": {
+        "lanes": 2,
+        "tasks": 1,
+        "hits": 0,
+        "screen": 0,
+        "activity": 0,
+        "sessions": 0
+      },
+      "withheld": [],
+      "attached": "sent",
+      "actions": [
+        {
+          "id": "a1",
+          "kind": "edit_image",
+          "label": "Edit image 1",
+          "why": "You asked for blue.",
+          "risk": "external",
+          "params": {
+            "image": 1,
+            "instruction": "Make the sky blue"
+          }
+        }
+      ],
+      "actionsDropped": 0
+    }
+  },
+  "scanned_out": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"reply\",\"data\":{\"ok\":true,\"reply\":\"Cleanup.\",\"model\":\"claude-haiku-4-5\",\"timing\":{\"readMs\":2500,\"scanMs\":1250,\"modelMs\":1250,\"totalMs\":6250},\"seen\":{\"lanes\":2,\"tasks\":1,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[],\"actionsDropped\":1}}\n",
+    "reply": {
+      "ok": true,
+      "reply": "Cleanup.",
+      "model": "claude-haiku-4-5",
+      "timing": {
+        "readMs": 2500,
+        "scanMs": 1250,
+        "modelMs": 1250,
+        "totalMs": 6250
+      },
+      "seen": {
+        "lanes": 2,
+        "tasks": 1,
+        "hits": 0,
+        "screen": 0,
+        "activity": 0,
+        "sessions": 0
+      },
+      "withheld": [],
+      "actions": [],
+      "actionsDropped": 1
+    }
+  },
+  "details": [
+    {
+      "action": {
+        "id": "a1",
+        "kind": "spawn_lane",
+        "label": "Start a docs agent",
+        "why": "Nobody is on the docs.",
+        "risk": "write",
+        "params": {
+          "name": "docs",
+          "prompt": "Write the README.\nKeep it short."
+        }
+      },
+      "rows": [
+        {
+          "label": "New agent",
+          "value": "docs"
+        },
+        {
+          "label": "First prompt",
+          "value": "Write the README.\nKeep it short."
+        }
+      ]
+    },
+    {
+      "action": {
+        "id": "a2",
+        "kind": "add_orbit_task",
+        "label": "Add task \"Add tests\"",
+        "why": "The goal needs tests.",
+        "risk": "command",
+        "params": {
+          "title": "Add tests",
+          "prompt": "Cover the parser.",
+          "outputContract": "A green test run",
+          "checks": [
+            "tests pass",
+            "$ cargo test"
+          ],
+          "assignee": "l1",
+          "dependsOn": [
+            "t1"
+          ]
+        }
+      },
+      "rows": [
+        {
+          "label": "Task",
+          "value": "Add tests"
+        },
+        {
+          "label": "Runs on agent",
+          "value": "l1"
+        },
+        {
+          "label": "Prompt",
+          "value": "Cover the parser."
+        },
+        {
+          "label": "Must deliver",
+          "value": "A green test run"
+        },
+        {
+          "label": "Checks",
+          "value": "tests pass\ncommand: cargo test"
+        },
+        {
+          "label": "After",
+          "value": "t1"
+        }
+      ]
+    },
+    {
+      "action": {
+        "id": "a3",
+        "kind": "open_view",
+        "label": "Open the fleet view",
+        "why": "",
+        "risk": "low",
+        "params": {
+          "view": "fleet"
+        }
+      },
+      "rows": [
+        {
+          "label": "View",
+          "value": "fleet"
+        }
+      ]
+    },
+    {
+      "action": {
+        "id": "a1",
+        "kind": "prompt_lane",
+        "label": "Nudge ui",
+        "why": "It is idle.",
+        "risk": "write",
+        "params": {
+          "laneId": "l2",
+          "text": "Run the tests."
+        }
+      },
+      "rows": [
+        {
+          "label": "Agent",
+          "value": "l2"
+        },
+        {
+          "label": "Prompt",
+          "value": "Run the tests."
+        }
+      ]
+    },
+    {
+      "action": {
+        "id": "a2",
+        "kind": "set_setting",
+        "label": "Set Auto-archive old sessions to on",
+        "why": "You asked.",
+        "risk": "setting",
+        "params": {
+          "key": "sessions.autoArchive",
+          "value": "on"
+        }
+      },
+      "rows": [
+        {
+          "label": "Setting",
+          "value": "Auto-archive old sessions"
+        },
+        {
+          "label": "New value",
+          "value": "on"
+        }
+      ]
+    },
+    {
+      "action": {
+        "id": "a3",
+        "kind": "set_setting",
+        "label": "Set Tool output window to 8",
+        "why": "",
+        "risk": "setting",
+        "params": {
+          "key": "toolOutput.window",
+          "value": "8"
+        }
+      },
+      "rows": [
+        {
+          "label": "Setting",
+          "value": "Tool output window"
+        },
+        {
+          "label": "New value",
+          "value": "8"
+        }
+      ]
+    },
+    {
+      "action": {
+        "id": "a1",
+        "kind": "edit_image",
+        "label": "Edit image 1",
+        "why": "You asked for blue.",
+        "risk": "external",
+        "params": {
+          "image": 1,
+          "instruction": "Make the sky blue"
+        }
+      },
+      "rows": [
+        {
+          "label": "Image",
+          "value": "Image 1 you attached"
+        },
+        {
+          "label": "Change",
+          "value": "Make the sky blue"
+        },
+        {
+          "label": "Model",
+          "value": "Chosen when you confirm"
+        },
+        {
+          "label": "Sends",
+          "value": "This image and the change go to the image model's provider, which may charge for it"
+        }
+      ]
+    }
+  ],
+  "kind_labels": {
+    "spawn_lane": "Start a fleet agent",
+    "prompt_lane": "Send a prompt to an agent",
+    "add_orbit_task": "Add a Fleet Orbit task",
+    "open_view": "Open a view",
+    "set_setting": "Change a setting",
+    "edit_image": "Edit image"
+  },
+  "risk_labels": {
+    "low": "Only changes what you see",
+    "setting": "Changes one preference",
+    "write": "Starts agent work",
+    "command": "Starts agent work and runs a command",
+    "external": "Sends your image to an outside model"
+  },
+  "dropped": [
+    {
+      "n": 0,
+      "line": ""
+    },
+    {
+      "n": 1,
+      "line": "One proposed action was not shown: it was not valid, named something Lucid was not shown, or did not pass the security scan."
+    },
+    {
+      "n": 2,
+      "line": "2 proposed actions were not shown: they were not valid, named something Lucid was not shown, or did not pass the security scan."
+    },
+    {
+      "n": 5,
+      "line": "5 proposed actions were not shown: they were not valid, named something Lucid was not shown, or did not pass the security scan."
+    }
+  ]
+}

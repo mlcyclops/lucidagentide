@@ -14,6 +14,7 @@
 //   - Lucid memory layers + promotion gate   : agent_obs.duckdb (DuckDB READ_ONLY)
 
 import { homedir } from "node:os";
+import { mustOwn } from "../desktop/engine_owners.ts";
 import { basename, join } from "node:path";
 import { existsSync } from "node:fs";
 import { open, readFile, rename, stat, writeFile } from "node:fs/promises";
@@ -26,6 +27,7 @@ import { pathWithin } from "../desktop/path_guard.ts";
 import { hostGit } from "../desktop/host_git.ts";
 import { readRepoFile } from "../desktop/repo_fs.ts";
 import { requireProgram } from "../desktop/exe_path.ts";
+import { startEnv, startFolder } from "../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { aggregateAiLoc, readAiLocSamples } from "../desktop/ailoc_read.ts"; // P-LOC.4 (ADR-0211): AI-LOC from the GUI-owned ledger
 
 // Session / context / KV-cache / spend metrics live in the DuckDB-FREE session_metrics.ts (so the
@@ -141,7 +143,7 @@ async function saveLedgerStore(scan: SessionFile[]): Promise<void> {
   const out: Record<string, { mtime: number; per: [string, Acc][] }> = {};
   for (const { p } of scan) { const e = fileCache.get(p); if (e) out[p] = { mtime: e.mtime, per: [...e.per] }; }
   const tmp = `${ledgerStore}.${process.pid}.tmp`;
-  try { await writeFile(tmp, JSON.stringify(out)); await rename(tmp, ledgerStore); }
+  try { mustOwn("usage"); await writeFile(tmp, JSON.stringify(out)); await rename(tmp, ledgerStore); }
   catch { /* best effort: the next change writes it again */ }
 }
 
@@ -356,7 +358,7 @@ async function saveActivityStore(): Promise<void> {
   const repos: Record<string, { key: string; stat: ActivityStat | null }> = {};
   for (const [path, e] of activityMemo) repos[path] = { key: e.key, stat: e.stat };
   const tmp = `${activityStore}.${process.pid}.tmp`;
-  try { await writeFile(tmp, JSON.stringify({ countedAt: activityCountedAt, repos })); await rename(tmp, activityStore); }
+  try { mustOwn("usage"); await writeFile(tmp, JSON.stringify({ countedAt: activityCountedAt, repos })); await rename(tmp, activityStore); }
   catch { /* best effort: the next count writes it again */ }
 }
 
@@ -445,6 +447,8 @@ export async function codeActivity(opts: { workspaces?: string[]; root?: string;
 // ── omp compaction policy ─────────────────────────────────────────────────────
 /** Resolve the omp binary: PATH (inside an omp session) or the global bun bin. */
 export function ompBin(): string {
+  const only = process.env.LUCID_OMP_ONLY?.trim(); // the packaged Rust app: its own omp and no other
+  if (only) return only;
   for (const c of [join(homedir(), ".bun", "bin", "omp.exe"), join(homedir(), ".bun", "bin", "omp")]) {
     if (existsSync(c)) return c;
   }
@@ -455,7 +459,7 @@ export function ompBin(): string {
  *  fails or outlives `timeoutMs` (then it is killed). Throws, like Bun.spawnSync did, only when the
  *  executable cannot be started at all (ENOENT). stderr is ignored, so a chatty child cannot fill a pipe. */
 async function runStdout(argv: string[], opts: { cwd?: string; timeoutMs: number }): Promise<string | null> {
-  const child = Bun.spawn(argv, { cwd: opts.cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+  const child = Bun.spawn(argv, { cwd: opts.cwd, env: startEnv(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; child.kill(); }, opts.timeoutMs);
   try {
@@ -490,7 +494,7 @@ export async function compactionPolicy(): Promise<Record<string, string> | undef
 }
 async function _compactionPolicyUncached(): Promise<Record<string, string> | undefined> {
   try {
-    const out = await runStdout([ompBin(), "config", "list", "--json"], { timeoutMs: CP_TIMEOUT_MS });
+    const out = await runStdout([ompBin(), "config", "list", "--json"], { cwd: startFolder(), timeoutMs: CP_TIMEOUT_MS });
     if (out === null) return undefined;
     const o = JSON.parse(out);
     const pick = (k: string) => (o[k]?.value === undefined ? "—" : String(o[k].value));

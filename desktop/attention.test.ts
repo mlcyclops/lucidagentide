@@ -26,10 +26,16 @@ function walk(looks: AttentionLane[], start: AttentionSnapshot = EMPTY_ATTENTION
 }
 
 describe("attentionTransitions", () => {
+  it("a lane nobody prompted is not waiting on the user", () => {
+    expect(walk([lane("starting"), lane("awaiting-input")])).toEqual([[], []]);
+    expect(walk([lane("awaiting-input")])).toEqual([[]]);
+    expect(walk([lane("stopped"), lane("awaiting-input")])).toEqual([[], []]);
+  });
+
   it("a lane that comes up and waits for a prompt notifies needs-input once", () => {
-    expect(walk([lane("starting"), lane("awaiting-input"), lane("awaiting-input")])).toEqual([[], ["needs-input:true"], []]);
+    expect(walk([lane("starting"), lane("awaiting-input", { turns: 1 }), lane("awaiting-input", { turns: 1 })])).toEqual([[], ["needs-input:true"], []]);
     // first seen already waiting (spawned between two looks): read as coming from starting
-    expect(walk([lane("awaiting-input")])).toEqual([["needs-input:true"]]);
+    expect(walk([lane("awaiting-input", { turns: 1 })])).toEqual([["needs-input:true"]]);
   });
 
   it("an approval ask notifies once; answering it says nothing", () => {
@@ -54,8 +60,8 @@ describe("attentionTransitions", () => {
   });
 
   it("a lane that comes back from an error or a respawn and waits notifies", () => {
-    expect(walk([lane("error"), lane("starting"), lane("awaiting-input")])).toEqual([["failed:false"], [], ["needs-input:true"]]);
-    expect(walk([lane("stopped"), lane("awaiting-input")])).toEqual([[], ["needs-input:true"]]);
+    expect(walk([lane("error"), lane("starting"), lane("awaiting-input", { turns: 1 })])).toEqual([["failed:false"], [], ["needs-input:true"]]);
+    expect(walk([lane("stopped"), lane("awaiting-input", { turns: 1 })])).toEqual([[], ["needs-input:true"]]);
   });
 
   it("likely stuck notifies once per stall, and a new stall counts again", () => {
@@ -74,7 +80,7 @@ describe("attentionTransitions", () => {
     const kinds = looks.map((l) => { const r = attentionTransitions(snap, [l], T0, { baselineBefore: T0 }); snap = r.next; return r.events.map((e) => e.kind); });
     expect(kinds).toEqual([[], [], ["needs-approval"]]);
     // a lane born after the baseline is news
-    expect(attentionTransitions(EMPTY_ATTENTION, [lane("awaiting-input", { createdAt: T0 + 1 })], T0 + 2, { baselineBefore: T0 }).events).toHaveLength(1);
+    expect(attentionTransitions(EMPTY_ATTENTION, [lane("awaiting-input", { createdAt: T0 + 1, turns: 1 })], T0 + 2, { baselineBefore: T0 }).events).toHaveLength(1);
   });
 
   it("carries the lane's id, name and the look's time; a removed lane leaves the snapshot", () => {
