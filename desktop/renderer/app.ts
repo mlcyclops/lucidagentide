@@ -13935,10 +13935,17 @@ function renderCodeSide(id: string | null): void {
   </div>`;
   syncKgSideOpen();
 }
-/** Open the file at `abs` in the Monaco IDE panel. False when the engine cannot read it. */
+/** The engine answers nothing for a sign-out the credential store did not take. */
+function signOutFailed(): void {
+  showToast({ tone: "warn", title: "Not signed out", desc: "The saved logins could not be changed. Close other programs that use them and try again.", actions: [{ label: "OK" }], timeout: 6000 });
+}
+/** Open the file at `abs` in the Monaco IDE panel. False, and the reason shown, when the engine cannot read it. */
 async function openFileInIde(abs: string): Promise<boolean> {
   const r = await bridge.editorRead(abs).catch(() => null);
-  if (!r?.ok || typeof r.content !== "string") return false;
+  if (!r?.ok || typeof r.content !== "string") {
+    showToast({ tone: "warn", title: "Couldn't open the file", desc: r?.error ?? "The engine did not answer. Try again in a moment.", timeout: 4000 });
+    return false;
+  }
   await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime });
   return true;
 }
@@ -13947,9 +13954,7 @@ async function openCodeFile(id: string): Promise<void> {
   const rel = (id || "").split("#")[0]!; // a symbol id is `file#symbol` - open the file
   if (!rel) return;
   if (!codeGraphRoot) { showToast({ tone: "warn", title: "Can't open", desc: "The workspace root is unknown - re-run the code graph.", timeout: 2600 }); return; }
-  const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
-  if (await openFileInIde(abs)) return;
-  showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
+  await openFileInIde(`${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`);
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
 // Validates (non-empty), warns on Caps Lock, and has a show/hide toggle. On success the graph mounts.
@@ -21458,7 +21463,7 @@ function wire(): void {
     // actually appear in Settings (they only ever rendered in the hub before).
     if (oauth) { await startProviderOauth(oauth.dataset.oauth!, (oauth.closest(".prov-body") ?? oauth.closest(".set-card")) as HTMLElement | null, () => void renderSettings()); return; }
     const logout = t.closest("[data-oauth-logout]") as HTMLElement | null;
-    if (logout) { await bridge.oauthLogout(logout.dataset.oauthLogout!); void renderSettings(); return; }
+    if (logout) { if (!await bridge.oauthLogout(logout.dataset.oauthLogout!)) signOutFailed(); void renderSettings(); return; }
     const logoutAll = t.closest("[data-oauth-logout-all]") as HTMLElement | null;
     if (logoutAll) {
       // Destructive + reaches invisible orphaned logins, so confirm first. API keys are untouched.
@@ -21468,9 +21473,10 @@ function wire(): void {
         desc: "Deletes every saved OAuth login, including any stale or orphaned ones. Your API keys are kept; you'll just reconnect providers next time you need them.",
         actions: [
           { label: "Sign out of all", kind: "danger", run: () => void (async () => {
-            await bridge.oauthLogoutAll();
+            const done = await bridge.oauthLogoutAll();
             void renderSettings();
-            showToast({ tone: "ok", title: "Signed out of all providers", desc: "All OAuth logins cleared.", actions: [{ label: "OK" }], timeout: 3000 });
+            if (done) showToast({ tone: "ok", title: "Signed out of all providers", desc: "All OAuth logins cleared.", actions: [{ label: "OK" }], timeout: 3000 });
+            else signOutFailed();
           })() },
           { label: "Cancel" },
         ],
@@ -23327,7 +23333,7 @@ function openProviderHub(onClose?: () => void, focusId?: string): void {
     const oauth = t.closest("[data-oauth]") as HTMLElement | null;
     if (oauth) { await startProviderOauth(oauth.dataset.oauth!, oauth.closest(".provhub-config"), () => { void refreshAuth().then(redraw); }); return; }
     const logout = t.closest("[data-oauth-logout]") as HTMLElement | null;
-    if (logout) { await bridge.oauthLogout(logout.dataset.oauthLogout!); await refreshAuth(); redraw(); return; }
+    if (logout) { if (!await bridge.oauthLogout(logout.dataset.oauthLogout!)) signOutFailed(); await refreshAuth(); redraw(); return; }
     // P-LOCAL.4: a preset tile pre-fills the add form (via pendingLocalPreset); a configured tile / the
     // "Add a custom endpoint" tile just opens Settings -> Local Providers. All route to the one add form.
     const lpPresetTile = t.closest("[data-hub-local-preset]") as HTMLElement | null;

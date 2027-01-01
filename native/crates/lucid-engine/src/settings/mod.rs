@@ -19,6 +19,7 @@ mod policy;
 mod profile;
 mod providers;
 mod servers;
+mod sign_in;
 #[cfg(all(test, unix))]
 mod tests;
 mod vault;
@@ -66,6 +67,7 @@ use crate::log::log;
 use crate::usage::{git_exe, js};
 use crate::workspace::Workspace;
 use agent::{Agent, Internal, Reminder};
+pub use sign_in::SignIn;
 
 /// What the group is given at the start.
 #[expect(
@@ -458,6 +460,14 @@ impl SettingsGroup {
             ("POST", "/api/voice/endpoints/import") => voice::import,
             ("POST", "/api/voice/endpoints/activate") => voice::activate,
             ("POST", "/api/voice/endpoints/remove") => voice::remove,
+            // The group `sign-in`, which [`SignIn`] asks for.
+            (_, "/api/accounts") => sign_in::accounts,
+            ("POST", "/api/accounts/add") => sign_in::add,
+            ("POST", "/api/accounts/after-limit") => sign_in::after_limit,
+            ("POST", "/api/accounts/rename") => sign_in::rename,
+            ("POST", "/api/auth/key") => sign_in::key,
+            ("POST", "/api/auth/logout-all") => sign_in::logout_all,
+            ("POST", "/api/auth/relogin-restored") => sign_in::relogin_restored,
             (_, "/api/judgment") => judgment::judgment,
             ("POST", "/api/judgment/bans/reset") => judgment::reset_bans,
             (_, "/api/per-call-model") => judgment::per_call_model,

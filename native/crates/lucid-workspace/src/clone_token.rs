@@ -11,13 +11,14 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fmt::Write as _;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use lucid_base::git_url::{
-    git_label_host_env_name, git_saved_host_env_name, git_token_env_name, parse_git_remote,
-    token_host,
+    breaks_address, git_label_host_env_name, git_saved_host_env_name, git_token_env_name,
+    parse_git_remote, token_host,
 };
 use regex::{Regex, RegexBuilder};
 use url::Url;
@@ -28,6 +29,65 @@ use crate::js::{js_number, js_trim};
 const NO_HOST_NOTE: &str =
     "The typed token was not used: the request did not say which host it was typed for.";
 const DASH: &str = "A repository address or host cannot start with \"-\".";
+/// Said when the saved general token is not for the host.
+const GENERAL_ONLY: &str = "The saved general token is only for github.com, gitlab.com and Azure DevOps, so it was not sent to this host. Save a token for this host.";
+
+/// The user name a token goes with: every host accepts it beside one.
+const TOKEN_USER: &str = "x-access-token";
+
+/// True for a user name that is itself a token, which an address carries without a password.
+fn is_token_name(user: &str) -> bool {
+    [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+    ]
+    .iter()
+    .any(|start| user.starts_with(start))
+        || user.encode_utf16().count() >= 40
+}
+
+/// What a clone authenticates with: a token, or the user and password of the address.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Login {
+    user: String,
+    password: String,
+}
+
+/// Prints neither.
+impl fmt::Debug for Login {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Login")
+    }
+}
+
+impl Login {
+    /// A typed, saved or environment token.
+    pub fn token(token: &str) -> Self {
+        Self {
+            user: TOKEN_USER.to_owned(),
+            password: token.to_owned(),
+        }
+    }
+
+    /// The Basic credential.
+    fn basic(&self) -> String {
+        STANDARD.encode(format!("{}:{}", self.user, self.password))
+    }
+
+    /// The parts no message may show.
+    fn secrets(&self) -> impl Iterator<Item = &str> {
+        let user = Some(self.user.as_str()).filter(|u| is_token_name(u));
+        [Some(self.password.as_str()), user]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+    }
+}
 
 /// What happens to a token typed in a form.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -103,7 +163,7 @@ fn first_units(s: &str, max: usize) -> String {
 }
 
 /// The `host[:port]` a CI variable names (a bare host or a URL), lower case.
-fn named_host(value: Option<&String>) -> Option<String> {
+fn named_host(value: Option<&str>) -> Option<String> {
     let value = js_trim(value?);
     if value.is_empty() {
         return None;
@@ -166,11 +226,11 @@ pub fn host_token_for_url(url: &str, env: &BTreeMap<String, String>) -> Option<S
         return Some(token.to_owned());
     }
     let at = token_host(url);
-    let named = |var: &str| at.is_some() && named_host(env.get(var)) == at;
+    let named = |var: &str| at.is_some() && named_host(env.get(var).map(String::as_str)) == at;
     let at_is = |name: &str| at.as_deref() == Some(name);
     // GITHUB_SERVER_URL naming a server sends GitHub CI tokens to that server only, whatever GH_HOST
     // says.
-    let github_ci = match named_host(env.get("GITHUB_SERVER_URL")) {
+    let github_ci = match named_host(env.get("GITHUB_SERVER_URL").map(String::as_str)) {
         Some(server) => at.as_ref() == Some(&server),
         None => at_is("github.com") || named("GH_HOST"),
     };
@@ -280,8 +340,8 @@ pub fn check_clone_address(url: &str) -> Result<(), &'static str> {
 #[derive(Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_structs, reason = "a plain record")]
 pub struct CloneToken {
-    /// The token to send.
-    pub token: Option<String>,
+    /// What to send.
+    pub login: Option<Login>,
     /// Said before the error when the clone fails.
     pub note: Option<String>,
 }
@@ -290,9 +350,89 @@ pub struct CloneToken {
 impl fmt::Debug for CloneToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CloneToken")
-            .field("used", &self.token.is_some())
+            .field("used", &self.login.is_some())
             .field("note", &self.note)
             .finish()
+    }
+}
+
+/// `decodeURIComponent`, or the text as it is where that would refuse it.
+fn decode_component(s: &str) -> String {
+    let mut parts = s.split('%');
+    let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let byte = part
+            .get(..2)
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        let Some(byte) = byte else {
+            return s.to_owned();
+        };
+        out.push(byte);
+        out.extend_from_slice(part.as_bytes().get(2..).unwrap_or_default());
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
+/// An http(s) address without its user and password, which git never sees, and the login they held. A
+/// user name alone counts only when it is a token: Azure and Bitbucket put a plain user name in their
+/// clone address. Other addresses come back as they are: ssh needs its user.
+pub fn address_login(url: &str) -> (String, Option<Login>) {
+    static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^((?i-u:https?)://)([^/?#]*)@([^/?#@]*)([/?#].*)?$")
+            .expect("static pattern compiles")
+    });
+    // With a backslash or white space the host could read differently; the address is refused as it stands.
+    let Some(found) = LOGIN
+        .captures(url)
+        .filter(|_| !url.contains(breaks_address))
+    else {
+        return (url.to_owned(), None);
+    };
+    let part = |at| found.get(at).map_or("", |m| m.as_str());
+    let (user, password) = part(2).split_once(':').unwrap_or((part(2), ""));
+    let (user, password) = (decode_component(user), decode_component(password));
+    let login = (!password.is_empty() || is_token_name(&user)).then_some(Login { user, password });
+    (format!("{}{}{}", part(1), part(3), part(4)), login)
+}
+
+/// An address as a message shows it: without a password, a query or, over http(s), a user.
+pub fn shown_address(url: &str) -> String {
+    static WEB: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^((?i-u:https?)://).*@").expect("static pattern compiles"));
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^((?i-u:[a-z][a-z0-9+.-]*)://[^:@/]*):[^/]*@")
+            .expect("static pattern compiles")
+    });
+    let lower = url.to_ascii_lowercase();
+    let bare = if lower.starts_with("http:") || lower.starts_with("https:") {
+        WEB.replace(url, "${1}")
+    } else {
+        OTHER.replace(url, "${1}@")
+    };
+    bare.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
+/// True when both addresses name one repository: host, owner and name, whatever the case, `.git` and
+/// scheme. Between http(s) addresses the port counts too: another port is another server. An address the
+/// parser cannot read is compared as written.
+pub fn same_repository(origin: &str, asked: &str) -> bool {
+    let place = |url: &str| {
+        let lower = url.to_ascii_lowercase();
+        let web = lower.starts_with("http://") || lower.starts_with("https://");
+        named_host(web.then_some(url))
+    };
+    if let (Some(a), Some(b)) = (place(origin), place(asked))
+        && a != b
+    {
+        return false;
+    }
+    let name = |url| {
+        parse_git_remote(url).map(|r| format!("{}/{}/{}", r.host, r.owner, r.repo).to_lowercase())
+    };
+    match (name(origin), name(asked)) {
+        (Some(a), Some(b)) => a == b,
+        _ => address_login(origin).0 == asked,
     }
 }
 
@@ -307,7 +447,8 @@ pub fn clone_token(
     pat_host: Option<&str>,
     env: &BTreeMap<String, String>,
 ) -> Result<CloneToken, String> {
-    let url = js_trim(url);
+    let (url, login) = address_login(js_trim(url));
+    let url = url.as_str();
     let typed = typed_clone_token(url, pat, pat_host);
     if let Some(refuse) = typed.refuse {
         return Err(refuse);
@@ -316,17 +457,130 @@ pub fn clone_token(
         Some(note) => format!("{note} {why}"),
         None => why.to_owned(),
     })?;
-    let token = resolve_clone_token(url, typed.token.as_deref(), env);
-    let saved = typed
-        .token
-        .is_none()
+    // A token typed in the form wins over the login of the address.
+    let login = login.filter(|_| typed.token.is_none());
+    let saved = (typed.token.is_none() && login.is_none())
         .then(|| saved_token_note(url, env))
         .flatten();
+    let login = login_for(url, login, typed.token.as_deref(), env);
     let note = match (typed.note, saved) {
         (Some(typed), Some(saved)) => Some(format!("{typed} {saved}")),
         (typed, saved) => typed.map(str::to_owned).or(saved),
     };
-    Ok(CloneToken { token, note })
+    Ok(CloneToken { login, note })
+}
+
+/// The login of the address, over https only, else the token [`resolve_clone_token`] gives.
+fn login_for(
+    url: &str,
+    address: Option<Login>,
+    given: Option<&str>,
+    env: &BTreeMap<String, String>,
+) -> Option<Login> {
+    address
+        .filter(|_| is_https(url))
+        .or_else(|| resolve_clone_token(url, given, env).map(|t| Login::token(&t)))
+}
+
+/// The token a clone request of the window carries.
+#[derive(Clone, Copy)]
+#[expect(clippy::exhaustive_enums, reason = "the two forms of the request")]
+pub enum Pat<'a> {
+    /// `pat`, typed in a form for the host `patHost`.
+    Typed(Option<&'a str>, Option<&'a str>),
+    /// `pat` marked `patSaved`: the general token of Settings.
+    Saved(Option<&'a str>),
+}
+
+/// Prints no token.
+impl fmt::Debug for Pat<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Typed(..) => "Pat::Typed",
+            Self::Saved(_) => "Pat::Saved",
+        })
+    }
+}
+
+/// What one clone request of the window runs with.
+#[derive(Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct ClonePlan {
+    /// The address, trimmed.
+    pub url: String,
+    /// The token and what is said when the clone fails.
+    pub token: CloneToken,
+}
+
+/// Prints no token and no address: one can hold a login.
+impl fmt::Debug for ClonePlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClonePlan")
+            .field("token", &self.token)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The clone of `POST /api/workspace/clone`: [`clone_token`] for a typed token, and for the saved general
+/// token, which goes to its public hosts only.
+///
+/// # Errors
+/// The clone is refused before anything runs; the sentence for the user.
+pub fn clone_plan(
+    given_url: &str,
+    pat: Pat<'_>,
+    env: &BTreeMap<String, String>,
+) -> Result<ClonePlan, String> {
+    let (url, login) = address_login(js_trim(given_url));
+    let url = url.as_str();
+    let token = match pat {
+        // `clone_token` reads the login itself, from the address as given.
+        Pat::Typed(pat, pat_host) => clone_token(given_url, pat, pat_host, env)?,
+        Pat::Saved(pat) => {
+            let given = pat.filter(|p| !p.is_empty());
+            let used = given.filter(|_| general_token_host(url));
+            let unused = (given.is_some() && used.is_none()).then_some(GENERAL_ONLY);
+            check_clone_address(url).map_err(|why| match unused {
+                Some(lead) => format!("{lead} {why}"),
+                None => why.to_owned(),
+            })?;
+            let note = (login.is_none() && used.is_none())
+                .then(|| saved_token_note(url, env))
+                .flatten();
+            CloneToken {
+                login: login_for(url, login, used, env),
+                note: match (unused, note) {
+                    (Some(lead), Some(note)) => Some(format!("{lead} {note}")),
+                    (lead, note) => lead.map(str::to_owned).or(note),
+                },
+            }
+        }
+    };
+    Ok(ClonePlan {
+        url: url.to_owned(),
+        token,
+    })
+}
+
+/// The folder name of a clone of `url` (`repoNameFromUrl`): its last part without `.git`, only letters,
+/// digits, `.`, `_` and `-`, no dot at either end, else `repo`.
+pub fn repo_name_from_url(url: &str) -> String {
+    let cut = url.len().checked_sub(4);
+    let url = match cut.and_then(|at| url.get(at..).map(|end| (at, end))) {
+        Some((at, end)) if end.eq_ignore_ascii_case(".git") => &url[..at],
+        _ => url,
+    };
+    let last = url
+        .rsplit_once(['\\', '/', ':'])
+        .map_or("", |(_, last)| last);
+    let safe: String = last
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+    match safe.trim_matches('.') {
+        "" => "repo".to_owned(),
+        name => name.to_owned(),
+    }
 }
 
 /// `scheme://host[:port]` of an http(s) address (default port dropped), lower case.
@@ -336,23 +590,46 @@ fn origin_of(url: &str) -> Option<String> {
         .then(|| url.origin().ascii_serialization().to_lowercase())
 }
 
-fn basic(token: &str) -> String {
-    STANDARD.encode(format!("x-access-token:{token}"))
+/// The log line naming the folders that killed clones into `folder` left beside it. They are not deleted.
+pub fn leftovers_note(folder: &Path) -> Option<String> {
+    let prefix = format!(".{}.clone-", folder.file_name()?.to_str()?);
+    let parent = folder.parent()?;
+    let mut left: Vec<String> = std::fs::read_dir(parent)
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| {
+            name.strip_prefix(&prefix).is_some_and(|random| {
+                random.len() == 12
+                    && random
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        })
+        .collect();
+    left.sort();
+    (!left.is_empty()).then(|| {
+        format!(
+            "clone: folders of an unfinished clone, not deleted, in {}: {}",
+            parent.display(),
+            left.join(", ")
+        )
+    })
 }
 
-/// The `git clone` arguments and what is added to git's environment. With a token, the auth header
+/// The `git clone` arguments and what is added to git's environment. With a login, the auth header
 /// reaches git through `GIT_CONFIG_*`, never its arguments and never the cloned repository's config;
 /// it is scoped to the address's own origin and redirects are off. Entries already in `base` keep
 /// their numbers.
 pub fn clone_command(
     url: &str,
     dest: &str,
-    token: Option<&str>,
+    login: Option<&Login>,
     base: &BTreeMap<String, String>,
 ) -> (Vec<String>, BTreeMap<String, String>) {
     let argv = vec!["clone".to_owned(), url.to_owned(), dest.to_owned()];
     let mut env = BTreeMap::new();
-    let Some(token) = token.filter(|t| !t.is_empty()) else {
+    let Some(login) = login else {
         return (argv, env);
     };
     // `parseInt(x, 10) || 0`, never below 0.
@@ -371,7 +648,7 @@ pub fn clone_command(
     let settings = [
         (
             format!("http.{origin}/.extraHeader"),
-            format!("Authorization: Basic {}", basic(token)),
+            format!("Authorization: Basic {}", login.basic()),
         ),
         ("http.followRedirects".to_owned(), "false".to_owned()),
         (
@@ -414,45 +691,49 @@ fn encode_component(s: &str) -> String {
     out
 }
 
-/// Every spelling of a token that can show up in a URL, a header or a message.
-fn token_forms(token: &str) -> [String; 5] {
-    let hex = token.bytes().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    });
-    [
-        token.to_owned(),
-        encode_component(token),
-        hex,
-        basic(token),
-        STANDARD.encode(token),
-    ]
+/// Every spelling of a token or login that can show up in a URL, a header or a message.
+fn login_forms(login: &Login) -> Vec<String> {
+    // The header first: the encoding of a secret alone can be the end of it.
+    let mut forms = vec![login.basic()];
+    for secret in login.secrets() {
+        let hex = secret.bytes().fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        });
+        forms.extend([
+            secret.to_owned(),
+            encode_component(secret),
+            hex,
+            STANDARD.encode(secret),
+        ]);
+    }
+    forms
 }
 
 /// A host name holds only some of a token's characters, so a long run of them counts too.
-fn holds_token(text: &str, token: &str) -> bool {
+fn holds_login(text: &str, login: &Login) -> bool {
     let text = text.to_lowercase();
-    let token_lower = token.to_lowercase();
-    let pieces = token_lower
-        .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'))
-        .filter(|p| p.len() >= 6);
-    token_forms(token)
+    let pieces = login.secrets().flat_map(|secret| {
+        secret
+            .to_lowercase()
+            .split(|c: char| {
+                !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+            })
+            .filter(|p| p.len() >= 6)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    });
+    login_forms(login)
         .iter()
         .map(|f| f.to_lowercase())
-        .filter(|f| !f.is_empty())
-        .chain(pieces.map(str::to_owned))
+        .chain(pieces)
         .any(|f| text.contains(&f))
 }
 
-/// Never lets a token, in any spelling a URL or header gives it, survive into a message.
-pub fn redact(text: &str, token: Option<&str>) -> String {
+/// Never lets a token or login, in any spelling a URL or header gives it, survive into a message.
+pub fn redact(text: &str, login: Option<&Login>) -> String {
     let mut out = text.to_owned();
-    for form in token
-        .filter(|t| !t.is_empty())
-        .map(token_forms)
-        .iter()
-        .flatten()
-    {
+    for form in login.map(login_forms).iter().flatten() {
         let pattern = RegexBuilder::new(&regex::escape(form))
             .case_insensitive(true)
             .size_limit(usize::MAX)
@@ -504,7 +785,7 @@ impl fmt::Debug for Followed {
 /// address with the given `Authorization` value, follows nothing, and gives up after 10 seconds.
 pub fn follow_same_origin(
     url: &str,
-    token: &str,
+    login: &Login,
     ask: &dyn Fn(&str, &str) -> Result<Answer, String>,
 ) -> Followed {
     let cannot = || {
@@ -514,7 +795,7 @@ pub fn follow_same_origin(
     let Some(origin) = origin_of(url) else {
         return cannot();
     };
-    let auth = format!("Basic {}", basic(token));
+    let auth = format!("Basic {}", login.basic());
     let mut at = format!(
         "{}/info/refs?service=git-upload-pack",
         url.trim_end_matches('/')
@@ -527,7 +808,7 @@ pub fn follow_same_origin(
                     &format!(
                         "Could not reach {origin} to follow the move: {why}. If the repository moved, paste its new address directly."
                     ),
-                    Some(token),
+                    Some(login),
                 ));
             }
         };
@@ -540,7 +821,7 @@ pub fn follow_same_origin(
                 .rsplit_once("/info/refs")
                 .filter(|(_, rest)| rest.is_empty() || rest.starts_with('?'))
                 .map_or(at.as_str(), |(before, _)| before);
-            return if last == at || holds_token(last, token) {
+            return if last == at || holds_login(last, login) {
                 cannot()
             } else {
                 Followed::Moved(last.to_owned())
@@ -552,7 +833,7 @@ pub fn follow_same_origin(
         let next_origin = origin_of(next.as_str());
         if next_origin.as_ref() != Some(&origin) {
             let place = next_origin.unwrap_or_else(|| format!("a {}: address", next.scheme()));
-            return Followed::Refused(if holds_token(&place, token) {
+            return Followed::Refused(if holds_login(&place, login) {
                 "The server sends this repository to another host than the one the token is for."
                     .to_owned()
             } else {
@@ -580,7 +861,13 @@ pub fn clone_error_hint(stderr: &str, had_token: bool, ssh: bool) -> String {
         Regex::new(r"(?i-u)host key verification failed|permission denied \(publickey|no such identity|could not resolve hostname|passphrase|batch mode")
             .expect("static pattern compiles")
     });
-    let said = js_trim(stderr);
+    // git's advice for a failed checkout names a folder that is removed with the failed clone.
+    static ADVICE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^You can inspect what was checked out.*\r?\n(?:and retry.*\r?\n?)?")
+            .expect("static pattern compiles")
+    });
+    let said = ADVICE.replace(stderr, "");
+    let said = js_trim(&said);
     let auth = AUTH.is_match(said);
     let hint = if ssh && (auth || KEY.is_match(said)) {
         format!(

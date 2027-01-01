@@ -168,10 +168,22 @@ pub trait Local: Send + Sync + fmt::Debug {
         true
     }
 
+    /// The group whose state this one writes although it has no files of its own: that group's guard is held over each
+    /// request, so that no change of its owner is made in the middle of one.
+    fn writes(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether an answer needs the current workspace, which the settings name. While the engine that migrates and
     /// repairs them is down, such a request is refused.
     fn needs_workspace(&self) -> bool {
         false
+    }
+
+    /// The largest body of this request, for one that takes less than the front door does, and the answer to a
+    /// larger one. Nothing of a larger one is kept.
+    fn body_max(&self, _asked: &Asked<'_>) -> Option<(u64, Outcome)> {
+        None
     }
 
     /// Where the group asks the TypeScript engine, for one that does.
@@ -189,6 +201,18 @@ pub trait Local: Send + Sync + fmt::Debug {
 /// When the body is no JSON, for which the engine's handler throws.
 pub fn body_json(body: &[u8]) -> Result<Value, Outcome> {
     serde_json::from_slice(body).map_err(|e| Outcome::failed(&e))
+}
+
+/// `!!value`.
+#[must_use]
+pub fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
 }
 
 /// `String(value ?? "")` of a value of a body.

@@ -11,10 +11,11 @@
 //! [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one data folder and
 //! port, and [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, [`voice`] the
 //! Whisper part of the group `voice`, [`incidents`] the group `incidents`, [`skills`] the group `skills`, [`reports`]
-//! the group `reports`, [`settings`] the group `settings`, and [`compare`] runs a group beside its owner before it
+//! the group `reports`, [`settings`] the groups `settings` and `sign-in`, and [`compare`] runs a group beside its owner before it
 //! changes hands. A group whose answers need nothing the front door holds is a [`local::Local`]: [`boards`] is the group
 //! `fleet-boards`, [`folders`] the group `folders`, [`goals`] the group `goal-reads`, [`codegraph`] the group `code-graph` and
-//! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`.
+//! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`, [`attachments`] the
+//! group `attachments`, [`agents`] the group `agent-builder`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -28,11 +29,14 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod agents;
+pub mod attachments;
 pub mod boards;
 pub mod bundled;
 pub mod chat;
 pub mod codegraph;
 pub mod compare;
+pub mod editor;
 pub mod engine;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
@@ -49,10 +53,12 @@ pub mod link;
 pub mod local;
 pub mod log;
 pub mod market;
+pub mod network_rules;
 pub mod old_engine;
 pub mod owner_switch;
 pub mod owners;
 pub mod parent;
+pub mod preview_files;
 pub mod proof;
 pub mod proxy;
 pub mod reports;
@@ -64,5 +70,6 @@ pub mod system;
 pub mod usage;
 pub mod voice;
 pub mod workspace;
+pub mod workspaces;
 
 use log::log;

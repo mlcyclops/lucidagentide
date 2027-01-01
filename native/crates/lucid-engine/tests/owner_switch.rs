@@ -71,6 +71,7 @@ let session = "s1";
 const calls = {
   token: line.internalToken,
   restartAgent: () => { note("calls", "restart"); session = null; },
+  workspaceChanged: () => note("calls", "workspace"),
   reloadCredentials: () => note("calls", "reload"),
   recordBlock: (b) => { note("calls", JSON.stringify(b)); return { id: "b1" }; },
   securityEvent: (e) => note("calls", JSON.stringify(e)),
@@ -166,7 +167,7 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 #[cfg(unix)]
@@ -482,7 +483,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -2209,6 +2210,39 @@ async fn an_agent_is_prepared(calls: &InternalCalls, data: &Path) {
     );
 }
 
+/// Whatever the token.
+async fn the_public_port_passes_none_on(port: u16) {
+    let mut client = Conn::open((Ipv4Addr::LOCALHOST, port).into()).await;
+    for path in [
+        "/internal/agent/prepare",
+        "/internal/agent/restart",
+        "/internal/chat/ask",
+        "/internal/chat/ended",
+        "/internal/chat/preamble",
+        "/internal/chat/startup-model",
+        "/internal/chat/usage-limit",
+        "/internal/workspace/changed",
+        "/internal/credentials/reload",
+        "/internal/security/block",
+        "/internal/session",
+        "/internal/busy",
+        "/internal/workspace/clone",
+        "/internal/security/event",
+        "/internal/command/event",
+        "/internal/skills/discover",
+        "/internal/history/live",
+        "/internal/history/steps",
+        "/x/../internal/session",
+        "/%2e/internal/session",
+    ] {
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-lucid-internal: {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        );
+        assert_eq!(client.ask(request).await.0, 403, "{path}");
+        client = Conn::open((Ipv4Addr::LOCALHOST, port).into()).await;
+    }
+}
+
 #[tokio::test]
 async fn each_internal_call_does_its_work_and_only_with_its_token() {
     let data = Folder::new();
@@ -2243,36 +2277,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         assert_eq!(calls.command_event(CREATED).await, refused);
         assert!(calls.discover_skills(&project).await.is_err());
     }
-    // Neither does the public port pass them on, whatever the token.
-    let mut client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
-    for path in [
-        "/internal/agent/prepare",
-        "/internal/agent/restart",
-        "/internal/chat/ask",
-        "/internal/chat/ended",
-        "/internal/chat/preamble",
-        "/internal/chat/startup-model",
-        "/internal/chat/usage-limit",
-        "/internal/credentials/reload",
-        "/internal/security/block",
-        "/internal/session",
-        "/internal/busy",
-        "/internal/workspace/clone",
-        "/internal/security/event",
-        "/internal/command/event",
-        "/internal/skills/discover",
-        "/internal/history/live",
-        "/internal/history/steps",
-        "/x/../internal/session",
-        "/%2e/internal/session",
-    ] {
-        let request = format!(
-            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nx-lucid-internal: {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
-            running.port
-        );
-        assert_eq!(client.ask(request).await.0, 403, "{path}");
-        client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
-    }
+    the_public_port_passes_none_on(running.port).await;
     let done = data.0.join("calls");
     assert_eq!(lines(&done), [""; 0], "nothing was done");
 
@@ -2292,6 +2297,8 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.clone_repository("good").await, Ok(data.0.clone()));
     let refused = CallError::Refused("no such repository".to_owned());
     assert_eq!(calls.clone_repository("bad").await, Err(refused));
+    assert_eq!(calls.workspace_changed().await, Ok(()));
+    assert_eq!(lines(&done).last().map(String::as_str), Some("workspace"));
 
     events_are_noted(&calls, &done).await;
     skills_are_found(&calls, &data.0).await;
