@@ -237,6 +237,10 @@ if (Wanted 'update') {
   Check ((Run $setup '/S') -eq 0) 'Setup installs'
   Check (-not $mine.HasExited) 'the program that is not ours runs on'
   Check-Install $app
+  # Beside a file that is not its own Setup copies the app in, file by file, which takes minutes: the cases up to the
+  # uninstall, which do not need it, run without.
+  if (-not $mine.HasExited) { $mine.Kill(); $mine.WaitForExit() }
+  Remove-Item -LiteralPath "$app\mine.exe" -Force
 
   Case 'an update writes nothing through a link'
   $linked = Join-Path $work 'linked'
@@ -258,6 +262,8 @@ if (Wanted 'update') {
   Check ((Msi '/x' $oldMsi) -eq 0) 'the MSI removes'
 
   Case 'uninstall'
+  Copy-Item "$env:SystemRoot\System32\PING.EXE" "$app\mine.exe"
+  $mine = Start-Process -FilePath "$app\mine.exe" -ArgumentList '-n', '3600', '127.0.0.1' -PassThru -WindowStyle Hidden
   # A folder of ours is now a junction to one of the user's, with a file of the same name as ours.
   $theirs = Join-Path $work 'theirs'
   New-Item -ItemType Directory -Force $theirs | Out-Null

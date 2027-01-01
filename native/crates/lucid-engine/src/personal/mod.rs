@@ -362,6 +362,14 @@ impl Personal {
         self.lock_main();
     }
 
+    /// Whether the scanner answers now. Blocks while its process starts. A message it has not answered for teaches
+    /// nothing and counts as blocked, so a test of an import asks this first.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn scanner_answers(&self) -> bool {
+        self.scanner.check("ready").is_ok()
+    }
+
     fn keys(&self) -> MutexGuard<'_, Keys> {
         self.keys.lock().unwrap_or_else(PoisonError::into_inner)
     }

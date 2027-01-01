@@ -69,7 +69,8 @@ for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUC
 Object.assign(env, isolatedHome(home), {
   LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
   LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), withoutSandbox(env.PATH ?? "", join(root, "links"))].join(delimiter),
-  ...(process.env.LUCID_HOLDER_BIN ? { LUCID_HOLDER_BIN: process.env.LUCID_HOLDER_BIN } : {}),
+  // Without LUCID_HOLDER_BIN no lane is held, also where a holder is built and the engine would find it.
+  ...(process.env.LUCID_HOLDER_BIN ? { LUCID_HOLDER_BIN: process.env.LUCID_HOLDER_BIN } : { LUCID_LANE_HOLDERS: "0" }),
 });
 
 async function freePort(): Promise<number> {
@@ -250,7 +251,15 @@ try {
     await until("the next engine", async () => (await fetch(base + "/api/health")).ok);
     check("the next engine has another socket file", socketFile() !== first);
     check("its signed call back holds after the restart", (await ask("[drain] two")).includes("(engine callback: 200)"));
-    await api("/api/fleet/stop", { laneId: id });
+    await api("/api/fleet/remove", { laneId: id, force: true });
+    // No holders from here on. A lane that one keeps running is not taken back by the second LUCID below, which runs
+    // without holders and starts no second agent on its session.
+    env.LUCID_LANE_HOLDERS = "0";
+    door.kill("SIGTERM");
+    await door.exited;
+    door = start();
+    listen();
+    await until("the engine without holders", async () => (await fetch(base + "/api/health").catch(() => null))?.ok);
   }
 
   console.log("\na second LUCID on the same data folder");
