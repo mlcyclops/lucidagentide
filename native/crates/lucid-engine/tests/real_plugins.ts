@@ -9,12 +9,18 @@
 //   bun native/crates/lucid-engine/tests/real_plugins.ts BINARY
 
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipEntries } from "../../../../harness/kb/zip.ts";
 import { check, lucid, until } from "./real_common.ts";
 
-const L = await lucid(() => "", { LUCID_ELECTRON_EXE: process.execPath });
+// The server plugins run under the app's program, which the desktop app names: a Bun under another name, as that
+// program reads no settings of Bun's and gets no start folder of LUCID's. Inside the namespace of tools/live_tests.ts
+// no folder gets one: what root owns reads as nobody's there.
+const program = mkdtempSync(join(tmpdir(), "lucid-real-program-"));
+symlinkSync(process.execPath, join(program, "electron"));
+const L = await lucid(() => "", { LUCID_ELECTRON_EXE: join(program, "electron") });
 const { ws, data, reply } = L;
 
 /** An unsigned package of `files`, in the workspace. */
@@ -126,3 +132,4 @@ await L.run(async () => {
   check("one copy of each runs, the engine's", running2.every((p) => p.length === 1), { running2, all: SERVERS.map(pids) });
   await L.stop(next);
 });
+rmSync(program, { recursive: true, force: true });
