@@ -136,7 +136,7 @@ type Part = (&'static str, bool);
 
 /// The order matters: the gate is first, notes of the user come after the gates, and the redaction
 /// is last, so that it sees what the others leave of a tool result.
-const CHAT: [Part; 26] = [
+const CHAT: [Part; 27] = [
     ("security_extension", true),
     ("mcp_result_gate", true),
     ("asksage_extension", false),
@@ -162,6 +162,7 @@ const CHAT: [Part; 26] = [
     ("judgment_extension", false),
     ("stream_beat_extension", false),
     ("usage_capture_extension", false),
+    ("open_work_extension", false),
     ("vault_redact_extension", true),
 ];
 const CODE_GRAPH: &str = "codegraph_extension";

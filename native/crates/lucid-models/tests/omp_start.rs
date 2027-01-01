@@ -126,7 +126,7 @@ fn each_kind_of_session_names_its_parts_and_settings() {
          checkin_extension!,commit_gate_extension!,browser_extension,secret_intake_extension,\
          design_extension,drift_extension,openfilm_extension,img2threejs_extension,\
          tool_meta_extension,judgment_extension,stream_beat_extension,usage_capture_extension,\
-         vault_redact_extension!"
+         open_work_extension,vault_redact_extension!"
     );
     let with = |more: &[&str]| -> Vec<String> {
         let fixed = ["acp_config.yml", "cache_config.yml", "browser_approval.yml"];
