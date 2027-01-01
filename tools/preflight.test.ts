@@ -5,12 +5,30 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aptPackages, evaluate, plan, podmanRun, STUBS, type Context } from "./preflight.ts";
+import { aptPackages, evaluate, plan, podmanRun, STUBS, unsteady, type Context } from "./preflight.ts";
+
+test("without --tests preflight ends at the Linux clippy, with the choice of the tests before it", () => {
+  const names = (tests: boolean) => plan(false, "x", tests).map(({ check, step }) => `${check}: ${step.name ?? step.id}`);
+  expect(names(false).at(-1)).toBe("rust: clippy (-D warnings)");
+  expect(names(false)).toContain("rust: choose the tests");
+  expect(names(true).slice(0, names(false).length)).toEqual(names(false));
+  expect(names(true)).toContain("rust: test");
+});
+
+test("the tests that passed only when run again are named, from both runners' summaries", () => {
+  const summary = [
+    "### Unsteady: passed only when run again alone", "", "```text",
+    "lucid-ui fleet_commit-ae9b5e2799640a1b: exit status: 101", "  test commit_blocked ... FAILED", "  test commit_hook ... FAILED", "  thread 'commit_hook' panicked at src/a.rs:1:1:",
+    "lucid-jobs races-0f.exe: exit code: 1", "```", "### Engine tests", "", "```text", "engine tests: 3 of 3 files", "", "UNSTEADY: passed only when run again alone (1):", "  desktop/a.test.ts: it saves", "```", "",
+  ].join("\n");
+  expect(unsteady(summary)).toEqual(["lucid-ui fleet_commit commit_blocked", "lucid-ui fleet_commit commit_hook", "lucid-jobs races", "desktop/a.test.ts: it saves"]);
+  expect(unsteady("### Engine tests\n\nnothing\n")).toEqual([]);
+});
 
 test("every condition and expression of the two Linux jobs can be decided, so a new form shows here and not before a push", () => {
   const ctx: Context = { temp: "/t", outputs: { tests: { scope: "some", smoke: "false", config: "/t/c", queue: "/t/q" } } };
   const ran: string[] = [];
-  for (const { check, step } of plan(true, "origin/x")) {
+  for (const { check, step } of plan(true, "origin/x", true)) {
     const runs = !step.if || evaluate(step.if, ctx);
     if (runs) ran.push(`${check}: ${step.name ?? step.id}`);
     // "choose the tests" compares with GitHub's event; preflight writes that command itself.
@@ -39,7 +57,7 @@ test("expressions are the runner's on Linux, and an unknown one is an error rath
 });
 
 test("the packages the job installs with sudo go into the image", () => {
-  expect(aptPackages(plan(false, "x").map((p) => p.step))).toEqual(["bubblewrap", "libasound2-dev"]);
+  expect(aptPackages(plan(false, "x", true).map((p) => p.step))).toEqual(["bubblewrap", "libasound2-dev"]);
 });
 
 test("worktree and clone are overlays at their own paths, and only the caches are written to", () => {

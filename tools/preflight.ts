@@ -4,11 +4,12 @@
 // tools/preflight.ts: the Linux pull request check, before the push, in the CI runner's own image. A program the
 // image lacks, or a test that only fails there, shows here instead of after a CI round.
 //
-// Usage: bun tools/preflight.ts [--engine] [--base REF] [--body FILE] [--list]
-//   (none)       cheapest first, so a red one shows in the first minute: licence headers and engine owners, the UX
-//                gate, fmt, cargo-deny, clippy for the Mac and for Windows (with stand-ins for their C compilers, as
-//                clippy links nothing), then the Linux row of .github/workflows/rust-app.yml with its tests narrowed
-//                by `cargo xtask affected`
+// Usage: bun tools/preflight.ts [--tests] [--engine] [--base REF] [--body FILE] [--list]
+//   (none)       the quick part, about 8 minutes cold, cheapest first, so a red one shows in the first minute:
+//                licence headers and engine owners, the UX gate, fmt, cargo-deny, clippy for the Mac and for Windows
+//                (with stand-ins for their C compilers, as clippy links nothing), then the Linux row of
+//                .github/workflows/rust-app.yml up to its clippy, with the choice of the tests it would run
+//   --tests      the rest of that row too: its tests, narrowed by `cargo xtask affected`, and what follows them
 //   --engine     the rest of .github/workflows/engine-tests.yml too (tsc, the whole Bun suite)
 //   --base REF   what the change is compared with (default origin/master; give the branch the PR goes into).
 //                With uncommitted changes the whole workspace is tested, as `affected` reads commits only.
@@ -102,14 +103,20 @@ function job(path: string, name: string): { file: Workflow; steps: Step[] } {
   return { file, steps };
 }
 
+/** Without `--tests` the Linux row ends here. */
+const QUICK_ENDS = "clippy (-D warnings)";
+
 /** Every step that runs a command, in the order of preflight: the cheapest checks first. */
-export function plan(engine: boolean, base: string): Planned[] {
+export function plan(engine: boolean, base: string, tests: boolean): Planned[] {
   const of = (check: string, path: string, name: string, keep: (s: Step) => boolean = () => true): Planned[] => {
     const { file, steps } = job(path, name);
     return steps.filter((s) => s.run && keep(s)).map((step) => ({ check, file, step }));
   };
   const owners = of("owners", ENGINE, "engine", (s) => s.name === OWNERS);
   if (!owners.length) throw new Error(`${ENGINE}: no step "${OWNERS}"`);
+  const rust = of("rust", RUST, "test", (s) => s.name !== FMT);
+  const end = rust.findIndex((p) => p.step.name === QUICK_ENDS);
+  if (end < 0) throw new Error(`${RUST}: no step "${QUICK_ENDS}"`);
   return [
     ...owners,
     // .github/workflows/ux-gate.yml asks GitHub for the stack of a PR; before the push there is the branch.
@@ -117,7 +124,7 @@ export function plan(engine: boolean, base: string): Planned[] {
     ...of("fmt", RUST, "test", (s) => s.name === FMT),
     ...of("deny", RUST, "deny"),
     ...CROSS.map((t) => ({ check: "cross", file: { env: job(RUST, "test").file.env, jobs: {} }, step: crossClippy(t) })),
-    ...of("rust", RUST, "test", (s) => s.name !== FMT),
+    ...(tests ? rust : rust.slice(0, end + 1)),
     ...(engine ? of("engine", ENGINE, "engine", (s) => s.name !== OWNERS) : []),
   ];
 }
@@ -162,11 +169,32 @@ function inside(steps: Planned[], base: string, whole: boolean): number {
     path = [...lines(paths).reverse(), path].join(":");
     appendFileSync(join(TEMP, "summary"), readFileSync(summary));
   }
-  console.log(`\n${existsSync(join(TEMP, "summary")) ? readFileSync(join(TEMP, "summary"), "utf8") : ""}`);
+  const summaries = existsSync(join(TEMP, "summary")) ? readFileSync(join(TEMP, "summary"), "utf8") : "";
+  console.log(`\n${summaries}`);
   for (const r of results) console.log(`${r.ok ? "ok    " : "FAILED"} ${r.seconds.toFixed(0).padStart(5)} s  ${r.name}`);
   const failed = results.filter((r) => !r.ok).length;
-  console.log(failed ? `preflight: ${failed} step(s) FAILED` : `preflight: ${results.length} steps passed`);
+  const again = unsteady(summaries);
+  if (again.length) console.log(`\npassed only when run again:\n${again.map((t) => `  ${t}`).join("\n")}`);
+  const also = again.length ? `, ${again.length} unsteady (named above)` : "";
+  console.log(failed ? `preflight: ${failed} step(s) FAILED${also}` : `preflight: ${results.length} steps passed${also}`);
   return failed ? 1 : 0;
+}
+
+/** The tests that passed only when run again, from what `cargo xtask test-queue` and tools/engine_tests.ts add to a
+ *  step's summary. */
+export function unsteady(summary: string): string[] {
+  const names: string[] = [];
+  // test-queue: "package program-hash: exit status: N" for each program, its failed tests indented below.
+  for (const [, block] of summary.matchAll(/^### Unsteady: .*\n\n```text\n([\s\S]*?)\n```$/gm)) {
+    for (const entry of block!.split(/\n(?=\S)/)) {
+      const program = entry.split("\n")[0]!.replace(/-[0-9a-f]+(\.exe)?: .*$/, "");
+      const tests = [...entry.matchAll(/^  test (\S+) \.\.\. FAILED$/gm)].map((m) => `${program} ${m[1]}`);
+      names.push(...(tests.length ? tests : [program]));
+    }
+  }
+  // Engine tests: "UNSTEADY: ... (n):", then "  file: name" for each.
+  for (const [, block] of summary.matchAll(/^UNSTEADY: .*\n((?:  .*\n)+)/gm)) names.push(...block!.trimEnd().split("\n").map((l) => l.trim()));
+  return names;
 }
 
 /** The Bun of the version the workflow pins: the image has none. */
@@ -214,11 +242,12 @@ export function podmanRun(o: { tag: string; worktree: string; clone: string; cac
 }
 
 function main(): number {
-  const { values } = parseArgs({ options: { engine: { type: "boolean" }, base: { type: "string" }, body: { type: "string" }, list: { type: "boolean" }, inside: { type: "boolean" }, whole: { type: "boolean" } } });
+  const { values } = parseArgs({ options: { tests: { type: "boolean" }, engine: { type: "boolean" }, base: { type: "string" }, body: { type: "string" }, list: { type: "boolean" }, inside: { type: "boolean" }, whole: { type: "boolean" } } });
   const base = values.base ?? "origin/master";
-  const steps = plan(!!values.engine, base);
+  const steps = plan(!!values.engine, base, !!values.tests);
   if (values.inside) return inside(steps, base, !!values.whole);
-  const packages = aptPackages(steps.map((p) => p.step));
+  // Of all steps, so that the quick run and the one with the tests use one image.
+  const packages = aptPackages(plan(!!values.engine, base, true).map((p) => p.step));
   if (values.list) {
     console.log(`apt: ${packages.join(" ")}`);
     for (const { check, step } of steps) console.log(`${check}: ${step.name ?? step.id ?? step.run!.split("\n")[0]}${step.if ? `  [if ${step.if}]` : ""}`);
@@ -226,7 +255,8 @@ function main(): number {
   }
   const bun = pinnedBun(job(RUST, "test").steps.find((s) => s.uses?.startsWith("oven-sh/setup-bun@"))!.with!["bun-version"]!);
   const whole = sh(["git", "status", "--porcelain"]) !== "";
-  if (whole) console.log("preflight: uncommitted changes, so the whole workspace is tested (commit to narrow it)");
+  if (whole && values.tests) console.log("preflight: uncommitted changes, so the whole workspace is tested (commit to narrow it)");
+  if (!values.tests) console.log("preflight: the quick part; the Rust tests run with --tests");
   const body = values.body ? readFileSync(values.body, "utf8") : openPrBody();
   const worktree = sh(["git", "rev-parse", "--show-toplevel"]);
   const common = sh(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]);
@@ -234,7 +264,7 @@ function main(): number {
   for (const dir of ["native-target", "native-lucid-scanner-target", "native-lucid-holder-target", "cargo", "bun"]) mkdirSync(join(cache, dir), { recursive: true });
   const argv = podmanRun({
     tag: image(packages, job(RUST, "test").file.env!.RUSTUP_TOOLCHAIN!), worktree, clone: common.endsWith("/.git") ? dirname(common) : common, cache, bun, uid: process.getuid!(), gid: process.getgid!(), body,
-    args: [...(values.engine ? ["--engine"] : []), ...(whole ? ["--whole"] : []), `--base=${base}`],
+    args: [...(values.tests ? ["--tests"] : []), ...(values.engine ? ["--engine"] : []), ...(whole ? ["--whole"] : []), `--base=${base}`],
   });
   return Bun.spawnSync(argv, { stdin: "ignore", stdout: "inherit", stderr: "inherit" }).exitCode;
 }
