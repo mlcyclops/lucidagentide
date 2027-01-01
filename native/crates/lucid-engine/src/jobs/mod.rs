@@ -8,6 +8,10 @@
 mod host;
 mod os;
 
+/// Where the TypeScript engine asks this program to move jobs with their folder: it changes an
+/// agent's folder, and may not write a list that is not its own.
+pub const RETARGET_PATH: &str = "/internal/jobs/retarget";
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -17,7 +21,7 @@ use std::time::Duration;
 
 use lucid_base::processes::pid_alive;
 use lucid_jobs::cron::fires_between;
-use lucid_jobs::scheduled::arm::{Refusal, Wake, wake_verdict};
+use lucid_jobs::scheduled::arm::{Refusal, Signed, Wake, wake_verdict};
 use lucid_jobs::scheduled::scheduler::{Host as _, JOB_TICK, Scheduler};
 use lucid_jobs::scheduled::store::{Job, Store, create_job, local, normalize_spec, number};
 use lucid_policy::managed_config::{JobsPolicy, managed_jobs_policy};
@@ -363,6 +367,63 @@ impl JobsGroup {
     }
 
     /// `updateJob`: the job as it is after `change`, written.
+    /// The jobs of `{moves: [{id, from, to}]}` move from folder `from` to `to`, and lose the lane
+    /// they named. As the folder change of `desktop/dev.ts` does to its own list: a job whose
+    /// signature still fitted is signed again under the new folder, any other keeps its old one and
+    /// is suspended when it is next due. No moves: only whether the list can be written now.
+    ///
+    /// # Errors
+    /// Nothing was written.
+    pub fn retarget(&self, body: &[u8]) -> Result<(), String> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Move {
+            id: String,
+            from: String,
+            to: String,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Asked {
+            moves: Vec<Move>,
+        }
+        let asked: Asked = serde_json::from_slice(body).map_err(|_| "not a move".to_owned())?;
+        let host = self.host();
+        self.scheduler.edit(|jobs| {
+            let mut moved = false;
+            for job in jobs.iter_mut() {
+                let Some(ask) = asked.moves.iter().find(|m| m.id == job.id()) else {
+                    continue;
+                };
+                // Asked again after it was done, it moves nothing.
+                if job.target("cwd") != Some(ask.from.as_str()) {
+                    continue;
+                }
+                let sign = job.armed() && job.suspended().is_none();
+                let key = match sign.then(|| host.arm_key()).transpose() {
+                    Ok(key) => key,
+                    Err(e) => return (false, Err(e)),
+                };
+                let fitted = key.filter(|key| key.state(job) == Signed::Ok);
+                let Some(Value::Object(target)) = job.0.get_mut("target") else {
+                    continue;
+                };
+                target.insert("cwd".to_owned(), ask.to.clone().into());
+                target.remove("laneId");
+                if let Some(key) = fitted {
+                    let Some(mut armed) = key.arm(job) else {
+                        return (false, Err("no random bytes".to_owned()));
+                    };
+                    let task = host.sync_task(&armed, "register");
+                    armed.set("osTask", task);
+                    *job = armed;
+                }
+                moved = true;
+            }
+            (moved, Ok(()))
+        })?
+    }
+
     fn change(&self, id: &str, change: impl FnOnce(&mut Job)) -> Result<Option<Job>, Outcome> {
         self.scheduler
             .edit(|jobs| {

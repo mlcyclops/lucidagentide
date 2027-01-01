@@ -45,6 +45,7 @@ use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
 use crate::history::{self, History};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
+use crate::jobs::{self, JobsGroup};
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
 use crate::local::{self, Local, Outcome};
@@ -186,6 +187,8 @@ pub struct FrontDoor {
     locals: Vec<Arc<dyn Local>>,
     /// When a window last called, in milliseconds.
     ui_seen: Arc<AtomicI64>,
+    /// The group `jobs` and the token with which the TypeScript engine asks it to move jobs.
+    jobs_back: Option<(Arc<JobsGroup>, Box<str>)>,
     /// The group `personal`, whose door the TypeScript engine comes in by.
     personal: Option<Arc<Personal>>,
     /// Opens the routes of `locals`.
@@ -223,6 +226,7 @@ impl FrontDoor {
             chat: None,
             locals: Vec::new(),
             ui_seen: Arc::default(),
+            jobs_back: None,
             personal: None,
             ui_token: String::new(),
             compare: None,
@@ -339,6 +343,13 @@ impl FrontDoor {
             self.ui_seen.store(now, Ordering::Relaxed);
         }
         headers.remove(AGENT);
+    }
+
+    /// Lets the TypeScript engine, which holds `token`, move the jobs of `jobs`.
+    #[must_use]
+    pub fn with_jobs_back(mut self, jobs: Arc<JobsGroup>, token: &str) -> Self {
+        self.jobs_back = Some((jobs, token.into()));
+        self
     }
 
     /// Answers the routes of each of `groups` when the table gives that group to this program, to requests with
@@ -1252,6 +1263,9 @@ impl FrontDoor {
         if path.starts_with(DOOR_PATH) {
             return self.start_door(request, path);
         }
+        if path == jobs::RETARGET_PATH {
+            return self.start_retarget(request);
+        }
         if path != ROUTE || !self.owners.borrow().is_ours("settings") {
             return Err(Refusal::Forbidden);
         }
@@ -1291,6 +1305,42 @@ impl FrontDoor {
 
     /// The TypeScript engine at the door of the group `personal`. Whether it is that engine, its signature says; a
     /// request without one learns nothing.
+    /// The TypeScript engine moves jobs with the folder it changes, with the token only the two engines know. As for
+    /// the settings this waits for no guard: the list's own hold refuses while its owner changes.
+    fn start_retarget(&self, request: Request<Incoming>) -> Result<Started, Refusal> {
+        let (jobs, token) = self.jobs_back.as_ref().ok_or(Refusal::Forbidden)?;
+        let ours = self.owners.borrow().is_ours("jobs");
+        let given = joined(request.headers(), crate::internal::HEADER);
+        let asked = request.method() == Method::POST && request.uri().query().is_none();
+        if !ours || !asked || !token_valid(given.as_deref(), token) {
+            return Err(Refusal::Forbidden);
+        }
+        let jobs = Arc::clone(jobs);
+        let body = request.into_body();
+        let upload = Upload {
+            sent: Arc::new(Sent::new(&body)),
+            body: Limited::new(body, MAX_BODY),
+            wait: self.limits.body_wait,
+            pause: None,
+        };
+        Ok(Started::Own(tokio::spawn(async move {
+            let limit = u64::try_from(MAX_BODY).unwrap_or(u64::MAX);
+            let body = upload.collect().await;
+            let body = body.map_err(|e| upload_refusal(&*e, limit))?.to_bytes();
+            let done = tokio::task::spawn_blocking(move || jobs.retarget(&body));
+            let done = done.await.map_err(|e| Refusal::Broken(e.to_string()))?;
+            let answer = match done {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            Ok(reply(
+                StatusCode::OK,
+                "application/json",
+                answer.to_string().into(),
+            ))
+        })))
+    }
+
     fn start_door(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
         let personal = self
             .personal

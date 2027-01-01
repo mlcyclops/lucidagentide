@@ -552,7 +552,9 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
   /** `saved` resolves once a save is on disk (another program may own the file); `undo` puts back what differs between
    *  the settings before and after this change. */
   settings: { load(): S; save(s: S): void; undo?(before: S, after: S): void; saved?(): Promise<void> };
-  jobs: { load(): J[]; save(jobs: J[]): void };
+  /** `save` writes the moved jobs; where another program owns the list it asks that one. `ready`: why that cannot be
+   *  done now, or null; asked before anything is changed. */
+  jobs: { load(): J[]; save(jobs: J[]): void | Promise<void>; ready?(): Promise<string | null> };
   /** Re-key the chat sessions whose recorded folder `map` moves (sessions.rekeySessions). */
   sessions(map: (cwd: string) => string | null): Promise<{ moved: number; failed: number }>;
   /** Append the lane ledger lines that carry its lanes to the new folder (timeline.relocateLaneLedger). */
@@ -587,7 +589,7 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
   }
   const { jobs, jobsMoved } = repointState(prev, deps.jobs.load(), from, to, mode, fromGone); // read after the wait: others change jobs too
   if (jobsMoved) {
-    try { deps.jobs.save(jobs); } catch (e) {
+    try { await deps.jobs.save(jobs); } catch (e) {
       if (mode !== "copy") {
         try {
           if (deps.settings.undo) deps.settings.undo(prev, next.settings); else deps.settings.save(prev);
@@ -718,6 +720,10 @@ export class FolderChanges {
     try {
       const why = await whyBusy(req.mode, from, deps);
       if (why) return { ok: false, error: why };
+      if (req.mode !== "copy" && deps.jobs.ready && deps.jobs.load().some((j) => within(j.target.cwd, from))) {
+        const no = await deps.jobs.ready();
+        if (no) return { ok: false, error: `This folder's scheduled jobs cannot follow it right now (${no}). Nothing changed.` };
+      }
       const again = checkFolderChange(req); // the folders may have changed while the lanes were asked
       if (again) return { ok: false, error: again };
       if (live.ctl.signal.aborted) return { ok: false, error: STOPPED_EARLY_MSG };

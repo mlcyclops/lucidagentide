@@ -12,6 +12,7 @@
 //   bun run desktop:web        # http://localhost:5319
 
 import { join, dirname, basename } from "node:path";
+import { request as httpRequest } from "node:http";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
@@ -2364,6 +2365,26 @@ const jobScheduler = new JobScheduler({
 // finished or undone from, and the audit. The route and the start-up recovery share it. The jobs are written through
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
+/** Ask the Rust engine to move jobs with their folder (lucid-engine `jobs::RETARGET_PATH`). Null once it has (with no
+ *  moves: it can), else why not. */
+function rustJobs(moves: { id: string; from: string; to: string }[]): Promise<string | null> {
+  const port = HANDOFF?.publicPort, token = INTERNAL_CALLS?.token;
+  if (!port || !token) return Promise.resolve("the engine that owns them cannot be reached");
+  const { promise, resolve } = Promise.withResolvers<string | null>();
+  const body = JSON.stringify({ moves });
+  const call = httpRequest({ host: "127.0.0.1", port, path: "/internal/jobs/retarget", method: "POST", headers: { [INTERNAL_HEADER]: token, "content-type": "application/json", "content-length": Buffer.byteLength(body) }, signal: AbortSignal.timeout(30_000) }, (res) => {
+    let text = "";
+    res.setEncoding("utf8").on("data", (d) => { text += d; });
+    res.on("end", () => {
+      let said: { ok?: unknown; error?: unknown } = {};
+      try { said = JSON.parse(text); } catch { /* not its answer */ }
+      resolve(res.statusCode === 200 && said.ok === true ? null : typeof said.error === "string" ? said.error : "the engine that owns them did not move them");
+    });
+  });
+  call.on("error", () => resolve("the engine that owns them cannot be reached"));
+  call.end(body);
+  return promise;
+}
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   lanes: async () => (await fleet.status()).lanes,
   main: {
@@ -2378,10 +2399,17 @@ const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   // folder). A job that did not verify keeps its stale snapshot, so the tick still suspends it as edited.
   jobs: {
     load: loadJobs,
-    save: (next) => {
+    ready: async () => owns("jobs") ? null : rustJobs([]),
+    save: async (next) => {
       const before = new Map(loadJobs().map((j) => [j.id, j]));
-      // A change that moves no job writes none: the list can be another program's.
-      if (next.length === before.size && next.every((j) => before.get(j.id)?.target?.cwd === j.target?.cwd)) return;
+      if (!owns("jobs")) { // the list is the Rust engine's: it moves them, and signs them again
+        const no = await rustJobs(next.flatMap((j) => {
+          const from = before.get(j.id)?.target.cwd;
+          return from === undefined || from === j.target.cwd ? [] : [{ id: j.id, from, to: j.target.cwd }];
+        }));
+        if (no) throw new Error(no);
+        return;
+      }
       saveJobs(next.map((j) => {
         const was = before.get(j.id);
         if (!j.armed || j.suspended || !was || was.target?.cwd === j.target?.cwd || snapshotState(was) !== "ok") return j;

@@ -388,6 +388,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 door.ui_seen(),
             );
             jobs.start();
+            door = door.with_jobs_back(Arc::clone(&jobs), &internal);
             locals.push(jobs);
             locals.push(Arc::new(goal));
             locals.push(fleet);

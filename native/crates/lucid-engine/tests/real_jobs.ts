@@ -9,7 +9,7 @@
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 600 bun native/crates/lucid-engine/tests/real_jobs.ts BINARY'
 
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportInstructions } from "../../../../desktop/job_report.ts";
 import { asPackage, check, lucid, until } from "./real_common.ts";
@@ -134,6 +134,27 @@ async function run(by: Owner): Promise<Seen[]> {
     const other = (await list("under another key")).find((j) => j.id === off);
     check("signed under the other key, the job stays armed and as edited", other?.armed, other);
     stored("the list under another key");
+
+    // The folder of a job's agent moves. The route is the TypeScript engine's whoever owns the jobs.
+    const [from, to, on] = ["proj", "proj-moved", "proj-pointed"].map((d) => join(L.home, d)) as [string, string, string];
+    mkdirSync(from);
+    mkdirSync(on);
+    writeFileSync(join(from, "a.txt"), "a\n");
+    const mover = await made("a job in a folder that moves", { ...spec, name: "mover", armed: true, target: { name: "mover", cwd: from, laneId: "lane-00000000" } });
+    for (const [what, change] of [
+      ["the folder moves", { from, to, mode: "move", rewrite: false }],
+      ["the agent points at another folder", { from: to, to: on, mode: "point", rewrite: false }],
+    ] as const) {
+      const answer = await (await L.ask("POST", "/api/agents/folder", change)).json() as { ok: boolean; data?: { jobsMoved?: number } };
+      out.push({ what, status: 0, body: [answer.ok, answer.data?.jobsMoved ?? answer] });
+      check(`${what}: ${by}`, answer.ok && answer.data?.jobsMoved === 1, answer);
+      const job = (await list(`${what}, the job`)).find((j) => j.id === mover);
+      check(`${what}, the job stays armed: ${by}`, job?.armed, job);
+      stored(`${what}, the list`);
+    }
+    await post("the moved job's prompt", "/update", { id: mover, patch: { maxMinutes: 6 } });
+    stored("signed again under the new folder");
+    await post("no more mover", "/delete", { id: mover });
 
     await post("no delete of nothing", "/delete", { id: "job_nothing" });
     await post("deleted", "/delete", { id: armed });

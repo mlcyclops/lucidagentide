@@ -34,7 +34,7 @@ use crate::health;
 use crate::link::{self, Stream};
 use crate::log::log;
 
-const HEADER: &str = "x-lucid-internal";
+pub(crate) const HEADER: &str = "x-lucid-internal";
 /// Longer than [`BUSY_WAIT`], so that one that takes no connection counts as silent there.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// For everything but a clone, which takes as long as the network does.
