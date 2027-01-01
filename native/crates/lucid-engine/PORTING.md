@@ -306,9 +306,9 @@ Where this differs:
   `restoring`.
 - The block of the staged files comes from the TypeScript engine's `/internal/chat/ask`, which also refuses a model
   with no account and tells of guests who watch.
-- A dismissed controller lane is not forgotten by the controller.
 - A clone that git stops at a redirect is refused; the window is told to paste the new address.
-- Every holder here runs from the install folder, so a committed install refuses every held start.
+- Every holder here runs from the install folder, so a committed install refuses every held start. A holder record
+  written here names no runtime copy, also for a lane the TypeScript engine started from one.
 
 `tests/real_fleet.ts` runs every lane route against this program with the group `fleet` off and again with it on, the
 same scripted omp both times, and prints where the answers differ (`bun native/crates/lucid-engine/tests/real_fleet.ts`,
@@ -316,6 +316,17 @@ with this program and `lucid-holder` built). On purpose: the permission card of 
 `kind` is the tool's name, where TypeScript names the tool and gives `execute`; TypeScript answers `remove` with an empty
 `ended`; a new lane's first views have the repository at once; a `queue/move` with no `index` TypeScript answers ok and this
 program refuses. The machine's load is read on Linux only, so elsewhere no lane is refused for pressure.
+
+## The group `controller`
+
+`src/controller.rs` over `lucid_features::controller`, on the lanes of the group `fleet`; the owner table still gives it
+to the TypeScript engine. `tests/real_controller.ts` asks both programs the same and reads the stored records.
+
+- A change of owner waits while a controller's agent works, a question that waits included. The controller lets go of
+  its lanes before the fleet does, on a change of owner and at the end of the program, so a turn that goes on is not
+  recorded as over.
+- A body over 256 KiB is answered 413 before it is read: the token is looked at only once the body is here.
+- A failure of this machine is logged, and the caller reads `internal error`.
 
 ## The group `fleet-goal`
 

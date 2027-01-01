@@ -288,7 +288,7 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 
 - New: parking, and `parked` in the lane view (absent while the lane has its omp). A lane whose holder is gone at a restart, or whose omp ended while no engine was attached, comes back parked when it has a session, instead of being forgotten; what its holder left in the folder is removed.
 - Stricter than the original: a process that has ended and is not yet reaped does not count as a running holder (`process_start_id`, `SystemProbe::exists`).
-- Stricter than the original: auto mode and a session grant never allow a request the judge refuses or always asks about (`LaneJudge`). A remote lane's questions are refused: the pairing's policy (`desktop/controller/remote_policy.ts`) is not ported, and `spawn` offers no remote lane.
+- Stricter than the original: auto mode and a session grant never allow a request the judge refuses or always asks about (`LaneJudge`). A remote lane's questions go to its pairing's policy (`lanes/remote_policy.rs`, `lanes/manager/remote.rs`), which classifies the permission request as it came: its own kind, and every path it names.
 - Stricter than the original: a holder record with a missing or mistyped field is not read; it is listed as unreadable and left, as one that names another endpoint is.
 - A question is the `Question` of `agent_turn`: `answer(question id, allow, scope)` picks its option that allows one call, `answer_question` takes any of its options. A question waits 10 minutes, as in the original.
 - As in the original, an answer names the open question and an allow counts from 500 ms after it opened (`LaneConfig::ask_settle`); `answer_question` holds the same rules. The next question of a lane opens when the one before it is gone.
@@ -297,7 +297,7 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - The request's target is parsed as a URL before it is signed or matched (`ChannelTarget`), as `new URL(req.url)` does.
 - A held lane's start is contained by `omp_start` before the holder gets it, so `HolderPool::launch` takes no sandbox step. Lane runtime copies are not used here: every held lane reports `heldRuntime: "install"`.
 - The view's `progress` is there while a turn runs, without `lastHealth`, compaction and the open call evidence (the health piece); a lane whose omp ended shows it as dead. No `progress` events are sent yet, and the view carries no `lastHealth`. `repo` is what `LaneHost::repo` answers; the tracker itself is the host's (`lucid_workspace::repo_tracker`, `repo_probe.ts`).
-- Not ported from `fleet_lanes.ts`: the progress ticker (an observed pulse paints at the next look), remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`. The host takes the readings of the machine and calls `feel_pressure` on its ticker.
+- Not ported from `fleet_lanes.ts`: the progress ticker (an observed pulse paints at the next look). The host takes the readings of the machine and calls `feel_pressure` on its ticker.
 - Stricter than the original: a session grant covers one tool and one kind of call; the original keys a request by its kind and a form by its tool.
 - As in the original, a form that is no tool approval is declined. Stricter than the original: the judge decides every tool approval; the original answers one for a tool without a rule (`RULED_TOOLS`) with yes by itself.
 - `pendingApproval.kind` and `sessionAllow` hold the tool's name, when omp gives one, where the original has the kind of a permission request.
@@ -317,6 +317,26 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 `lane_holder.test.ts` (26): ported as their own tests on the real holder in `tests/lanes.rs` are the turn in flight over a restart, stopping a lane, the holder that is alive but silent keeping its record (as the lane that is not started over it: `gone` and `unreached`), and the channel surviving its engine; in `tests/ts_lanes.rs` the five identity tests, the record that is not trusted, the squatter, the old holder and the socket's folder. Not ported: the two cases already in `lucid-models` (`acp`), the sandbox and install-folder cases (no lane runtime copy here), the keep-for running out, the cut-off client, the frame over the limit, the connection that never says hello, and the two Windows cases.
 
 `lane_channel.test.ts` (12): the pure rules are replayed from the TypeScript in `diff/cases_lanes.ts` (`authenticate`, `admits`, `round_trip`, `without_agent_token`, `routes`); the malformed key is `ts_lane_channel_a_malformed_key_...`. The tests that drive `engineFetch`, the lane's side, stay in TypeScript.
+
+## controller (`desktop/controller/`, `src/controller/`)
+
+`routes.rs` answers what `routes.ts` answers over the same two files (`controller-pairings.json`, `controller-lanes.json`), which both programs and a second LUCID on the data folder read again for every question. `tests/lanes.rs` (the routes on real lanes) and `tests/controller_stores.rs` (the files against the TypeScript stores).
+
+Stricter than the original:
+
+- Two spawns at once cannot pass a pairing's cap, and two prompts at once cannot both start. A spawn or prompt that a revoke overtook does not run, and no lane is started while the lanes are being taken over.
+- A revoke refuses every open question of the pairing. `decide` reads the pairing again under the same lock.
+- An unreadable model list or a lane record that cannot be written refuses the spawn. `close` waits for the agent's end before it commits. An allow picks only a choice for one call.
+- A pairing whose audit line cannot be written is removed again: its token would be lost with the refusal.
+- A lane the restore cannot record is ended (its record stays for a later start) and the others still come back. A held lane that nothing recorded is ended.
+- Four token checks run at once. A leftover temporary file of either store is replaced, not written into.
+
+Other differences:
+
+- Half an emoji in a file reads as U+FFFD, and is stored so at the next write.
+- Fields this program does not know inside `transcript`, `worktree` and `inFlight` are dropped at the next write; those of a pairing and of a lane record are kept.
+- A lane held through a change of owner is marked as in a turn until the program that takes it settles it.
+- Without `LUCID_DATA_ROOT` (a development run) a lane runs twice after a change of owner from this program to TypeScript.
 
 ## vault_env (`desktop/vault_env.ts`)
 
