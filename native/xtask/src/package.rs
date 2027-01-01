@@ -185,8 +185,9 @@ fn check_no_builder(folder: &Path) -> Result<()> {
     let mut files = Vec::new();
     walk(folder, "", &|_| false, &mut files)?;
     for f in files {
-        // What others built names their machines, not ours.
-        if f.contains("node_modules/") {
+        // What others built names their machines, not ours: npm packages, and whisper.cpp's own release (GitHub's
+        // runners have the same home as ours). macOS builds it here, and holds it under `Contents/Resources`.
+        if f.contains("node_modules/") || f.starts_with("resources/whisper/") {
             continue;
         }
         let bytes = fs::read(folder.join(&f)).map_err(|e| format!("{f}: {e}"))?;

@@ -43,7 +43,9 @@ done
 
 for tool in gcc g++; do
     # What a header writes of itself into a program (asserts) must not name this machine's folder.
-    printf '#!/bin/sh\nexec %s --sysroot=%s -ffile-prefix-map=%s=/jammy "$@"\n' "$tool" "$root" "$dir" >"$dir/bin/jammy-$tool"
+    # --sysroot alone links this machine's glibc: gcc looks in its own ../../../x86_64-linux-gnu before the sysroot
+    # (-B puts the sysroot first), and Rust's own linker (lld) has to be told the sysroot too.
+    printf '#!/bin/sh\nexec %s --sysroot=%s -Wl,--sysroot=%s -B%s/usr/lib/x86_64-linux-gnu/ -B%s/lib/x86_64-linux-gnu/ -ffile-prefix-map=%s=/jammy "$@"\n' "$tool" "$root" "$root" "$root" "$root" "$dir" >"$dir/bin/jammy-$tool"
     chmod +x "$dir/bin/jammy-$tool"
 done
 # A program writes a library folder down to load from it later (x11-dl): that one is the system's, without the prefix.
@@ -53,6 +55,15 @@ out=\$(pkg-config "\$@") || exit
 case "\$*" in *--variable=libdir*) printf '%s\\n' "\$out" | sed "s|^$root||" ;; *) printf '%s\\n' "\$out" ;; esac
 WRAPPER
 chmod +x "$dir/bin/pkg-config"
+# A program that starts another one asks for a newer glibc when it was linked against this machine's.
+echo 'fn main() { let _ = std::process::Command::new("true").status(); }' >"$dir/probe.rs"
+rustc -C linker="$dir/bin/jammy-gcc" "$dir/probe.rs" -o "$dir/probe" >&2
+if readelf --wide --version-info "$dir/probe" | grep -Eq 'Name: GLIBC_2\.(3[6-9]|[4-9][0-9])'; then
+    echo "FAIL: linking against $root still asks for a newer glibc" >&2
+    # What it linked.
+    rustc -C linker="$dir/bin/jammy-gcc" -C link-arg=-Wl,--trace "$dir/probe.rs" -o "$dir/probe" 2>&1 | grep -E 'libc\.so|libc_nonshared|crt1' >&2 || true
+    exit 1
+fi
 cat <<EOF
 CC=$dir/bin/jammy-gcc
 CXX=$dir/bin/jammy-g++

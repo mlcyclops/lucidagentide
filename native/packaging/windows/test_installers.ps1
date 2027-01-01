@@ -174,22 +174,24 @@ Write-Host '--- uninstall'
 # A folder of ours is now a junction to one of the user's, with a file of the same name as ours.
 $theirs = Join-Path $work 'theirs'
 New-Item -ItemType Directory -Force $theirs | Out-Null
-Copy-Item "$app\software-gl\opengl32.dll" $theirs
+$gl = "$app\resources\software-gl"
+Copy-Item "$gl\opengl32.dll" $theirs
 Set-Content -LiteralPath "$theirs\keep.txt" 'mine'
-Remove-Item -LiteralPath "$app\software-gl" -Recurse -Force
-cmd /c "mklink /J `"$app\software-gl`" `"$theirs`"" | Out-Null
+Remove-Item -LiteralPath $gl -Recurse -Force
+cmd /c "mklink /J `"$gl`" `"$theirs`"" | Out-Null
 # The lucid command was written into the empty home. The uninstaller runs in the real one, where its shortcuts are.
 $command = "$env:LOCALAPPDATA\Microsoft\WindowsApps\lucid.cmd"
 Copy-Item "$blank\AppData\Local\Microsoft\WindowsApps\lucid.cmd" $command
 [void](Run $uninstaller '/currentuser', '/S')
 Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path $uninstaller) } 90) 'the uninstaller ends'
-$left = (@(Get-ChildItem -LiteralPath $app -Force | ForEach-Object Name) | Sort-Object) -join ' '
-Check ($left -eq 'mine.exe software-gl') "only what is not ours is left: $left"
-if ($left -ne 'mine.exe software-gl') { cmd /c "dir /s /b /a-d `"$app`"" | Select-Object -First 30 }
+function Get-Names([string] $folder) { (@(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name) | Sort-Object) -join ' ' }
+$left = "$(Get-Names $app): $(Get-Names "$app\resources")"
+Check ($left -eq 'mine.exe resources: software-gl') "only what is not ours is left, $left"
+if ($left -ne 'mine.exe resources: software-gl') { cmd /c "dir /s /b /a-d `"$app`"" | Select-Object -First 30 }
 Check ((Test-Path "$theirs\opengl32.dll") -and (Test-Path "$theirs\keep.txt")) 'nothing was removed through the junction'
 $mine.Kill()
 $mine.WaitForExit()
-cmd /c "rmdir `"$app\software-gl`""
+cmd /c "rmdir `"$gl`""
 Remove-Item -LiteralPath $app -Recurse -Force
 Check (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) 'no shortcut is left'
 Check (-not (Get-Job-Task)) 'no task is left'

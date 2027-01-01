@@ -107,6 +107,7 @@ $values = [ordered] @{
 if ($UninstallerOut) {
   $values.OUTFILE = Join-Path $Tools 'uninstaller-only.exe'
   $values.UNINSTALLER_OUT = Full $UninstallerOut
+  [void] (New-Item -ItemType Directory -Force -Path (Split-Path -Parent $values.UNINSTALLER_OUT))
   $values.UNINSTALLER_ONLY = '1'
 }
 if ($SignedUninstaller) { $values.SIGNED_UNINSTALLER = Full $SignedUninstaller }
