@@ -577,7 +577,7 @@ async fn an_engine_that_is_down_gives_an_error_with_the_reason() {
     let addr = taken.local_addr().expect("bound");
     let door = door_to(addr).await;
     let mut client = Conn::open(door.addr).await;
-    let (code, _, body) = client.ask(post(&door.host, "/api/chat", "{}")).await;
+    let (code, _, body) = client.ask(post(&door.host, "/a", "{}")).await;
     assert_eq!(
         (code, error_of(&body).0.as_str()),
         (503, "engine_unreachable")
@@ -587,7 +587,7 @@ async fn an_engine_that_is_down_gives_an_error_with_the_reason() {
     let (engine, _got) = recorder(OK.as_bytes()).await;
     door.engine
         .send_replace(EngineState::Down("it ended with code 7".to_owned()));
-    let (code, _, body) = client.ask(post(&door.host, "/api/chat", "{}")).await;
+    let (code, _, body) = client.ask(post(&door.host, "/a", "{}")).await;
     let (id, error) = error_of(&body);
     assert_eq!((code, id.as_str()), (503, "engine_down"));
     assert!(error.contains("it ended with code 7"), "{error}");
@@ -626,7 +626,7 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
     )
     .await;
     let mut client = Conn::open(door.addr).await;
-    let asked = client.ask(post(&door.host, "/api/chat?t=token", "{}"));
+    let asked = client.ask(post(&door.host, "/a?t=token", "{}"));
     let ended = async {
         let question = soon("the question", lifeline.asked()).await;
         // Asked while the connection stands: an answer from before it would prove nothing.
@@ -646,9 +646,7 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
 
     // The supervisor is gone altogether.
     drop(lifeline);
-    let (code, _, _) = client
-        .ask(post(&door.host, "/api/chat?t=token", "{}"))
-        .await;
+    let (code, _, _) = client.ask(post(&door.host, "/a?t=token", "{}")).await;
     assert_eq!(code, 503);
     assert_eq!(soon("the end", listener.recv()).await.expect("an end"), b"");
 }
@@ -1256,7 +1254,7 @@ async fn a_request_is_never_sent_twice() {
         let door = door_to(engine.addr).await;
         let mut client = Conn::open(door.addr).await;
         for n in 1..=3 {
-            let (code, _, body) = client.ask(post(&door.host, "/api/chat", "{}")).await;
+            let (code, _, body) = client.ask(post(&door.host, "/a", "{}")).await;
             assert_eq!(
                 (code, error_of(&body).0.as_str()),
                 (502, "engine_no_answer")
