@@ -7357,5 +7357,5 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **stubbed:** the other sign-in routes, image edit, the browser relay, preview `serve`, the tool catalog, the n8n push and the fleet goal stay in TypeScript (they need omp, an HTTPS client, or state held in that engine); `real_engine`, `real_reports` and `real_voice` fail on the base branch too.
 - **next:** the head reviews the branch and opens the pull request into `staging/rust-integration`.
 - **shipped:** on `feat/center-engine`, review fixes in both engines (agent spec text scan, clone, editor save by replacing the file, sign-out report, app launch variables) and one command for all live tests (`bun tools/live_tests.ts`); full Windows run green at 5a2c411c1.
-- **stubbed:** the other sign-in routes stay in TypeScript; nothing in CI runs the live tests; deleting an agent and restoring it from history still drops its quarantine.
+- **stubbed:** the other sign-in routes stay in TypeScript; nothing in CI runs the live tests.
 - **next:** the head opens the pull request into `staging/rust-integration` and runs `bun tools/live_tests.ts` before the merge.
