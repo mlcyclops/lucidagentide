@@ -702,6 +702,37 @@ impl InternalCalls {
         Ok(completion.ok_or_else(no_data)?.text)
     }
 
+    /// What that engine holds for a question asked beside the chat (`sideView` of `desktop/dev.ts`). `arg` is the
+    /// query, the session, the lane or the window the view is about.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn side_view(&self, view: &str, arg: &str) -> Result<serde_json::Value, CallError> {
+        #[derive(Serialize)]
+        struct View<'a> {
+            view: &'a str,
+            arg: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Seen {
+            view: serde_json::Value,
+        }
+        let asked = View { view, arg };
+        let found: Option<Seen> = self.data("/internal/side/view", &asked, SKILLS_MAX).await?;
+        Ok(found.ok_or_else(no_data)?.view)
+    }
+
+    /// A question about a sender of a browser or preview request, or word of the browser's state
+    /// (`browserAndPreview` of `desktop/dev.ts`).
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn browser(&self, said: &serde_json::Value) -> Result<serde_json::Value, CallError> {
+        let told: Option<serde_json::Value> =
+            self.data("/internal/browser", said, SKILLS_MAX).await?;
+        Ok(told.unwrap_or_default())
+    }
+
     /// Restarts the agent program, so that it starts with what is stored now.
     ///
     /// # Errors
@@ -1258,12 +1289,16 @@ impl InternalCalls {
         taken(answer.await?)?.ok_or_else(no_data)
     }
 
-    /// Records that the scan refused an attached file, in the audit of the security panel. `reason` is 1 to 300
-    /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
+    /// Records that the scan refused an attached file or a change to a picture, as an event of the security panel with
+    /// nothing to approve. `reason` is 1 to 300 characters (UTF-16 units). `Ok` as for [`Self::record_block`].
     ///
     /// # Errors
     /// See [`Self::record_block`].
-    pub async fn record_attachment_block(&self, reason: &str) -> Result<(), CallError> {
+    pub async fn record_scan_refusal(
+        &self,
+        tool: &'static str,
+        reason: &str,
+    ) -> Result<(), CallError> {
         #[derive(Serialize)]
         struct Refused<'a> {
             #[serde(rename = "type")]
@@ -1273,10 +1308,10 @@ impl InternalCalls {
         }
         let body = Refused {
             kind: "scanner_block",
-            tool: "attachment",
+            tool,
             reason,
         };
-        let what = "a blocked attachment".into();
+        let what = format!("a refusal of {tool}").into();
         self.record("/internal/security/event", what, &body).await
     }
 

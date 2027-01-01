@@ -937,3 +937,53 @@ On purpose different:
   engine before did not say what it had open, or a note is not taken, the next turn tells the user.
 - A goal's checker model is chosen in the TypeScript engine from the models the chat offers, whichever engine has it
   (`listsThere` in `desktop/acp_backend.ts` asks `/api/config`), so the choice is the same.
+
+## The groups `assist`, `model-choice`, `ask` and `image-edit`
+
+What asks a model beside the chat (`src/side/`), the two model choices (`src/settings/model_choice.rs`) and the image
+editor (`src/image_edit.rs`). `bun tests/real_side.ts` sends the same requests to both owners before the real engine.
+
+| TypeScript source | here |
+|---|---|
+| `desktop/explain_command.ts`, `harness/voice/spoken_digest.ts`, `analyzeWork` of `desktop/skill_studio.ts` | `src/side/assist.rs` |
+| `desktop/ask_lucid_service.ts`, `desktop/agent_buddy_service.ts` | `src/side/ask.rs`, over `lucid_features` |
+| `Backend.complete` and `pinSessionModel` of `desktop/acp_backend.ts` | `src/side/`, over `lucid_models::short_answers` |
+| `desktop/image_edit.ts`, `desktop/ask_lucid_images.ts` | `src/image_edit.rs`, over `lucid_features::image_edit` |
+
+What the TypeScript engine holds (the open session, the model list, the fleet, the goal, the knowledge graph, stored
+sessions, the work of the last week) is read with `/internal/side/view`, one named view per call.
+
+Differences:
+
+- The block of a question's attached files is built and scanned by the TypeScript engine (the side view `attached`).
+  Without it the question is refused.
+- The organization's list of models also counts for the keyed request that explains a command.
+- A screen that gives no readable summary sends no picture of it.
+- A cut of a long text drops a character that would be split; the original keeps half of it.
+- The image editor follows no redirect, refuses a linked image folder and reads no file over the output limit.
+- The short-answer process is started by code that repeats `src/chat/launch.rs`. To be shared.
+- An image provider that answers and closes while a large upload is still being sent reads "Could not reach OpenAI";
+  the TypeScript engine shows the provider's answer. Seen with a test server only.
+
+The short-answer process starts again after a restart of the TypeScript engine's agent. It is ended, and none starts,
+while `/api/agents/folder` is with that engine, and it is ended when neither `ask` nor `assist` is owned here.
+
+## The group `browser`
+
+`src/browser.rs` is the mailbox of `desktop/browser_control.ts` and the fifteen `/api/browser/*` routes. The window
+side was already ported (`lucid-app/src/agent_browser.rs`). Who sent a tool's request only the TypeScript engine
+knows for its own agents and held lanes, so `src/agent_sender.rs` asks it (`/internal/browser`, `sender`) and has it
+prove the answer to a lane (`prove`); the chat of this program is named by the front door. The list of processes stays
+there, so each change of the window's status is sent over (`status`). A `close` stays queued until the window takes it.
+Checked by `tests/real_browser.ts`.
+
+A change of owner from the TypeScript engine to this program forgets that a window is open: `/api/browser/close` then
+answers `closed: true` and queues nothing. The Rust app closes such a window by itself; the Electron app leaves it open
+until the user closes it or an agent opens a page.
+
+## The group `preview-relay`
+
+`src/preview_relay.rs` holds an agent's `preview_inspect`, `preview_act` and `preview_screenshot` for the window.
+The glow of the panel belongs to the chat of the TypeScript engine, which is told (`activity`). `preview/open` stays
+there, since it speaks into that chat and reads the file with `preview_inline.ts`; `preview/serve` stays until the frame
+rules (CSP, shim, inlining) are ported. Checked by `tests/real_preview_relay.ts`.

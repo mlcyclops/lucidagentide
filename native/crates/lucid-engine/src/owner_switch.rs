@@ -58,6 +58,7 @@ const SHARED: &[&str] = &[
     "agent-builder",
     "personal",
     "plugins",
+    "image-edit",
 ];
 
 /// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the

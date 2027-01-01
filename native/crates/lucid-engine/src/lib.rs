@@ -32,9 +32,11 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod agent_sender;
 pub mod agents;
 pub mod attachments;
 pub mod boards;
+pub mod browser;
 pub mod bundled;
 pub mod chat;
 pub mod chat_files;
@@ -54,6 +56,7 @@ pub mod git_ai;
 pub mod goals;
 mod health;
 pub mod history;
+pub mod image_edit;
 pub mod incidents;
 pub mod internal;
 pub mod kgw_reads;
@@ -72,11 +75,13 @@ pub mod parent;
 pub mod personal;
 pub mod plugins;
 pub mod preview_files;
+pub mod preview_relay;
 pub mod proof;
 pub mod proxy;
 pub mod reports;
 pub mod settings;
 pub mod settings_link;
+pub mod side;
 pub mod skills;
 pub mod start_line;
 pub mod system;
@@ -84,5 +89,8 @@ pub mod usage;
 pub mod voice;
 pub mod workspace;
 pub mod workspaces;
+
+/// As long as `desktop/dev.ts` gives its scanner for one text.
+pub(crate) const SCAN_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 use log::log;

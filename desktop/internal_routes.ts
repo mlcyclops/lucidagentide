@@ -54,6 +54,12 @@ export const PLUGIN_STATE = "/internal/plugins/state";
 export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
 export const LANE_CHANNEL = "/internal/lanes/channel";
+export const SIDE_VIEW = "/internal/side/view";
+/** The sender of a browser or preview request of the Rust engine, and the state it leaves here. */
+export const BROWSER_SAID = "/internal/browser";
+/** What the routes of the Rust engine that ask a model beside the chat read from this one. */
+export const SIDE_VIEWS = ["session", "models", "status", "goal", "knowledge", "sessions", "tail", "buddy-tail", "transcript", "work", "attached"] as const;
+export type SideView = (typeof SIDE_VIEWS)[number];
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
@@ -62,6 +68,8 @@ const TURN_MAX = 16 * 1024 * 1024;
 const COMPLETE_BODY_MAX = 8 * 1024 * 1024;
 /** One attached file in base64 (attach_kinds.ts ATTACH_LIMITS.bytes), and the JSON around it. */
 const PDF_BODY_MAX = Math.ceil(ATTACH_LIMITS.bytes / 3) * 4 + 1024;
+/** One request of an agent's tool in base64 (TOOL_BODY_MAX of the Rust engine), and the JSON around it. */
+const BROWSER_BODY_MAX = 3 * 1024 * 1024;
 const REASON_MAX = 300;
 
 /** Folders of a contained start on Windows: to read, and to read and write. */
@@ -142,6 +150,11 @@ export interface InternalCalls {
   /** One completion of the model, under the same pin, lockdown and fallbacks as this engine's own. "" on any failure.
    *  `signal` aborts it: the caller closed the connection. */
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
+  /** One of the views, as the route of this engine reads it for its own model call. `arg` is the query, the session,
+   *  the lane or the window it is about. */
+  sideView(view: SideView, arg: string): Promise<unknown>;
+  /** One thing the Rust engine's browser and preview groups say or ask (`browserAndPreview` of dev.ts). */
+  browserAndPreview(said: Record<string, unknown>): Promise<unknown>;
 }
 export interface InternalHeld { holder: string | null; own: string[]; elsewhere: string[]; spokes: string[] }
 export interface PluginState { mcp: PluginMcpServer[] }
@@ -196,10 +209,11 @@ function launchOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "exec", decision: "allow", severity: "info", type, tool, reason };
 }
 
-/** The Rust engine's scan refused an attached file: the event dev.ts records for one that it refused itself. */
-function attachBlockOf(b: Record<string, unknown>, sessionId: string | null): SecurityEventInput | null {
+/** The Rust engine's scan refused an attached file or a change to a picture: the event dev.ts records for one that it
+ *  refused itself. No quarantine record, for there is nothing to approve. */
+function scanRefusalOf(b: Record<string, unknown>, sessionId: string | null): SecurityEventInput | null {
   const { type, tool, reason } = b;
-  if (type !== "scanner_block" || tool !== "attachment" || !isReason(reason)) return null;
+  if (type !== "scanner_block" || (tool !== "attachment" && tool !== "ask-lucid-image-edit") || !isReason(reason)) return null;
   return { category: "scanner", type, decision: "block", severity: "high", tool, reason, sessionId: sessionId ?? undefined };
 }
 
@@ -289,9 +303,11 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case LANE_CHANNEL: run = ({ laneId, key, drop }) => typeof laneId === "string" && typeof key === "string" && typeof drop === "boolean"
       ? calls.laneChannel(laneId, key, drop) ? done({}) : bad("not a lane key") : bad("not a lane key"); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
+    case SIDE_VIEW: run = async ({ view, arg }) => (SIDE_VIEWS.includes(view as SideView) && typeof arg === "string" ? done({ view: await calls.sideView(view as SideView, arg) }) : bad("not a view")); break;
+    case BROWSER_SAID: run = async (body) => done(await calls.browserAndPreview(body)); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case AGENT_PREPARE: run = (body) => prepare(calls, body); break;
@@ -322,7 +338,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE ? TURN_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

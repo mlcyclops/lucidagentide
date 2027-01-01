@@ -30,7 +30,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/skills_import.ts` | `991573988c67c384c90c9e236b8e7a3e6709f85f` | recorded above |
 | `desktop/skills_scan_log.ts` | `0510dac4810fb6f0195dc2248ee9e2ea40b45cea` | recorded above |
 | `desktop/shopping_skills.ts` | `cab73532445e52e4569b94fc76c98734380499c9` | recorded above |
-| `desktop/skill_studio.ts` | `dd82f55eb932ae7c38058581685b46d65ce346fe` | `buildSkillMd` and `codifyCandidate` only |
+| `desktop/skill_studio.ts` | `dd82f55eb932ae7c38058581685b46d65ce346fe` | `buildSkillMd`, `codifyCandidate`, `buildWorkDigest` and `parseCandidates`; the work is gathered in TypeScript |
 | `desktop/user_commands.ts` | `7d9d8e62dd40f78ab964e07d51ec85205c02d9b1` | recorded above |
 | `harness/commands/spec.ts` | `fd8e7cf8184c61f51ff48c22c5ca241eae76aaf9` | recorded above |
 | `harness/commands/file_store.ts` | `440ba43b1deebde9024fae6a8f599ec8fd52e690` | recorded above |
@@ -187,7 +187,7 @@ Tests: `tests/registry_install.rs` (the shared vector, both key kinds, every ref
 
 ## The `skills` routes
 
-`desktop/skills_data.ts`, `skills_gov.ts`, `skills_import.ts`, `skills_scan_log.ts`, `shopping_skills.ts` (the switches), `user_commands.ts`, `skill_studio.ts` (the draft; `studio.rs`), `harness/commands/{spec,file_store,builtins}.ts`, and the handlers of `desktop/dev.ts`.
+`desktop/skills_data.ts`, `skills_gov.ts`, `skills_import.ts`, `skills_scan_log.ts`, `shopping_skills.ts` (the switches), `user_commands.ts`, `skill_studio.ts` (`studio.rs`), `harness/commands/{spec,file_store,builtins}.ts`, and the handlers of `desktop/dev.ts`.
 
 - One function per route in `routes.rs`: body in, status and JSON out. The caller's checks (token, origin) are the server's.
 - `skills_overrides` takes whether the engine is a companion (`LUCID_COMPANION=1`) and gives `None`, "no such route", when it is not.

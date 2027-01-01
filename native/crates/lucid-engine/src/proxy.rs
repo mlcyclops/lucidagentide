@@ -48,7 +48,7 @@ use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
-use crate::local::{self, Local, Outcome};
+use crate::local::{self, Feed, Local, Outcome};
 use crate::log;
 use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
@@ -710,7 +710,32 @@ impl FrontDoor {
                 _ => {}
             }
         }
-        self.pass_on(request, &path, label, talk)
+        self.pass_folder_change(request, &path, label, talk)
+    }
+
+    /// Passes on what no group took. A change of an agent's folder can move the chat's: the process of the short questions works in that one,
+    /// and Windows will not rename a folder then: it is ended, and none starts, until the TypeScript engine is through
+    /// (`holdForFolderChange` does the same for its own).
+    fn pass_folder_change(
+        &self,
+        request: Request<Incoming>,
+        path: &str,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Started, Refusal> {
+        let moves = request.method() == Method::POST && path == "/api/agents/folder";
+        let side = moves
+            .then(|| self.locals.iter().find_map(|l| l.works_in_folder()))
+            .flatten();
+        let Some(side) = side else {
+            return self.pass_on(request, path, label, talk);
+        };
+        let delivery = self.delivery(label)?;
+        let request = self.outgoing(request, talk);
+        Ok(Started::Own(tokio::spawn(async move {
+            let _held = side.hold().await;
+            delivery.send(request).reply().await
+        })))
     }
 
     /// Passes a request on, once it has what it needs of the group `voice` where that is this program's.
@@ -994,13 +1019,14 @@ impl FrontDoor {
             .query_token(&asked)
             .then(|| asked.param("t"))
             .flatten();
-        if !token_valid(ui_token(request.headers()), &self.ui_token)
-            && !token_valid(in_query.as_deref(), &self.ui_token)
-        {
+        let from_ui = token_valid(ui_token(request.headers()), &self.ui_token)
+            || token_valid(in_query.as_deref(), &self.ui_token);
+        if !from_ui && !group.agent_route(&asked) {
             return Err(Refusal::Unauthorized);
         }
         if group.takes(&asked) {
-            self.start_local(group, request, path, label)
+            let sender = if from_ui { Caller::Ui } else { Caller::Agent };
+            self.start_local(group, request, path, label, sender)
                 .map(Started::Own)
         } else {
             self.pass_on(request, &path, label, talk)
@@ -1013,6 +1039,7 @@ impl FrontDoor {
         request: Request<Incoming>,
         path: String,
         label: &Arc<str>,
+        caller: Caller,
     ) -> Result<Own, Refusal> {
         if group.needs_workspace()
             && let EngineState::Down(reason) = &*self.engine.borrow()
@@ -1079,14 +1106,16 @@ impl FrontDoor {
                 .get(header::RANGE)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
+            let agent = (caller == Caller::Agent).then(|| parts.headers.clone());
             // This task is not given up, so the guard is held to the end of the work.
             let answered = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
                 let mut asked = local::Asked::new(method.as_str(), &path, query.as_deref());
                 asked.range = range.as_deref();
-                match group.lines(&asked, &body) {
-                    Some(lines) => Err(lines),
-                    None => Ok(group.answer(&asked, &body)),
+                match (agent, group.lines(&asked, &body)) {
+                    (Some(headers), _) => Ok(group.answer_agent(&asked, &headers, &body)),
+                    (None, Some(lines)) => Err(lines),
+                    (None, None) => Ok(group.answer(&asked, &body)),
                 }
             })
             .await
@@ -1632,7 +1661,41 @@ async fn outcome_reply(
             headers,
             body,
         } => raw_reply(status, headers, body).await,
+        Outcome::Stream(feed) => {
+            let mut response = data_reply(Bytes::new());
+            *response.body_mut() = Either::Right(Either::Right(Either::Right(Either::Right(feed))));
+            let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
+            response.headers_mut().insert(header::CONTENT_TYPE, kind);
+            Ok(response)
+        }
+        Outcome::File {
+            status,
+            headers,
+            body,
+        } => Ok(file_reply(status, headers, body)),
     }
+}
+
+/// The reply of [`Outcome::File`].
+fn file_reply(
+    status: StatusCode,
+    headers: Vec<(HeaderName, String)>,
+    body: Bytes,
+) -> Response<Reply> {
+    let mut response = Response::new(Either::Left(Full::new(body)));
+    *response.status_mut() = status;
+    for (name, value) in headers {
+        let Ok(value) = HeaderValue::try_from(value) else {
+            log::log(format_args!("a reply's header {name} has no valid value"));
+            return reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "application/json;charset=utf-8",
+                r#"{"ok":false,"error":"internal error"}"#.to_owned(),
+            );
+        };
+        response.headers_mut().insert(name, value);
+    }
+    response
 }
 
 /// A reply of [`Outcome::Raw`]. A file that cannot be opened any more is not found.
@@ -1649,7 +1712,7 @@ async fn raw_reply(
         Ok(Some(pieces)) => (
             status,
             headers,
-            Either::Right(Either::Right(Either::Right(pieces))),
+            Either::Right(Either::Right(Either::Right(Either::Left(pieces)))),
         ),
         Ok(None) => (status, headers, Either::Left(Full::default())),
         Err(_) => (
@@ -1823,6 +1886,13 @@ impl Way {
             kept: self.kept,
         })
     }
+}
+
+/// Who a request of a group comes from: the window with the UI token, or one the group itself still has to check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Ui,
+    Agent,
 }
 
 /// `GET /api/chat/status` as the app asks it, with the UI token: the status and body of the answer, `None` without
@@ -2539,7 +2609,7 @@ impl Body for Upload {
 }
 
 /// The body of a reply: the front door's own, or the engine's.
-type Reply = Either<Full<Bytes>, Either<Passed, Either<Lines, Pieces>>>;
+type Reply = Either<Full<Bytes>, Either<Passed, Either<Lines, Either<Pieces, Feed>>>>;
 
 /// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]

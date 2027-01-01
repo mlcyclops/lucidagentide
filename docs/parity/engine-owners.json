@@ -278,13 +278,49 @@
     {
       "name": "assist",
       "step": 2,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/explain",
         "POST /api/skill-studio/analyze",
         "POST /api/voice/digest"
       ],
       "files": []
+    },
+    {
+      "name": "ask",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/ask-lucid",
+        "POST /api/ask-lucid/warm",
+        "POST /api/buddy/suggest"
+      ],
+      "lent": ["POST /api/ask-lucid"],
+      "files": []
+    },
+    {
+      "name": "model-choice",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/model/chosen",
+        "ANY /api/model/last"
+      ],
+      "lent": ["GET /api/model/chosen", "POST /api/model/chosen", "GET /api/model/last"],
+      "files": []
+    },
+    {
+      "name": "image-edit",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/image/edit",
+        "GET /api/image/edited",
+        "GET /api/image/models"
+      ],
+      "files": [
+        { "file": "omp:ask-lucid/images/**", "by": ["desktop/image_edit.ts", "desktop/dev.ts"] }
+      ]
     },
     {
       "name": "settings",
@@ -790,6 +826,43 @@
       ]
     },
     {
+      "name": "browser",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/browser/act",
+        "POST /api/browser/capture",
+        "POST /api/browser/click",
+        "POST /api/browser/close",
+        "ANY /api/browser/commands",
+        "POST /api/browser/drag",
+        "POST /api/browser/keys",
+        "POST /api/browser/open",
+        "POST /api/browser/result",
+        "POST /api/browser/scroll",
+        "ANY /api/browser/shot",
+        "POST /api/browser/snapshot",
+        "ANY /api/browser/status",
+        "POST /api/browser/status",
+        "POST /api/browser/type"
+      ],
+      "files": []
+    },
+    {
+      "name": "preview-relay",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/preview/act",
+        "ANY /api/preview/inspect",
+        "ANY /api/preview/inspect/next",
+        "POST /api/preview/inspect/result",
+        "ANY /api/preview/shot",
+        "POST /api/preview/shot-cache"
+      ],
+      "files": []
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -808,8 +881,6 @@
         "POST /api/agents/folder",
         "POST /api/agents/folder/cancel",
         "ANY /api/agents/folder/progress",
-        "POST /api/ask-lucid",
-        "POST /api/ask-lucid/warm",
         "ANY /api/attention",
         "ANY /api/attention/ack",
         "ANY /api/audit",
@@ -826,22 +897,6 @@
         "POST /api/automations/run",
         "POST /api/browser-relay/install",
         "ANY /api/browser-relay/status",
-        "POST /api/browser/act",
-        "POST /api/browser/capture",
-        "POST /api/browser/click",
-        "POST /api/browser/close",
-        "ANY /api/browser/commands",
-        "POST /api/browser/drag",
-        "POST /api/browser/keys",
-        "POST /api/browser/open",
-        "POST /api/browser/result",
-        "POST /api/browser/scroll",
-        "ANY /api/browser/shot",
-        "POST /api/browser/snapshot",
-        "ANY /api/browser/status",
-        "POST /api/browser/status",
-        "POST /api/browser/type",
-        "POST /api/buddy/suggest",
         "ANY /api/build-info",
         "GET /api/checker-model",
         "POST /api/checker-model",
@@ -873,9 +928,6 @@
         "POST /api/goal/cancel",
         "POST /api/goal/preflight",
         "ANY /api/health",
-        "POST /api/image/edit",
-        "GET /api/image/edited",
-        "GET /api/image/models",
         "GET /api/interject/pending",
         "GET /api/jobs",
         "POST /api/jobs",
@@ -887,17 +939,9 @@
         "POST /api/jobs/update",
         "POST /api/judgment/trace",
         "ANY /api/left-out",
-        "ANY /api/model/chosen",
-        "ANY /api/model/last",
         "POST /api/agent/open-work",
-        "ANY /api/preview/act",
-        "ANY /api/preview/inspect",
-        "ANY /api/preview/inspect/next",
-        "POST /api/preview/inspect/result",
         "POST /api/preview/open",
         "ANY /api/preview/serve",
-        "ANY /api/preview/shot",
-        "POST /api/preview/shot-cache",
         "ANY /api/processes",
         "GET /api/release-cleanup",
         "POST /api/release-cleanup/ack",
@@ -936,6 +980,7 @@
         "ANY /internal/agent/prepare",
         "ANY /internal/agent/restart",
         "ANY /internal/attachments/pdf",
+        "ANY /internal/browser",
         "ANY /internal/busy",
         "ANY /internal/chat/answer",
         "ANY /internal/chat/ask",
@@ -962,6 +1007,7 @@
         "ANY /internal/security/block",
         "ANY /internal/security/event",
         "ANY /internal/session",
+        "ANY /internal/side/view",
         "ANY /internal/skills/discover",
         "ANY /internal/workspace/changed",
         "ANY /internal/workspace/clone",
@@ -991,7 +1037,6 @@
         { "file": "omp:lucid-blocks.jsonl", "by": ["desktop/security_log.ts"] },
         { "file": "omp:lucid-audit.jsonl", "by": ["desktop/audit_export.ts"] },
         { "file": "omp:lucid-sec-acks.jsonl", "by": ["desktop/security_ack.ts"] },
-        { "file": "omp:ask-lucid/images/**", "by": ["desktop/image_edit.ts", "desktop/dev.ts"] },
         { "file": "workspace:.omp/loops/**", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/loops/*/run-log.jsonl", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/automations.json", "by": ["desktop/automations.ts"] },

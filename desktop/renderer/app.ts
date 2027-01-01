@@ -6014,18 +6014,21 @@ async function readScreenForLucid(): Promise<ScreenDigest | null> {
     state.streaming ? "The main session is working on a turn right now." : "The main session is idle.",
   ];
   let preview: Partial<ScreenPreview> | null = null;
+  let noPicture = false;
   const panel = document.getElementById("preview");
   const path = prevPathByLane[prevLane] ?? "";
   const frame = panel && !panel.hidden && path ? laneFrame(prevLane) : null;
   if (frame) {
-    const r = await runInspectOnFrame(frame, `ask-lucid-${Date.now()}`, { what: "summary" }, 1200).catch(() => null);
+    const seen = 200_000; // all of a page's text, not the short summary: what is not read here gets no picture
+    const r = await runInspectOnFrame(frame, `ask-lucid-${Date.now()}`, { what: "summary", maxText: seen }, 1200).catch(() => null);
     const s = r && typeof r === "object" ? (r as Record<string, unknown>) : null;
     const tab = prevLane === "yours" ? "Yours" : prevLane === "agent" ? "Agent" : (prevLaneTabs.find((t) => t.id === prevLane)?.label ?? prevLane);
     preview = s && !s.error
       ? { tab, title: String(s.title ?? ""), url: path, text: String(s.text ?? ""), headings: Array.isArray(s.headings) ? s.headings.map(String) : [], errors: Array.isArray(s.errors) ? s.errors.map(String) : [] }
       : { tab, url: path, errors: [String(s?.error ?? "the preview did not answer")] };
+    noPicture = !s || !!s.error || String(s.text ?? "").length > seen;
   }
-  try { return collectScreen(document, { facts, preview }); } catch { return null; }
+  try { return collectScreen(document, { facts, preview, noPicture }); } catch { return null; }
 }
 
 /** P-ASKLUCID.2 (ADR-0582): carry out one action the user just CONFIRMED on a card in Ask Lucid. This is the

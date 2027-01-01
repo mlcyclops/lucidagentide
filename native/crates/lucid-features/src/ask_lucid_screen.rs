@@ -56,6 +56,19 @@ pub struct ScreenDigest {
     pub facts: Vec<String>,
     /// The Preview panel page, when it shows one.
     pub preview: Option<ScreenPreview>,
+    /// No picture of this screen may go: its text holds something shaped like a key, looked at before anything was
+    /// cut or left out, or the window could not look at all of it.
+    #[serde(rename = "noPicture")]
+    pub no_picture: bool,
+}
+
+impl ScreenDigest {
+    /// `hasScreenText`: whether it holds text of the screen. Facts and titles alone do not say what a picture shows.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        self.surfaces.iter().any(|s| !s.text.is_empty())
+            || self.preview.as_ref().is_some_and(|p| !p.text.is_empty())
+    }
 }
 
 /// The digest as the text Lucid is shown.
@@ -291,6 +304,19 @@ fn list(v: &Value, count: usize, max: usize) -> Vec<String> {
     out
 }
 
+/// Whether any string in `v` holds something shaped like a key, so also in what the digest cuts or leaves out.
+fn holds_secret(v: &Value) -> bool {
+    match v {
+        Value::String(s) => {
+            let spaced = collapse(s, |c| c == ' ' || c == '\t' || is_control(c));
+            redact_secrets(&spaced).contains(REDACTED)
+        }
+        Value::Array(all) => all.iter().any(holds_secret),
+        Value::Object(map) => map.values().any(holds_secret),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
 /// A digest from whatever was collected or posted, or `None` when it holds nothing. Every string is
 /// bounded and redacted, unknown fields are dropped, and the total text is capped with the TOP surfaces
 /// winning, so a long chat underneath cannot crowd out the dialog the user is looking at.
@@ -347,6 +373,7 @@ pub fn normalize_screen(raw: &Value) -> Option<ScreenDigest> {
         surfaces,
         facts,
         preview,
+        no_picture: raw["noPicture"] == true || holds_secret(raw),
     })
 }
 

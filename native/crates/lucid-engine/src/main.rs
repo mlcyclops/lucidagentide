@@ -39,9 +39,11 @@ use std::time::Duration;
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::repo_root::resolved_repo;
+use lucid_engine::agent_sender::Senders;
 use lucid_engine::agents::AgentBuilder;
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
+use lucid_engine::browser::{Browser, Holds};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{self, Launcher};
@@ -59,6 +61,7 @@ use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
 use lucid_engine::history::{self, History};
+use lucid_engine::image_edit::ImageEdit;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::kgw_reads::KgwReads;
@@ -76,11 +79,13 @@ use lucid_engine::parent;
 use lucid_engine::personal::{self, Personal};
 use lucid_engine::plugins::{self, Plugins};
 use lucid_engine::preview_files::PreviewFiles;
+use lucid_engine::preview_relay::{self, PreviewRelay};
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
-use lucid_engine::settings::{self, SettingsGroup, SignIn};
+use lucid_engine::settings::{self, ModelChoice, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
+use lucid_engine::side::{self, Ask, Assist, Side};
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::system::System;
@@ -292,6 +297,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut running = None;
     // The lanes are let go of with it.
     let mut _lanes = None;
+    // And the one that answers beside it.
+    let mut _side = None;
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
@@ -371,11 +378,16 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let launcher = chat.launcher();
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
-            let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
+            let task =
+                Arc::clone(&reports).clean_when_owned(served.clone(), switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
             let workspaces =
                 workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
+            let choice = Arc::new(ModelChoice::new(Arc::clone(&own), served.clone()));
+            let beside = side_process(&group, &told, Arc::clone(&own), calls.clone());
+            beside.follow(served.clone());
+            _side = Some(StopSide(Arc::clone(&beside)));
             let mut locals = local_groups(
                 &group,
                 &command.folder,
@@ -398,6 +410,24 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(fleet);
             locals.push(workspaces);
             locals.push(sign_in);
+            locals.push(choice);
+            let senders = Senders::new(calls.clone(), tokio::runtime::Handle::current());
+            locals.push(Arc::new(Browser::new(senders, Holds::default())));
+            let senders = Senders::new(calls.clone(), tokio::runtime::Handle::current());
+            locals.push(Arc::new(PreviewRelay::new(senders, preview_relay::HOLD)));
+            locals.push(Arc::new(Assist::new(Arc::clone(&beside))));
+            locals.push(Arc::new(Ask::new(beside)));
+            let mut env: HashMap<String, String> = group.env.clone().into_iter().collect();
+            env.extend(told.credentials.clone());
+            locals.push(Arc::new(ImageEdit::new(
+                &group.home,
+                &command.folder,
+                env,
+                settings_file(&group.home, &command.folder, |name| std::env::var_os(name)),
+                Arc::clone(&own),
+                None,
+                calls.clone(),
+            )));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door
@@ -803,6 +833,37 @@ impl Drop for StopPlugins {
     fn drop(&mut self) {
         self.0.runtime().end_all_now();
     }
+}
+
+/// Ends the process of the short answers when dropped.
+struct StopSide(Arc<Side>);
+
+impl Drop for StopSide {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// The process that answers beside the chat. Its settings are those of `settings`.
+fn side_process(
+    group: &Config,
+    told: &Told,
+    settings: Arc<SettingsGroup>,
+    calls: InternalCalls,
+) -> Arc<Side> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = side::Config {
+        home: group.home.clone(),
+        repo: resolved_repo().clone(),
+        env,
+        workspace: Workspace::new(group.home.clone(), group.folder.clone(), file),
+        policy: PolicySources::from_process(),
+        idle: launch::idle_time(told.omp_idle_ms),
+    };
+    Side::new(config, vault_of(group), settings, calls, Handle::current())
 }
 
 /// Ends the agent of the group `chat` when dropped.

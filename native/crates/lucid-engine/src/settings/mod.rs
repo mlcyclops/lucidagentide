@@ -15,6 +15,7 @@ mod differential;
 mod gateway;
 mod host_name;
 mod judgment;
+mod model_choice;
 mod policy;
 mod profile;
 mod providers;
@@ -67,6 +68,7 @@ use crate::log::log;
 use crate::usage::{git_exe, js};
 use crate::workspace::Workspace;
 use agent::{Agent, Internal, Reminder};
+pub use model_choice::ModelChoice;
 pub use sign_in::SignIn;
 
 /// What the group is given at the start.
