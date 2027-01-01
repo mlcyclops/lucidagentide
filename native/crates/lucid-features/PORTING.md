@@ -18,6 +18,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/ask_lucid_briefing.ts` | `8720724621b702952acde4bb0ee4afe3ecb6723a` | `15553c74a0` |
 | `desktop/ask_lucid_features.ts` | `18c714d73b6c8e6882f84522c345a47a72944ef0` | `d961498a14` |
 | `desktop/ask_lucid_followups.ts` | `5d6f686d987e2b00428373e13ee86ef1d3b6a811` | `d961498a14` |
+| `desktop/ask_lucid_images.ts` | `7a3946ed9f26633d462b64a6022a6d20d109c5a6` | `90ea84a10c` |
 | `desktop/ask_lucid_screen.ts` | `c3f7dd2167ae4154ec0aea8a0b3592cfe0a4b8bb` | `15553c74a0` |
 | `desktop/ask_lucid_service.ts` | `66583abeb678377d81a6587223846ab71c2d33a3` | `90ea84a10c` |
 | `desktop/ask_lucid_shot.ts` | `b88007db7a0de6e89aa406583a6c1f7e5a88a611` | `90ea84a10c` |
