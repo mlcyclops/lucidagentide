@@ -968,11 +968,13 @@ impl FrontDoor {
         if group.engine_token(&asked) {
             return self.pass_on(request, &path, label, talk);
         }
-        if !token_valid(ui_token(request.headers()), &self.ui_token) {
+        let from_ui = token_valid(ui_token(request.headers()), &self.ui_token);
+        if !from_ui && !group.agent_route(&asked) {
             return Err(Refusal::Unauthorized);
         }
         if group.takes(&asked) {
-            self.start_local(group, request, path, label)
+            let sender = if from_ui { Caller::Ui } else { Caller::Agent };
+            self.start_local(group, request, path, label, sender)
                 .map(Started::Own)
         } else {
             self.pass_on(request, &path, label, talk)
@@ -985,6 +987,7 @@ impl FrontDoor {
         request: Request<Incoming>,
         path: String,
         label: &Arc<str>,
+        caller: Caller,
     ) -> Result<Own, Refusal> {
         if group.needs_workspace()
             && let EngineState::Down(reason) = &*self.engine.borrow()
@@ -1046,13 +1049,15 @@ impl FrontDoor {
             let method = parts.method.clone();
             let query = parts.uri.query().map(str::to_owned);
             let sent = body.clone();
+            let agent = (caller == Caller::Agent).then(|| parts.headers.clone());
             // This task is not given up, so the guard is held to the end of the work.
             let outcome = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
-                group.answer(
-                    &local::Asked::new(method.as_str(), &path, query.as_deref()),
-                    &body,
-                )
+                let asked = local::Asked::new(method.as_str(), &path, query.as_deref());
+                match agent {
+                    Some(headers) => group.answer_agent(&asked, &headers, &body),
+                    None => group.answer(&asked, &body),
+                }
             })
             .await
             .map_err(|e| Refusal::Broken(e.to_string()))?;
@@ -1776,6 +1781,13 @@ impl Way {
             kept: self.kept,
         })
     }
+}
+
+/// Who a request of a group comes from: the window with the UI token, or one the group itself still has to check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Ui,
+    Agent,
 }
 
 /// `GET /api/chat/status` as the app asks it, with the UI token: the status and body of the answer, `None` without

@@ -142,7 +142,8 @@ import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnReco
 import { heldLaneAlive, heldSessionIn, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { endpointPath, namesAnotherEngine } from "../harness/omp/engine_endpoint.ts";
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
-import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
+import { answerChannel, CHANNEL_ROUTES, type ChannelRequest, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
+import { channelProofOfDigest } from "../harness/omp/engine_channel.ts";
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
 import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, guestNoteWaits, IMAGES_NOT_ADDED, notAddedText, pendingInterjectCount, waitingNotes } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
@@ -3389,6 +3390,49 @@ async function sideView(view: SideView, arg: string): Promise<unknown> {
     case "work": return gatherWorkDigest(arg === "today" ? "today" : "week");
   }
 }
+/** LH-03: the held lane `req` authenticated as, or null. P-TUI.1: a dead TUI's MACs are refused. */
+async function laneOf(req: Request, url: URL): Promise<ChannelRequest | null> {
+  const channel = await fleet.channels.authenticate(req, url);
+  return channel && cliClients.isCli(channel.laneId) && !cliClients.alive(channel.laneId) ? null : channel;
+}
+const laneMayOpen = (channel: ChannelRequest | null, url: URL): boolean =>
+  channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
+
+/** Lane requests that the Rust engine answers and still has to have proven, by MAC. */
+const proofsOwed = new Map<string, ChannelRequest>();
+/** For the browser and preview groups of the Rust engine: whether an agent's tool sent a request, by the same tokens
+ *  and lane channels as a request here (the keys stay here), the proof of its answer to a lane, and the browser
+ *  window's state for the list of processes. */
+async function browserAndPreview(said: Record<string, unknown>): Promise<unknown> {
+  switch (said.op) {
+    case "sender": {
+      const { method, target, headers, body } = said;
+      if (typeof method !== "string" || typeof target !== "string" || typeof body !== "string" || !headers || typeof headers !== "object") return { ok: false };
+      const url = new URL(target, `http://127.0.0.1:${ENGINE_PORT}`);
+      const req = new Request(url.href, { method, headers: headers as Record<string, string>, ...(method === "GET" || method === "HEAD" ? {} : { body: Buffer.from(body, "base64") }) });
+      const lane = await laneOf(req, url);
+      const ok = apiAuthorized({ path: url.pathname, headerToken: req.headers.get("x-lucid-token"), queryToken: url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: false, channelAuthorized: laneMayOpen(lane, url), channelRoutes: CHANNEL_AUTH_ROUTES });
+      if (!ok || !lane) return { ok };
+      for (const mac of proofsOwed.keys()) { if (proofsOwed.size < 256) break; proofsOwed.delete(mac); }
+      proofsOwed.set(lane.mac, lane);
+      return { ok, mac: lane.mac };
+    }
+    case "prove": {
+      const { mac, status, digest } = said;
+      if (typeof mac !== "string" || typeof status !== "number" || typeof digest !== "string") return { proof: null };
+      const lane = proofsOwed.get(mac);
+      proofsOwed.delete(mac);
+      return { proof: lane ? channelProofOfDigest(lane.key, lane.mac, status, Buffer.from(digest, "hex")) : null };
+    }
+    case "status": {
+      const s = (said.status ?? {}) as Record<string, unknown>;
+      setBrowserStatus({ active: s.active === true, title: String(s.title ?? ""), url: String(s.url ?? ""), startedAt: typeof s.startedAt === "number" ? s.startedAt : null, shots: typeof s.shots === "number" ? s.shots : 0 });
+      return null;
+    }
+    default: return null;
+  }
+}
+
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
@@ -3401,6 +3445,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   pdfText: pdfTextReply,
   complete: (system, user, signal) => backend.complete(system, user, { signal }),
   sideView,
+  browserAndPreview,
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,
@@ -3481,7 +3526,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { let channel = await fleet.channels.authenticate(req, new URL(req.url)); if (channel && cliClients.isCli(channel.laneId) && !cliClients.alive(channel.laneId)) channel = null; /* P-TUI.1: a dead TUI's MACs are refused */ /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
+  async fetch(req, srv) { const channel = await laneOf(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3541,7 +3586,7 @@ return Bun.serve({
       ctrlPairing = CONTROLLER_ROUTES.has(p) && !tokenValid(headerToken, TOKEN) ? await controllerDeps.store.verify(headerToken) : null;
       // LH-03 (ADR-0544 as amended): a request that authenticated as a held lane (above) opens CHANNEL_AUTH_ROUTES,
       // and only where every speaker it names is that lane (a beat's session is the omp session the lane runs).
-      const channelAuthorized = channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
+      const channelAuthorized = laneMayOpen(channel, url);
       const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: fromChat ? url.searchParams.get("t") ?? "" : AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
@@ -5267,8 +5312,10 @@ return Bun.serve({
           setBrowserStatus({ active: false });
           failAllBrowserCommands("browser closed by user");
         } else if (b.active === false) {
+          // A window that was not counted as open has no commands to fail, but for an `open` that waits for the next one.
+          const wasActive = getBrowserStatus().active;
           setBrowserStatus({ active: false });
-          failAllBrowserCommands("browser window closed");
+          if (wasActive) failAllBrowserCommands("browser window closed");
         } else if (getBrowserStatus().active) {
           setBrowserStatus({ ...(typeof b.title === "string" ? { title: b.title } : {}), ...(typeof b.url === "string" ? { url: b.url } : {}) });
         }

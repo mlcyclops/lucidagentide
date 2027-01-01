@@ -64,6 +64,13 @@ describe("command queue", () => {
     expect(r.error).toBe("browser closed by user");
   });
 
+  test("a close the window has not taken yet stays queued through the kill switch", () => {
+    enqueueBrowserCommand({ id: "x1", op: "capture" });
+    enqueueBrowserCommand({ id: "x2", op: "close" });
+    failAllBrowserCommands("browser window closed");
+    expect(drainBrowserCommands().map((c) => c.id)).toEqual(["x2"]);
+  });
+
   test("wait registered before complete resolves with the executor's result", async () => {
     enqueueBrowserCommand({ id: "w1", op: "capture" });
     drainBrowserCommands(); // main took it

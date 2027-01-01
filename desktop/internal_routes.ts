@@ -51,6 +51,8 @@ export const HISTORY_STEPS = "/internal/history/steps";
 export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
 export const SIDE_VIEW = "/internal/side/view";
+/** The sender of a browser or preview request of the Rust engine, and the state it leaves here. */
+export const BROWSER_SAID = "/internal/browser";
 /** What the routes of the Rust engine that ask a model beside the chat read from this one. */
 export const SIDE_VIEWS = ["session", "models", "status", "goal", "knowledge", "sessions", "tail", "buddy-tail", "transcript", "work"] as const;
 export type SideView = (typeof SIDE_VIEWS)[number];
@@ -62,6 +64,8 @@ const TURN_MAX = 16 * 1024 * 1024;
 const COMPLETE_BODY_MAX = 8 * 1024 * 1024;
 /** One attached file in base64 (attach_kinds.ts ATTACH_LIMITS.bytes), and the JSON around it. */
 const PDF_BODY_MAX = Math.ceil(ATTACH_LIMITS.bytes / 3) * 4 + 1024;
+/** One request of an agent's tool in base64 (TOOL_BODY_MAX of the Rust engine), and the JSON around it. */
+const BROWSER_BODY_MAX = 3 * 1024 * 1024;
 const REASON_MAX = 300;
 
 /** Folders of a contained start on Windows: to read, and to read and write. */
@@ -137,6 +141,8 @@ export interface InternalCalls {
   /** One of the views, as the route of this engine reads it for its own model call. `arg` is the query, the session,
    *  the lane or the window it is about. */
   sideView(view: SideView, arg: string): Promise<unknown>;
+  /** One thing the Rust engine's browser and preview groups say or ask (`browserAndPreview` of dev.ts). */
+  browserAndPreview(said: Record<string, unknown>): Promise<unknown>;
 }
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
@@ -284,6 +290,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
     case SIDE_VIEW: run = async ({ view, arg }) => (SIDE_VIEWS.includes(view as SideView) && typeof arg === "string" ? done({ view: await calls.sideView(view as SideView, arg) }) : bad("not a view")); break;
+    case BROWSER_SAID: run = async (body) => done(await calls.browserAndPreview(body)); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case AGENT_PREPARE: run = (body) => prepare(calls, body); break;
@@ -312,7 +319,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF ? TURN_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

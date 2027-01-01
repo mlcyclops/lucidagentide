@@ -115,6 +115,15 @@ fn ts_queue_the_kill_switch_fails_a_queued_type_command() {
 }
 
 #[test]
+fn ts_queue_a_close_stays_queued_through_the_kill_switch() {
+    let c = BrowserControl::default();
+    c.enqueue(command("x1", BrowserOp::Capture));
+    c.enqueue(command("x2", BrowserOp::Close));
+    c.fail_all("browser window closed");
+    assert_eq!(ids(&c.drain()), ["x2"]);
+}
+
+#[test]
 fn ts_queue_wait_before_complete_gets_the_executors_result() {
     let c = Arc::new(BrowserControl::default());
     c.enqueue(command("w1", BrowserOp::Capture));

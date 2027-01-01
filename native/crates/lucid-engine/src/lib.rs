@@ -32,9 +32,11 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod agent_sender;
 pub mod agents;
 pub mod attachments;
 pub mod boards;
+pub mod browser;
 pub mod bundled;
 pub mod chat;
 pub mod codegraph;

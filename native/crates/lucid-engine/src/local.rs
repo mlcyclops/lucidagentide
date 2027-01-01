@@ -13,7 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use hyper::body::{Body, Bytes, Frame};
-use hyper::header::HeaderName;
+use hyper::header::{HeaderMap, HeaderName};
 use hyper::{Method, StatusCode};
 use serde_json::Value;
 use tokio::runtime::Handle;
@@ -252,6 +252,17 @@ pub trait Local: Send + Sync + fmt::Debug {
     /// without the check of the UI token.
     fn engine_token(&self, _asked: &Asked<'_>) -> bool {
         false
+    }
+
+    /// Whether an agent's tools call this route, which then need not carry the UI token: a request without it goes to
+    /// [`Local::answer_agent`], which checks the sender itself.
+    fn agent_route(&self, _asked: &Asked<'_>) -> bool {
+        false
+    }
+
+    /// The answer to a request of an [`Local::agent_route`] without the UI token, `sent` with it. Blocks.
+    fn answer_agent(&self, _asked: &Asked<'_>, _sent: &HeaderMap, _body: &[u8]) -> Outcome {
+        Outcome::Status(StatusCode::FORBIDDEN, "forbidden".to_owned())
     }
 
     /// The group whose state this one writes although it has no files of its own: that group's guard is held over each

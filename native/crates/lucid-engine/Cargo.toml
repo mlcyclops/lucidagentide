@@ -29,6 +29,7 @@ lucid-models.workspace = true
 lucid-updater.workspace = true
 # The group `incidents` (`src/incidents.rs`): the incident store is ported there.
 lucid-policy.workspace = true
+lucid-relay-client.workspace = true
 lucid-session.workspace = true
 # The group `history` (`src/history/`): search and the rules that tell a throwaway session.
 regex = "1"

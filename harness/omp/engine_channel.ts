@@ -59,7 +59,12 @@ export function channelRequestMac(key: string, nonce: string, method: string, ta
 
 /** What the engine answers with: bound to the request (its MAC), the status and the exact body bytes. */
 export function channelProof(key: string, requestMac: string, status: number, body: Buffer): string {
-  return hmacSha256(Buffer.from(key, "hex"), Buffer.concat([REPLY_LABEL, Buffer.from(requestMac, "hex"), Buffer.from(`${status}\0`, "utf8"), sha256(body)])).toString("hex");
+  return channelProofOfDigest(key, requestMac, status, sha256(body));
+}
+
+/** channelProof for an answer whose body another engine holds: `digest` is the SHA-256 of its bytes. */
+export function channelProofOfDigest(key: string, requestMac: string, status: number, digest: Buffer): string {
+  return hmacSha256(Buffer.from(key, "hex"), Buffer.concat([REPLY_LABEL, Buffer.from(requestMac, "hex"), Buffer.from(`${status}\0`, "utf8"), digest])).toString("hex");
 }
 
 /** The answer did not come from an engine that holds this lane's channel (a squatter on the port, or an engine

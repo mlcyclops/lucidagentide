@@ -146,9 +146,10 @@ export function waitBrowserResult(id: string, timeoutMs: number): Promise<Browse
 }
 
 /** KILL SWITCH: the user closed the window (or main declared it dead). Drop everything queued and
- *  settle every pending waiter with `error`, so no route or agent tool call is left hanging. */
+ *  settle every pending waiter with `error`, so no route or agent tool call is left hanging. A `close`
+ *  stays queued: a window that was too busy to take it must still get it. */
 export function failAllBrowserCommands(error: string): void {
-  queue = [];
+  queue = queue.filter((c) => c.op === "close");
   for (const id of [...pending.keys()]) completeBrowserCommand(id, { ok: false, error });
   pending.clear();
   touch();

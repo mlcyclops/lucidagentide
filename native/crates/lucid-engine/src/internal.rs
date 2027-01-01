@@ -712,6 +712,17 @@ impl InternalCalls {
         Ok(found.ok_or_else(no_data)?.view)
     }
 
+    /// A question about a sender of a browser or preview request, or word of the browser's state
+    /// (`browserAndPreview` of `desktop/dev.ts`).
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn browser(&self, said: &serde_json::Value) -> Result<serde_json::Value, CallError> {
+        let told: Option<serde_json::Value> =
+            self.data("/internal/browser", said, SKILLS_MAX).await?;
+        Ok(told.unwrap_or_default())
+    }
+
     /// Restarts the agent program, so that it starts with what is stored now.
     ///
     /// # Errors
