@@ -7395,3 +7395,6 @@ next: the Windows run and pull request of personal; then the sign-in remainder.
 shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
 stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
 next: pull request of personal; release note: quit the old version before starting the new one.
+- Shipped (fix/lane-worktree-files): closing a lane's worktree asks git for untracked files whatever the user set, and removes the folder only while it is still that worktree on its branch.
+- Stubbed: ignored files are still deleted with the folder, without a word to the user.
+- Next: the same fix in the Rust close on feat/fleet-engine.
