@@ -11,7 +11,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
-| `lucid-base` | 35 | 6204 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-base` | 36 | 6331 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 8 | 1856 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 25 | 4822 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
@@ -119,6 +119,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `health_watch.ts` | 400 | 0 | 55 in health_watch.test.ts | - | acp_backend, fleet_lanes, interject_store |
 | `internal_routes.ts` | 69 | 0 | in engine_owners.test.ts | origin_guard, outside_chat | dev |
 | `outside_chat.ts` | 95 | 0 | 4 in outside_chat.test.ts | - | acp_backend, dev, internal_routes |
+| `outside_share.ts` | 127 | 0 | in outside_share.test.ts | - | dev, internal_routes |
 | `owned_program.ts` | 122 | 0 | in engine_owners.test.ts | engine_owners, exe_path | dev |
 | `origin_guard.ts` | 145 | 0 | 17 in origin_guard.test.ts | - | attention_routes, cred_engine_client, dev, lane_channel, lane_holder, main, market_auth_routes, secret_routes (+5) |
 | `parent_watch.ts` | 72 | 0 | 8 in parent_watch.test.ts | - | dev, scripts/demo_p_portguard_2 |

@@ -666,6 +666,7 @@ import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readO
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { OutsideChat } from "./outside_chat.ts";
 import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
+import { OutsideShare, type ShareAct } from "./outside_share.ts";
 import { takePersonalDoor } from "./personal_door.ts";
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
@@ -679,7 +680,7 @@ import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"
 // session see the switch (P-COLLAB.14).
 function workspaceChanged(): void {
   backend.restart();
-  if (collabManager.active) collabManager.refreshOptions();
+  if (runningShare().active) runningShare().refreshOptions();
 }
 
 // P-WSSETUP: remember that this workspace was already offered setup (agents-init or an explicit
@@ -814,7 +815,7 @@ onSettingsChanged((effects) => {
     if (effects.has("wake")) applyJobsExternalWake(s.jobsExternalWake === true);
   } finally { // whatever failed above: no agent goes on with the old value
     if (effects.has("restart") || effects.has("workspace")) backend.restart();
-    if (effects.has("workspace") && collabManager.active) collabManager.refreshOptions();
+    if (effects.has("workspace") && runningShare().active) runningShare().refreshOptions();
   }
 });
 // A keyring that is slow to answer holds up only what needs a saved key (savedKeysReady), not the start. One that
@@ -1011,6 +1012,8 @@ function collabWorkspaceId(path: string): string { return createHash("sha256").u
 // P-REMOTE.11b (ADR-0238): the host renderer's favorite model values, pushed with /api/collab/start (favorites
 // live in renderer localStorage - this backend cannot read them). Guests are offered just these + the current.
 let collabFavModels: string[] = [];
+/** The favorites as a caller sent them, validated and capped. */
+const favModelsOf = (sent: unknown): string[] => Array.isArray(sent) ? sent.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_FAVS) : [];
 
 function buildCollabOptions(): CollabOptions {
   // backend.configOptions is omp's `any[]` config catalog (same access style as acp_backend.accessibleModels).
@@ -1046,6 +1049,88 @@ function relayForHosting(authz: { ok: boolean; reason?: string; relay?: RelayTar
   return { relay: authz.relay ?? null, ...(authz.reason ? { relayRefused: authz.reason } : {}) };
 }
 
+// What a share needs of this engine, whether it hosts it itself (collabManager) or the Rust engine does
+// (outside_share.ts, /internal/share/*).
+function shareSessionInfo(): { sessionId: string; title: string; model: string; hostName: string } {
+  const s = loadSettings();
+  return {
+    sessionId: backend.currentSessionId() ?? "local",
+    title: "LUCID session",
+    model: backend.activeModelName() || (s.lastModel ?? "model"),
+    hostName: (s.username ?? "").trim() || osHostname(),
+  };
+}
+// P-REMOTE.14: the CUI + lockdown stance a phone needs to decide whether IT may transcribe (and the host's
+// fail-closed backstop against cloud-transcribed text). Read FRESH on every call, never cached, so flipping
+// a session's mode or the AskSage lock lands on the very next state push. `lockdown` mirrors
+// acp_backend's asksageLocked() (the user's lock OR the org-managed one); sessionMode() already defaults
+// an unknown session to "cui" fail-closed.
+function sharePosture(): { cui: boolean; lockdown: boolean } {
+  return { cui: sessionMode(backend.currentSessionId() ?? "") === "cui", lockdown: asksageOnly() || managedAsksageOnly() };
+}
+// P-PWA-FLEET.1: EDIT-guest fleet controls + mid-turn interjection. Edit rights + frame shapes were
+// re-validated by the host of the share (mirrors set-model); the lane manager re-validates the laneId itself
+// (an unknown lane is refused there, fail-closed). Guests follow progress via the fleet-status
+// broadcast below, so the prompt sink only watches for the busy refusal.
+function guestFleetPrompt(laneId: string, text: string): void {
+  const clipped = String(text).slice(0, 20_000);
+  // Queue-if-busy: run the turn NOW when the lane is idle; a mid-turn lane stages it on the existing
+  // P-FLEET.L3 queue instead (drained FIFO when the lane goes idle), so the guest's prompt never drops.
+  let busy = false;
+  void fleet
+    .prompt(laneId, clipped, (e) => { if (e.type === "error" && e.message.includes("busy")) busy = true; })
+    .then(() => { if (busy) fleet.enqueue(laneId, clipped); })
+    .catch(() => { /* non-fatal: the lane records its own error state */ });
+}
+/** Why the answer was not taken, or undefined. */
+function guestFleetAnswer(laneId: string, askId: string, allow: boolean, scope: "once" | "session" | undefined, guest: string): string | undefined {
+  const answered = fleet.answer(laneId, askId, allow, scope);
+  if (answered.changed) return ASK_CHANGED;
+  if (answered.ok) {
+    const lane = fleet.owners().find((o) => o.id === laneId), by = `guest ${guest.slice(0, 48)}`;
+    emitSecurityEvent({ category: "approval", type: "lane_approval", decision: allow ? "allow" : "block", severity: "medium", tool: "fleet_agent", reason: `${by} answered a request of ${lane?.name ?? laneId}${allow && scope === "session" ? " for its session" : ""}`.slice(0, 200), sessionId: lane?.sessionId ?? undefined, identity: by });
+  }
+  return undefined;
+}
+// Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
+// to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
+function guestInterject(target: string, text: string): void {
+  if (target === "master" && backend.elsewhere) { void backend.elsewhere.want({ kind: "note", text: String(text), guest: true }); return; }
+  if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
+  addInterject(String(target).slice(0, 64), String(text), undefined, true);
+}
+// P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
+// conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
+// next token. The lane manager already returns a COPY; the explicit per-turn map is the deliberate part.
+// LaneTurnRecord and CollabTranscriptTurn are structurally compatible TODAY, so passing the array
+// straight through would typecheck - and would silently ship any future ENGINE-only field (cwd, model,
+// internal ids) to a remote guest the moment someone widens LaneTurnRecord. Naming the fields here is
+// what stops that: a new engine field cannot ride along, it has to be added on purpose.
+// P-REMOTE.16 (ADR-0431): the replay is RICH (thinking / tool records with code + diffstat / error) at
+// fleet-lane parity, and the lane's IN-FLIGHT turn rides last as `live: true` so a guest that taps a
+// working lane sees the work so far. The host bounds the whole replay under the relay frame budget.
+function laneReplay(laneId: string): CollabTranscriptTurn[] {
+  const turns: CollabTranscriptTurn[] = fleet.laneTranscript(laneId).map((t) => {
+    const turn: CollabTranscriptTurn = { role: t.role, text: t.text };
+    if (t.thinking !== undefined) turn.thinking = t.thinking;
+    if (t.tools) turn.tools = t.tools;
+    if (t.error !== undefined) turn.error = t.error;
+    return turn;
+  });
+  const live = fleet.laneLiveTurn(laneId);
+  if (live) turns.push(live);
+  return turns;
+}
+/** An act a guest of the Rust engine's share asked for; why it was refused, or null. */
+function shareAct(act: ShareAct): string | null {
+  switch (act.action) {
+    case "interject": guestInterject(act.target, act.text); return null;
+    case "fleet-prompt": guestFleetPrompt(act.laneId, act.text); return null;
+    case "fleet-stop": fleet.stop(act.laneId); return null;
+    case "fleet-answer": return guestFleetAnswer(act.laneId, act.askId, act.allow, act.scope, act.guest) ?? null;
+  }
+}
+
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
   authorizeRelay: (relay) => hostingRelayAuthzNow(relay, servingRelayBase()), // P-COLLAB.22 (ADR-0847): the policy as it is at each check
@@ -1054,15 +1139,7 @@ const collabManager = new CollabManager({
     pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // as /api/collab/stop
     recordCollabShareStopped({ transport: "relay", access: share.allowEdit ? "edit" : "view", roomId: share.roomId, relaySource: share.relaySource, reason: "relay_not_approved" });
   },
-  sessionInfo: () => {
-    const s = loadSettings();
-    return {
-      sessionId: backend.currentSessionId() ?? "local",
-      title: "LUCID session",
-      model: backend.activeModelName() || (s.lastModel ?? "model"),
-      hostName: (s.username ?? "").trim() || osHostname(),
-    };
-  },
+  sessionInfo: shareSessionInfo,
   // P-REMOTE.2c: present the renderer-pushed Firebase ID token ONLY when the relay is GATED (RELAY_AUTH). For
   // an anonymous relay (embedded / self-hosted / public - the default), authToken stays UNSET so the socket
   // connects anonymously exactly as before (a token frame to an un-gated relay would hang on a missing
@@ -1093,71 +1170,18 @@ const collabManager = new CollabManager({
     })();
   },
   onGuestAbort: () => { guestAbortRequested = true; },
-  // P-REMOTE.14: the CUI + lockdown stance a phone needs to decide whether IT may transcribe (and the host's
-  // fail-closed backstop against cloud-transcribed text). Read FRESH on every call, never cached, so flipping
-  // a session's mode or the AskSage lock lands on the very next state push. `lockdown` mirrors
-  // acp_backend's asksageLocked() (the user's lock OR the org-managed one); sessionMode() already defaults
-  // an unknown session to "cui" fail-closed.
-  posture: () => ({ cui: sessionMode(backend.currentSessionId() ?? "") === "cui", lockdown: asksageOnly() || managedAsksageOnly() }),
+  posture: sharePosture,
   // P-COLLAB.14 (ADR-0228): offer EDIT guests the model + already-used-folder allowlists, and honor their
   // picks. The host has already re-validated the value/id against the allowlist (fail-closed); here we just
   // stage it for the host renderer to apply through its OWN picker path (its UI + omp reconcile identically).
   collabOptions: buildCollabOptions,
   onGuestSetModel: (value, guest) => { pendingGuestModel = { value: String(value).slice(0, 200), from: guest.name }; },
   onGuestSetWorkspace: (id, guest) => { const path = collabWsById[String(id)]; if (path) pendingGuestWorkspace = { path, from: guest.name }; },
-  // P-PWA-FLEET.1: EDIT-guest fleet controls + mid-turn interjection. Edit rights + frame shapes were
-  // re-validated in CollabHost (mirrors set-model); the lane manager re-validates the laneId itself
-  // (an unknown lane is refused there, fail-closed). Guests follow progress via the fleet-status
-  // broadcast below, so the prompt sink only watches for the busy refusal.
-  onGuestFleetPrompt: (laneId, text) => {
-    const clipped = String(text).slice(0, 20_000);
-    // Queue-if-busy: run the turn NOW when the lane is idle; a mid-turn lane stages it on the existing
-    // P-FLEET.L3 queue instead (drained FIFO when the lane goes idle), so the guest's prompt never drops.
-    let busy = false;
-    void fleet
-      .prompt(laneId, clipped, (e) => { if (e.type === "error" && e.message.includes("busy")) busy = true; })
-      .then(() => { if (busy) fleet.enqueue(laneId, clipped); })
-      .catch(() => { /* non-fatal: the lane records its own error state */ });
-  },
+  onGuestFleetPrompt: guestFleetPrompt,
   onGuestFleetStop: (laneId) => { fleet.stop(laneId); },
-  onGuestFleetAnswer: (laneId, askId, allow, scope, guest) => {
-    const answered = fleet.answer(laneId, askId, allow, scope);
-    if (answered.changed) return ASK_CHANGED;
-    if (answered.ok) {
-      const lane = fleet.owners().find((o) => o.id === laneId), by = `guest ${guest.name.slice(0, 48)}`;
-      emitSecurityEvent({ category: "approval", type: "lane_approval", decision: allow ? "allow" : "block", severity: "medium", tool: "fleet_agent", reason: `${by} answered a request of ${lane?.name ?? laneId}${allow && scope === "session" ? " for its session" : ""}`.slice(0, 200), sessionId: lane?.sessionId ?? undefined, identity: by });
-    }
-    return undefined;
-  },
-  // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
-  // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
-  onGuestInterject: (target, text) => {
-    if (target === "master" && backend.elsewhere) { void backend.elsewhere.want({ kind: "note", text: String(text), guest: true }); return; }
-    if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
-    addInterject(String(target).slice(0, 64), String(text), undefined, true);
-  },
-  // P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
-  // conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
-  // next token. The lane manager already returns a COPY; the explicit per-turn map is the deliberate part.
-  // LaneTurnRecord and CollabTranscriptTurn are structurally compatible TODAY, so passing the array
-  // straight through would typecheck - and would silently ship any future ENGINE-only field (cwd, model,
-  // internal ids) to a remote guest the moment someone widens LaneTurnRecord. Naming the fields here is
-  // what stops that: a new engine field cannot ride along, it has to be added on purpose.
-  // P-REMOTE.16 (ADR-0431): the replay is RICH (thinking / tool records with code + diffstat / error) at
-  // fleet-lane parity, and the lane's IN-FLIGHT turn rides last as `live: true` so a guest that taps a
-  // working lane sees the work so far. The host bounds the whole replay under the relay frame budget.
-  laneTranscript: (laneId) => {
-    const turns: CollabTranscriptTurn[] = fleet.laneTranscript(laneId).map((t) => {
-      const turn: CollabTranscriptTurn = { role: t.role, text: t.text };
-      if (t.thinking !== undefined) turn.thinking = t.thinking;
-      if (t.tools) turn.tools = t.tools;
-      if (t.error !== undefined) turn.error = t.error;
-      return turn;
-    });
-    const live = fleet.laneLiveTurn(laneId);
-    if (live) turns.push(live);
-    return turns;
-  },
+  onGuestFleetAnswer: (laneId, askId, allow, scope, guest) => guestFleetAnswer(laneId, askId, allow, scope, guest.name),
+  onGuestInterject: guestInterject,
+  laneTranscript: laneReplay,
   // P-COLLAB.18 (ADR-0204): host-authoritative audit — a guest joined/left the RELAY share. Metadata only.
   onParticipant: (kind, guest) => {
     const meta = { transport: "relay" as const, access: guest.access, roomId: collabManager.status().roomId, guest: guest.name };
@@ -1165,7 +1189,11 @@ const collabManager = new CollabManager({
   },
 });
 
-// P-PWA-FLEET.1: the fleet-status + process-list broadcasters. While a share is ACTIVE, poll the lane
+const outsideShare = new OutsideShare();
+/** The share that runs: this engine's own, or the one the Rust engine hosts (group "share-host"). */
+const runningShare = (): CollabManager | OutsideShare => owns("share-host") ? collabManager : outsideShare;
+
+// P-PWA-FLEET.1: the fleet-status + process-list broadcasters. While a share is ACTIVE (whoever hosts it), poll the lane
 // manager every 5s, map lane views to the guest-safe shape (cwd -> BASENAME: the frames.ts "no file
 // paths" invariant), and tap a ChatEvent into the share ONLY when the payload changed (hash diff - an
 // unchanged fleet sends nothing). The participant count rides in the stamp so a newly joined guest gets
@@ -1176,10 +1204,10 @@ let lastFleetStamp = "";
 let lastFleetSent = "[]";
 let lastProcStamp = "";
 let lastProcSent = "[]";
-if (owns("sharing")) setInterval(() => {
-  if (!collabManager.active) { lastFleetStamp = ""; lastFleetSent = "[]"; lastProcStamp = ""; lastProcSent = "[]"; return; }
+setInterval(() => {
+  if (!runningShare().active) { lastFleetStamp = ""; lastFleetSent = "[]"; lastProcStamp = ""; lastProcSent = "[]"; return; }
   void (async () => {
-    const count = collabManager.status().participantCount;
+    const count = runningShare().status().participantCount;
     try {
       const lanes = (await fleet.status()).lanes.map((l) => ({
         id: l.id, name: l.name, status: l.status as string, cwd: basename(l.cwd), turns: l.turns,
@@ -1190,7 +1218,7 @@ if (owns("sharing")) setInterval(() => {
       const body = JSON.stringify(lanes);
       const stamp = `${body}#${count}`;
       if (stamp !== lastFleetStamp && (lanes.length > 0 || lastFleetSent !== "[]")) {
-        collabManager.tapEvent({ type: "fleet-status", lanes });
+        runningShare().tapEvent({ type: "fleet-status", lanes });
         lastFleetSent = body;
       }
       lastFleetStamp = stamp;
@@ -1200,7 +1228,7 @@ if (owns("sharing")) setInterval(() => {
       const body = JSON.stringify(processes);
       const stamp = `${body}#${count}`;
       if (stamp !== lastProcStamp && (processes.length > 0 || lastProcSent !== "[]")) {
-        collabManager.tapEvent({ type: "process-list", processes });
+        runningShare().tapEvent({ type: "process-list", processes });
         lastProcSent = body;
       }
       lastProcStamp = stamp;
@@ -2092,15 +2120,15 @@ if (!owns("chat")) backend.elsewhere = new OutsideChat((now, before) => {
   if (now.sessionId !== before.sessionId || now.model !== before.model) void backend.listsThere(); // for what is chosen from them here
   const goal = backend.goalThere(undefined);
   if (goal && now.guestGoal === goal.id) backend.guestSpoke();
-  if (!collabManager.active) return;
-  if (now.model !== before.model) collabManager.refreshOptions(); // P-COLLAB.14
+  if (!runningShare().active) return;
+  if (now.model !== before.model) runningShare().refreshOptions(); // P-COLLAB.14
   // As at /api/chat: a turn that began while the session is shared goes to the guests, a goal's does not.
   if (now.startedAt !== null && now.startedAt !== before.startedAt && !goal) void shareTurnThere();
 }, undefined, () => ({ url: `http://127.0.0.1:${ENGINE_PORT}`, token: TOKEN }));
 /** Shows the guests the turn the Rust chat runs. */
 async function shareTurnThere(): Promise<void> {
   type Shared = Parameters<typeof collabManager.tapEvent>[0];
-  const tap = (event: unknown): void => { try { collabManager.tapEvent(event as Shared); } catch { /* non-fatal */ } };
+  const tap = (event: unknown): void => { try { runningShare().tapEvent(event as Shared); } catch { /* non-fatal */ } };
   try {
     await backend.elsewhere?.watch((event) => {
       tap(event);
@@ -2370,7 +2398,7 @@ const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
     folder: currentWorkspace,
     busy: () => backend.folderBusy(),
     hold: <T>(work: () => Promise<T>) => backend.holdForFolderChange(work),
-    restart: () => { backend.restart(); if (collabManager.active) collabManager.refreshOptions(); },
+    restart: () => { backend.restart(); if (runningShare().active) runningShare().refreshOptions(); },
   },
   settings: { load: loadSettings, save: (s) => saveSettings(Object.assign(loadSettings(), s)), undo: undoSettings, saved: settingsSaved },
   // P-WAKE.1 (ADR-0483): a folder change is LUCID's own edit of a job's target, so an armed job whose stored snapshot
@@ -2537,7 +2565,7 @@ async function askOfChat({ text, share, attachments }: Record<string, unknown>, 
     const view = Number(share.view), edit = Number(share.edit);
     if (Number.isFinite(view) && Number.isFinite(edit)) bodyShare = { view, edit };
   }
-  const awareness = buildShareAwareness(collabManager.active ? accessCounts(collabManager.status().participants) : bodyShare);
+  const awareness = buildShareAwareness(runningShare().active ? accessCounts(runningShare().status().participants) : bodyShare);
   const withFiles = withAttachmentBlock(shown, files.block);
   return {
     text: awareness ? `${awareness}\n\n${withFiles}` : withFiles,
@@ -2662,7 +2690,10 @@ if (!backend.elsewhere && (HANDOFF?.chat || handedOver !== undefined)) {
   if (!session && (HANDOFF?.chat?.session ?? true)) backend.tellNext("Another part of LUCID runs the chat now and could not take over the conversation. This message starts a new chat session; the agent does not know what was said before.");
 }
 /** Why omp must stay though Main does not use it. */
-function neededElsewhere(): string | null { return pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null; }
+function neededElsewhere(): string | null {
+  const waits = owns("share-host") ? pendingGuestPrompt !== null : outsideShare.promptWaiting;
+  return waits ? "a guest's prompt waits" : runningShare().status().allowEdit ? "a guest may drive" : null;
+}
 if (HANDOFF?.ompIdleMs) backend.startLean({
   idleMs: HANDOFF.ompIdleMs,
   neededElsewhere,
@@ -2679,10 +2710,10 @@ if (HANDOFF?.ompIdleMs) backend.startLean({
 // must do ZERO per-event work - no translation, no allocation, no frame - so the guard has to precede the
 // adapter, not follow it. It is false whenever the share is inactive, so the common case is one map lookup.
 fleet.observe((laneId, e) => {
-  if (!collabManager.laneWatched(laneId)) return; // nobody is looking at this lane
+  if (!runningShare().laneWatched(laneId)) return; // nobody is looking at this lane
   const ev = laneEventToChatEvent(e);
   if (!ev) return; // deliberately untranslatable (permission/status already ride the lane card)
-  collabManager.tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
+  runningShare().tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
 });
 // P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
 // P-PERSIST.1 (ADR-0796): saved under the data root, so open items survive a restart.
@@ -3400,7 +3431,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     if (goal?.own) return { text, shown: text, note: text, goal };
     const answer = await askOfChat(asked, model);
     if ("refused" in answer) return answer;
-    if (collabManager.active) { try { collabManager.tapUserTurn(answer.shown, guestName(asked.from)); } catch { /* non-fatal */ } }
+    if (runningShare().active) { try { runningShare().tapUserTurn(answer.shown, guestName(asked.from)); } catch { /* non-fatal */ } }
     return { ...answer, goal };
   },
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
@@ -3410,6 +3441,18 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   chatSync: (state, done) => { if (!backend.elsewhere) throw new Error("this engine runs the chat itself"); return backend.elsewhere.next(state, done); },
   sessionHeld: (id) => { const l = spokeHolding(id); return l && { laneId: l.laneId, name: l.name, status: l.status }; },
   chatNeeded: () => neededElsewhere() ?? backend.loopRuns(),
+  shareState: (state) => outsideShare.set(state),
+  shareTaps: (gone) => outsideShare.taps(gone),
+  shareContext: (favModels) => {
+    collabFavModels = favModelsOf(favModels);
+    const options = buildCollabOptions(); // fills collabWsById
+    return { session: shareSessionInfo(), posture: sharePosture(), options, workspacePaths: collabWsById };
+  },
+  // Watched before it is read, with no await between: no event of the lane falls in between.
+  shareLane: (laneId) => { outsideShare.watch(laneId); return laneReplay(laneId); },
+  shareAct,
+  transcribe: async (clip, mime) => { try { return (await transcribeClip(clip, mime)).text; } catch { return ""; } },
+  shareAudit: recordCollabAudit,
   chatFolders: (given) => {
     if (process.platform !== "win32" || managedSandboxFoldersLocked(managedConfig().config)) return { rx: [], rw: [] };
     const plan = verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx: given.rx, grantRw: given.rw, skipped: [] });
@@ -7740,7 +7783,7 @@ return Bun.serve({
         return json({ ok: true, data: exportCuiArchive({ dest: typeof b.dest === "string" ? b.dest : undefined, reviewer: typeof b.reviewer === "string" ? b.reviewer : undefined, designation: typeof b.designation === "object" && b.designation ? b.designation : undefined }) });
       }
       if (p === "/api/personal/exports") return json({ ok: true, data: exportHistory() });
-      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId?: unknown; value?: unknown }>(req); if (typeof configId !== "string" || typeof value !== "string") return json({ ok: false, error: "configId and value must be strings" }); const data = await backend.setConfig(configId, value).catch((e) => notTaken(e, () => backend.configOptions)); if (data instanceof Response) return data; if (configId === "model" && collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
+      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId?: unknown; value?: unknown }>(req); if (typeof configId !== "string" || typeof value !== "string") return json({ ok: false, error: "configId and value must be strings" }); const data = await backend.setConfig(configId, value).catch((e) => notTaken(e, () => backend.configOptions)); if (data instanceof Response) return data; if (configId === "model" && runningShare().active) runningShare().refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
       // P-ACP.2 (ADR-0027): ACP session modes (Plan / Agent). GET lists them + the active one;
       // POST {modeId} switches via session/set_mode.
       if (p === "/api/modes") {
@@ -8692,7 +8735,7 @@ return Bun.serve({
         // best-effort passthrough — a collab failure must never break the local chat stream.
         // P-COLLAB.15: `from` (present for a guest-driven turn) attributes the broadcast; else the host authors it.
         const turnFrom = guestName(from);
-        if (collabManager.active) { try { collabManager.tapUserTurn(prompt, turnFrom); } catch { /* non-fatal */ } }
+        if (runningShare().active) { try { runningShare().tapUserTurn(prompt, turnFrom); } catch { /* non-fatal */ } }
         // P-REATTACH.1 + P-INTERJECT.1: a prompt that arrives while the master turn is RUNNING is an
         // INTERJECTION, not a superseding turn. The old path called backend.prompt() unconditionally,
         // which silently stole the running turn's listener and raced a second session/prompt onto the
@@ -8704,8 +8747,8 @@ return Bun.serve({
         const runPrompt = async (emit: (e: unknown) => void, connectionAbort: AbortSignal) => {
           const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId, guest: turnFrom !== undefined });
           // Sharing observes execution independently of the originating browser connection.
-          const shared = collabManager.active ? backend.attachTurn((event) => {
-            try { collabManager.tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }
+          const shared = runningShare().active ? backend.attachTurn((event) => {
+            try { runningShare().tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }
           }) : undefined;
           try { await execution; }
           catch (e) {
@@ -8753,7 +8796,7 @@ return Bun.serve({
       if (p === "/api/collab/start" && req.method === "POST") {
         const b = await readBody<{ allowEdit?: unknown; favModels?: unknown }>(req);
         // P-REMOTE.11b: snapshot the renderer's favorite models for the guest picker (validated, capped).
-        collabFavModels = Array.isArray(b.favModels) ? b.favModels.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_FAVS) : [];
+        collabFavModels = favModelsOf(b.favModels);
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // fresh inbox per share
         try {
           collabShareEnded = null;
