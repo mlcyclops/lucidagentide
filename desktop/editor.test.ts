@@ -8,7 +8,7 @@
 //     existing file) unless the caller explicitly overwrites.
 // The scanner is injected (deps.scanner) so these run offline without the Python sidecar.
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, statSync, symlinkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -142,4 +142,28 @@ test("a file that is not UTF-8 text is not opened", () => {
   expect(r.ok).toBe(false);
   expect(r.error).toMatch(/not UTF-8/);
   expect([...readFileSync(p)]).toEqual([0x63, 0x61, 0x66, 0xe9]);
+});
+
+describe("what a save leaves on disk", () => {
+  test.skipIf(process.platform === "win32")("a new file takes the place of the old one, and its link and mode stay", async () => {
+    const dir = join(root, "swap"); mkdirSync(dir);
+    const file = join(dir, "run.sh"), link = join(dir, "link.sh");
+    writeFileSync(file, "one\n"); chmodSync(file, 0o750); symlinkSync("run.sh", link);
+    const before = statSync(file).ino;
+    const r = await saveEditorFile({ path: link, content: "two\n", overwrite: true }, { scanner: cleanScanner });
+    expect(r.ok).toBe(true);
+    // A write into the file would keep it, and an interrupted one would leave a part of the new text.
+    expect(statSync(file).ino).not.toBe(before);
+    expect(statSync(file).mode & 0o7777).toBe(0o750);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe("two\n");
+    expect(readdirSync(dir).sort()).toEqual(["link.sh", "run.sh"]);
+  });
+  test("a change made while the save is scanned is kept", async () => {
+    const p = join(root, "meanwhile.ts"); writeFileSync(p, "one\n");
+    const writes = fake(() => { writeFileSync(p, "theirs\n"); return []; });
+    const r = await saveEditorFile({ path: p, content: "mine\n", baseSha: sha256("one\n") }, { scanner: writes });
+    expect(r.conflict).toBe(true);
+    expect(readFileSync(p, "utf8")).toBe("theirs\n");
+  });
 });
