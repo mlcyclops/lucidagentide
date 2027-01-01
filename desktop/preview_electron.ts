@@ -92,3 +92,18 @@ export function electronLaunchPlan(det: ElectronDetection, pathElectron: string 
   if (pathElectron) return { cmd: pathElectron, args: ["."], cwd: det.appDir, via: "path" };
   return null;
 }
+
+/** Names that are this engine's own, or that a credential usually has. */
+const NOT_FOR_APPS = /^(LUCID|OMP|PI)_|(^|_)(API_?KEY|KEY|KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|PAT)$|^ELECTRON_RUN_AS_NODE$/i;
+
+/** The environment a launched app gets: the engine's, without its own variables, the names of stored keys, and any
+ *  variable that holds a stored secret. */
+export function launchEnv(env: Readonly<Record<string, string | undefined>>, held: { names: readonly string[]; values: readonly string[] }): Record<string, string> {
+  const names = new Set(held.names);
+  const values = new Set(held.values.filter(Boolean));
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && !NOT_FOR_APPS.test(name) && !names.has(name) && !values.has(value)) out[name] = value;
+  }
+  return out;
+}

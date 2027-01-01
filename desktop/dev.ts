@@ -522,7 +522,7 @@ import { inspectSkill, listSkills, removeSkill, rescanSkill } from "./skills_dat
 import { builtinSkillOverrides, normalizeBuiltinSkillOverrides, setBuiltinSkillOverrides } from "./shopping_skills.ts";
 import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executive Trivia Wire's news feed
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
-import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
+import { detectElectronApp, electronLaunchPlan, launchEnv } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
 import { listSubagentRuns, readSubagentResult, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read; P-WORLDS.TALK1 run reports
 import { listProcesses } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
 import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
@@ -4908,7 +4908,9 @@ return Bun.serve({
         const plan = electronLaunchPlan(det, Bun.which("electron"));
         if (!plan) return json({ ok: true, data: { launched: false, reason: "no Electron runtime found - run `npx electron .` in the app folder", appDir: det.appDir } });
         try {
-          const child = spawnChild(plan.cmd, plan.args, { cwd: plan.cwd, detached: true, stdio: "ignore", windowsHide: false });
+          // The app is code in the workspace: it is started without this engine's settings and stored keys.
+          const held = { names: Object.keys(loadSettings().keys ?? {}), values: Object.values(readVault(keyVaultDir()).secrets ?? {}) };
+          const child = spawnChild(plan.cmd, plan.args, { cwd: plan.cwd, env: launchEnv(process.env, held), detached: true, stdio: "ignore", windowsHide: false });
           child.unref();
           emitSecurityEvent({ category: "exec", type: "preview_electron_launch", decision: "allow", severity: "info", tool: "preview", reason: `preview: user launched Electron app at ${det.appDir} (${plan.via} runtime)` });
           return json({ ok: true, data: { launched: true, via: plan.via, appDir: det.appDir } });
