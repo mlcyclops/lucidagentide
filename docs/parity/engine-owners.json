@@ -309,6 +309,19 @@
       "files": []
     },
     {
+      "name": "image-edit",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/image/edit",
+        "GET /api/image/edited",
+        "GET /api/image/models"
+      ],
+      "files": [
+        { "file": "omp:ask-lucid/images/**", "by": ["desktop/image_edit.ts", "desktop/dev.ts"] }
+      ]
+    },
+    {
       "name": "settings",
       "step": 3,
       "owner": "rust",
@@ -833,9 +846,6 @@
         "POST /api/goal/cancel",
         "POST /api/goal/preflight",
         "ANY /api/health",
-        "POST /api/image/edit",
-        "GET /api/image/edited",
-        "GET /api/image/models",
         "GET /api/interject/pending",
         "GET /api/jobs",
         "POST /api/jobs",
@@ -965,7 +975,6 @@
         { "file": "omp:lucid-blocks.jsonl", "by": ["desktop/security_log.ts"] },
         { "file": "omp:lucid-audit.jsonl", "by": ["desktop/audit_export.ts"] },
         { "file": "omp:lucid-sec-acks.jsonl", "by": ["desktop/security_ack.ts"] },
-        { "file": "omp:ask-lucid/images/**", "by": ["desktop/image_edit.ts", "desktop/dev.ts"] },
         { "file": "workspace:.omp/loops/**", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/loops/*/run-log.jsonl", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/automations.json", "by": ["desktop/automations.ts"] },

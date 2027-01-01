@@ -13,6 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use hyper::body::{Body, Bytes, Frame};
+use hyper::header::HeaderName;
 use hyper::{Method, StatusCode};
 use serde_json::Value;
 use tokio::runtime::Handle;
@@ -193,6 +194,15 @@ pub enum Outcome {
     Pass,
     /// NDJSON as `ndjsonStream` of `desktop/chat_stream.ts` sends it: 200, never stored.
     Stream(Feed),
+    /// Bytes with headers of their own, such as a download. A value that cannot be a header's fails the request.
+    File {
+        /// The status.
+        status: StatusCode,
+        /// The headers, all of them.
+        headers: Vec<(HeaderName, String)>,
+        /// The body.
+        body: Bytes,
+    },
 }
 
 impl Outcome {

@@ -8080,6 +8080,7 @@ return Bun.serve({
           allowed: (ref) => modelAllowed(ref), // the org's model policy covers image models too
         });
         if (!edited.ok) return refuse(edited.error);
+        mustOwn("image-edit");
         const saved = await saveEditedImage(edited, { prompt }, {
           root: askLucidDataRoot(homedir()),
           now: () => Date.now(),

@@ -56,6 +56,7 @@ use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
 use lucid_engine::history::{self, History};
+use lucid_engine::image_edit::ImageEdit;
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::kgw_reads::KgwReads;
@@ -371,6 +372,17 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(choice);
             locals.push(Arc::new(Assist::new(Arc::clone(&beside))));
             locals.push(Arc::new(Ask::new(beside)));
+            let mut env: HashMap<String, String> = group.env.clone().into_iter().collect();
+            env.extend(told.credentials.clone());
+            locals.push(Arc::new(ImageEdit::new(
+                &group.home,
+                &command.folder,
+                env,
+                settings_file(&group.home, &command.folder, |name| std::env::var_os(name)),
+                Arc::clone(&own),
+                None,
+                calls.clone(),
+            )));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door

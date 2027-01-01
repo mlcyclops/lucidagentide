@@ -1599,7 +1599,34 @@ async fn outcome_reply(
             response.headers_mut().insert(header::CONTENT_TYPE, kind);
             Ok(response)
         }
+        Outcome::File {
+            status,
+            headers,
+            body,
+        } => Ok(file_reply(status, headers, body)),
     }
+}
+
+/// The reply of [`Outcome::File`].
+fn file_reply(
+    status: StatusCode,
+    headers: Vec<(HeaderName, String)>,
+    body: Bytes,
+) -> Response<Reply> {
+    let mut response = Response::new(Either::Left(Full::new(body)));
+    *response.status_mut() = status;
+    for (name, value) in headers {
+        let Ok(value) = HeaderValue::try_from(value) else {
+            log::log(format_args!("a reply's header {name} has no valid value"));
+            return reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "application/json;charset=utf-8",
+                r#"{"ok":false,"error":"internal error"}"#.to_owned(),
+            );
+        };
+        response.headers_mut().insert(name, value);
+    }
+    response
 }
 
 /// Sends a request on to the engine with its body as read, and gives the reply.

@@ -51,6 +51,7 @@ pub mod git_ai;
 pub mod goals;
 mod health;
 pub mod history;
+pub mod image_edit;
 pub mod incidents;
 pub mod internal;
 pub mod kgw_reads;
