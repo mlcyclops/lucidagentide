@@ -86,6 +86,11 @@ A release also writes `latest.yml`, `latest-mac.yml` and `latest-linux.yml` for 
 (`native/xtask/src/package/feed.rs`). `.github/workflows/release-rust.yml` checks the finished set
 (`cargo xtask release-check`) and puts it into a draft release (`docs/RUST-RELEASE.md`).
 
+A build stops when the engine opens a file by name that the package does not hold. `cargo xtask package
+--check-opens` runs that check alone in well under a minute, without building or downloading: run it with the other local
+checks (fmt, clippy, test, parity) before a pull request that adds such a file or changes
+`native/packaging/parts.json`. It needs `bun` and `bun install`, and answers for the system it runs on.
+
 It uses the released app's port 5319, the data folder `LucidAgentIDE` (the Rust app's own; the old one is copied once),
 registers `lucid://`, and owns the scheduled jobs' system tasks and the browser relay host: it does not set
 `LUCID_JOB_TASK_OWNER`, so at its start the engine registers the tasks again with this install's `lucid`. For both it also

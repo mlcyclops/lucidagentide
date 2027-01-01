@@ -13,8 +13,8 @@ system the 2.8.4 deb still offers the update at every start. Choose Later; 2.8.4
 
 - Windows: install the update when the app offers it, or run `LucidAgent-Setup.exe`.
 - Linux deb and rpm: install the update when the app offers it, or install the new package.
-- Linux AppImage: 2.8.4 does not update itself to this version. Download the new AppImage and start it instead of the
-  old file.
+- Linux AppImage: download the new AppImage yourself and start it instead of the old file. 2.8.4 does not offer this
+  version, and "Check for updates" there only says that the download failed.
 - macOS: `brew upgrade`, or download `LucidAgent-mac-arm64.zip` and replace the app in Applications.
 
 After an update by MSI, deb or rpm, scheduled jobs wait until you have opened the app once.
