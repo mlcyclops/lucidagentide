@@ -17,6 +17,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { mustOwn } from "../engine_owners.ts";
 import { LANE_ID_RE, type LaneTurnRecord } from "../fleet_lanes.ts";
 import { asOnlyWriter } from "./store.ts";
 
@@ -122,6 +123,7 @@ export class ControllerLaneStore {
   }
 
   #save(): void {
+    mustOwn("controller");
     mkdirSync(dirname(this.#file), { recursive: true, mode: 0o700 });
     const tmp = `${this.#file}.tmp-${process.pid}`;
     writeFileSync(tmp, JSON.stringify({ lanes: this.#lanes }, null, 1) + "\n", { mode: 0o600 });

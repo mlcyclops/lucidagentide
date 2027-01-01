@@ -9334,7 +9334,9 @@ const restoreOwnControllerLanes = (): Promise<string[]> => ownControllerLanes(co
   firstAsk = false;
   return (await groupLock(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "controller-lanes", wait)) !== null;
 }, 2000, (which) => reattachHeldLanes(which).catch((e) => console.warn("[fleet] reattach failed:", e)));
-void restoreOwnControllerLanes().then(
+// With the group at the Rust engine, so are the fleet's lanes: this engine takes none back and restores none.
+const restored = owns("controller") ? restoreOwnControllerLanes() : Promise.resolve([]);
+void restored.then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
 ).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });

@@ -23,6 +23,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tryFileLockWith } from "../common_lock.ts";
+import { mustOwn } from "../engine_owners.ts";
 
 /** How long a change waits for the change of another LUCID. */
 export const CHANGE_WAIT_MS = 2000;
@@ -260,6 +261,7 @@ export class PairingStore {
   }
 
   #save(): void {
+    mustOwn("controller");
     mkdirSync(dirname(this.#file), { recursive: true, mode: 0o700 });
     const tmp = `${this.#file}.tmp-${process.pid}`;
     writeFileSync(tmp, JSON.stringify({ pairings: this.#pairings }, null, 2) + "\n", { mode: 0o600 });

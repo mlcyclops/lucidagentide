@@ -611,9 +611,9 @@ export function compareGuards(table: Table, sources: Sources, notAsking = NOT_AS
   return problems;
 }
 
-/** Groups that share a process's memory, so one program must own them all: the fleet goal's agents are the lanes, and
- *  scheduled jobs run on them. */
-export const TOGETHER: readonly (readonly string[])[] = [["fleet", "fleet-goal", "jobs"]];
+/** Groups that share a process's memory, so one program must own them all: the fleet goal's agents are the lanes,
+ *  scheduled jobs run on them, and a paired controller's work is done by lanes the fleet removes and reports. */
+export const TOGETHER: readonly (readonly string[])[] = [["fleet", "fleet-goal", "jobs", "controller"]];
 
 export function compareTogether(table: Table, together = TOGETHER): string[] {
   const owner = new Map(table.groups.map((g) => [g.name, g.owner]));
