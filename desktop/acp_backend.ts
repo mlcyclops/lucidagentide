@@ -3037,7 +3037,7 @@ class Backend {
             turnPeakCost = Math.max(turnPeakCost, e.cost);
             turnPeakCtx = Math.max(turnPeakCtx, e.used);
             // P-GOAL.11 kill switch: abort THIS turn the instant running spend crosses the cap.
-            if (!budgetHit && overBudget(spend.usd + turnPeakCost, budgetUsd)) { budgetHit = true; this.cancel(); }
+            if (!budgetHit && overBudget(spend.usd + turnPeakCost, budgetUsd)) { budgetHit = true; this.cancel({ overBudget: true }); }
           }
           onEvent(e);
         };
@@ -3448,13 +3448,14 @@ class Backend {
   /** P-ACP.4: interrupt the in-flight turn. Sends the ACP `session/cancel` notification — omp aborts
    *  the streaming reply AND in-flight tool calls and returns the pending `session/prompt` with a
    *  cancelled stopReason, so the turn's `done` fires normally and the UI settles. No-op when idle. */
-  cancel(opts?: { forRecover?: boolean }): void {
+  cancel(opts?: { forRecover?: boolean; overBudget?: boolean }): void {
     // P-HEALTH.2: a USER Stop is never auto-resumed - stopping means stop. Only the recovery path keeps the
     // marker, and it passes `forRecover` because it cancels the wedged turn through this same method.
     if (!opts?.forRecover) this.recoverMark.clear();
     // A user Stop that reaches a running /goal loop through the plain chat cancel (the composer's turn view
     // routes Stop there) must end the LOOP, not just this iteration, or the next iteration starts at once.
-    if (!opts?.forRecover && this.goalActive) this.goalCancelled = true;
+    // The budget of a goal stops its turn too; the loop ends by itself then and says why.
+    if (!opts?.forRecover && !opts?.overBudget && this.goalActive) this.goalCancelled = true;
     if (this.goalRound) void this.elsewhere?.cancel(this.goalRound).catch(() => {}); // a front door that is gone took the turn along
     if (this.unsent) this.unsent.stopped = true;
     try { if (this.acp && this.sessionId) this.acp.notify("session/cancel", { sessionId: this.sessionId }); } catch { /* best-effort */ }
