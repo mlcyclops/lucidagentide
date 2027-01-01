@@ -6,6 +6,7 @@
       "step": 0,
       "owner": "rust",
       "routes": [
+        "ANY /api/arcade/games",
         "ANY /api/guides",
         "ANY /vendor/monaco-worker.js",
         "ANY /vendor/monaco/**"
@@ -130,7 +131,6 @@
       "routes": [
         "POST /api/creator/align",
         "POST /api/creator/artifact",
-        "ANY /api/creator/artifacts",
         "ANY /api/creator/avatar/job",
         "POST /api/creator/avatar/render",
         "ANY /api/creator/avatar/templates",
@@ -154,11 +154,8 @@
         "POST /api/creator/gif",
         "POST /api/creator/hyperframes/render",
         "POST /api/creator/image",
-        "ANY /api/creator/jobs",
-        "ANY /api/creator/library",
         "POST /api/creator/manifest",
         "POST /api/creator/mixer/render",
-        "ANY /api/creator/mixer/tracks",
         "ANY /api/creator/models",
         "ANY /api/creator/openfilm/job",
         "POST /api/creator/openfilm/look",
@@ -169,10 +166,8 @@
         "ANY /api/creator/resources",
         "POST /api/creator/sheet",
         "POST /api/creator/target",
-        "ANY /api/creator/track",
         "POST /api/creator/vision/**",
         "ANY /api/creator/vision/job",
-        "ANY /api/design",
         "POST /api/figma/import"
       ],
       "files": [
@@ -211,7 +206,6 @@
         "GET /api/kgw/asset",
         "POST /api/kgw/asset",
         "POST /api/kgw/asset/remove",
-        "GET /api/kgw/assets",
         "POST /api/kgw/chat-file",
         "POST /api/kgw/draft",
         "POST /api/kgw/draft/commit",
@@ -223,12 +217,7 @@
         "GET /api/kgw/groom/result",
         "GET /api/kgw/groom/status",
         "POST /api/kgw/music",
-        "GET /api/kgw/system",
-        "GET /api/kgw/targets",
-        "ANY /api/meetings",
-        "ANY /api/meetings/detail",
-        "POST /api/meetings/pair",
-        "POST /api/meetings/todo"
+        "GET /api/kgw/targets"
       ],
       "files": [
         { "file": "omp:kb_graph.duckdb", "by": ["harness/kb/store.ts", "harness/knowledge/store.ts"] },
@@ -502,9 +491,54 @@
       "step": 4,
       "owner": "rust",
       "routes": [
+        "GET /api/kgw/system",
         "ANY /api/system"
       ],
-      "lent": ["GET /api/system"],
+      "lent": ["GET /api/kgw/system", "GET /api/system"],
+      "files": []
+    },
+    {
+      "name": "design-doc",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/design"
+      ],
+      "files": []
+    },
+    {
+      "name": "kgw-reads",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "GET /api/kgw/assets"
+      ],
+      "files": []
+    },
+    {
+      "name": "creator-reads",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/creator/artifacts",
+        "ANY /api/creator/jobs",
+        "ANY /api/creator/library",
+        "ANY /api/creator/mixer/tracks",
+        "ANY /api/creator/track"
+      ],
+      "lent": ["POST /api/creator/jobs", "POST /api/creator/library"],
+      "files": []
+    },
+    {
+      "name": "meetings",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/meetings",
+        "ANY /api/meetings/detail",
+        "POST /api/meetings/pair",
+        "POST /api/meetings/todo"
+      ],
       "files": []
     },
     {
@@ -971,7 +1005,6 @@
       "step": 5,
       "owner": "typescript",
       "routes": [
-        "ANY /api/arcade/games",
         "ANY /api/intel-news",
         "ANY /api/trainer",
         "POST /api/trainer/answer",

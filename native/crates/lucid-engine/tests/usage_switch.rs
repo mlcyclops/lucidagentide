@@ -252,6 +252,16 @@ async fn a_report_reaches_the_engine_when_this_program_owns_the_group() {
     })
     .await;
     assert_eq!(status, 200, "the engine takes it from this program");
+    // Another method of a lent path goes to the engine too, which says here that it has no such route.
+    let mut client = connect_when_up(app.addr).await;
+    let (status, _, _) = client
+        .ask(format!(
+            "PUT /api/memory HTTP/1.1\r\nHost: {}\r\nx-lucid-token: {TOKEN}\r\n\
+             Content-Type: application/json\r\nContent-Length: 0\r\n\r\n",
+            app.addr
+        ))
+        .await;
+    assert_eq!(status, 404);
     door.kill().await.expect("stopped");
 }
 

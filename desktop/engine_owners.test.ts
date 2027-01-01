@@ -416,8 +416,11 @@ describe("the real engine", () => {
     expect((await ask(e, "POST", "/api/usage/limits/report", { ...mark, "x-lucid-token": token() })).status).toBe(403);
     expect((await ask(e, "GET", "/api/memory", { ...mark, ...page })).json).toMatchObject({ ok: true });
     expect((await ask(e, "POST", "/api/usage/limits/report", { ...mark, ...page })).json).toMatchObject({ ok: true, data: { recorded: false } });
-    // Nothing else of these groups, not even another method of the same path.
-    for (const [m, p] of [["POST", "/api/memory"], ["GET", "/api/usage"], ["GET", "/api/usage/limits"], ["POST", "/api/skills/remove"]] as const) expect(`${m} ${p} ${(await ask(e, m, p, { ...mark, ...page })).json?.code}`).toBe(`${m} ${p} not_owner`);
+    // Another method than GET and POST of a lent path goes with it.
+    expect((await ask(e, "PUT", "/api/memory", { ...mark, ...page })).json).toMatchObject({ ok: true });
+    expect((await ask(e, "PUT", "/api/memory", page)).json?.code).toBe("not_owner");
+    // Nothing else of these groups, not even the other of GET and POST on the same path.
+    for (const [m, p] of [["POST", "/api/memory"], ["GET", "/api/usage"], ["GET", "/api/usage/limits"], ["POST", "/api/skills/remove"], ["PUT", "/api/usage"]] as const) expect(`${m} ${p} ${(await ask(e, m, p, { ...mark, ...page })).json?.code}`).toBe(`${m} ${p} not_owner`);
     expect((await ui(e, "GET", "/api/ratelimits")).status).toBe(200); // it reads and writes a setting
     // The lent requests of the reports and the voice are answered, and leave the files of both groups alone.
     for (const [m, p, body] of [["GET", "/api/compliance/report"], ["POST", "/api/report/archive", { kind: "brief", rel: "seed-evals.md" }], ["POST", "/api/report/restore", { kind: "brief", rel: "old-evals.md" }],

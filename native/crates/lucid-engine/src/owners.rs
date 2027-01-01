@@ -242,9 +242,11 @@ impl OwnerTable {
     /// Whether this program may ask the TypeScript engine for this request although it owns the group itself. The
     /// request then carries the mark of [`crate::internal::InternalCalls::mark`].
     pub fn is_lent(&self, method: &str, path: &str) -> bool {
+        // The other methods of a lent path go with it: that engine answers them as it did while it owned the group.
+        let other = !matches!(method, "GET" | "POST");
         let lent = |g: &Group| {
             let mut lent = g.lent.iter().filter_map(|l| l.split_once(' '));
-            lent.any(|l| l == (method, path))
+            lent.any(|(m, p)| p == path && (m == method || other))
         };
         self.group_of(method, path).is_some_and(lent)
     }
@@ -397,6 +399,10 @@ mod tests {
         let t = OwnerTable::embedded();
         assert!(t.is_lent("GET", "/api/memory"));
         assert!(t.is_lent("POST", "/api/usage/limits/report"));
+        for method in ["PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
+            assert!(t.is_lent(method, "/api/memory"), "{method}");
+            assert!(!t.is_lent(method, "/api/usage"), "{method}");
+        }
         // The TypeScript engine takes any method there: one this program refused on its own would answer 501 where
         // that engine answers 403 to a wrong token.
         for path in ["tokens", "datasets", "personas"] {

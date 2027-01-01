@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The group `system`: `/api/system` of `desktop/dev.ts`, the machine's load and its heaviest processes, over
-//! [`lucid_base::system_profile`]. The reading of the processors is ported for Linux; elsewhere the request is lent to
-//! the TypeScript engine, which reads them through bun.
+//! [`lucid_base::system_profile`], and `/api/kgw/system`, the load's verdict alone, from the same reading. The reading
+//! of the processors is ported for Linux; elsewhere the requests are lent to the TypeScript engine, which reads them
+//! through bun.
 
 use std::fs;
 use std::io;
@@ -156,7 +157,8 @@ impl Local for System {
         }
         // Held over the reading, so requests that come together read once.
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let fresh = asked.param("fresh").as_deref() == Some("1");
+        let verdict_only = asked.path == "/api/kgw/system";
+        let fresh = !verdict_only && asked.param("fresh").as_deref() == Some("1");
         let data = match &*kept {
             Some((at, data)) if !fresh && at.elapsed() <= KEPT => data.clone(),
             _ => {
@@ -165,6 +167,13 @@ impl Local for System {
                 data
             }
         };
+        if verdict_only {
+            return Outcome::data(&json!({
+                "level": data["verdict"]["level"],
+                "cpuBusyPct": data["snap"]["cpuBusyPct"],
+                "memFreeMB": data["snap"]["memFreeMB"],
+            }));
+        }
         Outcome::data(&data)
     }
 }
