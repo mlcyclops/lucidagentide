@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `lucid-policy`: policy checks, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
+//! `lucid-policy`: policy checks, a port of engine modules under `desktop/` that do not touch omp (and `promotion_gate`, from `harness/`); `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
 
 pub mod account_policy;
 pub mod address;
@@ -21,6 +21,7 @@ pub mod judgment_policy;
 pub mod lockdown_route;
 pub mod managed_config;
 pub mod network_whitelist;
+pub mod promotion_gate;
 pub mod resolved;
 pub mod sandbox_control;
 mod store_lock;
