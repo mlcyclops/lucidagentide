@@ -726,6 +726,17 @@ fn malformed(cron: &str) -> ScheduleRefused {
 }
 
 fn linux_plan(job: &Job, argv: &[String]) -> Result<WakeTaskPlan, ScheduleRefused> {
+    // systemd takes the program path as it reads (`$$` stays two) and rejects a quote or backslash in it.
+    let program = argv.first().map_or("", String::as_str);
+    if program.contains(['$', '"', '\'', '\\']) {
+        return Err(refused(
+            RefusalReason::ArgUnquotable,
+            format!(
+                "systemd cannot run a program whose path holds $, a quote or a backslash: {}",
+                quoted(program)
+            ),
+        ));
+    }
     let (slots, days) = slots_of(job)?;
     let id = job.id();
     let unit = systemd_unit(id);
