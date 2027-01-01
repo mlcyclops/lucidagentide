@@ -26,6 +26,7 @@ lucid-skills.workspace = true
 # The group `usage` (`src/usage/`): the meter and the AI-written lines are ported in these two, omp's `agent.db` is
 # SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
 lucid-models.workspace = true
+lucid-updater.workspace = true
 # The group `incidents` (`src/incidents.rs`): the incident store is ported there.
 lucid-policy.workspace = true
 lucid-session.workspace = true

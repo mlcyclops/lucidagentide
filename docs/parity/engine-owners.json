@@ -232,7 +232,7 @@
     {
       "name": "personal",
       "step": 2,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/kg/recall",
         "POST /api/kg/retain",
@@ -263,10 +263,11 @@
         "POST /api/personal/vault",
         "POST /api/report/to-kg"
       ],
+      "lent": ["POST /api/kg/recall", "POST /api/kg/retain"],
       "files": [
-        { "file": "personal:lucid-personal.kg.enc", "by": ["harness/personal/store.ts"] },
-        { "file": "personal:lucid-personal.kg.protectors.json", "by": ["harness/personal/protectors.ts"] },
-        { "file": "personal:lucid-cui.kg.enc", "by": ["harness/personal/store.ts", "desktop/personal.ts"] },
+        { "file": "personal:lucid-personal.kg.enc", "by": ["harness/personal/store.ts", "harness/personal/lock.ts"] },
+        { "file": "personal:lucid-personal.kg.protectors.json", "by": ["harness/personal/protectors.ts", "harness/personal/lock.ts"] },
+        { "file": "personal:lucid-cui.kg.enc", "by": ["harness/personal/store.ts", "harness/personal/lock.ts", "desktop/personal.ts"] },
         { "file": "personal:lucid-personal-audit.ndjson", "by": ["desktop/personal.ts"] },
         { "file": "personal:lucid-vault/**", "by": ["desktop/personal.ts"] },
         { "file": "personal:lucid-cui-archive/**", "by": ["desktop/personal.ts"] },
@@ -587,7 +588,16 @@
         "ANY /api/market/auth/renew",
         "ANY /api/market/receipts"
       ],
-      "lent": ["POST /api/market/auth/renew"],
+      "files": []
+    },
+    {
+      "name": "net-status",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/net-status"
+      ],
+      "lent": ["GET /api/net-status"],
       "files": []
     },
     {
@@ -820,7 +830,6 @@
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "POST /api/agent/open-work",
-        "ANY /api/net-status",
         "GET /api/plugins",
         "GET /api/plugins/health",
         "POST /api/plugins/inspect-file",
@@ -901,6 +910,7 @@
         "ANY /internal/chat/startup-model",
         "ANY /internal/chat/usage-limit",
         "ANY /internal/command/event",
+        "ANY /internal/complete",
         "ANY /internal/credentials/reload",
         "ANY /internal/history/live",
         "ANY /internal/history/steps",

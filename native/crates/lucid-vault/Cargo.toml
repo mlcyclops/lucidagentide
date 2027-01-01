@@ -10,6 +10,8 @@ description = "Rust port of the LUCID desktop vault modules: credential vault an
 [dependencies]
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
+flate2 = "1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 getrandom.workspace = true
 hmac = "0.12"
 lucid-base.workspace = true

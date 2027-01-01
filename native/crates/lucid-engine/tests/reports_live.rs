@@ -452,6 +452,7 @@ impl Real {
             },
             internal_token: Some(INTERNAL.to_owned()),
             chat: Arc::default(),
+            personal_key: None,
         };
         let sockets = SocketFolder::new(&data, public).expect("a socket folder");
         let mut old = DataFolder::new(&data, public, "nonce");

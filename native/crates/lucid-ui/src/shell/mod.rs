@@ -344,9 +344,35 @@ impl Shell {
     }
 
     /// Shows, repaints or (`None`) hides the update card with the updater's state
-    /// (`lucid:updateCard`). The native updater is not ported yet, so nothing feeds it.
+    /// (`lucid:updateCard`).
     pub fn set_update_state(&mut self, state: Option<UpdateState>) {
         self.mounts.set_update_state(state);
+    }
+
+    /// The version of the update card a button was pressed on, and the button's index.
+    pub fn take_update_choice(&mut self) -> Option<(String, usize)> {
+        self.mounts.card.take_choice()
+    }
+
+    /// This install checks for updates: About offers "Check for updates".
+    pub fn allow_update_checks(&mut self) {
+        self.mounts.about.allow_update_checks();
+    }
+
+    /// Takes a press on About's "Check for updates".
+    pub fn take_update_check(&mut self) -> bool {
+        self.mounts.about.take_check_for_updates()
+    }
+
+    /// The answer to a check that offers nothing: a toast that goes by itself.
+    pub fn update_notice(&mut self, text: &str) {
+        self.toasts
+            .push(crate::areas::jobs::about::update_notice(text));
+    }
+
+    /// Whether the user answered the close question with "Stay" since this was last asked.
+    pub fn take_stayed(&mut self) -> bool {
+        self.close.take_stayed()
     }
 
     /// The same shell keeping UI preferences in `prefs` (the default keeps them in memory).
@@ -430,6 +456,14 @@ impl Shell {
     pub fn show_notice(&mut self, title: &str, text: &str) {
         self.toasts
             .push(ToastOpts::new(title, text).tone(ToastTone::Warn));
+    }
+
+    /// Says that a `lucid://auth` link signed the user in (`handleAuthCallback` in `desktop/renderer/app.ts`).
+    pub fn show_signed_in(&mut self) {
+        self.toasts.push(ToastOpts::new(
+            "Signed in",
+            "You're signed in - click a pack to install it.",
+        ));
     }
 
     /// Reports how a relaunch ended: every ticket gets `outcome`, and anything but

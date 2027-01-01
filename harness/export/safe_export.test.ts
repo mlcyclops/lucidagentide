@@ -49,6 +49,13 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("escapeMarkdown writes out every character with no readable glyph", () => {
+  for (const code of [0x0d, 0x85, 0xad, 0x200e, 0x2028, 0x2029, 0x2062, 0x206f, 0xe000, 0xf0000, 0x10fffd, 0x1d173, 0xe0041]) {
+    expect(escapeMarkdown(`a${String.fromCodePoint(code)}b`)).toBe(`a\\u{${code.toString(16)}}b`);
+  }
+  expect(escapeMarkdown("e\u0301 \u2764\ufe0f \t\n")).toBe("e\u0301 \u2764\ufe0f \t\n");
+});
+
 test("escapeMarkdown escapes metacharacters and renders control chars as notation", () => {
   expect(escapeMarkdown("a|b*c`d")).toBe("a\\|b\\*c\\`d");
   expect(escapeMarkdown(`x${ZWSP}y`).includes(ZWSP)).toBe(false);

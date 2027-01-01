@@ -65,11 +65,13 @@ use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
 use lucid_engine::market::Market;
 use lucid_engine::meetings::Meetings;
+use lucid_engine::netstat::{NetStatus, system_web};
 use lucid_engine::network_rules::NetworkRules;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
+use lucid_engine::personal::{self, Personal};
 use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
@@ -305,6 +307,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     // And so does the agent of the chat.
     let mut agent = None;
     let mut settings = None;
+    // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
+    let mut personal = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
     let start = match target {
@@ -339,6 +343,16 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             settings = Some(Arc::clone(&own));
             let link = settings_link(&group, &command.folder, &told, state.subscribe())?
                 .with_own(Arc::clone(&own), served.clone());
+            let personal_key = random_hex::<32>()?;
+            let store = personal_group(
+                &group,
+                &command.folder,
+                link.clone(),
+                calls.clone(),
+                personal_key.clone(),
+            );
+            store.start(served.clone(), switch.guards());
+            personal = Some(Arc::clone(&store));
             let voice = voice_group(&group, &command.folder, &told.main_token, link.clone());
             whisper = Some(StopWhisper(Arc::clone(&voice)));
             door = door
@@ -369,6 +383,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             );
             locals.push(workspaces);
             locals.push(sign_in);
+            let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
+            locals.push(local);
             door = door
                 .with_internal(calls)
                 .with_settings(Arc::clone(&own))
@@ -376,6 +392,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_chat(chat)
                 .with_history(history)
                 .with_reports(reports)
+                .with_personal(store)
                 .with_locals(told.main_token.clone(), locals);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
@@ -384,14 +401,14 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     Err(e) => log(format_args!("nothing is compared: {e}")),
                 }
             }
-            Some((command, nonce, first, told, internal))
+            Some((command, nonce, first, told, (internal, personal_key)))
         }
     };
     // A task of its own: nothing the supervisor does may hold up a request.
     let door = tokio::spawn(door.serve(listener));
     match start {
         None => stop.await,
-        Some((command, nonce, first, told, internal)) => {
+        Some((command, nonce, first, told, (internal, personal_key))) => {
             if let Some(file) = owners_file {
                 tokio::spawn(watch_owners(file, want));
             }
@@ -411,6 +428,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 told,
                 internal_token: Some(internal),
                 chat: (agent.as_ref()).map_or_else(Arc::default, |StopChat(chat)| chat.left()),
+                personal_key: Some(personal_key),
             };
             let sockets = SocketFolder::new(&folder, port)?;
             let ended = supervise(
@@ -432,6 +450,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(settings) = settings {
                 let cleaned = tokio::task::spawn_blocking(move || settings.clean_up());
                 let _ = tokio::time::timeout(LAST_CLEANUP, cleaned).await;
+            }
+            if let Some(personal) = personal.take() {
+                let closed = tokio::task::spawn_blocking(move || personal.close(LAST_IMPORT));
+                let _ = tokio::time::timeout(LAST_IMPORT + LAST_LOCK, closed).await;
             }
             // Work of a request can still run in a blocking thread: the locks of the groups and of this port stay to the
             // end of the process, which is when the system lets go of them.
@@ -503,6 +525,25 @@ fn settings_link(
     let token = told.settings_token.as_deref().ok_or("no settings token")?;
     let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
     Ok(SettingsLink::new(engine, token, file))
+}
+
+/// The group `personal`, for the engine installed in `folder`. `door_key` opens its door to that engine.
+fn personal_group(
+    group: &Config,
+    folder: &Path,
+    link: SettingsLink,
+    calls: InternalCalls,
+    door_key: String,
+) -> Arc<Personal> {
+    Personal::new(personal::Config {
+        home: group.home.clone(),
+        folder: folder.to_path_buf(),
+        env: group.env.clone(),
+        settings_file: settings_file(&group.home, folder, |name| std::env::var_os(name)),
+        settings: link,
+        complete: Some(calls),
+        door_key,
+    })
 }
 
 /// The group `reports`, for the engine installed in `folder` and told what `told` says.
@@ -621,6 +662,7 @@ fn local_groups(
         Arc::new(KgwReads::new(&group.home)),
         Arc::new(CreatorReads::new(&group.home, folder, &env)),
         Arc::new(Meetings::new(own.vault(), &group.home, &env, hub_token)),
+        Arc::new(NetStatus::new(&env, settings.clone(), system_web)),
         Arc::new(PreviewFiles::new(&group.home, folder, settings, env, calls)),
         Arc::new(Editor::new(
             &group.home,
@@ -831,6 +873,10 @@ const LAST_VOICE: Duration = Duration::from_secs(5);
 
 /// How long the end of this program waits for its secrets to be taken out of the user's files.
 const LAST_CLEANUP: Duration = Duration::from_secs(5);
+/// How long the end of the program waits for a running import of the personal store.
+const LAST_IMPORT: Duration = Duration::from_secs(5);
+/// And for the stores to be locked after that.
+const LAST_LOCK: Duration = Duration::from_secs(2);
 
 /// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
 const LAST_AGENTS: Patience = Patience {

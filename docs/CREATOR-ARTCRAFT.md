@@ -133,7 +133,7 @@ full deployment story (systemd, k8s, compose). Whether it is released for outsid
 Read for this document: `docs/CREATOR-MODE.md`, `desktop/creator_registry.ts`, `desktop/creator_probe.ts`,
 `desktop/creator_drift.ts`, `harness/creator/drift_policy.ts`, `harness/omp/drift_extension.ts`,
 `desktop/renderer/creator_studio.ts`, `desktop/build/electron-builder.creator.cjs`, `desktop/build/build-creator.ts`,
-`desktop/build/fetch-runtimes.ts`, `desktop/build/fetch-whistle.ts`, `.github/workflows/build-creator.yml`,
+`native/packaging/scripts/fetch-runtimes.ts`, `desktop/build/fetch-whistle.ts`, `.github/workflows/build-creator.yml`,
 `tools/build_addons.ts`, `harness/plugins/package.ts`, `desktop/plugins/mcp.ts`, `desktop/settings_store.ts`,
 `desktop/renderer/plugin_catalog.ts`, `desktop/renderer/plugins_flyout.ts`, `plugins/herd/lucid-plugin.json`,
 `THIRD-PARTY-NOTICES.md`.

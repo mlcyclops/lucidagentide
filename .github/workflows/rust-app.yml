@@ -121,7 +121,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.tests.outputs.scope != 'none'
         with:
-          bun-version: "1.4.4" # desktop/build/fetch-runtimes.ts BUN_VERSION
+          bun-version: "1.4.4" # native/packaging/scripts/fetch-runtimes.ts BUN_VERSION
       # crates/lucid-base/tests/common_lock.rs runs Node against the Rust lock too where it finds one, and leaves
       # it out without saying so where it does not (docs/parity/common-lock.md, "Tested on"). The Windows runner
       # has no Node of its own.
@@ -224,7 +224,7 @@ jobs:
       - name: lucid-app --version smoke
         if: steps.tests.outputs.smoke != 'false'
         shell: bash
-        run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(cargo pkgid -p lucid-app | sed 's/.*[#@]//')"
+        run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(sed -n 's/^export const APP_VERSION = "\([^"]*\)";.*/\1/p' ../desktop/version.ts)"
       - name: delete the build (Windows)
         if: always() && runner.os == 'Windows'
         shell: bash

@@ -5,6 +5,15 @@ The front door itself is new code. `src/usage/` is a port: the routes of the gro
 with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with `lucid_skills::routes`, and
 `src/reports/` the group `reports` with `lucid_workspace::repo_collect` and `lucid_features::{brief, evals}`.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/personal.ts` | `4339946e922951d854e57565595894f48adb2f95` | `8f636e19ea` |
+
 ## Sources
 
 | TypeScript source | blob | as of |
@@ -411,7 +420,8 @@ the request is lent to the TypeScript engine. It has no state files.
 
 The built-in table gives it to this program. It answers the store sign-in and world receipt routes with
 `lucid_vault::market_auth_store`, on the engine vault, which every program writes under the vault's own lock.
-`POST /api/market/auth/renew` is lent to the TypeScript engine, which has the HTTPS client.
+`POST /api/market/auth/renew` asks Google with the updates' HTTPS client (`lucid_updater::Web`): the system's
+certificates, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` and the system's proxy settings, no redirect followed.
 
 When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
 the TypeScript engine. The vault is that of the group `settings`, opened once for both.
@@ -451,6 +461,16 @@ A clone runs git here with the token rules of `lucid-workspace` (`clone_token.rs
 do not write one folder at a time. A folder that holds something and is no repository is never removed to make room,
 in either engine: the clone is refused and says so. Lent to the TypeScript engine: `/api/repo/github`, and a clone that git gave up at a
 redirect while it carried a token (that engine has the HTTPS client that asks where the repository went).
+
+## The group `net-status`
+
+The built-in table gives it to this program. `src/netstat.rs` answers `/api/net-status?model=` as
+`desktop/net_probe.ts` does, with the same client and proxy rules. A request without a model is lent to the TypeScript
+engine, which alone knows the chat's. The AskSage gateway is read from the settings file, then `ASKSAGE_BASE_URL`. It
+has no state files: the window of samples is in memory.
+
+Differences: a probe of a new target waits for one under way to end, where TypeScript answers it with an empty summary.
+An `https` proxy address is reached without TLS to the proxy itself, as the updates reach it.
 
 ## The group `git-ai`
 

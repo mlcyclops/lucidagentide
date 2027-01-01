@@ -11,7 +11,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        version=$(sed -n 's/^const BUN_VERSION = "\([0-9]*\.[0-9]*\.[0-9]*\)";.*/\1/p' desktop/build/fetch-runtimes.ts)
+        version=$(sed -n 's/^const BUN_VERSION = "\([0-9]*\.[0-9]*\.[0-9]*\)";.*/\1/p' native/packaging/scripts/fetch-runtimes.ts)
         [ "$(printf '%s\n' "$version" | grep -c .)" = 1 ] || { echo '::error::Expected exactly one desktop BUN_VERSION pin'; exit 1; }
         echo "version=$version" >> "$GITHUB_OUTPUT"
     - uses: oven-sh/setup-bun@v2

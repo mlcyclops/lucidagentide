@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/build/fetch-mxc.ts - P-MXC.1 (ADR-0441 decision 6): stage the pinned Microsoft eXecution
+// native/packaging/scripts/fetch-mxc.ts - P-MXC.1 (ADR-0441 decision 6): stage the pinned Microsoft eXecution
 // Container executors (`wxc-exec.exe`, `wxc-host-prep.exe`, per Windows arch) into desktop/mxc/<key>/,
 // which electron-builder bundles into `<resources>/mxc/<key>/` (mxc_runtime.ts `resolveMxcDir`).
 //
@@ -17,22 +17,23 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MXC_TARBALL_URL, mxcAssetsFor, mxcPlatformKey, type MxcPlatformKey } from "../../harness/runs/mxc_assets.ts";
-import { mxcPlatformKeys, resolveMxcDir, stageMxcExecutors, verifiedMxcExecutors } from "../mxc_runtime.ts";
+import { MXC_TARBALL_URL, mxcAssetsFor, mxcPlatformKey, type MxcPlatformKey } from "../../../harness/runs/mxc_assets.ts";
+import { mxcPlatformKeys, resolveMxcDir, stageMxcExecutors, verifiedMxcExecutors } from "../../../desktop/mxc_runtime.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const DESKTOP = join(HERE, "..", "..", "..", "desktop");
 const dev = process.argv.includes("--dev");
 const keys: MxcPlatformKey[] = dev ? [mxcPlatformKey(process.platform, process.arch)].filter((k): k is MxcPlatformKey => !!k) : mxcPlatformKeys();
 if (!keys.length) { console.error(`fetch-mxc: MXC executors are not pinned for ${process.platform}-${process.arch}`); process.exit(1); }
 
 // One download serves every platform: cache the verified tarball beside the stage for this run.
-const cacheDir = join(HERE, "..", "mxc", ".cache");
+const cacheDir = join(DESKTOP, "mxc", ".cache");
 mkdirSync(cacheDir, { recursive: true });
 const tgz = join(cacheDir, "mxc-sdk.tgz");
 let tarball: string | undefined = existsSync(tgz) ? tgz : undefined;
 
 for (const key of keys) {
-  const out = dev ? join(homedir(), ".omp", "mxc", key) : join(HERE, "..", "mxc", key);
+  const out = dev ? join(homedir(), ".omp", "mxc", key) : join(DESKTOP, "mxc", key);
   if (!tarball) {
     // First platform: let the stager download + verify, then keep the tarball for the next one.
     const caching = (async (u: string | URL | Request) => { const res = await fetch(u); if (res.ok) { const b = new Uint8Array(await res.arrayBuffer()); await Bun.write(tgz, b); return new Response(b, { status: 200 }); } return res; }) as unknown as typeof fetch;
