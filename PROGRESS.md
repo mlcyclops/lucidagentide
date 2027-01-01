@@ -7362,3 +7362,9 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - [CenterEngine t-3] shipped: RevCenter2 fixes in both engines (links with .., second names, ACLs and attributes on save; clone login as typed; credential names kept from launched apps); Preview starts apps again.
 - [CenterEngine t-3] stubbed: macOS ACL check is compiled and linted only, not run.
 - [CenterEngine t-3] next: part 2 on feat/center-engine-2 (agent import history, lent route methods, knowledge, personal, assist and sharing routes).
+- [CenterEngine t-3] shipped: an agent import keeps the user's earlier version; other methods of lent paths reach the engine; 13 read and Meeting Hub routes answered by the front door.
+- [CenterEngine t-3] stubbed: sign-in remainder, knowledge, personal, assist and sharing stay with TypeScript (state or model calls held by that engine).
+- [CenterEngine t-3] next: move them when the chat and the DuckDB stores are the Rust engine's.
+shipped: P-CENTER.2: 13 more requests in the front door; an import, save or restore of an agent keeps a hand edit; the Rust window says why a file did not open; a token-only clone address sends the token as the password.
+stubbed: 369 requests still answered by the TypeScript engine; group personal is on feat/personal-engine.
+next: the route group personal in Rust.

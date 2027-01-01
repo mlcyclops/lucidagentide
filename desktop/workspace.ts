@@ -182,13 +182,18 @@ export interface Login { user: string; password: string }
 /** What a clone authenticates with: a token (typed, saved or from the environment), or the login of the address. */
 export type CloneAuth = string | Login;
 
+/** The user name a token goes with: every host accepts it beside one. */
+const TOKEN_USER = "x-access-token";
+
 /** True for a user name that is itself a token, which an address carries without a password. */
 function isTokenName(user: string): boolean {
   return /^(?:gh[pousr]_|github_pat_|glpat-)/.test(user) || user.length >= 40;
 }
 
 /** An http(s) address without its user and password, which git never sees, and the login they held. A user name
- *  alone counts only when it is a token: Azure and Bitbucket put a plain user name in their clone address. Other
+ *  alone counts only when it is a token: Azure and Bitbucket put a plain user name in their clone address. Such a
+ *  token is sent like any other, as the password: GitHub and GitLab both document it so, and GitLab refuses a token
+ *  given as the user name. Other
  *  addresses come back as they are: ssh needs its user. */
 export function addressLogin(url: string): { url: string; login: Login | null } {
   const m = /^(https?:\/\/)([^/?#]*)@([^/?#@]*)([/?#].*)?$/i.exec(url);
@@ -199,12 +204,13 @@ export function addressLogin(url: string): { url: string; login: Login | null } 
   const colon = given.indexOf(":");
   const user = decode(colon < 0 ? given : given.slice(0, colon));
   const password = colon < 0 ? "" : decode(given.slice(colon + 1));
-  return { url: `${scheme}${host}${rest}`, login: password || isTokenName(user) ? { user, password } : null };
+  const login = password ? { user, password } : isTokenName(user) ? { user: TOKEN_USER, password: user } : null;
+  return { url: `${scheme}${host}${rest}`, login };
 }
 
-/** The Basic credential. A token goes with a user name every host accepts beside one. */
+/** The Basic credential. */
 function basicOf(auth: CloneAuth): string {
-  return Buffer.from(typeof auth === "string" ? `x-access-token:${auth}` : `${auth.user}:${auth.password}`).toString("base64");
+  return Buffer.from(typeof auth === "string" ? `${TOKEN_USER}:${auth}` : `${auth.user}:${auth.password}`).toString("base64");
 }
 /** The parts of `auth` that no message may show. */
 function secretsOf(auth: CloneAuth): string[] {

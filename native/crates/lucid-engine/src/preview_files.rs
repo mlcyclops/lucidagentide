@@ -223,7 +223,7 @@ fn probe_file(target: &str) -> Value {
 }
 
 /// Where a loopback address listens, or `None` for any other host.
-fn loopback(url: &Url) -> Option<Vec<SocketAddr>> {
+pub(crate) fn loopback(url: &Url) -> Option<Vec<SocketAddr>> {
     let port = url.port_or_known_default()?;
     let addresses: &[IpAddr] = match url.host()? {
         Host::Domain("localhost") => &[

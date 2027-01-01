@@ -181,7 +181,8 @@ describe.skipIf(process.platform === "win32" || !Bun.which("git"))("a clone", ()
   test.each([
     ["me:made-up-pass", "me:made-up-pass"],
     ["deploy-1:made%40up", "deploy-1:made@up"],
-    ["ghp_madeup1234", "ghp_madeup1234:"],
+    ["ghp_madeup1234", "x-access-token:ghp_madeup1234"],
+    ["glpat-madeup1234:", "x-access-token:glpat-madeup1234"],
     ["org-name", null],
   ])("sends the login %s of an address as given and keeps it from git's config", async (login, pair) => {
     rmSync(env.LOG!, { force: true });
