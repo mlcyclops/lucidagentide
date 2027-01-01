@@ -918,6 +918,21 @@ class Backend {
   /** omp is about to be used: have it ready, with the session open. */
   async needed(): Promise<void> { if (this.idle) await this.ensureSession(); }
 
+  /** omp's mode for the next new session: it stands in for one that had it. */
+  private modeNext = "";
+  private async applyModeNext(): Promise<void> {
+    const mode = this.modeNext, sessionId = this.sessionId;
+    this.modeNext = "";
+    if (!mode || mode === this.currentModeId) return;
+    try {
+      await this.acp!.request("session/set_mode", { sessionId, modeId: mode }, { timeoutMs: SESSION_MS });
+      this.currentModeId = mode;
+    } catch (e) {
+      this.permissionMode = "ask"; // never wider than it was
+      this.tellNext(`The mode ${mode} could not be set again (${errText(e)}). The agent asks before each tool: choose the mode again.`);
+    }
+  }
+
   /** Shows `text` with the next turn, once. */
   tellNext(text: string): void { this.lostNote ||= text; }
 
@@ -1037,6 +1052,7 @@ class Backend {
       if (this.asleep !== was) return;
       this.asleep = null;
       this.sessionId = null;
+      this.modeNext = this.currentModeId = was.mode;
       this.memoryRecallDelivered = false;
       this.lostNote = "The earlier conversation could not be opened again after an idle time. This message starts a new chat session; the agent does not know what was said before.";
       this.recordRecovery("session-unrecoverable", "not-recovered",
@@ -1990,6 +2006,8 @@ class Backend {
         this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
         if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
+        await this.applyModeNext();
+        current();
         if (!this.idle) await sleep(350); // let available_commands_update arrive
         current();
         this.syncModelEnv();
@@ -2143,6 +2161,7 @@ class Backend {
   }
   /** Switch the ACP session mode via session/set_mode (canonical; emits current_mode_update). */
   async setMode(modeId: string): Promise<{ available: any[]; current: string }> {
+    this.modeNext = "";
     await this.ensureSession();
     await this.acp!.request("session/set_mode", { sessionId: this.sessionId, modeId }).catch((e: unknown) => { throw new NotTaken(e); });
     this.currentModeId = modeId;
@@ -2540,7 +2559,7 @@ class Backend {
     await this.stopGoalForSwitch();
     this.clearTurnRecovery();
     this.leftByRestart = false;
-    this.lostNote = ""; // it was about the session that is left
+    this.lostNote = this.modeNext = ""; // it was about the session that is left
     const { asleep, restarts } = this;
     this.asleep = null; // omp need not open the session that is left
     try { await this.start(); }
@@ -2566,7 +2585,7 @@ class Backend {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
     this.leftByRestart = false;
-    this.lostNote = "";
+    this.lostNote = this.modeNext = "";
     const { asleep, restarts } = this;
     this.asleep = null;
     try { await this.start(); }
@@ -2610,13 +2629,14 @@ class Backend {
   }
 
   /** dev.ts, at the start: the Rust engine had the chat and ended its agent. The session it had opens here at the next
-   *  need, as after an idle stop, in the mode the composer shows. Full auto is restored from the settings. */
-  takeOver(id: string, uiMode: UiMode): void {
+   *  need, as after an idle stop, in the mode the composer shows; without one the next new session gets the mode. Full auto is restored from the settings. */
+  takeOver(id: string | null, uiMode: UiMode): void {
     const mode = normalizeUiMode(uiMode, BUILD_INFO.creatorBuild), posture = uiModePosture(mode);
     this.creatorModeActive = mode === "creator";
     this.permissionMode = posture.permissionMode;
     this.sessionId = id;
     this.currentModeId = posture.ompMode;
+    if (!id) { this.modeNext = posture.ompMode; return; }
     this.asleep = { id, mode: posture.ompMode, selected: {} };
     this.promptedIn = { acp: null, session: id };
     this.restartWhy = "because another part of LUCID runs the chat now";
@@ -3000,6 +3020,7 @@ class Backend {
     // P-GOAL.13 (ADR-0067): the loop's exec policy is the per-command-type DIAL, clamped by the managed
     // loop ceiling (ADR-0068, tighten-only). A row the user did not set stands at DIAL_DEFAULT (goal_dial.ts).
     // P-AUTO.FULL2 (ADR-0865): a goal started in full auto runs in full auto; the organization's ceiling still caps it.
+    try { await this.elsewhere?.askFullAuto(); } catch (e) { console.warn(`[goal] the chat did not say its mode: ${errText(e)}`); }
     this.loopDial = this.dialFrom(this.fullAuto ? Object.fromEntries(DIAL_TYPES.map((row) => [row, "T4"])) : opts.dial ?? {});
     this.loopBlocks = []; this.loopIter = 0; this.loopHostCalls.clear();
     // P-GOAL.3/4: durable on-disk memory (best-effort). `resume` continues an existing loop-memory file

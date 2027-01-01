@@ -2062,6 +2062,7 @@ impl Running {
                 ..Told::default()
             },
             internal_token: Some(TOKEN.to_owned()),
+            chat: Arc::default(),
         };
         let command = EngineCommand {
             program: "bun".into(),

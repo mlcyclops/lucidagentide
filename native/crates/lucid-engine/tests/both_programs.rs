@@ -1,19 +1,19 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The built engine with the TypeScript engine behind it and a real omp in the real sandbox of this machine:
-//! `real_chat_contained.ts`.
+//! The built engine with the TypeScript engine behind it: a real omp in the real sandbox of this machine
+//! (`real_chat_contained.ts`), and the chat that changes its owner and goes on (`real_chat_shared.ts --switch`).
 //!
 //! Needs a Bun on PATH, the repo's `node_modules` and the network; on Linux a bubblewrap that works; on Windows the helper
 //! in `bin`, its loopback exemption and `SCANNER_PYTHON`. Without one of them it says so and passes, except with
 //! `LUCID_BOTH_PROGRAMS` set, where it fails.
 #![cfg(any(target_os = "linux", windows))]
 
+use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 const CHECKOUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/real_chat_contained.ts");
 
 fn works(program: &str, args: &[&str]) -> bool {
     let mut command = Command::new(program);
@@ -45,20 +45,44 @@ fn missing() -> Option<&'static str> {
     (!sandbox).then_some("no bubblewrap that works")
 }
 
-#[test]
-fn a_real_omp_works_for_the_chat_inside_the_sandbox() {
+/// `before`: what the script is started with.
+fn run(before: &[&str], script: &str, more: &[&str]) {
     if let Some(why) = missing() {
         assert!(
             std::env::var_os("LUCID_BOTH_PROGRAMS").is_none(),
             "{why}, and with LUCID_BOTH_PROGRAMS nothing may be left out"
         );
-        println!("not run: {why}");
+        writeln!(std::io::stderr(), "not run: {why}").expect("stderr");
         return;
     }
-    let status = Command::new("bun")
-        .args([SCRIPT, env!("CARGO_BIN_EXE_lucid-engine-rs")])
+    let script = format!("{}/tests/{script}", env!("CARGO_MANIFEST_DIR"));
+    let start = [before, &["bun"]].concat();
+    let status = Command::new(start[0])
+        .args(&start[1..])
+        .args([&script, env!("CARGO_BIN_EXE_lucid-engine-rs")])
+        .args(more)
         .current_dir(CHECKOUT)
         .status()
-        .expect("bun starts");
-    assert!(status.success(), "{SCRIPT} ended with {status}");
+        .expect("it starts");
+    assert!(status.success(), "{script} ended with {status}");
+}
+
+#[test]
+fn a_real_omp_works_for_the_chat_inside_the_sandbox() {
+    run(&[], "real_chat_contained.ts", &[]);
+}
+
+/// With stand-ins for omp and the sandbox, and in a network of its own: that is a matter of Linux.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_chat_goes_on_when_its_owner_changes() {
+    let alone = [
+        "unshare",
+        "-rn",
+        "sh",
+        "-c",
+        "ip link set lo up && exec \"$@\"",
+        "sh",
+    ];
+    run(&alone, "real_chat_shared.ts", &["--switch"]);
 }

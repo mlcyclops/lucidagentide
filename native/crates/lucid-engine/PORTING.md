@@ -595,7 +595,7 @@ holds the agent's token; it comes here as a `decide` among the events of the tur
 answer back. That is no when the turn ends, the agent gives the call up, or no turn asks for events any more.
 
 `src/chat/link.rs` keeps the two engines at one answer to "which session is open" (`desktop/outside_chat.ts`, blob
-`bf27bd81918182ec59f7fe01204a2e09b7a1308b`, is the other end). The chat tells its session, its turn and its model over
+`8b368aa2b5ede4e0c78e41d6a25744399db42471`, is the other end). The chat tells its session, its turn and its model over
 `/internal/chat/sync` and gets back what the TypeScript engine wants of it: a restart, a restart that keeps the
 session, a new session, no start while the folder changes, a note. So the settings, the skills and the history ask one
 owner, whoever it is. `/api/session/archive` refuses a session that the Rust chat has open.

@@ -253,6 +253,46 @@ async function leaveNote(text: string): Promise<void> {
   await data("POST", "/api/collab/relay/serve", { enabled: false });
 }
 
+async function give(door: Door, owner: Owner): Promise<void> {
+  await L.give(door, { chat: owner });
+  // Only an answer of the engine has a date.
+  await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
+  await until("the engine", async () => (await L.ask("GET", "/api/health")).ok);
+}
+
+const composer = async (): Promise<string> => (await data<{ ui: string }>("GET", "/api/modes")).ui;
+
+/** What the owner that comes cannot read from a turn: there was none, or the session is not there any more. */
+async function quiet(door: Door): Promise<void> {
+  const { sessionId } = await busy();
+  for (const owner of ["typescript", "rust", "typescript", "rust"] satisfies Owner[]) {
+    await give(door, owner);
+    const now = [(await busy()).sessionId, await composer()];
+    check(`${owner}: the session and the composer stay without a turn`, Bun.deepEquals(now, [sessionId, "ask"]), now);
+  }
+  for (const [from, to] of [["rust", "typescript"], ["typescript", "rust"]] satisfies [Owner, Owner][]) {
+    for (const ui of ["ask", "plan"]) {
+      await give(door, from);
+      await data("POST", "/api/newSession", {});
+      await data("POST", "/api/uimode", { uiMode: ui });
+      await give(door, to);
+      check(`${to}: a new chat without a message stays in ${ui} mode`, (await composer()) === ui, await composer());
+      const turn = await run("/api/chat", { text: "hello" });
+      check(`${to}: and its first message is answered in it`, turn.at(-1)?.type === "done" && turn.some((e) => e.type === "token") && (await composer()) === ui, turn);
+    }
+    await give(door, from);
+    await data("POST", "/api/uimode", { uiMode: "ask" });
+    await run("/api/chat", { text: "hello" });
+    const steps = readFileSync(join(L.root, "steps.json"), "utf8");
+    writeFileSync(join(L.root, "steps.json"), JSON.stringify({ ...JSON.parse(steps), load: "gone" }));
+    await give(door, to);
+    const turn = await run("/api/chat", { text: "hello" });
+    writeFileSync(join(L.root, "steps.json"), steps);
+    check(`${to}: a session that is gone is told`, turn.some((e) => /^(note|health)$/.test(e.type) && /could not be (loaded|opened)/.test(`${e.text ?? e.reason}`)) && turn.some((e) => e.type === "token"), turn);
+    check(`${to}: and the mode is no wider`, (await composer()) === "ask", await composer());
+  }
+}
+
 /** The session goes on with the other owner, in the mode of the composer, and the agent of the one before is gone. */
 async function switchTo(door: Door, owner: Owner, waiting = ""): Promise<void> {
   const before = await busy();
@@ -267,13 +307,10 @@ async function switchTo(door: Door, owner: Owner, waiting = ""): Promise<void> {
   // The engine that comes has no list of models of its own.
   for (const known of new Bun.Glob("**/omp-catalog.json").scanSync({ cwd: L.root, dot: true })) rmSync(join(L.root, known));
   writeFileSync(trace, "");
-  await L.give(door, { chat: owner });
-  // Only an answer of the engine has a date.
-  await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
-  await until("the engine", async () => (await L.ask("GET", "/api/health")).ok);
+  await give(door, owner);
   if (!before.sessionId) return;
   check(`${owner}: the session is the one of before`, (await busy()).sessionId === before.sessionId, [before, await busy()]);
-  check(`${owner}: the composer is as before`, (await data<{ ui: string }>("GET", "/api/modes")).ui === "ask");
+  check(`${owner}: the composer is as before`, (await composer()) === "ask");
   if (agent) await until("the agent of before to be gone", async () => { try { process.kill(agent, 0); return false; } catch { return true; } });
   const turn = await run("/api/chat", { text: "hello" });
   check(`${owner}: the next message is answered`, turn.at(-1)?.type === "done" && turn.some((e) => e.type === "token") && !turn.some((e) => e.type === "error"), turn);
@@ -300,6 +337,7 @@ await L.run(async () => {
   }
   await switchTo(door, "typescript", "keep the old name");
   await switchTo(door, "rust", "and the old color");
+  await quiet(door);
   const [theirs, ours] = [all.typescript!, all.rust!];
   if (process.argv.includes("--show")) console.log(JSON.stringify(theirs, null, 1));
   const wrong = Object.keys(theirs).filter((what) => !Bun.deepEquals(theirs[what], ours[what]));

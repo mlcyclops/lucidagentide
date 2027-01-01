@@ -19,12 +19,13 @@ use super::routes::ChatGroup;
 use crate::internal::{OpenChat, WaitingNote};
 use crate::log::log;
 use crate::owners::OwnerTable;
+use crate::start_line::LeftChat;
 
 /// For the engine to say which session it has. Without it the chat begins anew.
 const SAYS: Duration = Duration::from_secs(2);
 
 /// For the user, when it did not.
-const LOST: &str = "Another part of LUCID runs the chat now and could not take over what was open before, nor a message that still waited for the agent. This message starts a new chat session.";
+const LOST: &str = "Another part of LUCID runs the chat now and could not take over what was open before, nor a message that still waited for the agent. This message starts a new chat session, and the agent asks before each tool: choose the mode again.";
 
 const NOTE_LOST: &str = "A message that waited for the agent was lost when another part of LUCID took over the chat. Send it again.";
 
@@ -82,10 +83,8 @@ impl ChatGroup {
         };
         match before {
             Whose::Ours if !ours => self.leave(),
-            Whose::Theirs(open) if ours => {
-                self.come(open);
-            }
-            Whose::Unsaid if ours => self.come(None).tell_next(LOST),
+            Whose::Theirs(open) if ours => self.come(open),
+            Whose::Unsaid if ours => self.come(None),
             _ => {}
         }
     }
@@ -98,16 +97,26 @@ impl ChatGroup {
         self.host.unlink();
         let session = chat.hand_over();
         self.hand_notes(&chat);
+        let mode = self.host.lists().ui();
+        // The mode goes over without a session too, and one that does not get there is told to the user.
+        *locked(&self.left) = Some(LeftChat {
+            mode,
+            session: session.is_some() || chat.session().is_some(),
+        });
         let Some(session) = session else {
             log(format_args!("chat: there is no session to hand over"));
             return;
         };
+        let launcher = &self.host.launcher;
+        let folder = launcher.chosen_folder();
+        let folder = folder.unwrap_or_else(|| launcher.last().0);
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let last = LastSession {
             session,
-            cwd: self.host.launcher.last().0.to_string_lossy().into_owned(),
+            // No agent may have started here since the session came.
+            cwd: folder.to_string_lossy().into_owned(),
             at: now.unwrap_or_default().as_secs_f64() * 1000.0,
-            handed_over: Some(self.host.lists().ui().to_owned()),
+            handed_over: Some(mode.to_owned()),
         };
         if !write_last_session(&self.files.last_session, &last) {
             log(format_args!("chat: the session could not be handed over"));
@@ -128,7 +137,8 @@ impl ChatGroup {
     }
 
     /// The session is the one the other engine had, or the one this program handed over to an engine that never came.
-    fn come(&self, open: Option<OpenChat>) -> Chat {
+    fn come(&self, open: Option<OpenChat>) {
+        *locked(&self.left) = None;
         let mut slot = locked(&self.open);
         *self.host.lists() = Lists::default();
         let chat = self.begin();
@@ -146,18 +156,27 @@ impl ChatGroup {
             let last = read_last_session(&self.files.last_session)?;
             Some((last.session, last.handed_over?))
         };
-        let of = open
-            .filter(|open| open.stored)
-            .and_then(|open| Some((open.session_id?, open.ui)))
-            .or_else(left);
-        if let Some((session, ui)) = of {
+        let of = match open {
+            Some(open) => {
+                let stored = open.session_id.filter(|_| open.stored);
+                Some((stored.unwrap_or_default(), open.ui))
+            }
+            None => left(),
+        };
+        // Nobody knows which mode it was: the narrowest one a message can go to.
+        let (session, ui) = of.unwrap_or_else(|| {
+            chat.tell_next(LOST);
+            (String::new(), "ask".to_owned())
+        });
+        self.host.lists().goes_on(&session, &ui);
+        if session.is_empty() {
+            chat.stand_in();
+        } else {
             log(format_args!(
                 "chat: goes on with the session of the other engine"
             ));
-            self.host.lists().goes_on(&session, &ui);
             chat.take_over(&session);
         }
-        *slot = Some(chat.clone());
-        chat
+        *slot = Some(chat);
     }
 }

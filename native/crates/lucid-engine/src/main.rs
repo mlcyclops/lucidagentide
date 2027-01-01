@@ -360,6 +360,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 nonce,
                 told,
                 internal_token: Some(internal),
+                chat: (agent.as_ref()).map_or_else(Arc::default, |StopChat(chat)| chat.left()),
             };
             let sockets = SocketFolder::new(&folder, port)?;
             let ended = supervise(

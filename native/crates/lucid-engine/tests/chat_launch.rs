@@ -75,6 +75,8 @@ struct Calls {
     done: Vec<Value>,
     /// Why it says the agent must stay.
     needed: Option<&'static str>,
+    /// It keeps the question open, as the real one does for 20 seconds.
+    patient: bool,
 }
 
 async fn helper(
@@ -113,7 +115,7 @@ async fn helper(
                 json!({ "events": std::mem::take(&mut calls.lock().expect("not poisoned").events) })
             }
             "/internal/chat/sync" => {
-                let wants = {
+                let (wants, patient) = {
                     let mut calls = calls.lock().expect("not poisoned");
                     let done = body["done"].as_array().expect("a list").clone();
                     calls
@@ -121,9 +123,10 @@ async fn helper(
                         .retain(|want| done.iter().all(|d| d["n"] != want["n"]));
                     calls.done.extend(done);
                     calls.state = body["state"].clone();
-                    calls.wants.clone()
+                    (calls.wants.clone(), calls.patient)
                 };
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                let open = if patient { 20_000 } else { 20 };
+                tokio::time::sleep(Duration::from_millis(open)).await;
                 json!({ "from": "one", "wants": wants })
             }
             "/internal/chat/needed" => {
@@ -606,6 +609,38 @@ async fn plan_mode_and_the_model_hold_in_the_next_omp_or_no_message_goes_there()
     }
 }
 
+/// A menu can have the agent find out that its conversation is gone, long before the next message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_that_is_gone_is_told_with_the_next_message_and_its_mode_stays() {
+    let mut bench = Bench::with(&json!({}), None, with_modes(&json!([])));
+    let addr = front(&mut bench).await;
+    tell(addr, "hello").await;
+    let plan = ask(addr, "/api/uimode", json!({ "uiMode": "plan" })).await;
+    assert_eq!(plan["data"]["ui"], "plan", "{plan}");
+    let mut script = with_modes(&json!([]));
+    script["chat"] = json!(true);
+    script["load"] = json!("gone");
+    fs::write(bench.root().join("steps.json"), script.to_string()).expect("written");
+    ask(addr, "/api/config/refresh", json!({})).await;
+    ask(addr, "/api/config?fresh=1", json!({})).await;
+    let opened = bench
+        .sent()
+        .iter()
+        .filter(|(m, _)| m == "session/new")
+        .count();
+    assert_eq!(opened, 2, "the menu opened another");
+    let state = ask(addr, "/api/modes", Value::Null).await;
+    assert_eq!(
+        state["data"]["ui"], "plan",
+        "never wider by itself: {state}"
+    );
+    let gone = "could not be loaded";
+    let said = tell(addr, "hello").await;
+    assert!(said.contains(gone) && said.contains("good day"), "{said}");
+    let said = tell(addr, "hello").await;
+    assert!(!said.contains(gone), "once: {said}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn full_auto_needs_the_risk_accepted_and_an_organization_that_allows_it() {
     let mut bench = Bench::with(&json!({}), None, with_modes(&json!([])));
@@ -1072,17 +1107,60 @@ async fn full_auto_asks_nothing_unless_a_guest_speaks_and_may_not() {
     let window = tell(addr, "run").await;
     assert!(!window.contains(r#""type":"permission""#), "{window}");
     assert_eq!(bench.replies(), [outcome("allow_once")]);
-    let guest = json!({ "text": "run", "from": "Ann" });
-    let (mut window, asked) = card(addr, "/api/chat", &guest).await;
-    assert!(choose(addr, &asked, "exec:deny").await);
-    to_the_end(&mut window).await;
+    // Whatever a guest is called: what one language takes for a blank is a letter to the other.
+    let names = ["Ann", "\u{85}", "\u{feff}", " ", ""];
+    for name in names {
+        let guest = json!({ "text": "run", "from": name });
+        let (mut window, asked) = card(addr, "/api/chat", &guest).await;
+        assert!(choose(addr, &asked, "exec:deny").await, "{name:?}");
+        to_the_end(&mut window).await;
+    }
     tell(addr, "run").await;
-    let all = [
-        outcome("allow_once"),
-        outcome("reject_once"),
-        outcome("allow_once"),
-    ];
-    assert_eq!(bench.replies(), all, "the guest's turn only");
+    let mut all = vec![outcome("allow_once")];
+    all.extend(names.map(|_| outcome("reject_once")));
+    all.push(outcome("allow_once"));
+    assert_eq!(bench.replies(), all, "the guest's turns only");
+}
+
+/// What the agent may do is not the agent's to change: a person is asked where other calls just run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_settings_asks_in_every_mode_and_full_auto_refuses_it() {
+    let stored = json!({ "fleetAutoRiskAcceptedAt": 1 });
+    let write = |path: &str| {
+        let input = json!({ "path": path, "content": "{}" });
+        json!([
+            { "update": { "sessionUpdate": "tool_call", "toolCallId": "w1", "name": "write", "kind": "edit",
+                "title": "write", "status": "pending", "rawInput": input } },
+            { "permission": { "toolCallId": "w1", "title": "write", "kind": "edit", "rawInput": input } },
+        ])
+    };
+    let mut steps = that_asks("echo '{}' > ~/.omp/lucid-exec.json");
+    steps["prompts"]["own"] = write("~/.omp/lucid-exec.json");
+    steps["prompts"]["other"] = write("notes.json");
+    for key in ["models", "modes"] {
+        steps[key] = with_modes(&json!([]))[key].clone();
+    }
+    let mut bench = Bench::with(&stored, None, steps);
+    let addr = front(&mut bench).await;
+    ask(addr, "/api/uimode", json!({ "uiMode": "agent" })).await;
+    let window = tell(addr, "other").await;
+    assert!(!window.contains(r#""type":"permission""#), "{window}");
+    for text in ["own", "run"] {
+        let (mut window, asked) = card(addr, "/api/chat", &json!({ "text": text })).await;
+        let no = asked["options"].as_array().and_then(|all| all.last());
+        let no = no.and_then(|o| o["optionId"].as_str()).unwrap_or_default();
+        assert!(choose(addr, &asked, no).await, "{asked}");
+        to_the_end(&mut window).await;
+    }
+    let before = bench.replies().len();
+    ask(addr, "/api/uimode", json!({ "uiMode": "auto" })).await;
+    for text in ["own", "run"] {
+        let window = tell(addr, text).await;
+        assert!(!window.contains(r#""type":"permission""#), "{window}");
+    }
+    let refused = bench.replies().split_off(before);
+    let nothing = json!({ "outcome": "cancelled" });
+    assert_eq!(refused, [nothing.clone(), nothing]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1113,6 +1191,98 @@ async fn a_guests_words_that_open_the_users_next_message_are_still_a_guests() {
     to_the_end(&mut window).await;
     let window = tell(addr, "run").await;
     assert!(!window.contains(r#""type":"permission""#), "{window}");
+}
+
+/// A goal runs in the other engine and takes its dial from what it knows of this chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_other_engine_hears_at_once_that_full_auto_went_on_or_off() {
+    let stored = json!({ "fleetAutoRiskAcceptedAt": 1 });
+    let mut bench = Bench::with(&stored, None, with_modes(&json!([])));
+    let addr = front(&mut bench).await;
+    tell(addr, "hello").await;
+    let calls = Arc::clone(&bench.calls);
+    calls.lock().expect("not poisoned").patient = true;
+    for (mode, on) in [
+        ("auto", true),
+        ("agent", false),
+        ("auto", true),
+        ("ask", false),
+    ] {
+        let began = Instant::now();
+        let now = ask(
+            addr,
+            "/api/uimode",
+            json!({ "uiMode": mode, "acceptRisk": true }),
+        )
+        .await;
+        assert_eq!(now["data"]["ui"], mode, "{now}");
+        soon("the other engine to know it", async {
+            while calls.lock().expect("not poisoned").state["fullAuto"] != on {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(began.elapsed() < Duration::from_secs(5), "{mode}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guests_words_in_a_goal_get_the_dial_of_guests() {
+    let stored = json!({ "guestFullAuto": false });
+    let mut bench = Bench::with(&stored, None, that_asks("npm install x"));
+    let addr = front(&mut bench).await;
+    let calls = Arc::clone(&bench.calls);
+    let come = |event: Value| calls.lock().expect("not poisoned").events.extend([event]);
+    let goal = json!({
+        "id": "g1", "own": true, "unattended": true, "fullAuto": false,
+        "dial": { "shell": "T4" }, "guestDial": { "shell": "T0" },
+    });
+    let mut window = Conn::open(addr).await;
+    let wait = json!({ "text": "wait", "goal": goal });
+    window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
+    soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    come(a_command("c1"));
+    let told = bench.calls("/internal/chat/answer", 1).await;
+    assert_eq!(told[0]["allow"], true, "the goal's own: {told:?}");
+
+    let note = json!({ "target": "master", "text": "and that", "guest": true });
+    ask(addr, "/api/interject", note).await;
+    let token = bench.agent_token().await;
+    let mut agent = Conn::open(addr).await;
+    let fetch = format!(
+        "GET /api/interject/pending?target=master&t={token} HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+    );
+    assert_eq!(agent.ask(fetch).await.0, 200);
+    come(a_command("c2"));
+    let told = bench.calls("/internal/chat/answer", 2).await;
+    assert_eq!(told[1]["allow"], false, "a guest's: {told:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_goal_without_a_person_waits_for_nobody() {
+    let mut steps = that_asks("npm install x");
+    // A call without a name is for a person, whatever the dial says.
+    steps["prompts"]["nameless"] = json!([{ "permission": {
+        "toolCallId": "c9", "kind": "execute", "rawInput": { "command": "npm install x" } } }]);
+    let mut bench = Bench::with(&json!({}), None, steps);
+    let addr = front(&mut bench).await;
+    let nameless = |unattended: bool| {
+        json!({ "text": "nameless", "goal": {
+            "id": "g1", "own": true, "unattended": unattended, "fullAuto": false,
+            "dial": { "shell": "T4" }, "guestDial": {},
+        } })
+    };
+    let mut window = Conn::open(addr).await;
+    window
+        .send(post(addr, "/api/chat", TOKEN, &nameless(true)))
+        .await;
+    to_the_end(&mut window).await;
+    assert_eq!(bench.replies().len(), 1, "answered without a person");
+    assert_ne!(bench.replies()[0], outcome("allow_once"));
+    let (mut window, asked) = card(addr, "/api/chat", &nameless(false)).await;
+    assert_eq!(asked["detail"], "npm install x", "{asked}");
+    ask(addr, "/api/chat/cancel", json!({})).await;
+    to_the_end(&mut window).await;
 }
 
 /// Has the agent ask for `npm install x`, which LUCID allows by itself in full auto.
@@ -1449,7 +1619,6 @@ async fn an_agent_nobody_needs_ends_and_the_next_message_goes_on_in_its_session(
     let idle = Duration::from_millis(400);
     let steps = json!({ "prompts": { "hello": [{ "chunk": "good day" }] } });
     let mut bench = Bench::resting(&json!({}), None, steps, idle);
-    bench.calls.lock().expect("not poisoned").needed = Some("a guest may drive");
     let addr = front(&mut bench).await;
     let hello = json!({ "text": "hello" });
     let mut window = Conn::open(addr).await;
@@ -1488,9 +1657,6 @@ async fn an_agent_nobody_needs_ends_and_the_next_message_goes_on_in_its_session(
     let pid = agents(&bench)[0];
     let runs = || Path::new(&format!("/proc/{pid}")).exists() || !cfg!(target_os = "linux");
     rest(&[]).await;
-    assert!(runs(), "a guest may drive");
-    bench.calls.lock().expect("not poisoned").needed = None;
-    rest(&[]).await;
     assert!(runs(), "the session has no file");
     let message = |role: &str| json!({ "type": "message", "message": { "role": role } });
     fs::write(&written, message("user").to_string()).expect("written");
@@ -1499,6 +1665,11 @@ async fn an_agent_nobody_needs_ends_and_the_next_message_goes_on_in_its_session(
     fs::write(&written, message("assistant").to_string()).expect("written");
     rest(&["1 background job runs (bash)"]).await;
     assert!(runs(), "a job of its own");
+    let needed = |why| bench.calls.lock().expect("not poisoned").needed = why;
+    needed(Some("a guest may drive"));
+    rest(&[]).await;
+    assert!(runs(), "a guest may drive, and nothing else keeps it");
+    needed(None);
     soon("the end of the agent", async {
         while runs() && cfg!(target_os = "linux") {
             // Refused once it is gone or asked again.

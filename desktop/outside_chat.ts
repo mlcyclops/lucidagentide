@@ -128,6 +128,13 @@ export class OutsideChat {
     return data?.running === true;
   }
 
+  /** Whether full auto is on there, asked and not remembered. Not known: it is not. */
+  async askFullAuto(): Promise<void> {
+    this.now = { ...this.now, fullAuto: false };
+    const { data } = await (await this.send("/api/modes")).json() as { data?: { ui?: unknown } | null };
+    this.now = { ...this.now, fullAuto: data?.ui === "auto" };
+  }
+
   /** What the agent there offers (omp's `configOptions`) and what of it is chosen, as known now: no agent starts for it. */
   async options(): Promise<unknown[]> {
     const { data } = await (await this.send("/api/config")).json() as { data?: unknown };

@@ -22,6 +22,7 @@ use super::stream::Lines;
 use crate::internal::ChatAsk;
 use crate::local::Asker;
 use crate::log::log;
+use crate::start_line::LeftChat;
 
 /// Images of one message.
 const IMAGES: usize = 6;
@@ -140,6 +141,8 @@ pub struct ChatGroup {
     pub(super) asker: Asker,
     /// The session of the run before this one.
     pub(super) previous: Mutex<Value>,
+    /// What the next TypeScript engine is told of the chat it gets.
+    pub(super) left: Arc<Mutex<Option<LeftChat>>>,
 }
 
 impl fmt::Debug for ChatGroup {
@@ -158,9 +161,15 @@ impl ChatGroup {
             files,
             whose: Mutex::default(),
             previous: Mutex::default(),
+            left: Arc::default(),
             ui_token,
             asker: Asker::default(),
         }
+    }
+
+    /// What an engine that gets the chat from this one is told of it.
+    pub fn left(&self) -> Arc<Mutex<Option<LeftChat>>> {
+        Arc::clone(&self.left)
     }
 
     /// The chat, which begins with the first use.
@@ -343,11 +352,8 @@ impl ChatGroup {
             return Answer::refused(StatusCode::BAD_REQUEST, "requestId must be a string");
         };
         let blocks = images(body.remove("images"));
-        // Who speaks over the edit link of a shared session.
-        let guest = body
-            .get("from")
-            .and_then(Value::as_str)
-            .is_some_and(|name| !name.trim().is_empty());
+        // Only a message over the edit link of a shared session carries a name, whatever the guest made of it.
+        let guest = body.contains_key("from");
         // Its files, its account and the note on who watches are the TypeScript engine's.
         let ask = match self.host.ask(&body) {
             Ok(ChatAsk::Ready {

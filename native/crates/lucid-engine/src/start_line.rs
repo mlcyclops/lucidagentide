@@ -9,6 +9,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, BufRead};
 use std::path::Path;
+use std::sync::PoisonError;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -36,6 +37,16 @@ pub struct Told {
     pub credentials: BTreeMap<String, String>,
     /// omp stops after this time without use, in milliseconds. `None`: [`IDLE_STOP_MS`].
     pub omp_idle_ms: Option<u32>,
+}
+
+/// What this program's chat left to the TypeScript engine, which has it from now on.
+#[derive(Debug, Clone, Serialize)]
+#[expect(clippy::exhaustive_structs, reason = "the fields of the line")]
+pub struct LeftChat {
+    /// What the composer was set to.
+    pub mode: &'static str,
+    /// Whether there was a conversation.
+    pub session: bool,
 }
 
 /// Nothing of it is ever printed.
@@ -181,6 +192,8 @@ struct Line<'a> {
     whisper_idle_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     internal_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat: Option<LeftChat>,
     owners: BTreeMap<&'a str, Owner>,
 }
 
@@ -204,6 +217,9 @@ pub(crate) fn write(
         omp_idle_ms: what.told.omp_idle_ms.unwrap_or(IDLE_STOP_MS),
         whisper_idle_ms: (!voice::owned(owners)).then_some(IDLE_STOP_MS),
         internal_token: what.internal_token.as_deref(),
+        chat: (what.chat.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
         owners: owners
             .groups()
             .map(|g| (g.name(), Group::owner(g)))
@@ -215,6 +231,8 @@ pub(crate) fn write(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
     const TABLE: &str = r#"{ "version": 1, "groups": [
@@ -242,6 +260,7 @@ mod tests {
                     "whisperIdleMs",
                     "internalToken",
                     "owners",
+                    "chat",
                 ];
                 if own.contains(&why) {
                     continue;
@@ -283,6 +302,7 @@ mod tests {
                 nonce: String::new(),
                 internal_token: field("internalToken").map(str::to_owned),
                 told: got,
+                chat: Arc::default(),
             };
             let table = OwnerTable::from_json(TABLE).expect("a table");
             let line = write(&what, socket, &Secret::given(secret), &table);
@@ -302,6 +322,7 @@ mod tests {
             nonce: String::new(),
             internal_token: None,
             told: Told::default(),
+            chat: Arc::default(),
         };
         for (owner, has) in [("typescript", true), ("rust", false)] {
             let table = OwnerTable::embedded()
@@ -312,6 +333,29 @@ mod tests {
             assert_eq!(line.get("whisperIdleMs").is_some(), has, "{owner}");
             assert_eq!(line["ompIdleMs"], IDLE_STOP_MS, "{owner}");
         }
+    }
+
+    #[test]
+    fn what_the_chat_left_is_told_as_the_cases_have_it() {
+        let cases = include_str!("../../../../desktop/engine_handoff_cases.json");
+        let left = LeftChat {
+            mode: "ask",
+            session: true,
+        };
+        let what = HandOver {
+            public_port: 1,
+            nonce: String::new(),
+            internal_token: None,
+            told: Told::default(),
+            chat: Arc::new(Mutex::new(Some(left))),
+        };
+        let table = OwnerTable::embedded();
+        let line = write(&what, Path::new("s"), &Secret::given("x"), &table).expect("a line");
+        let line: Value = serde_json::from_slice(&line).expect("JSON");
+        let cases: Value = serde_json::from_str(cases).expect("JSON");
+        let all = cases["cases"].as_array().expect("cases");
+        let told = all.iter().find(|c| c["accept"]["chat"].is_object());
+        assert_eq!(line["chat"], told.expect("a case")["accept"]["chat"]);
     }
 
     #[test]
@@ -348,6 +392,7 @@ mod tests {
             nonce: String::new(),
             told,
             internal_token: Some("SECRET".to_owned()),
+            chat: Arc::default(),
         };
         assert_eq!(format!("{what:?}"), "HandOver { .. }");
     }

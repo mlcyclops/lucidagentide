@@ -766,7 +766,7 @@ const HANDOFF = await takeHandoff().then(async (h) => {
     if (owns("settings") !== writesSettings()) throw new OwnersError(`the group "settings" and LUCID_SETTINGS_ROLE name two different writers of the settings file`);
     await takeGroups(engineDataDir(process.env), h.publicPort ?? 0, GROUP_LOCK_WAIT_MS); // held until this process ends
   }
-  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, internalToken: h.internalToken, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, internalToken: h.internalToken, chat: h.chat, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
 }, (e: unknown) => {
   console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
   process.exit(1);
@@ -2643,9 +2643,12 @@ const { handedOver, ...lastSession }: Partial<LastSession> = readLastSession(LAS
 const PREVIOUS_SESSION = lastSession.sessionId === undefined ? null : lastSession as LastSession;
 backend.configureRecovery({ persistSession: (sessionId) => { writeLastSession(LAST_SESSION_FILE, { sessionId, cwd: currentWorkspace(), at: Date.now() }); } });
 // The Rust engine had the chat until now and ended its agent: the same conversation goes on here, once.
-if (PREVIOUS_SESSION && handedOver !== undefined && !backend.elsewhere) {
-  writeLastSession(LAST_SESSION_FILE, PREVIOUS_SESSION);
-  if (PREVIOUS_SESSION.cwd === currentWorkspace()) backend.takeOver(PREVIOUS_SESSION.sessionId, normalizeUiMode(handedOver, BUILD.creatorBuild));
+if (!backend.elsewhere && (HANDOFF?.chat || handedOver !== undefined)) {
+  const session = handedOver !== undefined && PREVIOUS_SESSION?.cwd === currentWorkspace() ? PREVIOUS_SESSION.sessionId : null;
+  if (PREVIOUS_SESSION && handedOver !== undefined) writeLastSession(LAST_SESSION_FILE, PREVIOUS_SESSION);
+  // The mode stays as it was without a session too, so that nothing comes out wider than it went in.
+  backend.takeOver(session, normalizeUiMode(HANDOFF?.chat?.mode ?? handedOver, BUILD.creatorBuild));
+  if (!session && (HANDOFF?.chat?.session ?? true)) backend.tellNext("Another part of LUCID runs the chat now and could not take over the conversation. This message starts a new chat session; the agent does not know what was said before.");
 }
 /** Why omp must stay though Main does not use it. */
 function neededElsewhere(): string | null { return pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null; }

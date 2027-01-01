@@ -23,6 +23,7 @@ use lucid_base::build_flavor::{
 use lucid_base::version::APP_VERSION;
 use lucid_models::acp::{AcpClient, AcpError, RequestOpts};
 use lucid_session::turn_life::{Chat, Opened};
+use lucid_session::util::js_trim;
 use lucid_settings::change::Object;
 use serde_json::{Map, Value, json};
 
@@ -95,7 +96,7 @@ impl Lists {
         Value::Array(out)
     }
 
-    /// Another engine had `session` open, and the composer showed `ui`. Full auto stands in the settings.
+    /// Another engine had `session` open, or none when it is empty, and the composer showed `ui`. Full auto stands in the settings.
     pub(super) fn goes_on(&mut self, session: &str, ui: &str) {
         session.clone_into(&mut self.session);
         let plan = ui == "plan";
@@ -318,9 +319,10 @@ impl Host {
             lists.not_in_mode = None;
             before
         };
-        if how == Opened::New {
+        if how == Opened::New || (how == Opened::InPlace && model.is_empty()) {
             self.start_model(client, session);
-        } else {
+        }
+        if how != Opened::New {
             self.set_again(client, session, &shown, &model, &thinking);
         }
         self.keep();
@@ -588,7 +590,7 @@ impl Host {
         let full_auto = mode == UiMode::Agent
             && asked
                 .as_str()
-                .is_some_and(|m| m.trim().eq_ignore_ascii_case("auto"));
+                .is_some_and(|m| js_trim(m).eq_ignore_ascii_case("auto"));
         let values = self.launcher.values()?;
         if full_auto {
             if !self.launcher.full_auto_allowed() {
@@ -618,6 +620,8 @@ impl Host {
                 UiMode::Agent | UiMode::Plan => Chosen::Agent,
             };
         }
+        // A goal there goes by it, also when omp does not take the mode.
+        self.chat_changed();
         if let Err(e) = chat.in_session(|client, session| self.set_mode(client, session, to))? {
             return Err(not_taken(&e, self.mode_answer()?));
         }
@@ -629,6 +633,7 @@ impl Host {
                 }
             })?;
             self.lists().chosen = Chosen::FullAuto;
+            self.chat_changed();
         }
         self.mode_answer()
     }

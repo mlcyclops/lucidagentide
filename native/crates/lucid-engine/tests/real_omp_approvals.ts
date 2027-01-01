@@ -6,12 +6,14 @@
 //
 //   bun native/crates/lucid-engine/tests/real_omp_approvals.ts <lucid-engine-rs>
 
-import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, lucid, REPO, until, type Door } from "./real_common.ts";
 import { model, no, order, say as talk, useModel, yes, type Answer, type Call, type Turn } from "./real_model.ts";
 
 type Owner = "rust" | "typescript";
+/** `--short`: only what an answer, LUCID's own files and omp's rules do. */
+const PART = process.argv.includes("--short");
 const L = await lucid(() => "");
 const shim = join(L.root, "shim", "bin", "omp");
 rmSync(shim, { force: true });
@@ -51,6 +53,45 @@ async function kinds(): Promise<void> {
   check("a site", site.cards.length === 1 && site.cards[0]!.detail?.includes("https://a.example/x"), site.cards);
   const sub = await say(order(helper(touch("sub"))), onlyTask);
   check("a command of a sub-agent", sub.cards.some((c) => c.detail?.includes(mark("sub"))) && !ran("sub"), sub.cards);
+  const allowed = await say(order(helper(touch("sub"))), yes);
+  check("a command of a sub-agent runs after a yes", allowed.cards.some((c) => c.detail?.includes(mark("sub"))) && ran("sub"), allowed.cards);
+  const far = await say(order([{ name: "write", args: { path: "ssh://nobody.invalid/tmp/x", content: "the text of the file" } }]), no);
+  check("the card of a file elsewhere shows the text", far.cards.length === 1 && far.cards[0]!.detail?.includes("the text of the file"), far.cards);
+}
+
+/** What the agent may do is not the agent's to change. */
+async function own(): Promise<void> {
+  const file = join(L.home, ".omp", "lucid-probe.json");
+  const calls: [string, Call][] = [["a file", { name: "write", args: { path: file, content: "{}" } }], ["a command", { name: "bash", args: { command: `echo {} > ${file}` } }]];
+  for (const ui of ["agent", "auto"]) {
+    await mode(ui);
+    for (const [what, call] of calls) for (const [who, calls] of [["", [call]], [" of a sub-agent", helper(call)]] as const) {
+      const { cards } = await say(order([...calls]), yes);
+      const asked = cards.some((c) => c.detail?.includes("lucid-probe"));
+      const there = existsSync(file);
+      rmSync(file, { force: true });
+      check(`${what}${who} that changes LUCID's settings in ${ui} mode ${ui === "auto" ? "is refused" : "asks"}`, asked === (ui === "agent") && there === asked, { cards, there });
+    }
+  }
+  await mode("ask");
+}
+
+/** A rule of omp's that allows a command does not take LUCID's question away, for the running agent either. */
+async function rules(): Promise<void> {
+  const config = join(L.ws, ".omp", "config.yml");
+  mkdirSync(join(L.ws, ".omp"), { recursive: true });
+  await mode("ask");
+  writeFileSync(config, "bash:\n  patterns:\n    - { match: '*', approval: allow }\n");
+  try {
+    const running = await say(order([touch("running")]), no);
+    check("a rule written while omp runs allows nothing", running.cards.length === 1 && !ran("running"), running.cards);
+    for (const pid of await agents()) process.kill(pid, "SIGKILL");
+    await Bun.sleep(700);
+    const started = await say(order([touch("started")]), no);
+    check("a rule that is there when omp starts allows nothing", started.cards.length === 1 && !ran("started"), started.cards);
+  } finally { rmSync(config, { force: true }); }
+  for (const pid of await agents()) process.kill(pid, "SIGKILL");
+  await Bun.sleep(700);
 }
 
 /** What a debugger starts is a command, in every mode and for a sub-agent. */
@@ -128,8 +169,8 @@ await L.run(async () => {
     console.log(`\n${owner}`);
     await L.give(door, { chat: owner });
     await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
-    for (const part of [kinds, programs, shown, long, guests]) await part().catch((e: unknown) => {
-      failed.push(`${owner}: ${e}`.slice(0, 600));
+    for (const part of (PART ? [kinds, own, rules] : [kinds, programs, shown, long, own, rules, guests])) await part().catch((e: unknown) => {
+      failed.push(`${owner}: ${e}`.slice(0, 3000));
       console.log(failed.at(-1));
     });
   }

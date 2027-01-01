@@ -44,6 +44,21 @@ test("what is no state is refused", () => {
   for (const bad of [null, 5, {}, { ...idle, sessionId: 5 }, { ...idle, startedAt: "1" }, { ...idle, task: null }, { ...idle, fullAuto: 1 }, { ...idle, guestGoal: 1 }]) expect(chatStateOf(bad)).toBeNull();
 });
 
+test("whether full auto is on is asked, and not known is no", async () => {
+  let answer = (): Response => Response.json({ ok: true, data: { ui: "auto" } });
+  using door = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => (new URL(r.url).pathname === "/api/modes" ? answer() : new Response(null, { status: 404 })) });
+  const chat = new OutsideChat(undefined, undefined, () => ({ url: door.url.origin, token: "t" }));
+  await chat.askFullAuto();
+  expect(chat.state.fullAuto).toBe(true);
+  answer = () => Response.json({ ok: true, data: { ui: "agent" } });
+  await chat.askFullAuto();
+  expect(chat.state.fullAuto).toBe(false);
+  await chat.next({ ...idle, fullAuto: true }, [], 1);
+  answer = () => new Response("busy", { status: 503 });
+  await chat.askFullAuto().catch(() => undefined);
+  expect(chat.state.fullAuto).toBe(false);
+});
+
 test("the models there are asked of the front door", async () => {
   const offered = [{ id: "model", currentValue: "p/one" }];
   let answer: unknown = { ok: true, data: offered };
