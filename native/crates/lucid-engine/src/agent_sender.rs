@@ -13,12 +13,14 @@ use base64::engine::general_purpose::STANDARD;
 use hyper::StatusCode;
 use hyper::body::Bytes;
 use hyper::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderMap, HeaderName};
+use lucid_features::browser_control::BrowserStatus;
 use lucid_features::lanes::channel::{
     CHANNEL_MAC_HEADER, CHANNEL_NONCE_HEADER, CHANNEL_PROOF_HEADER, CHANNEL_TIME_HEADER,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 
 use crate::internal::InternalCalls;
 use crate::local::{Asked, Outcome};
@@ -56,6 +58,25 @@ impl Senders {
         self.runtime
             .block_on(self.calls.browser(said))
             .map_err(|e| e.to_string())
+    }
+
+    /// Tells the TypeScript engine the browser's status, on a task of its own: that engine can answer nothing for a
+    /// while, and neither the window nor a waiting command waits for it. Of several that wait, the newest is sent.
+    #[must_use]
+    pub fn status_teller(&self) -> watch::Sender<BrowserStatus> {
+        let (said, mut heard) = watch::channel(BrowserStatus::default());
+        let calls = self.calls.clone();
+        self.runtime.spawn(async move {
+            while heard.changed().await.is_ok() {
+                let told = json!({ "op": "status", "status": *heard.borrow_and_update() });
+                if let Err(why) = calls.browser(&told).await {
+                    log(format_args!(
+                        "the list of processes does not know the browser: {why}"
+                    ));
+                }
+            }
+        });
+        said
     }
 
     /// `answer` for a sender that is an agent of LUCID, and 403 for any other, before anything is done. `answer` gives

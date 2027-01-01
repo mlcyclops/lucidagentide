@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use hyper::header::HeaderMap;
 use lucid_features::browser_control::{
-    BrowserButton, BrowserCommand, BrowserCommandResult, BrowserControl, BrowserOp,
+    BrowserButton, BrowserCommand, BrowserCommandResult, BrowserControl, BrowserOp, BrowserStatus,
     BrowserStatusPatch,
 };
 use lucid_features::browser_snapshot::{
@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use crate::agent_sender::Senders;
 use crate::local::{self, Asked, Local, Outcome};
-use crate::log::log;
+use tokio::sync::watch;
 
 /// The largest body of a tool's request. The largest the tools send is one fill of 2000 characters beside the page
 /// marker it was decided on.
@@ -69,6 +69,8 @@ pub struct Browser {
     killed: AtomicBool,
     /// `open` commands that wait for the window: a close then has something to close.
     opening: AtomicUsize,
+    /// The status for the TypeScript engine, which lists the processes.
+    told: watch::Sender<BrowserStatus>,
 }
 
 fn failed(error: &str) -> Outcome {
@@ -123,7 +125,9 @@ impl Browser {
     /// An empty mailbox: no window is open.
     #[must_use]
     pub fn new(senders: Senders, holds: Holds) -> Self {
+        let told = senders.status_teller();
         Self {
+            told,
             control: BrowserControl::default(),
             senders,
             holds,
@@ -158,15 +162,11 @@ impl Browser {
         }))
     }
 
-    /// Changes the status, and tells the engine that lists the processes.
+    /// Changes the status, and has the engine that lists the processes told.
     fn set_status(&self, patch: BrowserStatusPatch) {
         self.control.set_status(patch);
-        let said = json!({ "op": "status", "status": self.control.status() });
-        if let Err(why) = self.senders.tell(&said) {
-            log(format_args!(
-                "the list of processes does not know the browser: {why}"
-            ));
-        }
+        // Read under the sender's lock, so a later change is never replaced by an earlier one.
+        self.told.send_modify(|told| *told = self.control.status());
     }
 
     fn page_now(&self, title: Option<String>, url: Option<String>) {
