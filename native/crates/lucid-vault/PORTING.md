@@ -13,7 +13,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/market_token.ts` | `693eb973ad82d84e4b2935bdd4654c620a9e06ad` | `203da84289` |
 | `desktop/oauth_failure.ts` | `8a160f6cade1b78f7b963a2308a2886fcefba293` | `203da84289` |
 | `desktop/oscrypt_seed.ts` | `0aff6fbaeea089b1411f150a5e9c7d7a3118f46e` | `203da84289` |
-| `desktop/personal.ts` | `04b3bfa9c5ac63bcb73e7d37b40665fa0ce3851f` | `205fee12fc` |
+| `desktop/personal.ts` | `926cbb23c285b13eb3f0f8f21e2758c90b03de34` | `b3ca8f3390` |
 | `desktop/secret_intake_view.ts` | `859536f417adf009381a1859ab78de99ae06322e` | `c69437800a` |
 | `desktop/vault_hint.ts` | `a37dbee43dc72d69dbdb420a98f174caa739de35` | `203da84289` |
 | `harness/export/safe_export.ts` | `ecb9398635543e409e23bacf717831e33f5b33c5` | `205fee12fc` |
@@ -23,10 +23,10 @@ commit in the last column, the one that brought the port in.
 | `harness/personal/distiller.ts` | `1b5db002947febafb9ccaa36c6e9836435f7cf52` | `205fee12fc` |
 | `harness/personal/import_adapters.ts` | `f0cc4f107f437d3a80c0a09e4ab40f49696aa4c8` | `205fee12fc` |
 | `harness/personal/importer.ts` | `0865a8079a1b415cd8edde6d32e5147e29311450` | `205fee12fc` |
-| `harness/personal/lock.ts` | `a5549633e9f842f164f627bbf25c14e5601bd3df` | `205fee12fc` |
+| `harness/personal/lock.ts` | `79e81ec358001af45abe67cc07e778fb59bb5d84` | `b3ca8f3390` |
 | `harness/personal/protectors.ts` | `5e8b3fb4ecaaf5e12ef9da118b7a7031e9a74261` | `205fee12fc` |
 | `harness/personal/recall.ts` | `52f4bdb52b37d850d4b1de29598d7c87c9b97625` | `205fee12fc` |
-| `harness/personal/store.ts` | `addd2b1fa77f95023e1900af763896a0c48a641e` | `205fee12fc` |
+| `harness/personal/store.ts` | `b4a94add4df69cc1e60a77c902f5ccb742a84561` | `b3ca8f3390` |
 | `harness/personal/unzip.ts` | `280f3133c58462a1ab8912c60bf99c9e94c7cea6` | `205fee12fc` |
 
 ## Dependencies
