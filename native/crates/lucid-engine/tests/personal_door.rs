@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{Conn, Folder, SmallEngine, bun_at, header, prove, repo, who};
+use lucid_base::common_lock::group_lock;
 use lucid_base::origin_guard::ReqShape;
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::internal::InternalCalls;
@@ -29,6 +30,7 @@ use lucid_settings::clock::SystemClock;
 use lucid_settings::owner::{FollowUp, Owner, Request as SettingsRequest};
 use lucid_settings::registry::Effect;
 use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
+use lucid_vault::personal::LOCK as STORE_LOCK;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -69,6 +71,8 @@ struct Stand {
     /// `METHOD path`, the head and the body of each request after the health question.
     seen: Mutex<Vec<(String, String, Value)>>,
     settings: Owner,
+    /// The questions to the model it answers before the connection closes without an answer.
+    answers: AtomicU64,
 }
 
 impl Stand {
@@ -85,6 +89,14 @@ impl Stand {
                 .lock()
                 .expect("lock poisoned")
                 .push((request, head.clone(), body));
+            if path == "/internal/complete"
+                && self
+                    .answers
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                    .is_err()
+            {
+                return;
+            }
             let (code, answer) = match &*path {
                 "/internal/complete" => (
                     200,
@@ -142,6 +154,7 @@ impl Front {
         let stand = Arc::new(Stand {
             seen: Mutex::default(),
             settings: owner,
+            answers: AtomicU64::new(u64::MAX),
         });
         let file = home.join("engine.sock");
         let it = who();
@@ -730,4 +743,161 @@ fn the_signatures_of_the_case_file_hold() {
         let proof = channel_proof(key, &mac, status, text("reply").as_bytes());
         assert_eq!(proof, text("proof"), "{v}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lock_wins_over_an_unlock_that_is_under_way() {
+    let home = Folder::new();
+    let front = Arc::new(Front::start(&home.0).await);
+    front
+        .ask("POST", "/api/personal/enable", &json!({ "enabled": true }))
+        .await;
+    // A setup waits for the lock of the stores, which holds it in flight.
+    for (route, lock, body, unlocked) in [
+        (
+            "/api/personal/setup",
+            "/api/personal/lock",
+            json!({}),
+            "unlocked",
+        ),
+        (
+            "/api/personal/cui/setup",
+            "/api/personal/scope",
+            json!({ "scope": "work" }),
+            "cuiUnlocked",
+        ),
+    ] {
+        let held = group_lock(&home.0.join(".omp"), STORE_LOCK, Duration::from_secs(1))
+            .expect("a lock file")
+            .expect("free");
+        let asking = Arc::clone(&front);
+        let setup = tokio::spawn(async move {
+            asking
+                .ask("POST", route, &json!({ "passphrase": PASS }))
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        front.ask("POST", lock, &body).await;
+        drop(held);
+        let answer = setup.await.expect("answered");
+        assert_eq!(answer["data"]["ok"], false, "{route}: {answer}");
+        let status = front.ask("GET", "/api/personal", &json!({})).await;
+        assert_eq!(status["data"][unlocked], false, "{route}: {status}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_that_no_longer_fits_its_store_is_a_locked_store() {
+    let home = Folder::new();
+    let other = Folder::new();
+    let front = Front::start(&home.0).await;
+    let elsewhere = Front::start(&other.0).await;
+    for front in [&front, &elsewhere] {
+        front
+            .ask("POST", "/api/personal/enable", &json!({ "enabled": true }))
+            .await;
+        front
+            .ask(
+                "POST",
+                "/api/personal/setup",
+                &json!({ "passphrase": PASS }),
+            )
+            .await;
+    }
+    let turn = json!({ "userText": "I prefer tabs over spaces.", "assistantText": "Noted." });
+    assert_eq!(front.op("learn", turn).await["learned"], 1);
+    // The preamble reads the store of the view and no other.
+    let omp = home.0.join(".omp");
+    front
+        .ask(
+            "POST",
+            "/api/personal/cui/setup",
+            &json!({ "passphrase": PASS }),
+        )
+        .await;
+    std::fs::write(omp.join("lucid-cui.kg.enc"), "not a store").expect("written");
+    let block = front.op("recall-preamble", json!({})).await;
+    assert!(
+        block["block"].as_str().is_some_and(|b| b.contains("tabs")),
+        "{block}"
+    );
+    front
+        .ask("POST", "/api/personal/cui/lock", &json!({}))
+        .await;
+    std::fs::remove_file(omp.join("lucid-cui.kg.enc")).expect("removed");
+    // Made anew by another window: the held key is of the store before.
+    let store = omp.join("lucid-personal.kg.enc");
+    std::fs::copy(other.0.join(".omp/lucid-personal.kg.enc"), &store).expect("copied");
+    std::fs::remove_file(omp.join("lucid-personal.kg.protectors.json")).expect("removed");
+    let dek = json!({ "dek": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" });
+    let answer = front.ask("POST", "/api/personal/unlock-key", &dek).await;
+    assert_eq!(answer["data"]["ok"], false, "{answer}");
+    // Gone: each way to look finds the store locked.
+    for look in ["/api/personal/graph", "/api/personal", "recall-preamble"] {
+        front
+            .ask(
+                "POST",
+                "/api/personal/unlock",
+                &json!({ "passphrase": PASS }),
+            )
+            .await;
+        let kept = std::fs::read(&store).expect("there");
+        std::fs::remove_file(&store).expect("removed");
+        match look {
+            "recall-preamble" => {
+                front.op(look, json!({})).await;
+            }
+            path => {
+                front.ask("GET", path, &json!({})).await;
+            }
+        }
+        std::fs::write(&store, kept).expect("written");
+        let status = front.ask("GET", "/api/personal", &json!({})).await;
+        assert_eq!(status["data"]["unlocked"], false, "{look}: {status}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_import_whose_engine_stops_answering_fails_and_keeps_what_it_had() {
+    let home = Folder::new();
+    export_of(&home.0);
+    let front = Front::start(&home.0).await;
+    front
+        .ask("POST", "/api/personal/enable", &json!({ "enabled": true }))
+        .await;
+    front
+        .ask(
+            "POST",
+            "/api/personal/setup",
+            &json!({ "passphrase": PASS }),
+        )
+        .await;
+    front.stand.answers.store(1, Ordering::Relaxed);
+    let path = home.0.join("export");
+    let body = json!({ "path": path.to_str().expect("text"), "model": true });
+    front.ask("POST", "/api/personal/import", &body).await;
+    let mut status = Value::Null;
+    for _ in 0..600 {
+        status = front
+            .ask("GET", "/api/personal/import/status", &json!({}))
+            .await;
+        if status["data"]["state"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(status["data"]["state"], "failed", "{status}");
+    assert_eq!(status["data"]["messages"], 1, "{status}");
+    assert!(
+        status["data"]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("after 1 messages")),
+        "{status}"
+    );
+    let graph = front.ask("GET", "/api/personal/graph", &json!({})).await;
+    assert_eq!(
+        graph["data"]["facts"].as_array().map(Vec::len),
+        Some(1),
+        "{graph}"
+    );
 }

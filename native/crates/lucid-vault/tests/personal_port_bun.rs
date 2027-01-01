@@ -734,6 +734,7 @@ fn an_import_remembers_the_same_graph() {
             extractor: &heuristic,
             max_messages: *cap,
             cancel: None,
+            halt: None,
         };
         let mut graph = Graph::new(Which::Main);
         let summary = gather(&scanner, &conversations, &options, |_| {})

@@ -81,6 +81,9 @@ struct Keys {
     cui: Option<VaultKey>,
     last_main: Option<usize>,
     last_cui: Option<usize>,
+    /// How often each store was locked, so that an unlock that was under way then does not open it after all.
+    locks_main: u64,
+    locks_cui: u64,
 }
 
 impl Keys {
@@ -88,6 +91,20 @@ impl Keys {
         match which {
             Which::Main => self.main.as_ref(),
             Which::Cui => self.cui.as_ref(),
+        }
+    }
+
+    const fn slot(&mut self, which: Which) -> &mut Option<VaultKey> {
+        match which {
+            Which::Main => &mut self.main,
+            Which::Cui => &mut self.cui,
+        }
+    }
+
+    const fn locks(&self, which: Which) -> u64 {
+        match which {
+            Which::Main => self.locks_main,
+            Which::Cui => self.locks_cui,
         }
     }
 }
@@ -343,6 +360,7 @@ impl Personal {
 
     /// Zeroes the key of the CUI store, after it has counted its facts for the hint.
     fn drop_cui(&self, keys: &mut Keys) {
+        keys.locks_cui += 1;
         if let Some(key) = keys.cui.take()
             && let Ok(graph) = self.store.read(Which::Cui, &key)
         {
@@ -357,12 +375,39 @@ impl Personal {
     /// Locks both stores.
     fn lock_main(&self) {
         let mut keys = self.keys();
+        keys.locks_main += 1;
         if let Some(key) = keys.main.take()
             && let Ok(graph) = self.store.read(Which::Main, &key)
         {
             keys.last_main = Some(ops::active_facts(&graph));
         }
         self.drop_cui(&mut keys);
+    }
+
+    /// The graph a held key opens, `None` without a key. A key whose store is gone or was made anew, by another window
+    /// or program, is dropped: the store is locked.
+    fn read_held(&self, keys: &mut Keys, which: Which) -> Result<Option<Graph>, Error> {
+        let Some(key) = keys.of(which) else {
+            return Ok(None);
+        };
+        match self.store.read(which, key) {
+            Ok(graph) => Ok(Some(graph)),
+            Err(Error::Missing | Error::WrongKey) => {
+                keys.slot(which).take();
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Holds the key a passphrase or a device check opened, unless the store was locked since `seen` was read.
+    fn hold(&self, which: Which, seen: u64, key: VaultKey) -> Object {
+        let mut keys = self.keys();
+        if keys.locks(which) != seen {
+            return no("The store was locked meanwhile. Unlock it again.");
+        }
+        *keys.slot(which) = Some(key);
+        yes()
     }
 
     fn prefs(&self) -> Result<Prefs, String> {
@@ -393,21 +438,14 @@ impl Personal {
     /// `personalStatus()`.
     fn status(&self) -> Result<Object, Outcome> {
         let prefs = self.prefs().map_err(|e| Outcome::failed(&e))?;
-        let read =
-            |which, key: &VaultKey| self.store.read(which, key).map_err(|e| Outcome::failed(&e));
-        let keys = self.keys();
-        let cui = keys
-            .cui
-            .as_ref()
-            .map(|key| read(Which::Cui, key))
-            .transpose()?
-            .map(|graph| ops::scope_counts(&graph));
-        let main = keys
-            .main
-            .as_ref()
-            .map(|key| read(Which::Main, key))
-            .transpose()?
-            .map(|graph| ops::scope_counts(&graph));
+        let mut keys = self.keys();
+        let mut counted = |which| {
+            let graph = self.read_held(&mut keys, which);
+            let graph = graph.map_err(|e| Outcome::failed(&e))?;
+            Ok::<_, Outcome>(graph.map(|graph| ops::scope_counts(&graph)))
+        };
+        let cui = counted(Which::Cui)?;
+        let main = counted(Which::Main)?;
         let counts = main.as_ref().map_or(Value::Null, |main| {
             Object::new()
                 .with("work", count(main.work))
@@ -457,15 +495,9 @@ impl Personal {
         if which == Which::Cui && !self.prefs().is_ok_and(|p| p.enabled) {
             return no("Enable personalization first.");
         }
+        let seen = self.keys().locks(which);
         match self.store.setup(which, passphrase) {
-            Ok(key) => {
-                let mut keys = self.keys();
-                match which {
-                    Which::Main => keys.main = Some(key),
-                    Which::Cui => keys.cui = Some(key),
-                }
-                yes()
-            }
+            Ok(key) => self.hold(which, seen, key),
             Err(Error::ShortPassphrase) => no("Passphrase must be at least 8 characters."),
             Err(Error::Exists) => no(match which {
                 Which::Main => "A store already exists - unlock it instead.",
@@ -482,15 +514,9 @@ impl Personal {
                 Which::Cui => "No CUI store yet - set a passphrase to create one.",
             });
         }
+        let seen = self.keys().locks(which);
         match self.store.unlock(which, passphrase) {
-            Ok(key) => {
-                let mut keys = self.keys();
-                match which {
-                    Which::Main => keys.main = Some(key),
-                    Which::Cui => keys.cui = Some(key),
-                }
-                yes()
-            }
+            Ok(key) => self.hold(which, seen, key),
             Err(_) if which == Which::Cui => {
                 no("Wrong passphrase, or the CUI store could not be read.")
             }
@@ -515,9 +541,13 @@ impl Personal {
 
     /// The main store opened with the key a device check released.
     fn unlock_key(&self, dek: &Secret) -> Object {
-        if self.keys().main.is_some() {
-            return yes();
-        }
+        let seen = {
+            let mut keys = self.keys();
+            if matches!(self.read_held(&mut keys, Which::Main), Ok(Some(_))) {
+                return yes();
+            }
+            keys.locks(Which::Main)
+        };
         if !self.store.configured(Which::Main) {
             return no("No store yet - set a passphrase to create one.");
         }
@@ -525,10 +555,7 @@ impl Personal {
             return no("Malformed key.");
         };
         match self.store.read(Which::Main, &key) {
-            Ok(_) => {
-                self.keys().main = Some(key);
-                yes()
-            }
+            Ok(_) => self.hold(Which::Main, seen, key),
             Err(e) => {
                 log(format_args!(
                     "personal: a released key does not open the store: {e}"
@@ -572,19 +599,22 @@ impl Personal {
     /// The nodes, edges and facts of a view, or `null` while off or locked.
     fn graph(&self, arg: Option<&str>) -> Result<Value, Outcome> {
         let prefs = self.prefs().map_err(|e| Outcome::failed(&e))?;
-        let keys = self.keys();
+        let mut keys = self.keys();
         if !prefs.enabled || keys.main.is_none() {
             return Ok(Value::Null);
         }
         let view = view_of(arg.unwrap_or(&prefs.scope));
         let graph = match view.map(ops::store_of) {
-            Some(which) => keys
-                .of(which)
-                .map(|key| self.store.read(which, key))
-                .transpose()
-                .map_err(|e| Outcome::failed(&e))?,
+            Some(which) => {
+                let graph = self.read_held(&mut keys, which);
+                graph.map_err(|e| Outcome::failed(&e))?
+            }
             None => None,
         };
+        // The main store's key may just have been found stale.
+        if keys.main.is_none() {
+            return Ok(Value::Null);
+        }
         Ok(ops::graph_view(graph.as_ref(), view.unwrap_or(VaultScope::Personal)).into())
     }
 

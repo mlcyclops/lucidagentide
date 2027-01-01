@@ -371,6 +371,7 @@ fn options<'a>(extractor: &'a Extractor<'a>, cancel: Option<&'a AtomicBool>) -> 
         extractor,
         max_messages: None,
         cancel,
+        halt: None,
     }
 }
 

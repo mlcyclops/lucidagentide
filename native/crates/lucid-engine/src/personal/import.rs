@@ -280,7 +280,10 @@ impl Personal {
             return Err("No conversations found in that export.".to_owned());
         }
         let model = wanted.model && self.complete.is_some();
-        let ask = |system: &str, user: &str| self.ask_model(runtime, system, user, Some(cancel));
+        let lost = AtomicBool::new(false);
+        let ask = |system: &str, user: &str| {
+            self.ask_model(runtime, system, user, Some(cancel), Some(&lost))
+        };
         let extractor = if model {
             Extractor::Model(&ask)
         } else {
@@ -292,6 +295,7 @@ impl Personal {
             extractor: &extractor,
             max_messages: model.then_some(MODEL_IMPORT_CAP),
             cancel: Some(cancel),
+            halt: Some(&lost),
         };
         let run = importer::gather(&self.scanner, &parsed.conversations, &options, |at| {
             let mut slot = self.job();
@@ -315,6 +319,13 @@ impl Personal {
                 .map_err(|e| e.to_string())?
         };
         self.audit(AuditEvent::FactsImported, &run.audit_fields(&summary));
+        if lost.load(Ordering::Relaxed) {
+            return Err(format!(
+                "The model could no longer be asked, so the import stopped after {} messages. What was learned up to \
+                 there is saved.",
+                summary.messages
+            ));
+        }
         Ok(yes()
             .with("vendor", summary.vendor.as_str())
             .with("conversations", count(summary.conversations))

@@ -46,6 +46,8 @@ pub struct Options<'a> {
     pub max_messages: Option<usize>,
     /// Set to stop.
     pub cancel: Option<&'a AtomicBool>,
+    /// Set by an extractor that can ask no more: the run ends before the message it was asked about, not as cancelled.
+    pub halt: Option<&'a AtomicBool>,
 }
 
 impl std::fmt::Debug for Options<'_> {
@@ -203,6 +205,7 @@ pub fn gather<'a>(
     mut progress: impl FnMut(Tick),
 ) -> ImportRun<'a> {
     let stopped = || options.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    let halted = || options.halt.is_some_and(|h| h.load(Ordering::Relaxed));
     let cap = options.max_messages.unwrap_or(usize::MAX);
     let total_messages = conversations
         .iter()
@@ -237,7 +240,7 @@ pub fn gather<'a>(
         });
     };
     tick(0, &run.summary);
-    for conversation in conversations {
+    'all: for conversation in conversations {
         if stopped() {
             run.summary.cancelled = true;
             break;
@@ -257,7 +260,13 @@ pub fn gather<'a>(
                 continue;
             }
             run.summary.messages += 1;
-            match distiller::candidates(scanner, &message.text, options.extractor, options.cancel) {
+            let found =
+                distiller::candidates(scanner, &message.text, options.extractor, options.cancel);
+            if halted() {
+                run.summary.messages -= 1;
+                break 'all;
+            }
+            match found {
                 Ok(found) => {
                     run.summary.learned += found.len();
                     if !found.is_empty() {

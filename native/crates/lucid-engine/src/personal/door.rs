@@ -18,6 +18,7 @@ use lucid_vault::vault_hint::{VaultLockState, VaultScope};
 use tokio::runtime::Handle;
 
 use super::{Personal, count, text, view_of};
+use crate::internal::CallError;
 use crate::log::log;
 use crate::usage::js::now_ms;
 
@@ -139,20 +140,20 @@ impl Personal {
         let Some(view) = view_of(&prefs.scope).filter(|_| prefs.enabled) else {
             return Text::default();
         };
-        let keys = self.keys();
-        let read = |which| {
-            keys.of(which)
-                .map(|key| self.store.read(which, key))
-                .transpose()
+        let mut keys = self.keys();
+        let which = ops::store_of(view);
+        let graph = match self.read_held(&mut keys, which) {
+            Ok(graph) => graph,
+            Err(e) => {
+                log(format_args!("personal: nothing is recalled: {e}"));
+                return Text::default();
+            }
         };
-        let (main, cui): (Option<Graph>, Option<Graph>) =
-            match (read(Which::Main), read(Which::Cui)) {
-                (Ok(main), Ok(cui)) => (main, cui),
-                (Err(e), _) | (_, Err(e)) => {
-                    log(format_args!("personal: nothing is recalled: {e}"));
-                    return Text::default();
-                }
-            };
+        let (main, cui) = match which {
+            Which::Main => (graph, None),
+            // Only that the main store is open counts for this view, so it is not read.
+            Which::Cui => (keys.main.as_ref().map(|_| Graph::new(Which::Main)), graph),
+        };
         let last = if view == VaultScope::Cui {
             keys.last_cui
         } else {
@@ -193,7 +194,7 @@ impl Personal {
         };
         // The scan and the model take long, so the keys are not held meanwhile.
         let runtime = Handle::current();
-        let ask = |system: &str, user: &str| self.ask_model(&runtime, system, user, None);
+        let ask = |system: &str, user: &str| self.ask_model(&runtime, system, user, None, None);
         let extractor = if prefs.ai_extract && self.complete.is_some() {
             Extractor::Model(&ask)
         } else {
@@ -347,13 +348,15 @@ impl Personal {
         Ok(Object::new().with("texts", Value::Array(texts)).into())
     }
 
-    /// The model's answer to a prompt, `None` when there is none or `cancel` was set meanwhile. Blocks.
+    /// The model's answer to a prompt, `None` when there is none or `cancel` was set meanwhile. `lost` is set when the
+    /// engine did not answer at all, which is not the same as a model that says nothing. Blocks.
     pub(super) fn ask_model(
         &self,
         runtime: &Handle,
         system: &str,
         user: &str,
         cancel: Option<&AtomicBool>,
+        lost: Option<&AtomicBool>,
     ) -> Option<String> {
         let calls = self.complete.as_ref()?;
         runtime.block_on(async {
@@ -368,7 +371,12 @@ impl Personal {
             // Dropping the call closes its connection, and with that the engine stops the model.
             tokio::select! {
                 answer = calls.complete(system, user) => answer
-                    .inspect_err(|e| log(format_args!("personal: the model gave no answer: {e}")))
+                    .inspect_err(|e| {
+                        log(format_args!("personal: the model gave no answer: {e}"));
+                        if let Some(lost) = lost.filter(|_| !matches!(e, CallError::Refused(_))) {
+                            lost.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    })
                     .ok(),
                 () = stopped => None,
             }
