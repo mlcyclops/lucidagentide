@@ -7395,3 +7395,6 @@ next: the Windows run and pull request of personal; then the sign-in remainder.
 shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
 stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
 next: pull request of personal; release note: quit the old version before starting the new one.
+shipped: Rust engine answers 15 more paths: provider sign-in, Security panel row acts, browser relay, build info, release notice, left-out files, the other-manager question.
+stubbed: secret question routes, sandbox switch and grant, accounts remove and switch, git exec and the in-memory views stay in TypeScript; Windows type-checked only, not run.
+next: move those once the Rust chat holds the waiting questions and the lanes; a Windows run of these groups.
