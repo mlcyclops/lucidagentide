@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lucid_base::processes::pid_alive;
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::session_args::{self, chat_session};
 use lucid_engine::chat::host::Host;
@@ -1658,7 +1659,7 @@ async fn an_agent_nobody_needs_ends_and_the_next_message_goes_on_in_its_session(
         }
     };
     let pid = agents(&bench)[0];
-    let runs = || Path::new(&format!("/proc/{pid}")).exists() || !cfg!(target_os = "linux");
+    let runs = || pid_alive(i64::try_from(pid).expect("a process id"));
     rest(&[]).await;
     assert!(runs(), "the session has no file");
     let message = |role: &str| json!({ "type": "message", "message": { "role": role } });
@@ -1674,7 +1675,7 @@ async fn an_agent_nobody_needs_ends_and_the_next_message_goes_on_in_its_session(
     assert!(runs(), "a guest may drive, and nothing else keeps it");
     needed(None);
     soon("the end of the agent", async {
-        while runs() && cfg!(target_os = "linux") {
+        while runs() {
             // Refused once it is gone or asked again.
             says(&[]).await;
             tokio::time::sleep(Duration::from_millis(50)).await;
