@@ -608,9 +608,10 @@
         "POST /api/preview/electron-launch",
         "ANY /api/preview/file",
         "POST /api/preview/image",
-        "ANY /api/preview/probe"
+        "ANY /api/preview/probe",
+        "ANY /api/preview/serve"
       ],
-      "lent": ["GET /api/preview/probe"],
+      "lent": ["GET /api/preview/probe", "GET /api/preview/serve"],
       "files": []
     },
     {
@@ -1003,7 +1004,6 @@
         "POST /api/judgment/trace",
         "POST /api/agent/open-work",
         "POST /api/preview/open",
-        "ANY /api/preview/serve",
         "ANY /api/processes",
         "ANY /api/repo/context",
         "POST /api/sandbox/grant",

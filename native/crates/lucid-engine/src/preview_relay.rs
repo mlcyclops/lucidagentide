@@ -4,8 +4,8 @@
 //! How the agent reads, drives and looks at the preview panel, which only the window can: a tool's request is held
 //! until the window takes it, does it in the sandboxed frame and posts what came of it (`/api/preview/inspect`,
 //! `/act`, `/inspect/next`, `/inspect/result`), and the window keeps its newest picture here for
-//! `preview_screenshot` (`/api/preview/shot-cache`, `/shot`). `preview/open` and `preview/serve` stay with the
-//! TypeScript engine: one speaks into the chat, the other applies the frame's rules to a file.
+//! `preview_screenshot` (`/api/preview/shot-cache`, `/shot`). `preview/open` stays with the TypeScript engine: it
+//! speaks into the chat. The document of the frame (`preview/serve`) is the group `preview-files`.
 //!
 //! The glow of the panel belongs to the chat, so the TypeScript engine is told which tool looks.
 

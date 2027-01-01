@@ -407,9 +407,15 @@ The built-in table gives it to this program. It answers `/api/preview/file`, `/a
 `desktop/preview_file.ts`, `desktop/preview_electron.ts` and their handlers). A file is read only when its extension is
 one the panel renders, up to 5 MB of text or 25 MB of an image or a PDF, and what is no regular file is refused. An app
 is started only for a folder whose `package.json` names Electron, with this program's environment, not the TypeScript
-engine's, and the start goes into its audit (`/internal/security/event`). `/api/preview/serve`, `shot`, `shot-cache`,
-`open`, `inspect` and `act` stay with the TypeScript engine: the served frame renders markdown with `marked`, and the
-others are the panel's live state.
+engine's, and the start goes into its audit (`/internal/security/event`). `shot`, `shot-cache`, `inspect` and `act`
+are the group `preview-relay`; `open` stays with the TypeScript engine.
+
+`/api/preview/serve` (`src/preview_files/frame.rs`, as `desktop/preview_serve.ts`) answers the document of the preview
+frame: any local file the panel renders, to a request with the UI token in the header or in the address (`t`), with
+the frame's own content security policy (no network) and a page's own files folded in. The scripts a page carries are
+written in TypeScript; `bun tools/gen_preview_frame.ts` copies them beside the Rust source, and the module's test
+compares both engines' documents. Two requests are lent: a markdown file, which the TypeScript engine renders with
+`marked`, and one with a frame ticket (`k`) instead of a token, which only that engine can check (ADR-R010).
 
 Differences: a relative target is answered as not found, and holds no app, where the TypeScript engine reads it from its
 own folder. An `https` address of `?remote=1`, and one with a user name, is lent back to the TypeScript engine.
@@ -1042,8 +1048,8 @@ until the user closes it or an agent opens a page.
 
 `src/preview_relay.rs` holds an agent's `preview_inspect`, `preview_act` and `preview_screenshot` for the window.
 The glow of the panel belongs to the chat of the TypeScript engine, which is told (`activity`). `preview/open` stays
-there, since it speaks into that chat and reads the file with `preview_inline.ts`; `preview/serve` stays until the frame
-rules (CSP, shim, inlining) are ported. Checked by `tests/real_preview_relay.ts`.
+there, since it speaks into that chat and reads the file with `preview_inline.ts`. Checked by
+`tests/real_preview_relay.ts`.
 
 ## The groups `build-info` and `release-notice`
 
