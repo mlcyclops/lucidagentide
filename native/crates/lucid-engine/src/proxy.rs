@@ -53,6 +53,7 @@ use crate::log;
 use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::personal::{DOOR_PATH, DOOR_REQUEST_MAX, Personal};
+use crate::plugins::Plugins;
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
 use crate::settings::{self, SettingsGroup};
@@ -179,6 +180,8 @@ pub struct FrontDoor {
     skills: Option<Arc<Skills>>,
     /// The group `history`, for when the table gives it to this program.
     history: Option<Arc<History>>,
+    /// The group `plugins`, whose running programs live as long as the front door.
+    plugins: Option<Arc<Plugins>>,
     /// The group `chat`, for when the table gives it to this program.
     chat: Option<Arc<ChatGroup>>,
     /// The group `settings`, for when the table gives it to this program.
@@ -218,6 +221,7 @@ impl FrontDoor {
             voice: None,
             skills: None,
             history: None,
+            plugins: None,
             settings: None,
             chat: None,
             locals: Vec::new(),
@@ -294,6 +298,15 @@ impl FrontDoor {
         self
     }
 
+    /// Runs the plugins and answers the routes of the group `plugins` while the table gives the group to this
+    /// program. Call it after [`Self::with_locals`], which replaces the list of groups.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<Plugins>) -> Self {
+        self.plugins = Some(Arc::clone(&plugins));
+        self.locals.push(plugins);
+        self
+    }
+
     /// Answers the routes of the group `history` with `history` when the table gives the group to this program.
     /// Without it they are answered with 501.
     #[must_use]
@@ -358,15 +371,14 @@ impl FrontDoor {
         }
         if let Some(history) = door.history.clone() {
             let owners = door.owners.clone();
-            let ours = move || {
-                let owners = owners.borrow();
-                let group = owners.group_of("POST", "/api/sessions/archive-now");
-                group.is_some_and(|g| g.owner() == Owner::Rust)
-            };
+            let ours = move || owners.borrow().is_ours("history");
             door.once_up(move || {
                 history.engine_is_up();
                 tokio::spawn(history.keep_archiving(ours));
             });
+        }
+        if let Some(plugins) = door.plugins.clone() {
+            tokio::spawn(plugins.run(door.owners.clone(), door.engine.clone()));
         }
         if let Some(reports) = door.reports.clone() {
             reports.ask_with(door.ask_engine(reports.ui_token()));
@@ -1062,16 +1074,17 @@ impl FrontDoor {
             let method = parts.method.clone();
             let query = parts.uri.query().map(str::to_owned);
             let sent = body.clone();
-            let range = parts
-                .headers
-                .get(header::RANGE)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
+            let header = |name: &str| {
+                let value = parts.headers.get(name).and_then(|v| v.to_str().ok());
+                value.map(str::to_owned)
+            };
+            let (range, filename) = (header("range"), header("x-lucid-filename"));
             // This task is not given up, so the guard is held to the end of the work.
             let outcome = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
                 let mut asked = local::Asked::new(method.as_str(), &path, query.as_deref());
                 asked.range = range.as_deref();
+                asked.filename = filename.as_deref();
                 group.answer(&asked, &body)
             })
             .await

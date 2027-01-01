@@ -652,6 +652,7 @@ import { ingestSourcesIntoKg } from "../harness/kb/batch_ingest.ts"
 import { exportKgPack, importPackFromPath, installPackFromUrl } from "./kb_pack.ts"
 import { MAX_DOWNLOAD_BYTES as MAX_PLUGIN_PACKAGE_BYTES, addonsDir, exportWorld, inspectPluginFile, installOfferedPlugin, installPluginFile, installPluginFromUrl, installWorldBytes, readOfferedAddons, readPluginLicense, uninstallPlugin } from "./plugins/install.ts" // P-PLUGINS.2 (ADR-0462), P-PLUGINS.7 (ADR-0505), ADR-0541 offered add-ons, ADR-0648 worlds
 import { listInstalledWorlds, readInstalled, resolveWorldAsset } from "./plugins/installed.ts" // ADR-0648 Lucid Agent Worlds
+import { replacePluginMcp } from "./plugins/mcp.ts"
 import { PluginRuntime, resolvePluginNode } from "./plugins/runtime.ts" // P-PLUGINS.2 (ADR-0462)
 import { createPluginHealer } from "./plugins/restore.ts" // P-WORLDS.HEAL1: purchased plugins and worlds come back after a glitch
 import { startKbIngest, kbIngestJobStatus, cancelKbIngest } from "./kb_ingest_job.ts"
@@ -2747,6 +2748,8 @@ const plugins = new PluginRuntime({
   onMcpChange: () => backend.restart(),
 });
 process.on("exit", () => { try { plugins.stopAllSync(); } catch { /* dying anyway */ } });
+// Where the remote-agents hub takes its calls when the Rust engine runs the plugins, as it says.
+let hubElsewhere: { url: string; token: string } | null = null;
 // P-WORLDS.HEAL1: the install ledger's self-heal (desktop/plugins/restore.ts). A restore stops a running copy before
 // the damaged folder moves aside, like an update's switch.
 const pluginHealer = createPluginHealer({ beforeSwitch: async (id) => { await plugins.stop(id); } });
@@ -3105,7 +3108,7 @@ const controllerDeps: ControllerDeps = {
 // P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin, reached over its /host/* routes with the token the
 // plugin runtime minted for this engine. Recalled text and parked actions pass the same fail-closed scanner.
 const remoteSpokesDeps: RemoteSpokesDeps = {
-  endpoint: () => plugins.hostEndpoint(REMOTE_SPOKES_PLUGIN),
+  endpoint: () => (owns("plugins") ? plugins.hostEndpoint(REMOTE_SPOKES_PLUGIN) : hubElsewhere),
   installed: () => plugins.list().some((p) => p.id === REMOTE_SPOKES_PLUGIN),
   scan: (text) => scanAndDecide(agentScanner(), text),
   record: recordBlock,
@@ -3438,6 +3441,11 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
       publishOwnSessions(); // the deleted id is not held any more
     }
     return { holder, own: [...ownSessionIds()], elsewhere: [...otherEnginesSessions()], spokes: [...laneSessionNames().keys()] };
+  },
+  pluginState: async ({ mcp, hub, panel }) => {
+    hubElsewhere = hub;
+    if (replacePluginMcp(mcp)) backend.restart();
+    return panel ? remoteSpokesPanelUrl(remoteSpokesDeps, `http://127.0.0.1:${ENGINE_PORT}`) : null;
   },
   sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()
@@ -9273,7 +9281,7 @@ void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
 // the bind never waits on a plugin; each one gets a bounded retry, and a user's Stop meanwhile cancels its retry.
 // P-WORLDS.HEAL1: first put back any purchased plugin or world that went missing or got damaged (from its backup,
 // through every install gate), so autostart finds it whole. Detached like autostart; startup() never throws.
-void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console.warn("[plugins] autostart failed:", e));
+if (owns("plugins")) void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console.warn("[plugins] autostart failed:", e));
 // ADR-0501: controller lanes the previous engine ran come back idle on their own lane ids and omp sessions (after
 // the child env above is set, so a restored lane is wired like a new one). Detached: the bind never waits on omp;
 // controller routes do (the gate set with controllerDeps), and open when this settles, success or not.

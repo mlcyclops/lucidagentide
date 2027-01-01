@@ -1194,6 +1194,24 @@ impl InternalCalls {
         taken(answer.await?)?.ok_or_else(no_data)
     }
 
+    /// Tells the engine what of the running plugins it needs: their MCP servers, and where the remote-agents hub
+    /// takes its calls. With `panel`, the answer is where that hub's panel opens.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn plugin_state(
+        &self,
+        state: &serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, CallError> {
+        let answer = self.ask(
+            "/internal/plugins/state",
+            state,
+            Some(FILES_WAIT),
+            ANSWER_MAX,
+        );
+        taken(answer.await?)
+    }
+
     /// The activity recorded beside a session, after the recorder of the chat counts on from `user_total`, the user
     /// messages of its transcript.
     ///

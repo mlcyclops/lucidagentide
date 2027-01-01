@@ -57,6 +57,7 @@ import {
   type CurrentPointer, type InstalledPlugin, type InstalledWorldView, type PluginSource,
 } from "./installed.ts";
 import { forgetInstall, readLedger, recordInstall } from "./ledger.ts";
+import { mustOwn } from "../engine_owners.ts";
 import { managedHostProblem, normalizeHost } from "../network_whitelist.ts";
 import { managedPolicyNow, type ManagedEgressPolicy, readableEgress } from "../managed_config.ts";
 import { isScannerUnavailable } from "../kb_pack.ts";
@@ -365,6 +366,7 @@ export function verifyPackageBytes(bytes: Buffer, expectId: string | null, deps:
 
 /** Unpack a verified package, run the disk and scan gates, then switch the version in atomically. */
 async function installVerified(bytes: Buffer, entries: ZipEntry[], check: VerifiedPackage, deps: InstallDeps): Promise<InstallResult> {
+  mustOwn("plugins");
   const { manifest, payload } = check;
 
   const root = deps.root ?? pluginsRoot();

@@ -57,6 +57,10 @@ lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start
 `lucid_cli::start_folder`, and git by those of `desktop/host_git.ts`, ported in `lucid_workspace::host_git`.
 | `desktop/chat_link.ts` | `dc43321d6b4ba139e630f3653297a7dfa68bb38b` | `90ea84a10` |
 | `desktop/sessions.ts` (`archiveSession`, `deleteSession`, `autoArchive`, `archivePolicy`) | `bde2b4cc1ce23aa3e6beec6c183912f6c19334e6` | `90ea84a10` |
+| `desktop/plugins/runtime.ts` | `b3032d1fa75be8179796ca5b2eaced8642876e20` | with the port |
+| `desktop/plugins/intent.ts` | `2841848c919444667c635529f4340c2f6a5375e3` | with the port |
+| `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | with the port |
+| `desktop/renderer/world_update_keys.ts` (`sanitizeAnnounced`) | `921fb142377c965788ef5f26ff24179a4f6a9c65` | with the port |
 
 ## Lent requests
 
@@ -712,6 +716,25 @@ Where it differs:
 `src/chat_files.rs` answers `POST /api/chat/file-link` and `GET /api/chat/media` as `desktop/chat_link.ts` does. The
 media route also takes the UI token as `t` in its query, for a player's `src`. Its bytes are streamed
 (`src/file_body.rs`).
+
+## The group `plugins`
+
+`src/plugins/routes.rs` answers the routes of `/api/plugins` and `/api/worlds` but for the export of a world, whose
+download address carries a frame ticket that only the TypeScript engine takes. The packages are
+`lucid_skills::plugins`; the running ones are `src/plugins/{runtime,process,web,intent,ports,probe,leftovers}.rs`.
+Rust starts the plugins and ends them with itself. What of them the TypeScript engine needs, their MCP servers and
+where the `remote-spokes` hub takes its calls, it is told at `/internal/plugins/state`, again after every start of
+that engine. `/api/remote-spokes` and `/worlds/**` stay there. `tests/plugins_runtime.rs` and
+`tests/plugins_differential.rs` cover the runtime, `tests/real_plugins.ts` the group before the real engine.
+
+Where it differs:
+
+- A file or web root that a link takes out of its folder is not served.
+- A port of `ports.json` outside the plugin range is ignored; the file is written whole or not at all.
+- The health check follows a redirect only to the plugin's own origin.
+- A plugin's process is recorded in `plugin-data/.running-processes/`, and the next engine ends what a killed one
+  left (Linux: the whole tree; macOS: while its leader lives; Windows: the job ends with the engine).
+- Windows: a `.bat` or `.cmd` is refused as a plugin program.
 
 ## The group `settings`
 

@@ -66,10 +66,11 @@ describe("the part an engine is given", () => {
 
   test("a request goes with the group whose files it writes, and the Rust engine may ask only for what is lent", () => {
     takeOwners(without("skills", "voice", "assist", "reports"), TABLE_TEXT);
-    for (const [method, path] of [["POST", "/api/voice-settings"], ["GET", "/api/voice/endpoints"], ["POST", "/api/voice/endpoints/import"], ["POST", "/api/voice/endpoints/activate"], ["POST", "/api/voice/endpoints/remove"], ["GET", "/api/left-out"], ["POST", "/api/skill/activated"]] as const) {
+    for (const [method, path] of [["POST", "/api/voice-settings"], ["GET", "/api/voice/endpoints"], ["POST", "/api/voice/endpoints/import"], ["POST", "/api/voice/endpoints/activate"], ["POST", "/api/voice/endpoints/remove"], ["GET", "/api/left-out"]] as const) {
       expect(`${path} ${refusedRequest(method, path)?.group}`).toBe(`${path} undefined`);
     }
     expect(refusedRequest("POST", "/api/skill-studio/draft")).toMatchObject({ group: "skills" });
+    expect(refusedRequest("POST", "/api/skill/activated")).toMatchObject({ group: "skills" });
     for (const [method, path, group] of [["GET", "/api/voices", "voice"], ["POST", "/api/tts/speak", "voice"], ["POST", "/api/transcribe", "voice"], ["GET", "/api/compliance/report", "reports"], ["POST", "/api/report/archive", "reports"], ["POST", "/api/report/restore", "reports"], ["POST", "/api/report/delete", "reports"]] as const) {
       expect(`${path} ${refusedRequest(method, path)?.group}`).toBe(`${path} ${group}`);
       expect(`${path} ${refusedRequest(method, path, true)?.group}`).toBe(`${path} undefined`);

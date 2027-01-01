@@ -72,6 +72,8 @@ use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::personal::{self, Personal};
+use lucid_engine::plugins::runtime::PluginRuntime;
+use lucid_engine::plugins::{self, Plugins};
 use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
@@ -285,6 +287,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut whisper = None;
     // And so does the agent of the chat.
     let mut agent = None;
+    // And so do the running plugins.
+    let mut running = None;
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
@@ -344,6 +348,16 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
             agent = Some(StopChat(Arc::clone(&chat)));
+            let plugins = Arc::new(Plugins::new(
+                plugins::Config {
+                    home: group.home.clone(),
+                    folder: command.folder.clone(),
+                    env: group.env.clone(),
+                },
+                calls.clone(),
+                link.clone(),
+            ));
+            running = Some(StopPlugins(plugins.runtime()));
             let history = history_group(
                 &group,
                 &command.folder,
@@ -378,7 +392,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_history(history)
                 .with_reports(reports)
                 .with_personal(store)
-                .with_locals(told.main_token.clone(), locals);
+                .with_locals(told.main_token.clone(), locals)
+                .with_plugins(plugins);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -430,6 +445,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             // The server and the downloads end while `old` and `switch` still hold their locks.
             if let Some(StopWhisper(voice)) = &whisper {
                 let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
+            }
+            if let Some(StopPlugins(plugins)) = &running {
+                let _ = tokio::time::timeout(LAST_PLUGINS, plugins.stop_all()).await;
             }
             // Secrets that lie in plain text for a while do not outlast this program.
             if let Some(settings) = settings {
@@ -759,6 +777,15 @@ impl Drop for StopWhisper {
     }
 }
 
+/// Ends the process trees of the plugins when dropped, waiting for nothing.
+struct StopPlugins(PluginRuntime);
+
+impl Drop for StopPlugins {
+    fn drop(&mut self) {
+        self.0.end_all_now();
+    }
+}
+
 /// Ends the agent of the group `chat` when dropped.
 struct StopChat(Arc<ChatGroup>);
 
@@ -857,6 +884,9 @@ fn environment() -> HashMap<String, String> {
 
 /// How long the end of this program waits for the server and the downloads of the group `voice` to end.
 const LAST_VOICE: Duration = Duration::from_secs(5);
+
+/// How long the end of this program waits for the plugins to end.
+const LAST_PLUGINS: Duration = Duration::from_secs(5);
 
 /// How long the end of this program waits for its secrets to be taken out of the user's files.
 const LAST_CLEANUP: Duration = Duration::from_secs(5);

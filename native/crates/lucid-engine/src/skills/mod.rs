@@ -34,12 +34,11 @@ use lucid_skills::skill_publish::{
 };
 use lucid_workspace::agent_folder::real_path;
 
-use self::host::{RequestHost, SkillsHost};
 use crate::internal::InternalCalls;
 use crate::log::log;
 use crate::workspace::Workspace;
 
-pub(crate) use host::ChatStatus;
+pub(crate) use host::{ChatStatus, RequestHost, SkillsHost};
 
 /// What the group is given at the start.
 #[derive(Clone)]
