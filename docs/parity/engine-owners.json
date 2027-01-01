@@ -265,9 +265,9 @@
       ],
       "lent": ["POST /api/kg/recall", "POST /api/kg/retain"],
       "files": [
-        { "file": "personal:lucid-personal.kg.enc", "by": ["harness/personal/store.ts"] },
-        { "file": "personal:lucid-personal.kg.protectors.json", "by": ["harness/personal/protectors.ts"] },
-        { "file": "personal:lucid-cui.kg.enc", "by": ["harness/personal/store.ts", "desktop/personal.ts"] },
+        { "file": "personal:lucid-personal.kg.enc", "by": ["harness/personal/store.ts", "harness/personal/lock.ts"] },
+        { "file": "personal:lucid-personal.kg.protectors.json", "by": ["harness/personal/protectors.ts", "harness/personal/lock.ts"] },
+        { "file": "personal:lucid-cui.kg.enc", "by": ["harness/personal/store.ts", "harness/personal/lock.ts", "desktop/personal.ts"] },
         { "file": "personal:lucid-personal-audit.ndjson", "by": ["desktop/personal.ts"] },
         { "file": "personal:lucid-vault/**", "by": ["desktop/personal.ts"] },
         { "file": "personal:lucid-cui-archive/**", "by": ["desktop/personal.ts"] },

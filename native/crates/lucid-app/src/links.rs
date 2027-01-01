@@ -122,13 +122,16 @@ pub(crate) mod apple {
             /// The system installs its own handler while the app finishes launching; this one goes in just before.
             #[method(lucidWillLaunch:)]
             fn will_launch(&self, _note: &NSNotification) {
-                // SAFETY: the manager's documented registration; `self` lives as long as the run.
-                unsafe {
-                    let manager: Retained<AnyObject> = msg_send_id![
+                // SAFETY: the class method takes nothing and answers the one manager of the process.
+                let manager: Retained<AnyObject> = unsafe {
+                    msg_send_id![
                         objc2::class!(NSAppleEventManager),
                         sharedAppleEventManager
-                    ];
-                    let handler: &AnyObject = self;
+                    ]
+                };
+                let handler: &AnyObject = self;
+                // SAFETY: the manager's documented registration; `self` lives as long as the run.
+                unsafe {
                     let () = msg_send![
                         &manager,
                         setEventHandler: handler,
@@ -142,11 +145,11 @@ pub(crate) mod apple {
             #[method(lucidOpen:reply:)]
             fn open(&self, event: &AnyObject, _reply: &AnyObject) {
                 // SAFETY: `event` is the NSAppleEventDescriptor of a GetURL event.
-                let url: Option<Retained<NSString>> = unsafe {
-                    let direct: Option<Retained<AnyObject>> =
-                        msg_send_id![event, paramDescriptorForKeyword: DIRECT_OBJECT];
-                    direct.and_then(|d| msg_send_id![&d, stringValue])
-                };
+                let direct: Option<Retained<AnyObject>> =
+                    unsafe { msg_send_id![event, paramDescriptorForKeyword: DIRECT_OBJECT] };
+                // SAFETY: the parameter is an NSAppleEventDescriptor too; `stringValue` may be nil.
+                let url: Option<Retained<NSString>> =
+                    direct.and_then(|d| unsafe { msg_send_id![&d, stringValue] });
                 if let Some(url) = url {
                     super::queue(&[url.to_string()], self.ivars());
                 }
@@ -162,12 +165,16 @@ pub(crate) mod apple {
         let opener = main.alloc::<Opener>().set_ivars(links);
         // SAFETY: `init` of NSObject.
         let opener: Retained<Opener> = unsafe { msg_send_id![super(opener), init] };
+        // SAFETY: a constant string of AppKit, there from the app's start to its end.
+        let launching = unsafe { NSApplicationWillFinishLaunchingNotification };
+        // SAFETY: the class method takes nothing and answers the one center of the process.
+        let center = unsafe { NSNotificationCenter::defaultCenter() };
         // SAFETY: the selector is the method above, which takes the notification.
         unsafe {
-            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            center.addObserver_selector_name_object(
                 &opener,
                 sel!(lucidWillLaunch:),
-                Some(NSApplicationWillFinishLaunchingNotification),
+                Some(launching),
                 None,
             );
         }
