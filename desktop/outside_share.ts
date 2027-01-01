@@ -20,8 +20,9 @@ export type Tap =
   | { kind: "turn"; text: string; from?: string }
   | { kind: "options" };
 
-/** How the share of the Rust engine stands: how many guests watch or may drive, and whether a guest's prompt waits there. */
-export interface ShareState { active: boolean; allowEdit: boolean; view: number; edit: number; promptWaiting: boolean }
+/** How the share of the Rust engine stands: how many guests watch or may drive, whether a guest's prompt waits there, and
+ *  the lanes they look at. */
+export interface ShareState { active: boolean; allowEdit: boolean; view: number; edit: number; promptWaiting: boolean; watched?: string[] }
 
 /** What a guest of that share asks of this engine. */
 export type ShareAct =
@@ -37,9 +38,10 @@ const isName = (v: unknown): v is string => typeof v === "string" && v !== "";
 const isWords = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
 /** A state as the Rust engine sends it, or null. */
-export function shareStateOf({ active, allowEdit, view, edit, promptWaiting }: Record<string, unknown>): ShareState | null {
+export function shareStateOf({ active, allowEdit, view, edit, promptWaiting, watched }: Record<string, unknown>): ShareState | null {
   if (typeof active !== "boolean" || typeof allowEdit !== "boolean" || typeof promptWaiting !== "boolean" || !isCount(view) || !isCount(edit)) return null;
-  return { active, allowEdit, view, edit, promptWaiting };
+  if (watched !== undefined && !(Array.isArray(watched) && watched.every(isName))) return null;
+  return { active, allowEdit, view, edit, promptWaiting, ...(watched === undefined ? {} : { watched }) };
 }
 
 /** An act as the Rust engine sends it, or null. It asks for the same shapes as the host of this engine (collab/host.ts). */
@@ -75,12 +77,19 @@ export class OutsideShare {
     };
   }
 
-  /** What the Rust engine says. No share: nothing of the last one stays. */
+  /** What the Rust engine says. The lanes it names are watched, also after this engine started anew. No share: nothing
+   *  of the last one stays, and an open question ends, so that it takes nothing of the next share. */
   set(state: ShareState): void {
     this.#state = state.active ? state : NOT_SHARED;
-    if (state.active) return;
+    if (state.active) {
+      for (const lane of state.watched ?? []) this.#watched.add(lane);
+      return;
+    }
     this.#queue = [];
     this.#watched.clear();
+    this.#asked++;
+    this.#wake?.();
+    this.#wake = null;
   }
 
   tapEvent(event: ChatEvent, lane?: string): void { this.#tap({ kind: "event", event, lane }); }

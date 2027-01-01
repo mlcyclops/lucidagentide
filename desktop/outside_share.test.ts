@@ -82,6 +82,29 @@ test("without a share nothing is queued, and its end drops what waits and the wa
   expect(await fetched(share)).toEqual([]);
 });
 
+test("a question asked before the share ended takes nothing of the next one", async () => {
+  const share = shared();
+  const open = share.taps();
+  share.set(off);
+  share.set(on);
+  share.tapUserTurn("of the new share");
+  expect(await open).toEqual([]);
+  expect(await fetched(share)).toEqual([{ kind: "turn", text: "of the new share" }]);
+});
+
+test("the lanes the state names are watched, until the share ends", () => {
+  const share = new OutsideShare();
+  const state = shareStateOf({ ...on, watched: ["lane-1"] })!;
+  share.set(state);
+  expect(share.laneWatched("lane-1")).toBe(true);
+  share.watch("lane-2");
+  share.set(state);
+  expect([share.laneWatched("lane-1"), share.laneWatched("lane-2")]).toEqual([true, true]);
+  share.set(off);
+  expect(share.laneWatched("lane-1")).toBe(false);
+  for (const watched of ["lane-1", [1], [""]]) expect(shareStateOf({ ...on, watched })).toBeNull();
+});
+
 test("it says who watches as the state told it", () => {
   const share = shared();
   expect(share.status().allowEdit).toBe(true);

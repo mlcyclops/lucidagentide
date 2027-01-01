@@ -19233,7 +19233,7 @@ function openSharePanel(): void {
 // ADR-0222: the guest now sees the host's THINKING + TOOL activity, not just the answer.
 type JoinTool = { name: string; detail: string; path?: string };
 type JoinTurn = { role: string; text: string; thinking?: string; tools?: JoinTool[] };
-type JoinState = { header: import("./bridge.ts").CollabSessionHeaderView | null; turns: JoinTurn[]; pending: string; pendingThinking: string; pendingTools: JoinTool[]; participants: number; note: string | null; readOnly: boolean };
+type JoinState = { header: import("./bridge.ts").CollabSessionHeaderView | null; turns: JoinTurn[]; pending: string; pendingThinking: string; pendingTools: JoinTool[]; participants: number; note: string | null; notice: { message: string; redialing: boolean } | null; readOnly: boolean };
 function openJoinPanel(): void {
   if ($("#joinModal")) return; // single instance for now: multi-join needs multi guest slots backend-side (P-COLLAB.21)
   // P-COLLAB.20 (ADR-0242): the Join panel is a FLOATING DOCK on the P-SHARE.1 chassis - movable, resizable,
@@ -19256,7 +19256,7 @@ function openJoinPanel(): void {
     <div class="share-dock-rz se" data-dock-rz="se" aria-hidden="true"></div>
   </div>`);
   applyDockShape(ov, dockState.shape);
-  const st: JoinState = { header: null, turns: [], pending: "", pendingThinking: "", pendingTools: [], participants: 0, note: null, readOnly: true };
+  const st: JoinState = { header: null, turns: [], pending: "", pendingThinking: "", pendingTools: [], participants: 0, note: null, notice: null, readOnly: true };
   let joined = false;
   let direct = false; // P-COLLAB.17: this join is running peer-to-peer (renderer coordinator), not via the backend
   let pill: HTMLElement | null = null;
@@ -19305,10 +19305,13 @@ function openJoinPanel(): void {
       : `<div class="join-turn assistant"><span class="join-role">assistant</span>${assistantBody(tn.text, tn.thinking, tn.tools, false)}</div>`).join("");
     const hasPending = st.pending || st.pendingThinking || st.pendingTools.length;
     const pending = hasPending ? `<div class="join-turn assistant"><span class="join-role">assistant</span>${assistantBody(st.pending, st.pendingThinking, st.pendingTools, true)}</div>` : "";
-    const ended = st.note ? `<div class="join-ended">${icon("info", 13)} ${esc(st.note)}</div>` : "";
+    // The end of the session, or else what happens to the link while it goes on.
+    const said = st.note ?? st.notice?.message;
+    const ended = said ? `<div class="join-ended">${icon("info", 13)} ${esc(said)}</div>` : "";
     const canEdit = !st.readOnly && !st.note;
+    const redialing = !st.note && !!st.notice?.redialing;
     return `
-      <div class="join-head">${st.note ? icon("info", 13) : `<span class="share-live-dot"></span>`}<span>${st.note ? "Ended" : "Watching"} <b>${esc(h?.title ?? "session")}</b>${h ? ` · ${esc(h.hostName)} · ${esc(h.model)}` : ""} <span class="share-peer-tag${st.readOnly ? "" : " edit"}">${st.readOnly ? "read-only" : "can edit"}</span></span></div>
+      <div class="join-head">${st.note || redialing ? icon("info", 13) : `<span class="share-live-dot"></span>`}<span>${st.note ? "Ended" : redialing ? "Reconnecting" : "Watching"} <b>${esc(h?.title ?? "session")}</b>${h ? ` · ${esc(h.hostName)} · ${esc(h.model)}` : ""} <span class="share-peer-tag${st.readOnly ? "" : " edit"}">${st.readOnly ? "read-only" : "can edit"}</span></span></div>
       <div class="join-transcript" id="joinTranscript">${turns}${pending}${turns || pending ? "" : `<div class="join-turn-empty">${icon("clock", 13)} Waiting for the host…</div>`}</div>
       ${ended}
       ${canEdit ? `<div class="join-compose">
@@ -19325,8 +19328,8 @@ function openJoinPanel(): void {
   };
   const renderLive = () => {
     // P-COLLAB.20: the dock header names the watched session (textContent - the title is host-authored).
-    const dt = $("#joinDockTitle", ov); if (dt) dt.textContent = st.note ? "Session ended" : st.header ? `Watching \u00b7 ${st.header.title}` : "Watching\u2026";
-    setLive(joined && !st.note);
+    const dt = $("#joinDockTitle", ov); if (dt) dt.textContent = st.note ? "Session ended" : st.header ? `${st.notice?.redialing ? "Reconnecting" : "Watching"} \u00b7 ${st.header.title}` : "Watching\u2026";
+    setLive(joined && !st.note && !st.notice?.redialing);
     // Preserve what the guest is typing across the transcript re-render (events stream constantly).
     const prev = $("#joinPrompt", ov) as HTMLInputElement | null;
     const draft = prev?.value ?? ""; const wasFocused = !!prev && document.activeElement === prev;
@@ -19355,6 +19358,7 @@ function openJoinPanel(): void {
       case "welcome":
         st.header = f.header; st.readOnly = f.readOnly; st.participants = f.participants.length;
         st.turns = f.transcript.map((x) => ({ role: x.role, text: x.text })); st.pending = ""; st.pendingThinking = ""; st.pendingTools = [];
+        st.notice = null;
         break;
       case "event": {
         const e = f.event;
@@ -19374,7 +19378,8 @@ function openJoinPanel(): void {
         }
         break;
       }
-      case "state": st.participants = f.participants.length; break;
+      case "state": st.participants = f.participants.length; if (st.notice?.redialing) st.notice = null; break;
+      case "notice": st.notice = { message: f.message, redialing: f.redialing }; break;
       case "error": st.note = f.message; break;
       case "end": st.note = f.reason || "the session ended"; joined = false; break;
     }
@@ -19394,7 +19399,7 @@ function openJoinPanel(): void {
       const link = ($("#joinLink", ov) as HTMLInputElement | null)?.value.trim() ?? "";
       const err = $("#joinErr", ov) as HTMLElement | null;
       if (!link) { if (err) { err.textContent = "Paste the invite link you were sent."; err.hidden = false; } return; }
-      joined = true; st.note = null; renderLive();
+      joined = true; st.note = null; st.notice = null; renderLive();
       // P-COLLAB.17: if the user prefers a direct connection, run the renderer P2P guest (relay only signals +
       // falls back); else stream frames from the backend guest over the relay. Either way a parse/policy
       // failure surfaces as an error frame the transcript renders.
