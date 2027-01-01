@@ -81,7 +81,8 @@ fn the_chat_goes_on_when_its_owner_changes() {
         "-rn",
         "sh",
         "-c",
-        "ip link set lo up && exec \"$@\"",
+        // `ip link set lo up`, which the runner image does not have.
+        "bun tools/engine_tests.ts --lo-up && exec \"$@\"",
         "sh",
     ];
     run(&alone, "real_chat_shared.ts", &["--switch"]);
