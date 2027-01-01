@@ -8,12 +8,13 @@ use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use lucid_attach::preview_activity::preview_activity_label;
 use lucid_attach::preview_paths::{preview_open_path, previewable_path};
 use lucid_base::health_watch::HealthAction;
 use lucid_cli::refusal::{extension_left_out, part_label};
+use lucid_features::call_pulse::{PulseEvidence, PulseTracker};
 use lucid_features::turn_progress::{
     DurationHistory, LastHealth, ProgressInput, ProgressView, progress_view,
 };
@@ -32,7 +33,7 @@ use crate::internal::{Block, CallError};
 use crate::log::log;
 
 /// The end of omp's session file that is read for its last message, as TypeScript reads it.
-const SESSION_TAIL: u64 = 256 * 1024;
+pub(super) const SESSION_TAIL: u64 = 256 * 1024;
 /// The end of the latency log that is read for the length of earlier turns.
 const TURNS_TAIL: u64 = 64 * 1024;
 const TURNS: usize = 200;
@@ -48,6 +49,8 @@ pub(super) struct Beside {
     listens: Mutex<Option<JoinHandle<()>>>,
     /// LUCID's extensions that did not load, until a window was told.
     left_out: Mutex<Vec<String>>,
+    /// What the processes of a silent call do.
+    pub(super) pulse: Mutex<PulseTracker>,
     /// What could not be set again in the next omp.
     unset: Mutex<Option<String>>,
 }
@@ -61,7 +64,7 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// The last `max` bytes of `file`. The first line may be cut.
-fn tail(file: &Path, max: u64) -> io::Result<String> {
+pub(super) fn tail(file: &Path, max: u64) -> io::Result<String> {
     let mut file = File::open(file)?;
     let size = file.metadata()?.len();
     file.seek(SeekFrom::Start(size.saturating_sub(max)))?;
@@ -85,7 +88,7 @@ fn last_refusal(lines: &str, since: u64) -> Option<(i64, String)> {
 }
 
 /// The file omp keeps `session` in. omp ends its name with the id.
-fn session_file(home: &Path, session: &str) -> Option<PathBuf> {
+pub(super) fn session_file(home: &Path, session: &str) -> Option<PathBuf> {
     if !is_session_id(session) {
         return None;
     }
@@ -204,7 +207,7 @@ impl Host {
         self.lengths().add_tool(name, took.as_secs_f64() * 1000.0);
     }
 
-    /// `progressView` of `desktop/acp_backend.ts`. What the processes of a silent call do is not in it yet.
+    /// `progressView` of `desktop/acp_backend.ts`.
     pub(super) fn how_far(&self, at: &Standing<'_>) -> Option<Value> {
         let lengths = self.lengths();
         // The clock of this view begins with the turn.
@@ -224,6 +227,17 @@ impl Host {
                 action,
                 at: now - ago,
             });
+        // That was seen by the clock of the day.
+        let day = UNIX_EPOCH.elapsed().unwrap_or_default().as_secs_f64() * 1000.0 - now;
+        let pulse = locked(&self.beside.pulse).evidence().cloned();
+        let pulse = pulse
+            .filter(|_| !open.is_empty())
+            .map(|mut seen: PulseEvidence| {
+                seen.since -= day;
+                seen.sampled_at -= day;
+                seen.last_active_at -= day;
+                seen
+            });
         progress_json(&progress_view(&ProgressInput {
             busy: true,
             compacting: at.compacting,
@@ -235,6 +249,7 @@ impl Host {
             model: at.model,
             scope: Some(at.session),
             tool_name_of: Some(&own),
+            pulse: pulse.as_ref(),
             now,
             ..ProgressInput::new(&lengths)
         }))

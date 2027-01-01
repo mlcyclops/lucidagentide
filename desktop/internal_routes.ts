@@ -37,6 +37,8 @@ export const CHAT_LIMIT = "/internal/chat/usage-limit";
 export const CHAT_EVENTS = "/internal/chat/events";
 export const CHAT_ANSWER = "/internal/chat/answer";
 export const CHAT_SYNC = "/internal/chat/sync";
+export const CHAT_HELD = "/internal/chat/held";
+export const CHAT_NEEDED = "/internal/chat/needed";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
@@ -85,6 +87,10 @@ export interface InternalCalls {
   chatAnswer(id: string, answer: WebAnswer): boolean;
   /** How the chat of the Rust engine stands, and which wants it carried out. Gives what is wanted of it, or waits. */
   chatSync(state: ChatState, done: readonly { n: number; ok: boolean }[]): Promise<Wanted>;
+  /** The lane that has this session open. */
+  sessionHeld(sessionId: string): { laneId: string; name: string; status: string } | null;
+  /** Why the chat's agent must stay though the chat does not use it. */
+  chatNeeded(): string | null;
   /** Whether a provider's error says that the account's limit is used up. */
   isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
@@ -216,6 +222,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_ANSWER: run = ({ id, allow, reason, anySite }) => typeof id === "string" && typeof allow === "boolean" && typeof reason === "string"
       ? done({ taken: calls.chatAnswer(id, { allow, reason, ...(allow && anySite === true ? { anySite } : {}) }) }) : bad("not an answer"); break;
     case CHAT_SYNC: run = (body) => sync(calls, body); break;
+    case CHAT_HELD: run = ({ sessionId }) => typeof sessionId === "string" ? done({ held: calls.sessionHeld(sessionId) }) : bad("no session"); break;
+    case CHAT_NEEDED: run = () => done({ why: calls.chatNeeded() }); break;
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;

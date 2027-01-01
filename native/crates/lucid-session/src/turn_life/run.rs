@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use super::open_turn::{Cut, Head, OpenTurn, calls_so_far};
 use super::turns_log::Said;
 use super::{
-    Ask, ChatEvent, Ended, Inner, Live, MASTER, Note, Say, Turn, epoch_ms, event, left_to_user,
-    live, locked, notes, recovering, unavailable,
+    Ask, ChatEvent, Ended, Inner, Live, MASTER, Note, Say, Trouble, Turn, epoch_ms, event,
+    left_to_user, live, locked, notes, recovering, unavailable,
 };
 use crate::agent_turn::{Prompt, TurnEnd, TurnEvent};
 use crate::session_steps::{begin_step_turn, end_step_turn, note_step_event};
@@ -115,7 +115,7 @@ impl Inner {
     /// The turn is silent: tell the windows, ask the agent, or start omp again.
     fn look(&self, turn: &Turn, omp: &Live, pending: &[String]) {
         let now = self.now();
-        let (silent, verdict, tell) = {
+        let (silent, verdict, tell, gives_up) = {
             let mut pulse = locked(&self.pulse);
             let compacting = pulse.compaction.active();
             let silent = (now - pulse.active_at).max(0.0);
@@ -137,14 +137,28 @@ impl Inner {
             let verdict = health_verdict(&input, &self.clocks.health);
             if matches!(verdict.action, HealthAction::Probe | HealthAction::Recover) {
                 pulse.acted = Some((verdict.action, now));
+                pulse.acted_why.clone_from(&verdict.reason);
+            }
+            let limits = &self.clocks.health;
+            let gives_up = verdict.action == HealthAction::Quiet
+                && pulse.episode.recovers >= limits.max_recovers
+                && pending.is_empty()
+                && !compacting
+                && silent >= limits.recover_ms
+                && pulse.gave_up != Some(pulse.episode.started_at);
+            if gives_up {
+                pulse.gave_up = Some(pulse.episode.started_at);
             }
             match verdict.action {
                 HealthAction::Probe => pulse.episode = on_probe(&pulse.episode, now),
                 HealthAction::Recover => pulse.episode = on_recover(&pulse.episode, now),
                 HealthAction::Ok | HealthAction::Quiet => {}
             }
-            (silent, verdict, tell)
+            (silent, verdict, tell, gives_up)
         };
+        if gives_up {
+            self.report(Trouble::GaveUp, Err(&verdict.reason));
+        }
         if tell {
             let slow = TurnEvent::Slow {
                 waited: Duration::try_from_secs_f64(silent / 1000.0).unwrap_or_default(),

@@ -166,6 +166,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         return;
       case "session/load":
         if (script.load === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no such session" } })); return; }
+        reportStarted(sid);
         for (const s of script.load ?? []) await step(s, sid);
         ok(script.modes ? { ...config(), ...modes() } : {});
         commands(sid);

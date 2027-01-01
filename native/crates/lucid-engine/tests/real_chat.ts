@@ -130,10 +130,10 @@ function same(events: Event[]): unknown[] {
 const events = (text: string): Event[] => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
 
 async function answer(path: string, body?: unknown, method = "POST"): Promise<{ status: number; type: string | null; body: unknown }> {
-  const r = await L.ask(method, path, body);
+  const r = await L.ask(method, path, body).catch((e: unknown) => { throw new Error(`${method} ${path} ${JSON.stringify(body)}: ${String(e)}`); });
   const type = r.headers.get("content-type");
   const text = await r.text();
-  const read = type?.includes("ndjson") ? same(events(text)) : JSON.parse(text, (key, value: unknown) => /^(turnId|sessionId|startedAt)$/.test(key) ? typeof value : value);
+  const read = type?.includes("ndjson") ? same(events(text)) : JSON.parse(text, (key, value: unknown) => /^(turnId|sessionId|startedAt|silentMs|lastSignalMs)$/.test(key) ? typeof value : value);
   return { status: r.status, type, body: read };
 }
 
@@ -281,6 +281,57 @@ async function approvals(said: Record<string, unknown>): Promise<void> {
   await answer("/api/uimode", { uiMode: "agent" });
 }
 
+/** Which session is open, and how the chat comes back. */
+async function sessions(said: Record<string, unknown>): Promise<void> {
+  const get = (path: string): Promise<unknown> => answer(path, undefined, "GET");
+  const open = async (): Promise<string> => (await L.ask("GET", "/api/session/busy").then((r) => r.json())).data.sessionId;
+  await answer("/api/newSession");
+  await answer("/api/chat", { text: "hello" });
+  const before = await open();
+  said["busy when idle"] = await get("/api/session/busy");
+  said["health when idle"] = await get("/api/session-health");
+  said["no call to stop"] = [await answer("/api/liveness/stop-call", { target: "master" }), await answer("/api/liveness/stop-call", {}), await answer("/api/liveness/stop-call", { target: "no-lane" })];
+  said.needed = [await answer("/api/needed", { keep: true }), await answer("/api/needed", {})];
+  said["a new session"] = [await answer("/api/newSession", {}), (await open()) !== before];
+  said["the old one again"] = [await answer("/api/session/load", { id: before }), (await open()) === before];
+  said["resume"] = [await answer("/api/recovery/resume", { sessionId: before }), await answer("/api/recovery/resume", { sessionId: "../x" }), await answer("/api/recovery/resume", null), await answer("/api/recovery/resume")];
+  await first(await L.ask("POST", "/api/chat", { text: "a long one" }), "token");
+  await until("the turn to be known", async () => (await L.ask("GET", "/api/session/busy").then((r) => r.json())).data.busy !== null);
+  said["busy in a turn"] = await get("/api/session/busy");
+  said["a switch in a turn"] = [await answer("/api/newSession", {}), await answer("/api/session/load", { id: "other" })];
+  said["a switch by force"] = [await answer("/api/newSession", { force: true }), (await open()) !== before, await get("/api/session/busy")];
+  await answer("/api/chat", { text: "hello" });
+  const kept = await open();
+  const incident = (r: { body: unknown }): unknown => JSON.parse(JSON.stringify(r.body), (key, v: unknown) => (key === "incidentId" ? typeof v : v));
+  said.recover = [incident(await answer("/api/recovery/recover")), (await open()) === kept];
+  const state = (await L.ask("GET", "/api/recovery/state").then((r) => r.json())).data;
+  said["the state after it"] = [Object.keys(state).sort(), state.currentSessionId === kept, state.incidents[0]?.kind, state.incidents[0]?.outcome, state.incidents[0]?.issueTitle];
+
+  // Who owns the settings, the history and the folder asks whoever has the chat.
+  await answer("/api/chat", { text: "hello" });
+  const held = await open();
+  said["the open session is not put away"] = await answer("/api/session/archive", { id: held });
+  const agent = (): number => JSON.parse(readFileSync(trace, "utf8").split("\n").filter((l) => l.includes('"session/prompt"') && l.includes('"side":false')).at(-1) ?? "{}").pid;
+  const left = async (why: string): Promise<void> => until(`the chat to let go after ${why}`, async () => (await L.ask("GET", "/api/session/busy").then((r) => r.json())).data.sessionId === null);
+  let last = agent();
+  said["a change of the settings"] = await answer("/api/mcp/toggle", { id: "none", enabled: false });
+  await left("a change of the settings");
+  said["the next message after it"] = [await answer("/api/chat", { text: "hello" }), agent() !== last];
+  await answer("/api/newSession", {}); // the ids of this omp start again with each process
+  await answer("/api/chat", { text: "hello" });
+  last = agent();
+  const folder = join(L.root, "home", "other");
+  mkdirSync(folder, { recursive: true });
+  const was = (await L.ask("GET", "/api/workspace").then((r) => r.json())).data;
+  await answer("/api/workspace", { path: folder });
+  await left("another folder");
+  said["a message in another folder"] = [await answer("/api/chat", { text: "hello" }), agent() !== last];
+  const opened = readFileSync(trace, "utf8").split("\n").filter((l) => l.includes('"session/new"') && l.includes('"side":false')).at(-1) ?? "{}";
+  said["the folder omp works in"] = JSON.parse(opened).params?.cwd === folder;
+  await answer("/api/workspace", { path: was.current ?? was.path ?? was });
+  await left("the folder before");
+}
+
 async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; sent: unknown[] }> {
   writeFileSync(trace, "");
   const said: Record<string, unknown> = {};
@@ -334,6 +385,8 @@ async function scenario(owner: Owner): Promise<{ said: Record<string, unknown>; 
   const returned = events(await picture.text());
   said["a picture for a running turn comes back"] = [returned[0]?.type, returned[0]?.returned, same(returned)];
   said["status at the end"] = await answer("/api/chat/status", undefined, "GET");
+
+  await sessions(said);
 
   const anon = await fetch(new URL(attached.url).origin + "/api/chat/status");
   said["without the token"] = anon.status;

@@ -236,10 +236,27 @@ pub struct Ended<'a> {
     pub error: Option<&'a str>,
 }
 
+/// What [`Chat::recover`] says while another start is under way.
+pub const RECOVERING: &str = "A recovery is already in progress. Try again in a moment.";
+
+/// What went wrong with omp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a report has a text for each")]
+pub enum Trouble {
+    /// It had ended. LUCID started it again, or could not.
+    Ended,
+    /// It was ended after an idle time, and the next one does not have the session any more.
+    SessionLost,
+    /// The turn makes no progress, and LUCID starts omp again no more.
+    GaveUp,
+}
+
 /// omp had ended and was started again, or could not be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Recovery {
+    /// What went wrong.
+    pub trouble: Trouble,
     /// Whether the chat goes on in its session.
     pub ok: bool,
     /// What failed.
@@ -446,6 +463,8 @@ struct State {
     why: &'static str,
     /// A change ended the conversation, and the window was not told yet.
     left: bool,
+    /// The session of an omp that was ended after an idle time. The next one opens it before anything else.
+    rested: Option<String>,
 }
 
 impl State {
@@ -484,6 +503,9 @@ struct Pulse {
     steps_done: u32,
     /// What LUCID did last about a silent turn, and when.
     acted: Option<(HealthAction, f64)>,
+    acted_why: String,
+    /// The start of the silence that LUCID gave up on, once that is reported.
+    gave_up: Option<f64>,
     model: String,
     disk: OpenTurn,
 }
@@ -751,7 +773,7 @@ impl Inner {
         let again = dead.is_some();
         for old in leaving.into_iter().chain(dead.map(|live| live.omp)) {
             if !self.let_go(old) {
-                self.report(Err(NOT_STOPPED));
+                self.report(Trouble::Ended, Err(NOT_STOPPED));
                 return Err(NOT_STOPPED.into());
             }
         }
@@ -766,7 +788,7 @@ impl Inner {
             Ok(omp) => omp,
             Err(error) => {
                 if again {
-                    self.report(Err(&error));
+                    self.report(Trouble::Ended, Err(&error));
                 }
                 return Err(error);
             }
@@ -777,7 +799,7 @@ impl Inner {
             turns,
             number,
         };
-        let session = {
+        let (session, rested) = {
             let mut state = locked(&self.state);
             if state.starts == Starts::Shut {
                 drop(state);
@@ -785,15 +807,31 @@ impl Inner {
                 return Err(SHUT.into());
             }
             state.omp = Some(omp.clone());
-            state.session.take()
+            (state.session.take(), state.rested.take())
         };
         if let Some(session) = session {
             let loaded = self.load_into(&omp, &session);
+            let loaded = loaded.as_ref().copied().map_err(String::as_str);
             if again {
-                self.report(loaded.as_ref().copied().map_err(String::as_str));
+                self.report(Trouble::Ended, loaded);
+            } else if let Err(why) = loaded
+                && rested.as_ref() == Some(&session)
+                && !omp.client().is_dead()
+            {
+                if !why.to_ascii_lowercase().contains("session not found") {
+                    // The conversation is still there: the next start tries again.
+                    let mut state = locked(&self.state);
+                    state.omp = None;
+                    state.session = Some(session);
+                    state.rested = rested;
+                    drop(state);
+                    self.let_go(omp.omp);
+                    return Err(format!("The chat session could not be opened again: {why}"));
+                }
+                self.report(Trouble::SessionLost, loaded);
             }
         } else if again {
-            self.report(Ok(()));
+            self.report(Trouble::Ended, Ok(()));
         }
         Ok(omp)
     }
@@ -819,8 +857,9 @@ impl Inner {
         }
     }
 
-    fn report(&self, result: Result<(), &str>) {
+    fn report(&self, trouble: Trouble, result: Result<(), &str>) {
         self.app.recovered(&Recovery {
+            trouble,
             ok: result.is_ok(),
             error: result.err().map(str::to_owned),
         });
@@ -954,6 +993,8 @@ impl Chat {
                     names: HashMap::new(),
                     steps_done: 0,
                     acted: None,
+                    acted_why: String::new(),
+                    gave_up: None,
                     model: String::new(),
                     disk: OpenTurn::default(),
                 })),
@@ -1231,14 +1272,21 @@ impl Chat {
     /// Why it did not work, or that a new start is under way.
     pub fn recover(&self) -> Result<(), String> {
         let inner = &self.inner;
-        let busy = "A recovery is already in progress. Try again in a moment.";
         if let Some(turn) = self.turn().filter(|t| t.running()) {
-            let omp = locked(&turn.in_omp).clone().ok_or(busy)?;
+            let omp = locked(&turn.in_omp).clone().ok_or(RECOVERING)?;
             if locked(&inner.mark).is_set() {
-                return Err(busy.into());
+                return Err(RECOVERING.into());
             }
             let reason = "Recovery was requested from the window, so the harness is canceling and respawning the agent process in place.";
             return if inner.interrupt(&turn, &omp, reason) {
+                {
+                    // Whoever asks gets the whole budget again.
+                    let mut pulse = locked(&inner.pulse);
+                    let now = inner.now();
+                    pulse.acted = Some((HealthAction::Recover, now));
+                    reason.clone_into(&mut pulse.acted_why);
+                    pulse.episode = new_episode(now);
+                }
                 self.wait_for_next(omp.number);
                 Ok(())
             } else {

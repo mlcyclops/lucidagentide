@@ -111,6 +111,13 @@ impl Inner {
 
     /// Tells the windows where the turn stands. That is no sign of life.
     pub(super) fn tick(&self, turn: &Turn) {
+        if let Some(progress) = self.stands(turn) {
+            turn.tell(ChatEvent::Progress(progress));
+        }
+    }
+
+    /// Where the turn stands, as the app says it.
+    pub(super) fn stands(&self, turn: &Turn) -> Option<Value> {
         let (session, elapsed) = {
             let live = locked(&turn.live);
             let began = Duration::from_millis(live.started_at);
@@ -147,9 +154,7 @@ impl Inner {
             model: &model,
             ..view
         };
-        if let Some(progress) = self.app.progress(&view) {
-            turn.tell(ChatEvent::Progress(progress));
-        }
+        self.app.progress(&view)
     }
 
     /// Does that every `every`, until the turn is over.

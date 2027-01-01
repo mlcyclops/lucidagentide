@@ -396,7 +396,7 @@ impl FrontDoor {
 
     /// The way in which a group asks the engine: as the app does, with `token`, the UI token the group asks for,
     /// and marked as a request of this program, so that a route the table lends is answered. A route of the group
-    /// `settings` is answered here while that is this program's. That takes no [guard](Self::guard): the asker may
+    /// `settings` or `history` is answered here while that is this program's. That takes no [guard](Self::guard): the asker may
     /// hold one, and a second one behind a change of owner that waits for the first would wait for ever.
     fn ask_engine(&self, token: &str) -> reports::AskEngine {
         let way = self.way();
@@ -404,14 +404,29 @@ impl FrontDoor {
         let internal = self.internal.clone();
         let token: Arc<str> = token.into();
         let (settings, owners) = (self.settings.clone(), self.owners.clone());
+        let history = self.history.clone();
         Box::new(move |method, path, body| {
-            let here = {
+            let here = |group: &str| {
                 let owners = owners.borrow();
                 let asked = owners.group_of(method.as_str(), path);
-                asked.is_some_and(|g| g.name() == "settings" && g.owner() == Owner::Rust)
+                asked.is_some_and(|g| g.name() == group && g.owner() == Owner::Rust)
                     && !owners.is_lent(method.as_str(), path)
             };
-            if let Some(settings) = settings.clone().filter(|_| here) {
+            if let Some(history) = history.clone().filter(|_| here("history")) {
+                return Box::pin(async move {
+                    let plan = History::plan(method.as_str(), path, None);
+                    let plan = plan.ok_or(Refusal::NotServed)?;
+                    let answer =
+                        tokio::task::spawn_blocking(move || history.answer(plan, None, &body));
+                    match answer.await.map_err(|e| Refusal::Broken(e.to_string()))? {
+                        skills::Answer::Json(body) => Ok((StatusCode::OK, body.into())),
+                        skills::Answer::Status(status, body) => Ok((status, body.into())),
+                        skills::Answer::NotFound => Err(Refusal::NotServed),
+                        skills::Answer::Unasked(why) => Err(Refusal::Silent(why)),
+                    }
+                });
+            }
+            if let Some(settings) = settings.clone().filter(|_| here("settings")) {
                 return Box::pin(async move {
                     let answer = tokio::task::spawn_blocking(move || {
                         settings.answer_inside(method.as_str(), path, &body)

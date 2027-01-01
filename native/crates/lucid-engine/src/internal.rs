@@ -840,6 +840,42 @@ impl InternalCalls {
         wanted.ok_or_else(no_data)
     }
 
+    /// The lane that has `session` open, as the window reads it, or none.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_held(&self, session: &str) -> Result<Option<serde_json::Value>, CallError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Which<'a> {
+            session_id: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Holder {
+            held: Option<serde_json::Value>,
+        }
+        let which = Which {
+            session_id: session,
+        };
+        let holder: Option<Holder> = self.data("/internal/chat/held", &which, ANSWER_MAX).await?;
+        Ok(holder.ok_or_else(no_data)?.held)
+    }
+
+    /// Why the chat's agent must not be ended though the chat does not use it, or none.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_needed(&self) -> Result<Option<String>, CallError> {
+        #[derive(Deserialize)]
+        struct Needed {
+            why: Option<String>,
+        }
+        let needed: Option<Needed> = self
+            .data("/internal/chat/needed", &Nothing {}, ANSWER_MAX)
+            .await?;
+        Ok(needed.ok_or_else(no_data)?.why)
+    }
+
     /// The drafts for the user in a tool call of this title and these arguments, as events of the window's stream.
     ///
     /// # Errors

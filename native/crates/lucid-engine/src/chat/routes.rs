@@ -5,7 +5,7 @@
 //! and its models, modes and commands.
 
 use std::fmt;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::config::{Fresh, NotMade};
 use super::host::Host;
+use super::idle::REPORT_MAX;
 use super::stream::Lines;
 use crate::internal::ChatAsk;
 use crate::local::Asker;
@@ -41,6 +42,17 @@ pub(crate) enum Plan {
     Interject,
     /// The agent takes the notes for it, and those of other agents.
     TakeNotes,
+    /// The agent says what it has open.
+    OpenWork,
+    NewSession,
+    Load,
+    Busy,
+    Needed,
+    Health,
+    StopCall,
+    RecoveryState,
+    Resume,
+    Recover,
 }
 
 /// An answer, by how the TypeScript engine writes it.
@@ -55,16 +67,16 @@ pub(crate) enum Answer {
 }
 
 impl Answer {
-    fn json(value: &Value) -> Self {
+    pub(super) fn json(value: &Value) -> Self {
         Self::Json(value.to_string())
     }
 
-    fn refused(status: StatusCode, why: &str) -> Self {
+    pub(super) fn refused(status: StatusCode, why: &str) -> Self {
         Self::Status(status, json!({ "ok": false, "error": why }).to_string())
     }
 
     /// What the engine says to a request its handler throws on.
-    fn internal_error() -> Self {
+    pub(super) fn internal_error() -> Self {
         Self::json(&json!({ "ok": false, "error": "internal error" }))
     }
 
@@ -105,12 +117,14 @@ const NOTES_THERE: &str = "/api/interject/pending?target=master";
 
 /// The group's state.
 pub struct ChatGroup {
-    host: Host,
+    pub(super) host: Host,
     /// Reads and writes nothing before the first request: until then another engine may have the chat.
-    chat: LazyLock<Chat, Box<dyn FnOnce() -> Chat + Send>>,
+    pub(super) chat: LazyLock<Chat, Box<dyn FnOnce() -> Chat + Send>>,
     ui_token: String,
     /// For the lanes, which are that engine's.
-    asker: Asker,
+    pub(super) asker: Asker,
+    /// The session of the run before this one.
+    pub(super) previous: Arc<OnceLock<Value>>,
 }
 
 impl fmt::Debug for ChatGroup {
@@ -123,10 +137,13 @@ impl ChatGroup {
     /// The chat of this engine. Nothing runs yet.
     pub fn new(host: Host, clocks: Clocks, files: Files, ui_token: String) -> Self {
         let app = host.clone();
+        let previous = Arc::new(OnceLock::new());
         Self {
             host,
+            previous: Arc::clone(&previous),
             chat: LazyLock::new(Box::new(move || {
                 app.restore();
+                let _ = previous.set(super::recovery::previous(&files.last_session));
                 let judge = Arc::new(app.rules());
                 let chat = Chat::new(Box::new(app.clone()), judge, clocks, files);
                 app.link(&chat);
@@ -159,6 +176,15 @@ impl ChatGroup {
             ("POST", "/api/uimode") => Plan::SetUiMode,
             (_, "/api/commands") => Plan::Commands,
             ("POST", "/api/interject") => Plan::Interject,
+            ("POST", "/api/newSession") => Plan::NewSession,
+            ("POST", "/api/session/load") => Plan::Load,
+            (_, "/api/session/busy") => Plan::Busy,
+            ("POST", "/api/needed") => Plan::Needed,
+            ("GET", "/api/session-health") => Plan::Health,
+            ("POST", "/api/liveness/stop-call") => Plan::StopCall,
+            ("GET", "/api/recovery/state") => Plan::RecoveryState,
+            ("POST", "/api/recovery/resume") => Plan::Resume,
+            ("POST", "/api/recovery/recover") => Plan::Recover,
             _ => return None,
         })
     }
@@ -172,6 +198,7 @@ impl ChatGroup {
     pub(crate) fn plan_of_agent(method: &str, path: &str) -> Option<Plan> {
         match (method, path) {
             ("GET", "/api/interject/pending") => Some(Plan::TakeNotes),
+            ("POST", "/api/agent/open-work") => Some(Plan::OpenWork),
             _ => None,
         }
     }
@@ -210,6 +237,15 @@ impl ChatGroup {
             Plan::Modes => return Answer::made(self.host.modes(chat)),
             Plan::Commands => return Answer::made(self.host.commands(chat)),
             Plan::TakeNotes => return self.take_notes(),
+            Plan::Busy => return self.session_busy(),
+            Plan::Health => return self.health(),
+            Plan::RecoveryState => return self.recovery_state(),
+            Plan::Resume => return self.resume(body),
+            Plan::Recover => return self.recover(),
+            Plan::OpenWork => return self.open_work(body),
+            Plan::NewSession if serde_json::from_slice::<Map<_, _>>(body).is_err() => {
+                return self.new_session(&Map::new());
+            }
             Plan::Stop if body.is_empty() => return self.stop(&Map::new()),
             _ => {}
         }
@@ -234,6 +270,10 @@ impl ChatGroup {
             }
             Plan::SetUiMode => Answer::made(self.host.ui_mode(chat, &body)),
             Plan::Interject => self.interject(&body),
+            Plan::NewSession => self.new_session(&body),
+            Plan::Load => self.load(&body),
+            Plan::Needed => self.needed(&body),
+            Plan::StopCall => self.stop_call(&body),
             Plan::SetConfig => {
                 let field = |name: &str| body.get(name).and_then(Value::as_str);
                 Answer::made(match (field("configId"), field("value")) {
@@ -249,7 +289,13 @@ impl ChatGroup {
             | Plan::Refresh
             | Plan::Modes
             | Plan::Commands
-            | Plan::TakeNotes => Answer::internal_error(),
+            | Plan::TakeNotes
+            | Plan::OpenWork
+            | Plan::Busy
+            | Plan::Health
+            | Plan::RecoveryState
+            | Plan::Resume
+            | Plan::Recover => Answer::internal_error(),
         }
     }
 
@@ -369,7 +415,7 @@ impl ChatGroup {
     }
 
     /// The TypeScript engine's answer, for a lane.
-    fn there(&self, path: &'static str, body: &Map<String, Value>) -> Answer {
+    pub(super) fn there(&self, path: &'static str, body: &Map<String, Value>) -> Answer {
         let body = Value::Object(body.clone()).to_string();
         match self.asker.post(path, body.into()) {
             Some((StatusCode::OK, answer)) => {
@@ -383,6 +429,15 @@ impl ChatGroup {
                 Answer::internal_error()
             }
         }
+    }
+
+    fn open_work(&self, body: &[u8]) -> Answer {
+        let report = (body.len() <= REPORT_MAX)
+            .then(|| serde_json::from_slice(body).ok())
+            .flatten();
+        let work = self.host.launcher.open_work();
+        let noted = report.is_some_and(|r| work.note(&r, self.chat.session().as_deref()));
+        Answer::json(&json!({ "ok": true, "data": { "noted": noted } }))
     }
 
     /// The notes for the agent, which reads them after a tool.

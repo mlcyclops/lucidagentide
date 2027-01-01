@@ -2606,9 +2606,11 @@ const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Numb
 const LAST_SESSION_FILE = lastSessionPath(IDENTITY_PORT);
 const PREVIOUS_SESSION = readLastSession(LAST_SESSION_FILE);
 backend.configureRecovery({ persistSession: (sessionId) => { writeLastSession(LAST_SESSION_FILE, { sessionId, cwd: currentWorkspace(), at: Date.now() }); } });
+/** Why omp must stay though Main does not use it. */
+function neededElsewhere(): string | null { return pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null; }
 if (HANDOFF?.ompIdleMs) backend.startLean({
   idleMs: HANDOFF.ompIdleMs,
-  neededElsewhere: () => pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null,
+  neededElsewhere,
   sessionFile: sessionPathById,
   openWorkUrl: () => `http://127.0.0.1:${ENGINE_PORT}/api/agent/open-work?t=${AGENT_TOKEN}`,
 });
@@ -3366,6 +3368,8 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   chatEvents: (session) => backend.outside.next(session),
   chatAnswer: (id, answer) => backend.outside.answer(id, answer),
   chatSync: (state, done) => { if (!backend.elsewhere) throw new Error("this engine runs the chat itself"); return backend.elsewhere.next(state, done); },
+  sessionHeld: (id) => { const l = spokeHolding(id); return l && { laneId: l.laneId, name: l.name, status: l.status }; },
+  chatNeeded: neededElsewhere,
   isUsageLimit: matchesUsageLimitText,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
@@ -8461,7 +8465,7 @@ return Bun.serve({
       // foreign process squatting the engine port has to be detectable before anything is authenticated.
       // Reusing it would have both shadowed this route (the guard is registered first and wins) and hung
       // session telemetry off an unauthenticated path.
-      if (p === "/api/session-health") return json({ ok: true, data: { master: backend.healthStatus(), lanes: fleet.healthReport(), progress: backend.progressView() } }); // P-PROGRESS.1: progress rides along
+      if (p === "/api/session-health" && req.method === "GET") return json({ ok: true, data: { master: backend.healthStatus(), lanes: fleet.healthReport(), progress: backend.progressView() } }); // P-PROGRESS.1: progress rides along
       if (p === "/api/session-health/tick" && req.method === "POST") {
         const [master, lanes] = await Promise.all([backend.healthTick(), fleet.healthTick()]);
         return json({ ok: true, data: { master, lanes } });

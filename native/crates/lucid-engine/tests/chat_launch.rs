@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use lucid_base::repo_root::RepoResolution;
 use lucid_engine::chat::host::Host;
-use lucid_engine::chat::launch::{Config, Launcher};
+use lucid_engine::chat::launch::{Config, Launcher, idle_time};
 use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::internal::InternalCalls;
@@ -72,6 +72,8 @@ struct Calls {
     state: Value,
     /// Every want that was carried out.
     done: Vec<Value>,
+    /// Why it says the agent must stay.
+    needed: Option<&'static str>,
 }
 
 async fn helper(
@@ -123,6 +125,9 @@ async fn helper(
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 json!({ "from": "one", "wants": wants })
             }
+            "/internal/chat/needed" => {
+                json!({ "why": calls.lock().expect("not poisoned").needed })
+            }
             "/internal/chat/ended" | "/internal/chat/answer" | "/internal/security/event" => {
                 let mut calls = calls.lock().expect("not poisoned");
                 calls.told.push((path.to_owned(), body));
@@ -150,7 +155,12 @@ impl Bench {
     }
 
     /// With an omp that follows `steps`.
-    fn with(settings: &Value, policy: Option<&Value>, mut steps: Value) -> Self {
+    fn with(settings: &Value, policy: Option<&Value>, steps: Value) -> Self {
+        Self::resting(settings, policy, steps, idle_time())
+    }
+
+    /// Whose omp is ended after `idle`.
+    fn resting(settings: &Value, policy: Option<&Value>, mut steps: Value, idle: Duration) -> Self {
         limit_run();
         steps["chat"] = json!(true);
         let folder = Folder::new();
@@ -241,6 +251,7 @@ impl Bench {
             workspace: workspace(),
             policy: sources,
             public_port: 4242,
+            idle,
         };
         let launcher = Launcher::new(config, vault(), settings, calls, Handle::current());
         Self {
@@ -1370,4 +1381,120 @@ async fn a_session_kept_to_the_locked_routes_opens_no_public_site() {
     assert!(choose(addr, &site, "egress:allow-once").await);
     to_the_end(&mut window).await;
     assert_eq!(bench.replies()[1], outcome("allow_once"));
+}
+
+/// The processes of the omps that ran, each once.
+fn agents(bench: &Bench) -> Vec<u64> {
+    let trace = fs::read_to_string(bench.root().join("trace")).unwrap_or_default();
+    let lines = trace.lines();
+    let mut pids: Vec<u64> = lines
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["pid"].as_u64())
+        .collect();
+    pids.dedup();
+    pids
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_nobody_needs_ends_and_the_next_message_goes_on_in_its_session() {
+    let idle = Duration::from_millis(400);
+    let steps = json!({ "prompts": { "hello": [{ "chunk": "good day" }] } });
+    let mut bench = Bench::resting(&json!({}), None, steps, idle);
+    bench.calls.lock().expect("not poisoned").needed = Some("a guest may drive");
+    let addr = front(&mut bench).await;
+    let hello = json!({ "text": "hello" });
+    let mut window = Conn::open(addr).await;
+    window.send(post(addr, "/api/chat", TOKEN, &hello)).await;
+    to_the_end(&mut window).await;
+
+    let variables = file(bench.root().join("variables"), Value::is_object).await;
+    let var = |name: &str| variables[name].as_str().expect("set").to_owned();
+    let (link, spawn) = (var("LUCID_OPEN_WORK_URL"), var("LUCID_OPEN_WORK_SPAWN"));
+    assert_eq!(var("LUCID_OPEN_WORK_MS"), "200");
+    let path = link
+        .strip_prefix("http://127.0.0.1:4242")
+        .expect("the port");
+    let session = ask(addr, "/api/session/busy", Value::Null).await["data"]["sessionId"].clone();
+    let written = bench.root().join(".omp/agent/sessions/x");
+    fs::create_dir_all(&written).expect("made");
+    let written = written.join(format!("1_{}.jsonl", session.as_str().expect("open")));
+    let says = async |open: &[&str]| {
+        let mut agent = Conn::open(addr).await;
+        let report = json!({ "spawn": spawn, "session": session, "open": open }).to_string();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{report}",
+            report.len()
+        );
+        let (status, _, answer) = agent.ask(request).await;
+        let answer: Value = serde_json::from_slice(&answer).expect("JSON");
+        assert_eq!((status, &answer["data"]["noted"]), (200, &json!(true)));
+    };
+    let rest = async |open: &[&str]| {
+        let end = Instant::now() + 6 * idle;
+        while Instant::now() < end {
+            says(open).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let pid = agents(&bench)[0];
+    let runs = || Path::new(&format!("/proc/{pid}")).exists() || !cfg!(target_os = "linux");
+    rest(&[]).await;
+    assert!(runs(), "a guest may drive");
+    bench.calls.lock().expect("not poisoned").needed = None;
+    rest(&[]).await;
+    assert!(runs(), "the session has no file");
+    let message = |role: &str| json!({ "type": "message", "message": { "role": role } });
+    fs::write(&written, message("user").to_string()).expect("written");
+    rest(&[]).await;
+    assert!(runs(), "the last turn has no end");
+    fs::write(&written, message("assistant").to_string()).expect("written");
+    rest(&["1 background job runs (bash)"]).await;
+    assert!(runs(), "a job of its own");
+    soon("the end of the agent", async {
+        while runs() && cfg!(target_os = "linux") {
+            // Refused once it is gone or asked again.
+            says(&[]).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+
+    let mut window = Conn::open(addr).await;
+    window.send(post(addr, "/api/chat", TOKEN, &hello)).await;
+    to_the_end(&mut window).await;
+    let loaded = bench
+        .sent()
+        .into_iter()
+        .filter(|(m, _)| m == "session/load");
+    let loaded: Vec<_> = loaded.map(|(_, p)| p["sessionId"].clone()).collect();
+    assert_eq!(loaded, [session], "the same conversation");
+    assert_eq!(agents(&bench).len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_the_open_call_started_is_stopped() {
+    let steps = json!({ "prompts": { "wait": [
+        { "update": { "sessionUpdate": "tool_call", "toolCallId": "c1", "name": "bash", "title": "Sleeps", "kind": "execute", "status": "pending", "rawInput": { "command": "sleep 60" } } },
+        { "hang": true },
+    ] } });
+    let mut bench = Bench::with(&json!({}), None, steps);
+    let addr = front(&mut bench).await;
+    let stop = json!({ "target": "master" });
+    let none = ask(addr, "/api/liveness/stop-call", stop.clone()).await;
+    let nothing =
+        |why: &str| json!({ "ok": true, "data": { "ok": false, "stopped": [], "reason": why } });
+    assert_eq!(none, nothing("No tool call is running in the chat."));
+    let missing = ask(addr, "/api/liveness/stop-call", json!({})).await;
+    assert_eq!(missing, json!({ "ok": false, "error": "target required" }));
+    let mut window = Conn::open(addr).await;
+    window
+        .send(post(addr, "/api/chat", TOKEN, &json!({ "text": "wait" })))
+        .await;
+    soon("the call", window.until(b"Sleeps")).await;
+    let own = ask(addr, "/api/liveness/stop-call", stop).await;
+    let why = "The running call has no process of its own to stop. Use Stop to end the turn.";
+    assert_eq!(own, nothing(why), "the agent itself is not touched");
+    let health = ask(addr, "/api/session/busy", Value::Null).await;
+    assert_eq!(health["data"]["busy"], "a turn is running");
+    ask(addr, "/api/chat/cancel", json!({})).await;
+    to_the_end(&mut window).await;
 }

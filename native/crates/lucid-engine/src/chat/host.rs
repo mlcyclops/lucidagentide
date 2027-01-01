@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use lucid_cli::refusal::refusal_in;
 use lucid_models::acp::AcpClient;
 use lucid_models::omp_start::Ready;
-use lucid_session::turn_life::{App, Ask, Ended, Opened, Prepared, Say, Standing};
+use lucid_session::turn_life::{App, Ask, Ended, Opened, Prepared, Recovery, Say, Standing};
 use serde_json::{Map, Value};
 
 use super::approve::Approvals;
@@ -176,6 +176,10 @@ impl App for Host {
     fn is_usage_limit(&self, error: &str) -> bool {
         let asked = self.launcher.calls().is_usage_limit(error);
         self.launcher.runtime().block_on(asked).unwrap_or(false)
+    }
+
+    fn recovered(&self, recovery: &Recovery) {
+        self.came_back(recovery);
     }
 
     fn changed(&self) {

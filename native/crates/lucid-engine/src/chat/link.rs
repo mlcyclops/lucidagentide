@@ -5,6 +5,8 @@
 //! is in. This program keeps one question open to it (`desktop/outside_chat.ts`): it says how the chat stands, and gets
 //! what that engine wants of it. It asks again at once when the chat changed.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -29,6 +31,10 @@ pub(super) struct Link {
     /// What the user asked for last.
     task: Mutex<String>,
     asks: Mutex<Option<JoinHandle<()>>>,
+    /// Its end ends the watch over the agent.
+    watch: Mutex<Option<Sender<()>>>,
+    /// A person has the agent started again.
+    pub(super) by_person: AtomicBool,
 }
 
 fn locked<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -65,6 +71,7 @@ impl Host {
 
     /// Keeps the question open until [`unlink`](Self::unlink).
     pub(super) fn link(&self, chat: &Chat) {
+        let watched = chat.clone();
         let (host, chat) = (self.clone(), chat.clone());
         let asks = self.launcher.runtime().spawn(async move {
             let (mut done, mut seen) = (Vec::new(), Seen::default());
@@ -109,12 +116,16 @@ impl Host {
             }
         });
         *locked(&self.link.asks) = Some(asks);
+        let (watch, over) = channel();
+        *locked(&self.link.watch) = Some(watch);
+        self.watch(&watched, over);
     }
 
     pub(super) fn unlink(&self) {
         if let Some(asks) = locked(&self.link.asks).take() {
             asks.abort();
         }
+        locked(&self.link.watch).take();
     }
 
     fn stands(&self, chat: &Chat) -> ChatState {

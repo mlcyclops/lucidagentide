@@ -313,7 +313,7 @@ In `turn_life` below: opening the session, notes sent into a running turn, the w
 
 ## turn_life (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: what is around `session/prompt`; turns_log.ts, chat_gate.ts, health_watch.ts, turn_recovery.ts; the operator notes of interject_store.ts; the last-session file of engine_recovery.ts)
 
-Rust: `src/turn_life/`: `mod.rs` the chat, its omp and its session; `run.rs` one turn and the watch over it; `window.rs` who looks on; `open_turn.rs` the running turn on disk; `turns_log.rs`, `notes.rs`, `last_session.rs`, `event.rs`. Nothing calls it yet. omp is started by `lucid_models::omp_start` only: `App::launch` gives the `Ready`.
+Rust: `src/turn_life/`: `mod.rs` the chat, its omp and its session; `run.rs` one turn and the watch over it; `window.rs` who looks on; `open_turn.rs` the running turn on disk; `turns_log.rs`, `notes.rs`, `last_session.rs`, `event.rs`. `lucid-engine` calls it (`src/chat/`). omp is started by `lucid_models::omp_start` only: `App::launch` gives the `Ready`.
 
 | TS | Rust |
 | --- | --- |
@@ -347,4 +347,4 @@ What holds:
 - A text sent into a running turn that eight waiting notes leave no room for comes back as `Sent::NotAdded`. A note in a prompt that died before any answer waits for the next one.
 - A record in the log has `turnId` in addition.
 
-Left out: `progress` events and estimates (`lucid_features::turn_progress` needs this crate), process evidence for a quiet call, the notes between sessions that share a checkout, write claims, the reports on disk (`App::recovered` has what they need).
+Left out: `progress` events and estimates (`lucid_features::turn_progress` needs this crate), the notes between sessions that share a checkout, write claims, the reports on disk (`App::recovered` has what they need).

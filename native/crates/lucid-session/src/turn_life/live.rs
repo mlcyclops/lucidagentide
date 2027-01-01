@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use lucid_base::health_watch::{HealthAction, HealthInput, health_verdict};
 
+use serde_json::Value;
+
 use super::{Chat, Inner, PENDING_SHOWN, Starts, epoch_ms, locked};
 use crate::turn_pending::{PendingView, pending_snapshot};
 
@@ -111,6 +113,8 @@ pub struct Health {
     pub pending: Vec<PendingView>,
     /// What LUCID did last, and how long ago.
     pub acted: Option<(HealthAction, f64)>,
+    /// And why.
+    pub acted_why: String,
     /// It does nothing more by itself.
     pub exhausted: bool,
     /// omp is gone.
@@ -207,6 +211,8 @@ impl Chat {
             }
             state.why = "after an idle time";
             state.forget_fresh();
+            let session = state.session.clone();
+            state.rested = session;
             state.omp.take()
         };
         omp.is_none_or(|omp| inner.let_go(omp.omp))
@@ -273,6 +279,12 @@ impl Chat {
         })
     }
 
+    /// Where the turn that runs stands, as the app says it. None: no turn runs.
+    pub fn progress(&self) -> Option<Value> {
+        let turn = self.turn().filter(|turn| turn.running())?;
+        self.inner.stands(&turn)
+    }
+
     /// What LUCID thinks of the chat now. Looks only.
     pub fn health(&self) -> Health {
         let inner = &self.inner;
@@ -303,6 +315,7 @@ impl Chat {
             reason: verdict.reason,
             pending: pending_snapshot(&pulse.calls, now, PENDING_SHOWN),
             acted: pulse.acted.map(|(action, at)| (action, now - at)),
+            acted_why: pulse.acted_why.clone(),
             dead,
         }
     }

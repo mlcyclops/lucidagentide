@@ -564,7 +564,7 @@ checks the agents and slash commands a call drafts (`/internal/chat/handoff`).
 `/api/setConfig`, `/api/modes`, `/api/uimode` and `/api/commands`. It writes `omp-catalog.json` of
 `desktop/lean_start.ts` (blob `15221f0935bc4073c669c736baa454239096122f`), `lastModel`, `modelsSeen` and `mainFullAuto`.
 Which model a new session starts on depends on the connected accounts, so TypeScript is asked
-(`/internal/chat/startup-model`). omp is not stopped after an idle time yet.
+(`/internal/chat/startup-model`).
 
 `src/chat/routes.rs` answers `/api/chat`, `attach`, `cancel`, `permission` and `status` when the table gives the group
 `chat` to this program, `src/chat/stream.rs` is `ndjsonStream` of `desktop/chat_stream.ts`. What a message is for the
@@ -577,6 +577,26 @@ policy, read at every question, and the audit through `/internal/security/event`
 are in the turn and the user said so (`guestSpoke`). A call omp does not ask about reaches the TypeScript engine, which
 holds the agent's token; it comes here as a `decide` among the events of the turn, and `/internal/chat/answer` takes the
 answer back. That is no when the turn ends, the agent gives the call up, or no turn asks for events any more.
+
+`src/chat/link.rs` keeps the two engines at one answer to "which session is open" (`desktop/outside_chat.ts`, blob
+`2f0b0a580231c8d2fb077967163d7e8fbbf2af0e`, is the other end). The chat tells its session, its turn and its model over
+`/internal/chat/sync` and gets back what the TypeScript engine wants of it: a restart, a restart that keeps the
+session, a new session, no start while the folder changes, a note. So the settings, the skills and the history ask one
+owner, whoever it is. `/api/session/archive` refuses a session that the Rust chat has open.
+
+The agent's own tools have a token of this program, made anew at each start of the engine. With it they get the notes
+sent into a turn and say what omp still works on (`/api/agent/open-work`); their other calls go on to the TypeScript
+engine, marked as the chat's.
+
+`src/chat/idle.rs` ends an omp that nobody needed for 10 minutes (`ompWork` and `turnEnded` of `desktop/lean_start.ts`,
+blob `15221f0935bc4073c669c736baa454239096122f`) and looks at the processes of a call that says nothing. Whatever it
+cannot learn keeps omp. The TypeScript engine says what only it knows (`/internal/chat/needed`): a guest, a goal, an
+automation. The next message opens the same session again.
+
+`src/chat/recovery.rs` answers `/api/newSession`, `/api/session/load`, `/api/session/busy`, `/api/needed`,
+`/api/session-health`, `/api/recovery/*` and `/api/liveness/stop-call`, from `desktop/acp_backend.ts` at blob
+`cfa7588c4cbb513d3d0a79bca0bda38028877c45`, and writes the incidents. Whether an agent has a session open is asked of
+the TypeScript engine (`/internal/chat/held`).
 
 On purpose different:
 
@@ -591,8 +611,12 @@ On purpose different:
   of 100,000 pieces: some 240 reads for the window, and 12,000 with TypeScript.
 - A window that is 4,096 events behind is let go and attaches again. TypeScript keeps everything in memory.
 - A line omp writes to its error output counts also when it comes in two pieces. TypeScript misses it then.
-- How long earlier turns took is read from the end of `lucid-latency.jsonl` when the chat begins. A call that says
-  nothing is judged by its silence alone: whether its process works (`call_pulse.ts`) is not looked at yet.
+- How long earlier turns took is read from the end of `lucid-latency.jsonl` when the chat begins.
+- A `session/load` that omp refuses answers 422 with the reason. TypeScript answers that it went well, and the next
+  message starts a new session.
+- The incident of a restart says that the agent process had ended. TypeScript says that it exited, also when LUCID
+  ended it.
+- `/api/config/refresh` does not restart the helper omp of the TypeScript engine.
 - The lines `[ASKSAGE_DIAG]` are not kept for the error of a turn yet.
 - On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet. For the same reason no folder is
   granted for good yet (`can_grant_folders`): the agent hears no, and nobody is asked.

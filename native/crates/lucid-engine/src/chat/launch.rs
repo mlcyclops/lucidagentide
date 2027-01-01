@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::origin_guard::token_valid;
@@ -61,6 +62,7 @@ use lucid_vault::vault_store::VaultStore;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
+use super::idle::OpenWork;
 use crate::engine::TOKENS;
 use crate::internal::{InternalCalls, PreparedAgent};
 use crate::log::log;
@@ -105,6 +107,13 @@ pub struct Config {
     pub policy: PolicySources,
     /// The port the app and the agents know.
     pub public_port: u16,
+    /// omp is ended when nobody needs it for this long.
+    pub idle: Duration,
+}
+
+/// The `idle` of the app.
+pub fn idle_time() -> Duration {
+    Duration::from_millis(u64::from(crate::start_line::IDLE_STOP_MS))
 }
 
 /// Without the environment, which holds secrets.
@@ -134,6 +143,7 @@ pub struct Launcher {
     runtime: Handle,
     /// Opens this program's routes for the agent of the chat, and for nobody else.
     agent_token: Option<Secret>,
+    open_work: OpenWork,
     /// `<data root>/engine-chat`: the folder of the starts and the settings files written for them.
     folder: PathBuf,
     providers: Arc<VaultEnv>,
@@ -219,6 +229,7 @@ impl Launcher {
             Path::new(&root).join(MATERIALIZED_FILE),
         );
         Self {
+            open_work: OpenWork::new(config.idle),
             config,
             settings,
             calls,
@@ -246,6 +257,18 @@ impl Launcher {
 
     pub(super) fn home(&self) -> &Path {
         &self.config.home
+    }
+
+    pub(super) const fn idle(&self) -> Duration {
+        self.config.idle
+    }
+
+    pub(super) const fn env(&self) -> &HashMap<String, String> {
+        &self.config.env
+    }
+
+    pub(super) const fn open_work(&self) -> &OpenWork {
+        &self.open_work
     }
 
     pub(super) fn calls(&self) -> &InternalCalls {
@@ -678,6 +701,11 @@ impl Launcher {
             *link = with_token(link, token.expose());
         }
         out.insert("LUCID_DEV_URL".into(), format!("http://127.0.0.1:{port}"));
+        let link = format!(
+            "http://127.0.0.1:{port}/api/agent/open-work?t={}",
+            token.expose()
+        );
+        out.extend(self.open_work.starts(link).map_err(|e| e.to_string())?);
         out.insert("LUCID_INTERJECT_TARGET".into(), "master".into());
         if is_on(&now.values, "developerMode") {
             out.insert("LUCID_ASKSAGE_DEBUG".into(), "1".into());
