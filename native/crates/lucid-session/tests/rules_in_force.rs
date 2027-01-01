@@ -10,7 +10,9 @@ use std::process::Command as Process;
 use std::{env, fs};
 
 use lucid_policy::network_whitelist::WhitelistContext;
-use lucid_session::agent_turn::{Decision, Judge, Meaning, Policy, Request, Rules, Verdict};
+use lucid_session::agent_turn::{
+    Decision, Judge, Meaning, Policy, Question, Request, Rules, Site, Verdict,
+};
 use serde_json::{Value, json};
 
 /// The app: a person is there, and nothing is special about the session.
@@ -68,10 +70,17 @@ fn kept() -> Value {
 }
 
 fn remember(line: &str, meaning: Meaning) {
-    let Verdict::AskCommand(command) = bash(line) else {
-        panic!("{line} does not ask");
-    };
-    Rules(App).remember(&command, meaning);
+    let asked = Question::about(&bash(line));
+    let saved = Rules(App).remember(&asked, meaning);
+    assert_eq!(saved, Ok(()), "{line}");
+}
+
+/// The hosts that the network rules ask about.
+fn asked(verdict: Verdict) -> Option<Site> {
+    match verdict {
+        Verdict::AskSite { site, .. } => Some(site),
+        _ => None,
+    }
 }
 
 const SITES: &str =
@@ -122,7 +131,8 @@ fn the_users_files_count_and_keep_what_a_person_allows() {
     assert!(runs(&bash("npm install a")), "the user's own answer");
     assert_eq!(asks(bash("make all")), Some(false));
     assert!(runs(&page("docs.example.com")));
-    assert_eq!(page("other.example.com"), Verdict::Ask);
+    let other = page("other.example.com");
+    assert!(asked(other.clone()).is_some());
     assert!(runs(&says("web_search", &json!({ "query": "x" }))));
     // What a person keeps counts from the next question on.
     remember("make all", Meaning::Program);
@@ -131,6 +141,23 @@ fn the_users_files_count_and_keep_what_a_person_allows() {
     assert_eq!(asks(bash("touch a")), Some(false));
     remember("touch a", Meaning::Everything);
     assert!(runs(&bash("touch a")));
+    let other = Question::about(&other);
+    assert_eq!(Rules(App).remember(&other, Meaning::Site), Ok(()));
+    assert!(runs(&page("other.example.com")));
+    assert!(!runs(&page("third.example.com")));
+    // An answer nothing can be kept for is not taken as kept.
+    assert!(Rules(App).remember(&other, Meaning::Program).is_err());
+    assert!(Rules(App).remember(&other, Meaning::Folder).is_err());
+    // Neither is one that finds no place: what stands where the folder should be is a file.
+    fs::remove_dir_all(home().join(".omp")).expect("the folder");
+    fs::write(home().join(".omp"), "").expect("a file");
+    for meaning in [Meaning::Site, Meaning::EverySite] {
+        assert!(Rules(App).remember(&other, meaning).is_err());
+    }
+    let command = Question::about(&bash("make all"));
+    for meaning in [Meaning::Program, Meaning::Everything] {
+        assert!(Rules(App).remember(&command, meaning).is_err());
+    }
 }
 
 #[test]
@@ -147,7 +174,7 @@ fn the_policy_of_the_organization_stands_above_the_users_files() {
     assert_eq!(asks(bash("git status")), Some(true));
     assert!(runs(&bash("npm install a")));
     assert!(runs(&page("docs.example.com")));
-    assert_eq!(page("blocked.example.com"), Verdict::Ask);
+    assert!(asked(page("blocked.example.com")).is_some());
     remember("touch a", Meaning::Everything);
     assert_eq!(asks(bash("touch a")), Some(false));
     let kept = kept();
@@ -163,7 +190,7 @@ fn a_policy_that_cannot_be_read_asks_about_everything() {
     }
     assert_eq!(asks(bash("ls")), Some(true));
     assert_eq!(asks(bash("npm install a")), Some(true));
-    assert_eq!(page("docs.example.com"), Verdict::Ask);
+    assert!(asked(page("docs.example.com")).is_some());
 }
 
 #[test]
@@ -173,6 +200,6 @@ fn a_file_about_sites_that_cannot_be_read_asks_about_every_site() {
         return;
     }
     assert!(runs(&bash("npm install a")));
-    assert_eq!(page("docs.example.com"), Verdict::Ask);
+    assert!(asked(page("docs.example.com")).is_some());
     assert_eq!(says("web_search", &json!({ "query": "x" })), Verdict::Ask);
 }

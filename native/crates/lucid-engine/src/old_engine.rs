@@ -22,6 +22,7 @@ use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_base::port_guard::HealthVerdict;
 use serde::{Deserialize, Serialize};
 
+use crate::chat::routes::ChatGroup;
 use crate::health::{self, Asked, Identity};
 use crate::link::Place;
 use crate::log::log;
@@ -60,6 +61,11 @@ pub trait OldEngine: Send {
         std::future::ready(())
     }
 
+    /// The engine is about to be ended for one with other owners. It still answers.
+    fn ending(&mut self) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+
     /// An engine has started and listens on `socket`.
     ///
     /// # Errors
@@ -93,6 +99,8 @@ pub struct DataFolder {
     voice: Option<Arc<Voice>>,
     /// The group `settings` of this program, which has the file in order before an engine reads it.
     settings: Option<Arc<SettingsGroup>>,
+    /// The group `chat` of this program, which gives its session to that engine and takes it from there.
+    chat: Option<Arc<ChatGroup>>,
     public_port: u16,
     nonce: String,
     /// Dropped last: whoever gets it next finds the others free.
@@ -127,6 +135,7 @@ impl DataFolder {
             whisper_port: None,
             voice: None,
             settings: None,
+            chat: None,
             public_port,
             nonce: nonce.to_owned(),
             lock: None,
@@ -145,6 +154,13 @@ impl DataFolder {
     #[must_use]
     pub fn with_settings(mut self, settings: Arc<SettingsGroup>) -> Self {
         self.settings = Some(settings);
+        self
+    }
+
+    /// Has `chat` go to or come from each engine with its session.
+    #[must_use]
+    pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
+        self.chat = Some(chat);
         self
     }
 
@@ -271,7 +287,7 @@ impl OldEngine for DataFolder {
 
     fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
         let port = self.dictation_port();
-        let (voice, owners) = (self.voice.clone(), owners.clone());
+        let (voice, chat, owners) = (self.voice.clone(), self.chat.clone(), owners.clone());
         let ours = self.settings.clone().filter(|_| owners.is_ours("settings"));
         async move {
             if let Some(settings) = ours {
@@ -281,8 +297,24 @@ impl OldEngine for DataFolder {
                     log(format_args!("settings: not opened: {e}"));
                 }
             }
+            if let Some(chat) = chat {
+                let of = owners.clone();
+                let changed = tokio::task::spawn_blocking(move || chat.engine_starts(&of));
+                if let Err(e) = changed.await {
+                    log(format_args!("chat: its owner changed without it: {e}"));
+                }
+            }
             if let Some(voice) = voice {
                 voice.engine_starts(&owners, port).await;
+            }
+        }
+    }
+
+    fn ending(&mut self) -> impl Future<Output = ()> + Send {
+        let chat = self.chat.clone();
+        async move {
+            if let Some(chat) = chat {
+                chat.engine_ends().await;
             }
         }
     }

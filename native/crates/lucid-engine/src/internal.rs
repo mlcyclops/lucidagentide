@@ -10,7 +10,7 @@
 //! engine did not get waits there, and is sent once an engine is up.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -39,6 +39,10 @@ const HEADER: &str = "x-lucid-internal";
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// For everything but a clone, which takes as long as the network does.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// For the files of a message, which are scanned.
+const FILES_WAIT: Duration = Duration::from_mins(2);
+/// A message with the text of its files.
+const MESSAGE_MAX: usize = 32 * 1024 * 1024;
 /// For the question whether it is busy. One that is silent for longer hangs.
 const BUSY_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_MAX: usize = 64 * 1024;
@@ -92,6 +96,60 @@ pub enum ReachoutKind {
     ReportFetch,
     /// It listed a repository's pull requests.
     ReportPrList,
+}
+
+/// What the agent wanted to do, for the audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub enum GateKind {
+    /// It wanted to run a command or code.
+    #[serde(rename = "exec_decision")]
+    Exec,
+    /// It wanted to reach a site, or to open a file in the browser.
+    #[serde(rename = "egress_decision")]
+    Egress,
+    /// It wanted a folder for good.
+    #[serde(rename = "sandbox_grant")]
+    Folder,
+    /// The rules of a goal kept it from something.
+    #[serde(rename = "loop_block")]
+    Goal,
+}
+
+/// A decision about a call of the agent, for the audit. Never the command itself.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GateDecision {
+    #[serde(rename = "type")]
+    pub(crate) kind: GateKind,
+    /// `allow` or `block`.
+    pub(crate) decision: &'static str,
+    /// `critical`, `high` or `medium`.
+    pub(crate) severity: &'static str,
+    /// The program, or what kind of reach.
+    pub(crate) tool: String,
+    /// The risk of a command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) tier: Option<&'static str>,
+    /// At most 300 UTF-16 units.
+    pub(crate) reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) session_id: Option<String>,
+    /// Which rule of a goal it was, for the goal's report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) why: Option<&'static str>,
+}
+
+/// The answer to a call the agent asked the TypeScript engine about.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CallAnswer<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) allow: bool,
+    /// Why not, for the agent.
+    pub(crate) reason: &'a str,
+    /// Every site is open, so it does not matter where one leads.
+    pub(crate) any_site: bool,
 }
 
 /// Whether a commit from the commit panel may run.
@@ -156,6 +214,226 @@ pub struct DiscoveredSkill {
     pub base_dir: PathBuf,
     /// `/skill:<name>` as the running session knows it.
     pub native_invocation: Option<String>,
+}
+
+/// What a main agent that this program starts needs of the TypeScript engine.
+#[derive(Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct PreparedAgent {
+    /// The settings file with the skills of its workspace.
+    pub skills: PathBuf,
+    /// The addresses for LUCID's extensions, each with the agents' token of that engine.
+    pub env: BTreeMap<String, String>,
+    /// `mcpServers` of a session, some with a key.
+    #[serde(rename = "mcpServers")]
+    pub mcp_servers: serde_json::Value,
+}
+
+/// Folders of a contained start on Windows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(clippy::exhaustive_structs, reason = "the two lists of the call")]
+pub struct Folders {
+    /// To read.
+    pub rx: Vec<String>,
+    /// To read and write.
+    pub rw: Vec<String>,
+}
+
+/// What the TypeScript engine makes of a message of the window.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+#[expect(clippy::exhaustive_enums, reason = "the caller must handle both")]
+pub enum ChatAsk {
+    /// It does not go to the agent.
+    Refused {
+        /// Why, for the person.
+        refused: String,
+    },
+    /// It goes to the agent.
+    Ready {
+        /// What the agent gets.
+        text: String,
+        /// What the windows show.
+        shown: String,
+        /// What a turn that runs already gets instead. May be empty.
+        note: String,
+        /// The goal that runs, in whose turn the message is.
+        #[serde(default)]
+        goal: Option<Box<Goal>>,
+    },
+}
+
+/// What the turn of a goal goes by. The TypeScript engine has the goal and runs its rounds as messages.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Goal {
+    /// The same over all rounds.
+    pub id: String,
+    /// The message is the goal's own and not the user's.
+    pub own: bool,
+    /// Nobody is there to answer a card.
+    pub unattended: bool,
+    /// The goal runs in full auto.
+    pub full_auto: bool,
+    /// The tier of each row, by their names.
+    pub dial: BTreeMap<String, String>,
+    /// The same from the moment on that words from an edit link reach the agent.
+    pub guest_dial: BTreeMap<String, String>,
+}
+
+/// Without the texts, which are the person's.
+impl std::fmt::Debug for ChatAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Refused { .. } => "Refused",
+            Self::Ready { .. } => "Ready",
+        })
+    }
+}
+
+/// Whether the window is in Creator mode, which has rules of its own for the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a switch")]
+pub enum CreatorMode {
+    /// It is.
+    On,
+    /// It is not.
+    Off,
+}
+
+/// How the main chat stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct ChatState {
+    /// The session that is open.
+    pub session_id: Option<String>,
+    /// When the turn that runs began, epoch ms.
+    pub started_at: Option<u64>,
+    /// What the user asked for last.
+    pub task: String,
+    /// The model of the session.
+    pub model: String,
+    /// The user chose full auto for the chat.
+    pub full_auto: bool,
+    /// The goal that words from an edit link took full auto away from.
+    pub guest_goal: Option<String>,
+}
+
+/// A want that was carried out, and whether it went well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct Done {
+    /// The number of the want.
+    pub n: u64,
+    /// It went well.
+    pub ok: bool,
+}
+
+/// What the engine wants of the chat.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Wanted {
+    /// The process of the engine, by which the numbers count.
+    pub from: String,
+    /// In this order. One is said again until it is done.
+    pub wants: Vec<Want>,
+}
+
+/// One want.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Want {
+    /// Its number.
+    pub n: u64,
+    /// What is to be done.
+    #[serde(flatten)]
+    pub what: What,
+}
+
+/// What the chat is to do.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum What {
+    /// A new agent and a new session.
+    Restart,
+    /// A new agent, the same session.
+    Keep,
+    /// A new session.
+    New,
+    /// No agent, until [`Free`](Self::Free).
+    Hold,
+    /// The agent may start again.
+    Free,
+    /// Give the agent a note.
+    Note {
+        /// What it says.
+        text: String,
+        /// It came over the edit link of a shared session.
+        guest: bool,
+    },
+}
+
+/// A chat turn of this program that is over, for the profile and the logs of the TypeScript engine.
+#[derive(Clone, Serialize)]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct EndedTurn {
+    /// omp's session.
+    pub session: String,
+    /// What the agent got.
+    pub asked: String,
+    /// The whole answer.
+    pub answer: String,
+    /// Its model.
+    pub model: String,
+    /// How it ran; `None` when omp never got the prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ran: Option<Ran>,
+}
+
+/// Without the texts.
+impl std::fmt::Debug for EndedTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndedTurn")
+            .field("session", &self.session)
+            .field("model", &self.model)
+            .field("ran", &self.ran)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The clocks and counts of a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
+pub struct Ran {
+    /// When omp got the prompt, in milliseconds since 1970.
+    pub started_at: u64,
+    /// Milliseconds from then to the end.
+    pub took_ms: u64,
+    /// Milliseconds from then to the first text or thinking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_ms: Option<u64>,
+    /// Whether there was output and nothing failed.
+    pub ok: bool,
+    /// What the context held.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens_in: Option<f64>,
+    /// What it cost, in US dollars.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+}
+
+/// Names only: the addresses carry a token.
+impl std::fmt::Debug for PreparedAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedAgent")
+            .field("skills", &self.skills)
+            .field("env", &self.env.keys())
+            .finish_non_exhaustive()
+    }
 }
 
 /// What stands in the way of an end of the engine.
@@ -277,8 +555,25 @@ struct Names {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Session {
-    session_id: Option<String>,
+pub(crate) struct OpenChat {
+    pub(crate) session_id: Option<String>,
+    /// omp wrote it down, so that another omp can open it.
+    #[serde(default)]
+    pub(crate) stored: bool,
+    /// The mode of the composer.
+    #[serde(default)]
+    pub(crate) ui: String,
+    /// What waits for the next turn.
+    #[serde(default)]
+    pub(crate) notes: Vec<WaitingNote>,
+}
+
+/// A note that changes the engine it waits in.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct WaitingNote {
+    pub(crate) text: String,
+    /// Somebody else than the user wrote it.
+    pub(crate) guest: bool,
 }
 
 /// One lane of the fleet, as far as it decides who holds a session.
@@ -456,6 +751,18 @@ impl InternalCalls {
         self.record("/internal/security/event", what, &body).await
     }
 
+    /// Puts a decision about a call of the agent into the audit. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn record_decision(&self, decision: &GateDecision) -> Result<(), CallError> {
+        let what = format!("a decision about {}", decision.tool);
+        self.record("/internal/security/event", what.into(), decision)
+            .await
+    }
+
+    /// Answers a call that came as a `decide` among the events of a turn.
+    pub(crate) async fn chat_answer(&self, answer: &CallAnswer<'_>) -> Result<(), CallError> {
+        self.done("/internal/chat/answer", answer).await
+    }
+
     /// Puts into the audit whether a commit from the commit panel may run the repository's hooks, and why, in 1 to 300
     /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
     ///
@@ -564,15 +871,297 @@ impl InternalCalls {
         Ok(found.ok_or_else(no_data)?.names)
     }
 
+    /// Has the engine prepare the start of a main agent in the workspace, which is a full path.
+    ///
+    /// # Errors
+    /// See [`CallError`]. Then nothing may be started.
+    pub async fn prepare_agent(&self, workspace: &Path) -> Result<PreparedAgent, CallError> {
+        #[derive(Serialize)]
+        struct Prepare<'a> {
+            workspace: &'a Path,
+        }
+        let prepared = self
+            .data(
+                "/internal/agent/prepare",
+                &Prepare { workspace },
+                SKILLS_MAX,
+            )
+            .await?;
+        prepared.ok_or_else(no_data)
+    }
+
+    /// What `asked`, the body of a message without its images, is for the agent and the windows: its files read and
+    /// scanned, and who watches. `model` is the one it would run on.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_ask(
+        &self,
+        model: &str,
+        asked: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<ChatAsk, CallError> {
+        #[derive(Serialize)]
+        struct Message<'a> {
+            model: &'a str,
+            asked: &'a serde_json::Map<String, serde_json::Value>,
+        }
+        let body = Message { model, asked };
+        let answer = self.ask("/internal/chat/ask", &body, Some(FILES_WAIT), MESSAGE_MAX);
+        taken(answer.await?)?.ok_or_else(no_data)
+    }
+
+    /// What stands before the text of the next turn in `session`: persona, skill, profile and the rest that engine
+    /// keeps. A session gets the recalled memory once.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_preamble(
+        &self,
+        session: &str,
+        creator: CreatorMode,
+    ) -> Result<String, CallError> {
+        #[derive(Serialize)]
+        struct Turn<'a> {
+            session: &'a str,
+            creator: bool,
+        }
+        #[derive(Deserialize)]
+        struct Built {
+            preamble: String,
+        }
+        let built: Option<Built> = self
+            .data(
+                "/internal/chat/preamble",
+                &Turn {
+                    session,
+                    creator: creator == CreatorMode::On,
+                },
+                SKILLS_MAX,
+            )
+            .await?;
+        Ok(built.ok_or_else(no_data)?.preamble)
+    }
+
+    /// Hands a turn that is over to the profile, the turn log and the latency log.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_ended(&self, turn: &EndedTurn) -> Result<(), CallError> {
+        self.done("/internal/chat/ended", turn).await
+    }
+
+    /// What the agent's tools told that engine for the turn in `session` since the last call: events of the window's
+    /// stream, and `{"type":"beat"}`. Waits for the first, but not for long.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_events(&self, session: &str) -> Result<Vec<serde_json::Value>, CallError> {
+        #[derive(Serialize)]
+        struct Turn<'a> {
+            session: &'a str,
+        }
+        self.events("/internal/chat/events", &Turn { session })
+            .await
+    }
+
+    /// Says how the chat stands and which wants it carried out, and gets what that engine wants of it. Waits for the
+    /// first, but not for long.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_sync(&self, state: &ChatState, done: &[Done]) -> Result<Wanted, CallError> {
+        #[derive(Serialize)]
+        struct Now<'a> {
+            state: &'a ChatState,
+            done: &'a [Done],
+        }
+        let now = Now { state, done };
+        let wanted = self.data("/internal/chat/sync", &now, SKILLS_MAX).await?;
+        wanted.ok_or_else(no_data)
+    }
+
+    /// The lane that has `session` open, as the window reads it, or none.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_held(&self, session: &str) -> Result<Option<serde_json::Value>, CallError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Which<'a> {
+            session_id: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Holder {
+            held: Option<serde_json::Value>,
+        }
+        let which = Which {
+            session_id: session,
+        };
+        let holder: Option<Holder> = self.data("/internal/chat/held", &which, ANSWER_MAX).await?;
+        Ok(holder.ok_or_else(no_data)?.held)
+    }
+
+    /// Why the chat's agent must not be ended though the chat does not use it, or none.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_needed(&self) -> Result<Option<String>, CallError> {
+        #[derive(Deserialize)]
+        struct Needed {
+            why: Option<String>,
+        }
+        let needed: Option<Needed> = self
+            .data("/internal/chat/needed", &Nothing {}, ANSWER_MAX)
+            .await?;
+        Ok(needed.ok_or_else(no_data)?.why)
+    }
+
+    /// The folders the user gave the agent for good, of those that a start with the folders `given` may add. Each was
+    /// looked at again there.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_folders(&self, given: &Folders) -> Result<Folders, CallError> {
+        let kept = self
+            .data("/internal/chat/folders", given, ANSWER_MAX)
+            .await?;
+        kept.ok_or_else(no_data)
+    }
+
+    /// A person gave the agent a folder for good: its tool may fetch it there now, once.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_folder_granted(
+        &self,
+        path: &str,
+        mode: &str,
+        reason: &str,
+    ) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Granted<'a> {
+            path: &'a str,
+            mode: &'a str,
+            reason: &'a str,
+        }
+        let granted = Granted { path, mode, reason };
+        self.done("/internal/chat/folder-granted", &granted).await
+    }
+
+    /// Gives that engine a note that waited here. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn hand_note(&self, note: &WaitingNote) -> Result<(), CallError> {
+        let what = "a note for the agent".into();
+        self.record("/internal/chat/note", what, note).await
+    }
+
+    /// The drafts for the user in a tool call of this title and these arguments, as events of the window's stream.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_handoff(
+        &self,
+        title: &str,
+        args: &serde_json::Value,
+    ) -> Result<Vec<serde_json::Value>, CallError> {
+        #[derive(Serialize)]
+        struct Call<'a> {
+            title: &'a str,
+            args: &'a serde_json::Value,
+        }
+        self.events("/internal/chat/handoff", &Call { title, args })
+            .await
+    }
+
+    async fn events(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<Vec<serde_json::Value>, CallError> {
+        #[derive(Deserialize)]
+        struct Came {
+            events: Vec<serde_json::Value>,
+        }
+        let came: Option<Came> = self.data(path, body, MESSAGE_MAX).await?;
+        Ok(came.ok_or_else(no_data)?.events)
+    }
+
+    /// Records a block and says its id, to show it with. [`record_block`](Self::record_block) keeps one that did not
+    /// get there.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn block_id(&self, block: &Block<'_>) -> Result<String, CallError> {
+        #[derive(Deserialize)]
+        struct Recorded {
+            id: String,
+        }
+        let recorded: Option<Recorded> = self
+            .data("/internal/security/block", block, ANSWER_MAX)
+            .await?;
+        Ok(recorded.ok_or_else(no_data)?.id)
+    }
+
+    /// The model a new session starts on, of those in its `options` (omp's `configOptions`); "" leaves omp's.
+    /// `last`: the one the chat ran on last.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_start_model(
+        &self,
+        options: &serde_json::Value,
+        last: &str,
+    ) -> Result<String, CallError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Offered<'a> {
+            config_options: &'a serde_json::Value,
+            remembered: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Start {
+            model: String,
+        }
+        let offered = Offered {
+            config_options: options,
+            remembered: last,
+        };
+        let start: Option<Start> = self
+            .data("/internal/chat/startup-model", &offered, ANSWER_MAX)
+            .await?;
+        Ok(start.ok_or_else(no_data)?.model)
+    }
+
+    /// Whether what a provider said means that the account's limit is used up, by omp's own list of texts.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn is_usage_limit(&self, error: &str) -> Result<bool, CallError> {
+        #[derive(Serialize)]
+        struct Said<'a> {
+            error: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Limit {
+            limited: bool,
+        }
+        let limit: Option<Limit> = self
+            .data("/internal/chat/usage-limit", &Said { error }, ANSWER_MAX)
+            .await?;
+        Ok(limit.ok_or_else(no_data)?.limited)
+    }
+
     /// The session of the main chat, if it has one.
     ///
     /// # Errors
     /// See [`CallError`].
     pub async fn current_session(&self) -> Result<Option<String>, CallError> {
-        let session: Option<Session> = self
-            .data("/internal/session", &Nothing {}, ANSWER_MAX)
-            .await?;
-        Ok(session.ok_or_else(no_data)?.session_id)
+        Ok(self.open_chat().await?.session_id)
+    }
+
+    /// The same with the mode of the composer.
+    pub(crate) async fn open_chat(&self) -> Result<OpenChat, CallError> {
+        let open = self.data("/internal/session", &Nothing {}, ANSWER_MAX);
+        open.await?.ok_or_else(no_data)
     }
 
     /// Which sessions the main chat and the lanes hold.

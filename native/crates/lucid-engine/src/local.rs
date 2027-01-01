@@ -38,7 +38,16 @@ impl Asker {
     /// The status and body of `GET path`, `None` when the engine does not answer in time. Blocks, so it is only for
     /// the thread of [`Local::answer`].
     pub(crate) fn get(&self, path: &'static str) -> Option<(StatusCode, Bytes)> {
-        let asked = (self.0.get()?)(Method::GET, path, Bytes::new());
+        self.ask(Method::GET, path, Bytes::new())
+    }
+
+    /// The same of `POST path` with this JSON.
+    pub(crate) fn post(&self, path: &'static str, body: Bytes) -> Option<(StatusCode, Bytes)> {
+        self.ask(Method::POST, path, body)
+    }
+
+    fn ask(&self, method: Method, path: &'static str, body: Bytes) -> Option<(StatusCode, Bytes)> {
+        let asked = (self.0.get()?)(method, path, body);
         Handle::current()
             .block_on(async { timeout(ASK_WAIT, asked).await })
             .ok()?

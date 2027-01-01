@@ -38,10 +38,14 @@ use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_base::repo_root::resolved_repo;
 use lucid_engine::agents::AgentBuilder;
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
+use lucid_engine::chat::host::Host;
+use lucid_engine::chat::launch::{self, Launcher};
+use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
 use lucid_engine::creator_reads::CreatorReads;
@@ -80,6 +84,7 @@ use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::{Workspace, settings_file};
 use lucid_engine::workspaces::Workspaces;
 use lucid_policy::managed_config::PolicySources;
+use lucid_session::turn_life::{Clocks, Files};
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
 use lucid_vault::meetings_hub::MEETING_HUB_TOKEN_ENV;
 use lucid_workspace::report_copy::CLEAN_BUSY;
@@ -276,6 +281,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         FrontDoor::new(port, engine, served.clone(), limits).with_guards(switch.guards());
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut whisper = None;
+    // And so does the agent of the chat.
+    let mut agent = None;
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
@@ -333,6 +340,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
+            let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
+            agent = Some(StopChat(Arc::clone(&chat)));
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
@@ -357,6 +366,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_internal(calls)
                 .with_settings(Arc::clone(&own))
                 .with_skills(skills)
+                .with_chat(chat)
                 .with_history(history)
                 .with_reports(reports)
                 .with_personal(store)
@@ -383,6 +393,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(StopWhisper(voice)) = &whisper {
                 old = old.with_voice(Arc::clone(voice));
             }
+            if let Some(StopChat(chat)) = &agent {
+                old = old.with_chat(Arc::clone(chat));
+            }
             if let Some(settings) = &settings {
                 old = old.with_settings(Arc::clone(settings));
             }
@@ -391,6 +404,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 nonce,
                 told,
                 internal_token: Some(internal),
+                chat: (agent.as_ref()).map_or_else(Arc::default, |StopChat(chat)| chat.left()),
                 personal_key: Some(personal_key),
             };
             let sockets = SocketFolder::new(&folder, port)?;
@@ -432,6 +446,19 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The engine's vault: beside the settings file that is named, else where it always was. The key's record has its name
+/// from this folder.
+fn vault_of(group: &Config) -> EngineVault {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let state = if var("LUCID_GUI_SETTINGS_FILE").is_some() {
+        settings_file(&group.home, &group.folder, |name| std::env::var_os(name))
+    } else {
+        group.home.join(".omp").join("lucid-gui.json")
+    };
+    let dir = var(VAULT_DIR_ENV).map(|dir| group.folder.join(dir).into_os_string());
+    EngineVault::system(&engine_vault_dir(&state, dir.as_deref()))
+}
+
 /// The group `settings`, for the engine installed in `folder` and told what `told` says.
 fn settings_group(
     group: &Config,
@@ -448,19 +475,15 @@ fn settings_group(
     let old = group.home.join(".omp").join("lucid-gui.json");
     let named = var("LUCID_GUI_SETTINGS_FILE").is_some_and(|f| !f.is_empty());
     let creator = flavor_info(resolve_build_flavor(Some(&group.env), None)).creator_build;
-    // Beside the file that is named, else where it always was: the key's record has its name from this folder.
-    let state = if named { &file } else { &old };
-    let vault = var(VAULT_DIR_ENV).filter(|dir| !dir.is_empty());
-    let vault = vault.map(|dir| folder.join(dir).into_os_string());
     let mut env = group.env.clone();
     env.extend(told.credentials.clone());
     let config = settings::Config {
         home: group.home.clone(),
         settings: file.clone(),
         before: (!named && !creator && file != old).then(|| old.clone()),
-        vault: EngineVault::system(&engine_vault_dir(state, vault.as_deref())),
+        vault: vault_of(group),
         env,
-        workspace: Workspace::new(group.home.clone(), folder.to_owned(), file.clone()),
+        workspace: Workspace::new(group.home.clone(), folder.to_owned(), file),
         policy: PolicySources::from_process(),
         ui_token: told.main_token.clone(),
         settings_token: told.settings_token.clone().ok_or("no settings token")?,
@@ -604,7 +627,7 @@ fn local_groups(
             &group.home,
             folder,
             settings.clone(),
-            PolicySources::from_process(),
+            None,
         )),
         Arc::new(AgentBuilder::new(
             &group.home,
@@ -724,6 +747,47 @@ impl Drop for StopWhisper {
     fn drop(&mut self) {
         self.0.stop_whisper();
     }
+}
+
+/// Ends the agent of the group `chat` when dropped.
+struct StopChat(Arc<ChatGroup>);
+
+impl Drop for StopChat {
+    fn drop(&mut self) {
+        self.0.shut_down();
+    }
+}
+
+/// The group `chat` of the engine on `port`. Its settings are those of `settings`, which has looked where LUCID's files
+/// are.
+fn chat_group(
+    group: &Config,
+    told: &Told,
+    port: u16,
+    settings: Arc<SettingsGroup>,
+    calls: InternalCalls,
+) -> Arc<ChatGroup> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = launch::Config {
+        home: group.home.clone(),
+        repo: resolved_repo().clone(),
+        env,
+        workspace: Workspace::new(group.home.clone(), group.folder.clone(), file),
+        policy: PolicySources::from_process(),
+        public_port: port,
+        idle: launch::idle_time(told.omp_idle_ms),
+    };
+    let launcher = Launcher::new(config, vault_of(group), settings, calls, Handle::current());
+    let files = Files::of_engine(&group.home, port);
+    Arc::new(ChatGroup::new(
+        Host::new(launcher),
+        Clocks::default(),
+        files,
+        told.main_token.clone(),
+    ))
 }
 
 /// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine

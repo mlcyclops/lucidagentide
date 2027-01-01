@@ -1987,6 +1987,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
         </span></div>
       <div class="perm-tldr-out" hidden></div>
       ${e.reason || e.program ? `<div class="perm-exec-why">${e.program ? `<code class="perm-prog">${esc(e.program)}</code> · ` : ""}${esc(e.reason ?? "")}</div>` : ""}
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions perm-actions-col">${btns}</div>
     </div>`);
     const copyBtn = $(".perm-copy", win) as HTMLElement | null;
@@ -2019,6 +2020,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
     win = el(`<div class="perm" data-streaming="1">
       <div class="perm-head">${icon("shield", 14)}<span>Approve tool call?</span></div>
       <div class="perm-body"><b>${esc(e.tool)}</b>${e.detail ? ` · <span class="perm-d">${esc(e.detail)}</span>` : ""}</div>
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions">${btns}</div>
       <div class="perm-result" hidden></div>
     </div>`);
@@ -2827,7 +2829,11 @@ async function send(): Promise<void> {
   try { await renderChatTurn(text, (onEvent) => lane
     // P-FLEET.L19: pasted images ride the lane prompt as ACP image blocks (the lane's P-FLEET.L3 wire).
     ? bridge.fleetPrompt(lane.laneId, sendText, (e: LaneEvent) => { if (e.type === "error") laneFailed = true; else if (!laneFailed) { laneRan = true; settleFiles(true); } (onEvent as (e: LaneEvent) => void)(e); }, images.map((b) => ({ data: b.data, mimeType: b.mimeType })), withFiles)
-    : bridge.sendPrompt(sendText, (e: ChatEvent) => { if (e.type === "turn-snapshot") settleFiles(true); onEvent(e); }, images, turnFrom ?? undefined, p2pShare, withFiles), { laneId: lane?.laneId }); }
+    : bridge.sendPrompt(sendText, (e: ChatEvent) => {
+      if (e.type === "turn-snapshot") settleFiles(true);
+      if (e.type === "note" && e.returned) { settleFiles(false); returnToBox(text, atts); }
+      onEvent(e);
+    }, images, turnFrom ?? undefined, p2pShare, withFiles), { laneId: lane?.laneId }); }
   finally {
     settleFiles(false);
     const release = (): void => { if (ownedGen === laneOwnedGen) laneOwnedTail = false; };
@@ -3715,6 +3721,15 @@ function loadComposer(item: QueuedItem): void {
   renderComposerThumbs(); // also refreshes send-enabled
   composerTray?.restore(queuedFiles.get(item) ?? []); // P-ATTACH.1 (ADR-0598): its own files come back with it
   queuedFiles.delete(item);
+}
+
+/** The engine took nothing of the message that was sent: its images go back into the composer, before those of a newer
+ *  draft, and its text too unless the user is writing something new (the transcript keeps the text either way). */
+function returnToBox(text: string, atts: Attachment[]): void {
+  const ta = $("#input") as HTMLTextAreaElement | null; if (!ta) return;
+  if (!ta.value.trim()) { ta.value = text; autosize(ta); }
+  state.attachments = [...atts, ...state.attachments];
+  renderComposerThumbs(); // also refreshes send-enabled
 }
 
 /** P-QUEUE-IMG.1 (ADR-0469): Update re-stages at the old slot - just ahead of the item that followed the
@@ -21048,7 +21063,8 @@ function wire(): void {
       showToast({ title: "Cloning…", desc: "Fetching the repo - this can take a moment.", timeout: 2500 });
       const info = await bridge.cloneWorkspace(url, pat);
       if (info?.cloned) { state.workspace = info; mainRepo = null; renderWorkspaceBar(); void refreshTitlebarRepo(); seedThread(); void renderSessions(); void renderSettings(); showToast({ title: "Cloned & opened", desc: `Agent now works in ${info.name}.`, actions: [{ label: "OK" }], timeout: 3000 }); void maybeOfferWorkspaceSetup(); /* P-WSSETUP: clone does not funnel through applyWorkspace */ }
-      else showToast({ tone: "danger", title: "Clone failed", desc: (info?.error ?? "Check the URL and your git access.").slice(0, 180), actions: [{ label: "OK" }], timeout: 6000 });
+      // Whole, and until it is closed: what to do about it is at the end of the message.
+      else showToast({ tone: "danger", title: "Clone failed", desc: info?.error ?? "Check the URL and your git access.", actions: [{ label: "OK" }] });
       return;
     }
     const wsRm = t.closest("[data-ws-remove]") as HTMLElement | null;

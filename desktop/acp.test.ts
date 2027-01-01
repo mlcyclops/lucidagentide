@@ -117,3 +117,19 @@ test("rpcError turns omp's {code,message,data} into a readable Error that keeps 
   expect(rpcError({}).message).toBe("agent returned an error");
   expect(rpcError("plain").message).toBe("plain");
 });
+
+test("stderr arrives in whole lines, also one that came in pieces, in the middle of a letter, or never ended", async () => {
+  const c = new ACPClient(process.execPath, ["-e", `
+    const line = Buffer.from("[BLOCKED tool_call:bash] findings=ü\\nand the last one");
+    const cut = line.indexOf(0xbc);
+    process.stderr.write(line.subarray(0, 9));
+    setTimeout(() => process.stderr.write(line.subarray(9, cut)), 100);
+    setTimeout(() => process.stderr.write(line.subarray(cut)), 200);
+    setTimeout(() => process.exit(0), 300);`], process.cwd());
+  const got: string[] = [];
+  c.onStderr = (t) => { got.push(t); };
+  const over = new Promise<void>((done) => { c.onExit = () => done(); });
+  c.start();
+  await over;
+  expect(got).toEqual(["[BLOCKED tool_call:bash] findings=ü\n", "and the last one"]);
+});

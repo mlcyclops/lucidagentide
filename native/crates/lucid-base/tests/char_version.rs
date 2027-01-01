@@ -12,7 +12,12 @@ use lucid_base::version::APP_VERSION;
 
 #[test]
 fn char_version_app_version_is_the_ts_value() {
-    assert_eq!(APP_VERSION, "2.8.2-beta.4");
+    let ts = include_str!("../../../../desktop/version.ts");
+    let line = format!("export const APP_VERSION = \"{APP_VERSION}\";");
+    assert!(
+        ts.contains(&line),
+        "desktop/version.ts has another version than {APP_VERSION}"
+    );
 }
 
 #[test]

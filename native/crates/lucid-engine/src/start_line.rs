@@ -9,6 +9,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, BufRead};
 use std::path::Path;
+use std::sync::PoisonError;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -34,6 +35,18 @@ pub struct Told {
     pub settings_token: Option<String>,
     /// Stored credentials for the engine, by the variable name it uses for each.
     pub credentials: BTreeMap<String, String>,
+    /// omp stops after this time without use, in milliseconds. `None`: the time of the session.
+    pub omp_idle_ms: Option<u32>,
+}
+
+/// What this program's chat left to the TypeScript engine, which has it from now on.
+#[derive(Debug, Clone, Serialize)]
+#[expect(clippy::exhaustive_structs, reason = "the fields of the line")]
+pub struct LeftChat {
+    /// What the composer was set to.
+    pub mode: &'static str,
+    /// Whether there was a conversation.
+    pub session: bool,
 }
 
 /// Nothing of it is ever printed.
@@ -114,6 +127,7 @@ fn parse(line: &[u8]) -> Result<Told, Refused> {
             Some(Value::Object(all)) => credentials(all),
             Some(_) => return Err(Refused::Field("credentials")),
         },
+        omp_idle_ms: time(&line, "ompIdleMs")?,
     })
 }
 
@@ -127,6 +141,16 @@ fn token(line: &Map<String, Value>, field: &'static str) -> Result<Option<String
         .filter(|t| (32..=512).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic()))
         .map(|t| Some(t.to_owned()))
         .ok_or(Refused::Field(field))
+}
+
+/// `isTime` (`desktop/engine_handoff.ts`).
+fn time(line: &Map<String, Value>, field: &'static str) -> Result<Option<u32>, Refused> {
+    let Some(given) = line.get(field) else {
+        return Ok(None);
+    };
+    let fits = |ms: &u32| (1..=0x7fff_ffff).contains(ms);
+    let ms = given.as_u64().and_then(|ms| u32::try_from(ms).ok());
+    ms.filter(fits).map(Some).ok_or(Refused::Field(field))
 }
 
 /// An entry that does not fit is left out: one stored entry must not keep the engine from starting.
@@ -144,8 +168,8 @@ fn credentials(all: &Map<String, Value>) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// omp and whisper-server start when they are needed and stop after this time without use, 10 minutes
-/// (`docs/parity/lean-start.md`).
+/// omp and whisper-server start when they are needed and stop after this time without use, 10 minutes, when the app
+/// names no other for omp (`docs/parity/lean-start.md`).
 pub(crate) const IDLE_STOP_MS: u32 = 10 * 60 * 1000;
 
 #[derive(Serialize)]
@@ -168,6 +192,8 @@ struct Line<'a> {
     whisper_idle_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     internal_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat: Option<LeftChat>,
     /// The key and the address of the door of the group `personal`, both only while this program owns it.
     #[serde(skip_serializing_if = "Option::is_none")]
     personal_key: Option<&'a str>,
@@ -197,9 +223,12 @@ pub(crate) fn write(
         settings_token: what.told.settings_token.as_deref(),
         engine_socket: socket,
         engine_secret: secret.expose(),
-        omp_idle_ms: IDLE_STOP_MS,
+        omp_idle_ms: what.told.omp_idle_ms.unwrap_or(IDLE_STOP_MS),
         whisper_idle_ms: (!voice::owned(owners)).then_some(IDLE_STOP_MS),
         internal_token: what.internal_token.as_deref(),
+        chat: (what.chat.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
         personal_key: personal,
         personal_url: personal
             .map(|_| format!("http://127.0.0.1:{}/internal/personal", what.public_port)),
@@ -214,6 +243,8 @@ pub(crate) fn write(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
     const TABLE: &str = r#"{ "version": 1, "groups": [
@@ -238,12 +269,12 @@ mod tests {
                     "publicPort",
                     "engineSocket",
                     "engineSecret",
-                    "ompIdleMs",
                     "whisperIdleMs",
                     "internalToken",
                     "personalKey",
                     "personalUrl",
                     "owners",
+                    "chat",
                 ];
                 if own.contains(&why) {
                     continue;
@@ -286,6 +317,7 @@ mod tests {
                 internal_token: field("internalToken").map(str::to_owned),
                 personal_key: None,
                 told: got,
+                chat: Arc::default(),
             };
             let table = OwnerTable::from_json(TABLE).expect("a table");
             let line = write(&what, socket, &Secret::given(secret), &table);
@@ -306,6 +338,7 @@ mod tests {
             internal_token: None,
             personal_key: None,
             told: Told::default(),
+            chat: Arc::default(),
         };
         for (owner, has) in [("typescript", true), ("rust", false)] {
             let table = OwnerTable::embedded()
@@ -316,6 +349,30 @@ mod tests {
             assert_eq!(line.get("whisperIdleMs").is_some(), has, "{owner}");
             assert_eq!(line["ompIdleMs"], IDLE_STOP_MS, "{owner}");
         }
+    }
+
+    #[test]
+    fn what_the_chat_left_is_told_as_the_cases_have_it() {
+        let cases = include_str!("../../../../desktop/engine_handoff_cases.json");
+        let left = LeftChat {
+            mode: "ask",
+            session: true,
+        };
+        let what = HandOver {
+            public_port: 1,
+            nonce: String::new(),
+            internal_token: None,
+            told: Told::default(),
+            chat: Arc::new(Mutex::new(Some(left))),
+            personal_key: None,
+        };
+        let table = OwnerTable::embedded();
+        let line = write(&what, Path::new("s"), &Secret::given("x"), &table).expect("a line");
+        let line: Value = serde_json::from_slice(&line).expect("JSON");
+        let cases: Value = serde_json::from_str(cases).expect("JSON");
+        let all = cases["cases"].as_array().expect("cases");
+        let told = all.iter().find(|c| c["accept"]["chat"].is_object());
+        assert_eq!(line["chat"], told.expect("a case")["accept"]["chat"]);
     }
 
     #[test]
@@ -352,6 +409,7 @@ mod tests {
             nonce: String::new(),
             told,
             internal_token: Some("SECRET".to_owned()),
+            chat: Arc::default(),
             personal_key: None,
         };
         assert_eq!(format!("{what:?}"), "HandOver { .. }");

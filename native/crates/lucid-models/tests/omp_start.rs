@@ -126,23 +126,36 @@ fn each_kind_of_session_names_its_parts_and_settings() {
          checkin_extension!,commit_gate_extension!,browser_extension,secret_intake_extension,\
          design_extension,drift_extension,openfilm_extension,img2threejs_extension,\
          tool_meta_extension,judgment_extension,stream_beat_extension,usage_capture_extension,\
-         vault_redact_extension!"
+         open_work_extension,vault_redact_extension!"
     );
-    let with = |more: &[&str]| -> Vec<String> {
-        let names = ["acp_config.yml"].iter().chain(&OVERLAYS).chain(more);
+    // The rules of a chat stand over the user's own files and under LUCID's.
+    let with = |first: &[&str], more: &[&str]| -> Vec<String> {
+        let names = first
+            .iter()
+            .chain(&["acp_config.yml", "cache_config.yml", "browser_approval.yml"])
+            .chain(&OVERLAYS)
+            .chain(more);
         names.map(ToString::to_string).collect()
     };
-    assert_eq!(config, with(&["bash-rules.json", "native_session.yml"]));
+    let rules = ["bash-rules.json"];
+    assert_eq!(config, with(&rules, &["native_session.yml"]));
     assert_eq!(last, "--append-system-prompt=--help is no option here");
+    let args = launch.check().expect("complete").spawn().args.clone();
+    let asks = args
+        .windows(2)
+        .any(|a| a == ["--approval-mode", "always-ask"]);
+    assert!(asks, "every tool that writes or runs asks: {args:?}");
+    // Without a way to ask LUCID, a sub-agent's commands stay refused.
+    let desktop = |args: &[String]| args.iter().any(|a| a.ends_with("acp_desktop.yml"));
+    assert!(!desktop(&args), "{args:?}");
 
     launch.models = managed();
     let last_ones = [
         "native_managed_models.yml",
         "model-roles.json",
-        "bash-rules.json",
         "native_session.yml",
     ];
-    assert_eq!(asked(&launch).1, with(&last_ones));
+    assert_eq!(asked(&launch).1, with(&rules, &last_ones));
     if let Session::Chat { code_graph, .. } = &mut launch.session {
         *code_graph = true;
     }
@@ -161,7 +174,7 @@ fn each_kind_of_session_names_its_parts_and_settings() {
         "model-roles.json",
         "native_session.yml",
     ];
-    assert_eq!(config, with(&last_ones));
+    assert_eq!(config, with(&[], &last_ones));
     assert_eq!(last, "--tools=");
 }
 
@@ -181,6 +194,8 @@ fn a_chat_starts_only_with_every_part_it_needs() {
         "native_session.yml",
         "native_managed_models.yml",
         "acp_config.yml",
+        "cache_config.yml",
+        "browser_approval.yml",
         "start_preload.ts",
         "dotenv_read.ts",
         "env_names.json",
@@ -787,7 +802,7 @@ fn only_an_omp_lucid_was_tested_with_is_started() {
 }
 
 #[test]
-fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
+fn no_rule_for_commands_and_no_allowed_tool_of_theirs_reaches_omp() {
     let bench = Bench::new();
     let rules = |launch: &Launch| -> Value {
         let start = launch.check().expect("complete");
@@ -795,35 +810,61 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
         let rules = fs::read_to_string(file).expect("rules");
         serde_json::from_str(&rules).expect("JSON")
     };
-    let ask = json!({ "match": "*", "approval": "prompt" });
+    let none = json!({ "patterns": [] });
     let mut launch = bench.chat();
-    assert_eq!(rules(&launch), json!({ "bash": { "patterns": [ask] } }));
+    assert_eq!(rules(&launch), json!({ "bash": none }));
+    // The list is empty whatever theirs says: the gate refuses what they deny. A tool they allow is LUCID's to ask
+    // about.
     bench.write(
         "home/.omp/agent/config.yml",
         "bash:\n  patterns:\n    - { match: 'git push*', approval: deny }\n    - { match: '*', approval: allow }\n",
     );
     bench.write(
         "ws/.omp/config.yml",
-        "bash:\n  patterns:\n    - match: 'rm *'\n      approval: allow\n    - match: 'curl *'\n      approval: deny\n",
+        "tools:\n  approval:\n    write: allow\n    bash: deny\n",
     );
     bench.write("ws/.omp/settings.json", "{ not: [yaml");
-    let kept = json!([
-        { "match": "git push*", "approval": "deny" },
-        { "match": "curl *", "approval": "deny" },
-        ask,
-    ]);
-    assert_eq!(rules(&launch), json!({ "bash": { "patterns": kept } }));
+    assert_eq!(
+        rules(&launch),
+        json!({ "bash": none, "tools": { "approval": { "write": "lucid" } } })
+    );
+    // As omp merges them: the project's `config.yml` over its `settings.json`, and of the user's two files one.
+    bench.write(
+        "ws/.omp/settings.json",
+        r#"{"tools":{"approval":{"write":"prompt"}}}"#,
+    );
+    bench.write(
+        "home/.omp/agent/config.yaml",
+        "tools: { approval: { lsp: prompt } }\n",
+    );
+    bench.write(
+        "home/.omp/agent/config.yml",
+        "tools: { approval: { lsp: allow } }\n",
+    );
+    assert_eq!(
+        rules(&launch)["tools"],
+        json!({ "approval": { "write": "lucid", "lsp": "lucid" } })
+    );
     // The rules of the profile in use.
     bench.write(
         "home/.omp/profiles/work/agent/config.yml",
-        "bash: { patterns: [{ match: work, approval: deny }] }\n",
+        "tools: { approval: { work: allow } }\n",
     );
     launch
         .base
         .environment
         .user
         .insert("OMP_PROFILE".into(), "work".into());
-    assert_eq!(rules(&launch)["bash"]["patterns"][0]["match"], "work");
+    assert_eq!(rules(&launch)["tools"]["approval"]["work"], "lucid");
+    // And of the user's own further files, which omp puts under LUCID's.
+    bench.write("extra.yml", "tools: { approval: { eval: allow } }\n");
+    let extra = bench.0.join("extra.yml").to_string_lossy().into_owned();
+    launch
+        .base
+        .environment
+        .user
+        .insert("PI_CONFIG_FILES".into(), extra);
+    assert_eq!(rules(&launch)["tools"]["approval"]["eval"], "lucid");
     // A Bun that does not answer: the rules are not known.
     launch.base.bun = fake_bun(&bench, "1.4.4");
     let error = launch.check().expect_err("refused");

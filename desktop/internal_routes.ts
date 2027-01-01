@@ -8,12 +8,19 @@
 
 import { isAbsolute } from "node:path";
 import { COMMAND_MODES, COMMAND_NAME_RE, type CommandMode } from "../harness/commands/spec.ts";
+import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts";
+import { slashCommandCreateDraft } from "../harness/commands/handoff.ts";
 import { ATTACH_LIMITS } from "./attach_kinds.ts";
 import type { PdfTextReply } from "./attachments.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
+import { chatStateOf, type ChatState, type GoalBlock, type GoalThere, type Wanted } from "./outside_chat.ts";
+import type { WebAnswer } from "./web_read_policy.ts";
 
 export const INTERNAL_HEADER = "x-lucid-internal";
+/** Beside the internal token: the request came from the agent of the chat that the Rust engine runs. That engine takes
+ *  the header off every request of its public port. */
+export const AGENT_HEADER = "x-lucid-agent";
 export const AGENT_RESTART = "/internal/agent/restart";
 export const WORKSPACE_CHANGED = "/internal/workspace/changed";
 export const CREDENTIALS_RELOAD = "/internal/credentials/reload";
@@ -24,11 +31,28 @@ export const REPO_CLONE = "/internal/workspace/clone";
 export const SECURITY_EVENT = "/internal/security/event";
 export const COMMAND_EVENT = "/internal/command/event";
 export const SKILLS_DISCOVER = "/internal/skills/discover";
+export const AGENT_PREPARE = "/internal/agent/prepare";
+export const CHAT_PREAMBLE = "/internal/chat/preamble";
+export const CHAT_ASK = "/internal/chat/ask";
+export const CHAT_MODEL = "/internal/chat/startup-model";
+export const CHAT_ENDED = "/internal/chat/ended";
+export const CHAT_LIMIT = "/internal/chat/usage-limit";
+export const CHAT_EVENTS = "/internal/chat/events";
+export const CHAT_ANSWER = "/internal/chat/answer";
+export const CHAT_SYNC = "/internal/chat/sync";
+export const CHAT_HELD = "/internal/chat/held";
+export const CHAT_NEEDED = "/internal/chat/needed";
+export const CHAT_NOTE = "/internal/chat/note";
+export const CHAT_FOLDERS = "/internal/chat/folders";
+export const CHAT_FOLDER_GRANTED = "/internal/chat/folder-granted";
+export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
 export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
 const BODY_MAX = 64 * 1024;
+/** A question and its whole answer. */
+const TURN_MAX = 16 * 1024 * 1024;
 /** A message of a chat, or of an imported export, with the extractor's instructions: far more than BODY_MAX
  *  (docs/parity/personal-door-cases.json, internalComplete). */
 const COMPLETE_BODY_MAX = 8 * 1024 * 1024;
@@ -36,8 +60,19 @@ const COMPLETE_BODY_MAX = 8 * 1024 * 1024;
 const PDF_BODY_MAX = Math.ceil(ATTACH_LIMITS.bytes / 3) * 4 + 1024;
 const REASON_MAX = 300;
 
+/** Folders of a contained start on Windows: to read, and to read and write. */
+export interface Folders { rx: string[]; rw: string[] }
+
 export interface InternalBlock { tool: string; severity: string; findings: string; reason: string; sessionId?: string }
 export interface InternalSkill { name: string; description: string; source: string; filePath: string; baseDir: string; nativeInvocation?: string }
+/** A chat turn of the Rust engine that is over. `ran` is missing when omp never got the prompt. */
+export interface EndedTurn {
+  session: string; asked: string; answer: string; model: string;
+  ran?: { startedAt: number; tookMs: number; firstMs?: number; ok: boolean; tokensIn?: number; costUsd?: number };
+}
+/** A message of the window, ready for the agent: its text for the model, for the windows, and as a note to a turn that
+ *  runs already. Or why it goes nowhere. */
+export type ChatAsk = { refused: string } | { text: string; shown: string; note: string; goal?: GoalThere };
 export interface InternalCalls {
   token: string;
   restartAgent(): void;
@@ -46,16 +81,46 @@ export interface InternalCalls {
   /** Read the stored keys again: new ones are set, ones that are gone are removed. */
   reloadCredentials(): void;
   recordBlock(b: InternalBlock): { id: string };
-  currentSession(): string | null;
+  /** The session of the chat, whether omp wrote it down (only then another omp can open it), and the mode of the
+   *  composer. `notes` wait for the next turn. */
+  currentSession(): { sessionId: string | null; stored: boolean; ui: string; notes: { text: string; guest: boolean }[] };
+  /** A note that waited in the Rust chat when this engine took the chat over. */
+  chatNote(note: { text: string; guest: boolean }): void;
   /** What would be cut off if this engine ended now, for the log, or null. */
   busy(): string | null;
   cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   securityEvent(e: SecurityEventInput): void;
+  /** The rules of a goal kept a call from running. */
+  goalBlocked(b: GoalBlock): void;
   commandEvent(event: "command_created" | "command_rejected", fields: Record<string, unknown>): void;
   /** The skills omp would load for the workspace, or none when that cannot be found out. */
   discoverSkills(workspace: string): Promise<InternalSkill[]>;
   /** Every name a skill of the workspace has, hidden ones included. Throws when that cannot be found out. */
   skillNames(workspace: string): Promise<string[]>;
+  /** What a main agent that the Rust engine starts for the workspace needs of this one. Throws when it cannot have it. */
+  prepareAgent(workspace: string): Promise<{ skills: string; env: Record<string, string>; mcpServers: Record<string, unknown>[] }>;
+  /** What stands before the text of the next turn in `session`. */
+  chatPreamble(session: string, creator: boolean): Promise<string>;
+  chatAsk(asked: Record<string, unknown>, model: string): Promise<ChatAsk>;
+  /** The model a fresh session opens on, of those in its `configOptions`; "" leaves omp's. */
+  chatStartupModel(configOptions: unknown[], remembered: string): string;
+  chatEnded(turn: EndedTurn): void;
+  /** What the agent's tools told this engine since the last call, for the turn of `session`; waits for the first. */
+  chatEvents(session: string): Promise<unknown[]>;
+  /** Whether a call that was among those events may run. False when it does not wait (any more). */
+  chatAnswer(id: string, answer: WebAnswer): boolean;
+  /** How the chat of the Rust engine stands, and which wants it carried out. Gives what is wanted of it, or waits. */
+  chatSync(state: ChatState, done: readonly { n: number; ok: boolean }[]): Promise<Wanted>;
+  /** The lane that has this session open. */
+  sessionHeld(sessionId: string): { laneId: string; name: string; status: string } | null;
+  /** Why the chat's agent must stay though the chat does not use it. */
+  chatNeeded(): string | null;
+  /** The folders the user gave the chat's agent for good that a start with these folders may add. */
+  chatFolders(given: Folders): Folders;
+  /** The user gave the chat's agent a folder for good: its tool may claim it once. */
+  chatFolderGranted(path: string, mode: "rx" | "rw", reason: string): void;
+  /** Whether a provider's error says that the account's limit is used up. */
+  isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
   liveSessions(): InternalLive;
   /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
@@ -78,11 +143,32 @@ function blockOf(b: Record<string, unknown>): InternalBlock | null {
   return { tool, severity, findings, reason, ...(sessionId === undefined ? {} : { sessionId }) };
 }
 
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isReason = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= REASON_MAX;
 
-/** What a report's reach-out to the network is audited as, or null. Nothing else can be put into the audit this way. */
+const DECISIONS = { exec_decision: "exec", egress_decision: "egress", sandbox_grant: "approval" } as const;
+
+/** A decision about a call of the Rust engine's agent, or null. */
+function decisionOf({ decision, severity, tool, tier, reason, sessionId }: Record<string, unknown>, type: keyof typeof DECISIONS): SecurityEventInput | null {
+  if ((decision !== "allow" && decision !== "block") || (severity !== "critical" && severity !== "high" && severity !== "medium")) return null;
+  if (!isReason(tool) || !isReason(reason) || (sessionId !== undefined && typeof sessionId !== "string")) return null;
+  if (tier !== undefined && (typeof tier !== "string" || !/^T[0-4]$/.test(tier))) return null;
+  return { category: DECISIONS[type], type, decision, severity, tool, reason, tier, sessionId };
+}
+
+const GOAL_RULES: readonly unknown[] = ["managed-deny", "catastrophic", "risk-dial", "call-budget"] satisfies GoalBlock["why"][];
+
+/** A call that the rules of a goal kept from running, or null. */
+function goalBlockOf({ why, ...b }: Record<string, unknown>): GoalBlock | null {
+  const event = b.decision === "block" && typeof b.tier === "string" && GOAL_RULES.includes(why) ? decisionOf(b, "exec_decision") : null;
+  return event && { why: why as GoalBlock["why"], tool: event.tool ?? "", tier: event.tier as GoalBlock["tier"], severity: event.severity, reason: event.reason ?? "", sessionId: event.sessionId };
+}
+
+/** What a report's reach-out to the network or a decision about a call is audited as, or null. Nothing else can be put
+ *  into the audit this way. */
 function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, reason } = b;
+  if (type === "exec_decision" || type === "egress_decision" || type === "sandbox_grant") return decisionOf(b, type);
   if (type !== "report_fetch" && type !== "report_pr_list") return null;
   const tool = type === "report_fetch" ? "git" : "gh";
   if (b.tool !== tool || !isReason(reason)) return null;
@@ -111,6 +197,12 @@ function commitOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "exec", type, decision, severity: "medium", tool, reason };
 }
 
+function folderGranted(calls: InternalCalls, { path, mode, reason }: Record<string, unknown>): Response {
+  if (typeof path !== "string" || !path || (mode !== "rx" && mode !== "rw") || typeof reason !== "string") return bad("no folder");
+  calls.chatFolderGranted(path, mode, reason);
+  return done();
+}
+
 function commandEvent(calls: InternalCalls, b: Record<string, unknown>): Response {
   const { event, name, mode, reason } = b;
   if (typeof name !== "string" || (name !== "" && !COMMAND_NAME_RE.test(name))) return bad("not a command event");
@@ -128,6 +220,47 @@ async function discover(calls: InternalCalls, { workspace, names }: Record<strin
   return done({ skills });
 }
 
+async function prepare(calls: InternalCalls, { workspace }: Record<string, unknown>): Promise<Response> {
+  if (typeof workspace !== "string" || !isAbsolute(workspace)) return bad("no full path");
+  const { skills, env, mcpServers } = await calls.prepareAgent(workspace);
+  return done({ skills, env, mcpServers });
+}
+
+async function preamble(calls: InternalCalls, { session, creator }: Record<string, unknown>): Promise<Response> {
+  if (typeof session !== "string" || !session || typeof creator !== "boolean") return bad("not a turn");
+  return done({ preamble: await calls.chatPreamble(session, creator) });
+}
+
+async function ask(calls: InternalCalls, { model, asked }: Record<string, unknown>): Promise<Response> {
+  if (typeof model !== "string" || typeof asked !== "object" || asked === null || Array.isArray(asked)) return bad("not a message");
+  return done(await calls.chatAsk({ ...asked }, model));
+}
+
+async function sync(calls: InternalCalls, { state, done: over }: Record<string, unknown>): Promise<Response> {
+  const now = chatStateOf(state);
+  const result = (d: unknown): d is { n: number; ok: boolean } => typeof d === "object" && d !== null && "n" in d && typeof d.n === "number" && "ok" in d && typeof d.ok === "boolean";
+  return now && Array.isArray(over) && over.every(result) ? done(await calls.chatSync(now, over)) : bad("not a state");
+}
+
+/** The drafts a call hands to the user: an agent for the Agent Builder, a slash command. Only a valid one without a
+ *  secret in it. */
+function handoff({ title, args }: Record<string, unknown>): Response {
+  if (typeof title !== "string") return bad("not a call");
+  const spec = agentBuilderOpenSpec(title, args);
+  const command = slashCommandCreateDraft(title, args);
+  return done({ events: [...(spec ? [{ type: "agent-builder-open", spec }] : []), ...(command ? [{ type: "slash-command-created", command }] : [])] });
+}
+
+function endedOf({ session, asked, answer, model, ran }: Record<string, unknown>): EndedTurn | null {
+  if (typeof session !== "string" || typeof asked !== "string" || typeof answer !== "string" || typeof model !== "string") return null;
+  if (ran === undefined) return { session, asked, answer, model };
+  if (typeof ran !== "object" || ran === null) return null;
+  const { startedAt, tookMs, firstMs, ok, tokensIn, costUsd } = ran as Record<string, unknown>;
+  const count = (n: unknown): n is number | undefined => n === undefined || typeof n === "number";
+  if (typeof startedAt !== "number" || typeof tookMs !== "number" || typeof ok !== "boolean" || !count(firstMs) || !count(tokensIn) || !count(costUsd)) return null;
+  return { session, asked, answer, model, ran: { startedAt, tookMs, firstMs, ok, tokensIn, costUsd } };
+}
+
 /** The answer to an internal call, or null when `path` is none. `calls` is null in an engine that takes none. */
 export async function handleInternal(req: Request, path: string, calls: InternalCalls | null): Promise<Response | null> {
   if (!calls) return null;
@@ -137,14 +270,31 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case WORKSPACE_CHANGED: run = () => { calls.workspaceChanged(); return done(); }; break;
     case CREDENTIALS_RELOAD: run = () => { calls.reloadCredentials(); return done(); }; break;
     case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;
-    case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;
+    case CURRENT_SESSION: run = () => done(calls.currentSession()); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession()); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
+    case AGENT_PREPARE: run = (body) => prepare(calls, body); break;
+    case CHAT_PREAMBLE: run = (body) => preamble(calls, body); break;
+    case CHAT_ASK: run = (body) => ask(calls, body); break;
+    case CHAT_MODEL: run = ({ configOptions, remembered }) => Array.isArray(configOptions) && typeof remembered === "string"
+      ? done({ model: calls.chatStartupModel(configOptions, remembered) }) : bad("no models"); break;
+    case CHAT_ENDED: run = (body) => { const t = endedOf(body); if (!t) return bad("not a turn"); calls.chatEnded(t); return done(); }; break;
+    case CHAT_LIMIT: run = ({ error }) => typeof error === "string" ? done({ limited: calls.isUsageLimit(error) }) : bad("no error"); break;
+    case CHAT_EVENTS: run = async ({ session }) => typeof session === "string" && session ? done({ events: await calls.chatEvents(session) }) : bad("not a turn"); break;
+    case CHAT_ANSWER: run = ({ id, allow, reason, anySite }) => typeof id === "string" && typeof allow === "boolean" && typeof reason === "string"
+      ? done({ taken: calls.chatAnswer(id, { allow, reason, ...(allow && anySite === true ? { anySite } : {}) }) }) : bad("not an answer"); break;
+    case CHAT_SYNC: run = (body) => sync(calls, body); break;
+    case CHAT_HELD: run = ({ sessionId }) => typeof sessionId === "string" ? done({ held: calls.sessionHeld(sessionId) }) : bad("no session"); break;
+    case CHAT_NEEDED: run = () => done({ why: calls.chatNeeded() }); break;
+    case CHAT_NOTE: run = ({ text, guest }) => { if (typeof text !== "string" || typeof guest !== "boolean") return bad("not a note"); calls.chatNote({ text, guest }); return done(); }; break;
+    case CHAT_FOLDERS: run = ({ rx, rw }) => isTexts(rx) && isTexts(rw) ? done(calls.chatFolders({ rx, rw })) : bad("no folders"); break;
+    case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
+    case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;
@@ -154,7 +304,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

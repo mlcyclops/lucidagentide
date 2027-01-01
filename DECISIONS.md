@@ -31121,3 +31121,22 @@ omp asks about each browser operation, including listing tabs and taking a scree
 **Proof.** The differential tests of `lucid-engine` run each route against the TypeScript modules. `settings_link.rs` starts the real engine behind the program, changes settings from both sides, gives the group back to TypeScript and gets the same `GET /api/settings`.
 
 **Consequences.** When `lucid-engine-rs` cannot write the settings file, neither engine can. Automatic backup runs in the engine that stored the secret, and Settings shows only the last one of the owner.
+
+## ADR-0873: P-RUST.CHAT-CARDS, where a question of the Rust engine differs from the original (2026-12-31)
+
+**Status:** accepted. Builds on ADR-R001 and ADR-0863. The TypeScript engine still owns the chat; this says what changes on the day the Rust engine takes it.
+
+**Context.** The differential runs of the chat compare every event of both engines. The cards of the approvals differ in four places on purpose. A rule that is stricter than the original has to be written down, or the next reader takes it for a fault of the port.
+
+**Decision.**
+1. "Allow for the rest of this turn" covers the programs of the command that was allowed, at the reach it had, in the same folder and with the same variables. In TypeScript it covers one program, or after a compound command every command of that folder.
+2. A card shows every argument of the call, each under its name, and the exact name of the tool. A command is shown whole up to 64 KiB; a longer one can only be refused.
+3. The policy of the organization and the user's lists are read at each question, not at the start of the engine. A change counts from the next call on.
+4. A folder set to "Restricted" asks every time, also for a read.
+5. A call that changes the settings of LUCID or of omp asks a person in every mode, for a sub-agent too. Full auto refuses it, and so does a turn with nobody there: otherwise one call could rewrite the rules that the next one is judged by. Both engines do this (`own_settings.ts`, `own_settings.rs`, one list of cases). It narrows ADR-0865, where full auto asked about nothing. A command that puts the name of such a file together at run time is not recognized; that needs a protection by the operating system.
+
+An option that omp would keep by itself is not offered in either engine: each call comes back to LUCID's rule.
+
+**Proof.** `real_chat.ts` runs both owners with the same messages and names each difference it accepts, with the text each card has to show. `real_omp_approvals.ts` runs the real omp behind both owners for a command, a file, a site, a sub-agent and a program for a debugger.
+
+**Consequences.** A person who allowed a compound command for the turn sees more cards than before.

@@ -17,8 +17,10 @@
 //!
 //! While no turn runs there is no thread and no clock here.
 
+mod beside;
 mod event;
 mod last_session;
+mod live;
 mod notes;
 mod open_turn;
 mod run;
@@ -27,17 +29,18 @@ mod tests;
 mod turns_log;
 mod window;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::health_watch::{
-    CompactionWatch, HEALTH_DEFAULTS, HealthConfig, HealthEpisode, RecoverMarker, new_episode,
-    on_activity,
+    CompactionWatch, HEALTH_DEFAULTS, HealthAction, HealthConfig, HealthEpisode, RecoverMarker,
+    new_episode, on_activity,
 };
 use lucid_base::leftover_reaper::{
     ProcRow, ProcessOps as _, START_TOLERANCE_MS, StopFate, SystemProcesses, list_until,
@@ -49,17 +52,20 @@ use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready};
 use serde_json::{Value, json};
 
+pub use beside::{Say, Standing};
 pub use event::{ChatEvent, to_json};
 pub use last_session::{LastSession, is_session_id, read_last_session, write_last_session};
-pub use notes::{CARRIED_MARKER, NoteRefused, Notes};
+pub use live::{Health, Held, Keep, OpenCall, RESTART_MARKER, Resting};
+pub use notes::{CARRIED_MARKER, Note, NoteRefused, Notes};
 pub use window::{Next, Window};
 
 use crate::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Request, TurnEnd, TurnEvent, Turns, Verdict,
+    Decision, Judge, Limits, Meaning, Question, Request, TurnEnd, TurnEvent, Turns, Verdict,
 };
 use crate::chat_gate::ChatGate;
 use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
 use crate::turn_recovery::{LiveTurn, TurnStatus};
+use live::{FirstPrompt, Prompted, Use};
 use open_turn::{Call, Cut, OpenTurn, call_line};
 use turns_log::{Said, TurnsLog};
 
@@ -69,6 +75,8 @@ const HANDSHAKE: Duration = Duration::from_secs(20);
 const SESSION: Duration = Duration::from_secs(30);
 const LOAD: Duration = Duration::from_mins(2);
 const PENDING_SHOWN: usize = 6;
+/// Bytes of a line of omp's stderr. A longer one is read in parts.
+const LINE: usize = 64 * 1024;
 /// How long the omp of a crashed engine may take to end by itself.
 const ORPHAN_ENDS: Duration = Duration::from_secs(2);
 const ORPHAN_STOPS: Duration = Duration::from_secs(10);
@@ -97,8 +105,11 @@ pub trait App: Send + Sync {
         json!([])
     }
 
-    /// `session` was opened or loaded in `client`; `reply` has its models and modes.
-    fn session_opened(&self, _client: &AcpClient, _session: &str, _reply: &Value) {}
+    /// `session` is open in `client`; `reply` has its models and modes. Nothing else uses the session meanwhile.
+    fn session_opened(&self, _client: &AcpClient, _session: &str, _reply: &Value, _how: Opened) {}
+
+    /// What omp says of `session` at any time: its commands, options or mode. Called on the thread that reads omp.
+    fn session_update(&self, _session: &str, _update: &Value) {}
 
     /// The last word before a prompt: the model rule, and what goes before the text. Asked again
     /// before a turn goes on in a new omp; only the first prompt gets the preamble.
@@ -106,6 +117,39 @@ pub trait App: Send + Sync {
     /// # Errors
     /// Why this turn may not run, for the person.
     fn prepare(&self, client: &AcpClient, session: &str, ask: &Ask) -> Result<Prepared, String>;
+
+    /// Words of somebody else than the user are about to go to omp, in the turn that runs.
+    fn guest_spoke(&self) {}
+
+    /// A turn has its session and is about to run. `say` shows events in it.
+    fn began(&self, _session: &str, _say: Say) {}
+
+    /// What the windows see beside a tool call, as omp announced it: events of their stream.
+    fn beside(&self, _call: &Value) -> Vec<Value> {
+        Vec::new()
+    }
+
+    /// Where the turn stands, as the window shows it. Asked every few seconds and after each call.
+    fn progress(&self, _: &Standing<'_>) -> Option<Value> {
+        None
+    }
+
+    /// The tool `name` ran for `took` in the turn.
+    fn tool_ended(&self, _name: &str, _took: Duration) {}
+
+    /// A line omp wrote to stderr. Called on the thread that reads omp.
+    fn wrote(&self, _session: Option<&str>, _line: &str, _say: &Say) {}
+
+    /// The session did not start because a part that protects it is missing: what `error` says of that, alone.
+    fn refusal(&self, _error: &str) -> Option<String> {
+        None
+    }
+
+    /// The provider's refusal that omp gave as the answer of the last turn in `session`, when that began at
+    /// `since` (epoch ms) or later: its HTTP status and its words.
+    fn provider_refusal(&self, _session: &str, _since: u64) -> Option<(i64, String)> {
+        None
+    }
 
     /// Whether `error` says that the account's limit is used up.
     fn is_usage_limit(&self, _error: &str) -> bool {
@@ -115,8 +159,23 @@ pub trait App: Send + Sync {
     /// A turn is over and its windows know.
     fn ended(&self, _ended: &Ended<'_>) {}
 
+    /// Another session is open than before or none, or a turn began or is over.
+    fn changed(&self) {}
+
     /// omp was started again, or could not be.
     fn recovered(&self, _recovery: &Recovery) {}
+}
+
+/// How omp got the chat's session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "an app treats each in its own way")]
+pub enum Opened {
+    /// It is new.
+    New,
+    /// It is new to omp. The person sees the session before, which had no message yet or could not be opened again.
+    InPlace,
+    /// It was read from disk.
+    Loaded,
 }
 
 /// What [`App::prepare`] adds to a prompt.
@@ -137,10 +196,14 @@ pub struct Ask {
     pub text: String,
     /// What the windows show, when it is something else.
     pub shown: Option<String>,
+    /// What a turn that runs already gets as a note, when it is something else than what is shown.
+    pub note: Option<String>,
     /// More blocks of `session/prompt`: images.
     pub blocks: Vec<Value>,
     /// The window's own id for this request, to find the turn when its reply was lost.
     pub request_id: Option<String>,
+    /// Somebody else than the user asks, over the edit link of a shared session.
+    pub guest: bool,
 }
 
 impl Ask {
@@ -173,10 +236,27 @@ pub struct Ended<'a> {
     pub error: Option<&'a str>,
 }
 
+/// What [`Chat::recover`] says while another start is under way.
+pub const RECOVERING: &str = "A recovery is already in progress. Try again in a moment.";
+
+/// What went wrong with omp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a report has a text for each")]
+pub enum Trouble {
+    /// It had ended. LUCID started it again, or could not.
+    Ended,
+    /// It was ended after an idle time, and the next one does not have the session any more.
+    SessionLost,
+    /// The turn makes no progress, and LUCID starts omp again no more.
+    GaveUp,
+}
+
 /// omp had ended and was started again, or could not be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Recovery {
+    /// What went wrong.
+    pub trouble: Trouble,
     /// Whether the chat goes on in its session.
     pub ok: bool,
     /// What failed.
@@ -194,6 +274,8 @@ pub struct Clocks {
     pub turn: Limits,
     /// After how much silence a window is told, and again.
     pub slow: Duration,
+    /// How often the windows hear where a turn stands.
+    pub progress: Duration,
     /// When LUCID asks a silent turn, and when it starts omp again.
     pub health: HealthConfig,
 }
@@ -206,6 +288,7 @@ impl Default for Clocks {
                 ..Limits::default()
             },
             slow: Duration::from_mins(2),
+            progress: Duration::from_secs(5),
             health: HEALTH_DEFAULTS,
         }
     }
@@ -344,6 +427,26 @@ impl Turn {
     }
 }
 
+/// Whether an omp may start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Starts {
+    #[default]
+    Free,
+    /// Not until a change of the folder is done.
+    Held,
+    /// Never again.
+    Shut,
+}
+
+/// Why the next message begins a new conversation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// A change ended it.
+    Left,
+    /// omp could not open it again.
+    Lost,
+}
+
 #[derive(Default)]
 struct State {
     omp: Option<Live>,
@@ -357,7 +460,22 @@ struct State {
     turn: Option<Arc<Turn>>,
     /// What the agent was not told yet.
     cut: Option<Cut>,
-    shut: bool,
+    starts: Starts,
+    /// The session had no prompt yet, so omp has not written it down and cannot open it again.
+    fresh: bool,
+    /// The next new session stands in for such a one, or for one that could not be opened again.
+    in_place: bool,
+    /// Where the last prompt went: the agent is told when the next goes to another process.
+    prompted: Option<Prompted>,
+    first_prompt: Option<FirstPrompt>,
+    /// Why omp was let go, for the agent.
+    why: &'static str,
+    /// How the conversation ended, until the window was told.
+    gone: Option<Gone>,
+    /// What the window is told with the next turn.
+    news: Option<&'static str>,
+    /// The session of an omp that was ended after an idle time. The next one opens it before anything else.
+    rested: Option<String>,
 }
 
 impl State {
@@ -366,13 +484,23 @@ impl State {
     fn forget_turn(&mut self) {
         self.turn.take_if(|t| *locked(&t.over));
     }
+
+    /// A session without a prompt goes with its omp.
+    fn forget_fresh(&mut self) {
+        if std::mem::take(&mut self.fresh) {
+            self.session = None;
+            self.in_place = true;
+        }
+    }
 }
 
 /// What the thread that reads omp and the turn both know.
 struct Pulse {
     /// The omp and the session that count; None while no turn runs.
     of: Option<(u64, String)>,
-    /// The last sign of life, on the chat's clock.
+    /// When the turn began, on the chat's clock.
+    began: f64,
+    /// The last sign of life.
     active_at: f64,
     /// How often this silence was reported.
     told: f64,
@@ -381,6 +509,15 @@ struct Pulse {
     calls: OpenCalls,
     /// The calls of this turn, also those omp may not have written down yet.
     made: Vec<Call>,
+    /// The tools' own names by the ids of their calls.
+    names: HashMap<String, String>,
+    steps_done: u32,
+    /// What LUCID did last about a silent turn, and when.
+    acted: Option<(HealthAction, f64)>,
+    acted_why: String,
+    /// The start of the silence that LUCID gave up on, once that is reported.
+    gave_up: Option<f64>,
+    model: String,
     disk: OpenTurn,
 }
 
@@ -413,6 +550,7 @@ struct Inner {
     state: Mutex<State>,
     pulse: Arc<Mutex<Pulse>>,
     mark: Mutex<RecoverMarker>,
+    used: Mutex<Use>,
     log: Mutex<TurnsLog>,
 }
 
@@ -437,8 +575,8 @@ impl Judge for Shared {
     fn judge(&self, request: Request<'_>) -> Verdict {
         self.0.judge(request)
     }
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        self.0.remember(command, meaning);
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        self.0.remember(question, meaning)
     }
     fn record(&self, decision: &Decision) {
         self.0.record(decision);
@@ -525,8 +663,16 @@ impl Inner {
 
     /// A message of omp number `number`, before the turn sees it.
     fn heard(&self, number: u64, method: &str, params: &Value) {
-        let mut pulse = locked(&self.pulse);
         let session = params["sessionId"].as_str().unwrap_or_default();
+        let update = &params["update"];
+        if method == "session/update"
+            && let Some(
+                "available_commands_update" | "config_option_update" | "current_mode_update",
+            ) = update["sessionUpdate"].as_str()
+        {
+            self.app.session_update(session, update);
+        }
+        let mut pulse = locked(&self.pulse);
         if !matches!(&pulse.of, Some((n, s)) if *n == number && s == session) {
             return;
         }
@@ -537,7 +683,6 @@ impl Inner {
             }
             return;
         }
-        let update = &params["update"];
         let id = update["toolCallId"].as_str().unwrap_or_default();
         match update["sessionUpdate"].as_str() {
             Some("tool_call") => {
@@ -577,6 +722,21 @@ impl Inner {
             }
             turn(method, params);
         });
+        let chat: Weak<Self> = Arc::downgrade(self);
+        let half = Mutex::new(String::new());
+        handlers.on_stderr = Box::new(move |chunk| {
+            let Some(chat) = chat.upgrade() else { return };
+            let mut half = locked(&half);
+            for piece in chunk.split_inclusive('\n') {
+                half.push_str(piece);
+                if half.ends_with('\n') || half.len() > LINE {
+                    let session = locked(&chat.state).session.clone();
+                    let say = Say(Arc::downgrade(&chat));
+                    chat.app.wrote(session.as_deref(), half.trim_end(), &say);
+                    half.clear();
+                }
+            }
+        });
         handlers
     }
 
@@ -592,6 +752,7 @@ impl Inner {
     /// The omp that runs, or a new one with the chat's session in it. One that dies while it opens
     /// the session gets one successor: no prompt was sent. The caller holds `work`.
     fn omp(self: &Arc<Self>) -> Result<Live, String> {
+        self.used();
         let session = locked(&self.state).session.clone();
         let first = self.omp_once();
         if let (Ok(omp), Some(session)) = (&first, session)
@@ -606,8 +767,10 @@ impl Inner {
     fn omp_once(self: &Arc<Self>) -> Result<Live, String> {
         let (dead, leaving, orphan) = {
             let mut state = locked(&self.state);
-            if state.shut {
-                return Err(SHUT.into());
+            match state.starts {
+                Starts::Free => {}
+                Starts::Held => return Err(live::HELD.into()),
+                Starts::Shut => return Err(SHUT.into()),
             }
             match &state.omp {
                 Some(omp) if !omp.client().is_dead() => return Ok(omp.clone()),
@@ -621,7 +784,7 @@ impl Inner {
         let again = dead.is_some();
         for old in leaving.into_iter().chain(dead.map(|live| live.omp)) {
             if !self.let_go(old) {
-                self.report(Err(NOT_STOPPED));
+                self.report(Trouble::Ended, Err(NOT_STOPPED));
                 return Err(NOT_STOPPED.into());
             }
         }
@@ -636,7 +799,7 @@ impl Inner {
             Ok(omp) => omp,
             Err(error) => {
                 if again {
-                    self.report(Err(&error));
+                    self.report(Trouble::Ended, Err(&error));
                 }
                 return Err(error);
             }
@@ -647,23 +810,45 @@ impl Inner {
             turns,
             number,
         };
-        let session = {
+        let (session, rested) = {
             let mut state = locked(&self.state);
-            if state.shut {
+            if state.starts == Starts::Shut {
                 drop(state);
                 self.let_go(omp.omp);
                 return Err(SHUT.into());
             }
             state.omp = Some(omp.clone());
-            state.session.take()
+            (state.session.take(), state.rested.take())
         };
         if let Some(session) = session {
             let loaded = self.load_into(&omp, &session);
+            let loaded = loaded.as_ref().copied().map_err(String::as_str);
             if again {
-                self.report(loaded.as_ref().copied().map_err(String::as_str));
+                self.report(Trouble::Ended, loaded);
+            } else if let Err(why) = loaded
+                && rested.as_ref() == Some(&session)
+                && !omp.client().is_dead()
+            {
+                if !why.to_ascii_lowercase().contains("session not found") {
+                    // The conversation is still there: the next start tries again.
+                    let mut state = locked(&self.state);
+                    state.omp = None;
+                    state.session = Some(session);
+                    state.rested = rested;
+                    drop(state);
+                    self.let_go(omp.omp);
+                    return Err(format!("The chat session could not be opened again: {why}"));
+                }
+                self.report(Trouble::SessionLost, loaded);
+            }
+            if loaded.is_err() {
+                let mut state = locked(&self.state);
+                state.gone = Some(Gone::Lost);
+                // The next one keeps the mode: nothing may open wider by itself.
+                state.in_place = true;
             }
         } else if again {
-            self.report(Ok(()));
+            self.report(Trouble::Ended, Ok(()));
         }
         Ok(omp)
     }
@@ -689,8 +874,9 @@ impl Inner {
         }
     }
 
-    fn report(&self, result: Result<(), &str>) {
+    fn report(&self, trouble: Trouble, result: Result<(), &str>) {
         self.app.recovered(&Recovery {
+            trouble,
             ok: result.is_ok(),
             error: result.err().map(str::to_owned),
         });
@@ -710,21 +896,27 @@ impl Inner {
             .request("session/load", Some(params), within(LOAD))
             .wait()
             .map_err(|e| e.to_string())?;
-        self.opened(omp, session, &reply);
+        self.opened(omp, session, &reply, Opened::Loaded);
         Ok(())
     }
 
-    fn opened(&self, omp: &Live, session: &str, reply: &Value) {
-        locked(&self.state).session = Some(session.to_owned());
+    fn opened(&self, omp: &Live, session: &str, reply: &Value, how: Opened) {
+        {
+            let mut state = locked(&self.state);
+            state.session = Some(session.to_owned());
+            state.fresh = how != Opened::Loaded;
+        }
         write_last_session(
             &self.files.last_session,
             &LastSession {
                 session: session.to_owned(),
                 cwd: self.app.folder().to_string_lossy().into_owned(),
                 at: epoch_ms(),
+                handed_over: None,
             },
         );
-        self.app.session_opened(omp.client(), session, reply);
+        self.app.session_opened(omp.client(), session, reply, how);
+        self.app.changed();
     }
 
     /// The chat's session, or a new one. The caller holds `work`.
@@ -740,7 +932,13 @@ impl Inner {
             .map_err(|e| e.to_string())?;
         let id = reply["sessionId"].as_str().or(reply["id"].as_str());
         let id = id.ok_or("the agent opened no session")?;
-        self.opened(omp, id, &reply);
+        let in_place = std::mem::take(&mut locked(&self.state).in_place);
+        let how = if in_place {
+            Opened::InPlace
+        } else {
+            Opened::New
+        };
+        self.opened(omp, id, &reply, how);
         Ok(id.to_owned())
     }
 }
@@ -803,15 +1001,23 @@ impl Chat {
                 state: Mutex::new(state),
                 pulse: Arc::new(Mutex::new(Pulse {
                     of: None,
+                    began: 1.0,
                     active_at: 1.0,
                     told: 0.0,
                     episode: new_episode(1.0),
                     compaction: CompactionWatch::new(move || ms(since)),
                     calls: OpenCalls::default(),
                     made: Vec::new(),
+                    names: HashMap::new(),
+                    steps_done: 0,
+                    acted: None,
+                    acted_why: String::new(),
+                    gave_up: None,
+                    model: String::new(),
                     disk: OpenTurn::default(),
                 })),
                 mark: Mutex::new(RecoverMarker::new()),
+                used: Mutex::default(),
                 log: Mutex::new(log),
             }),
         }
@@ -826,8 +1032,16 @@ impl Chat {
             let mut live = locked(&turn.live);
             if live.running() {
                 let window = Turn::attach_to(&mut live);
-                let text = ask.shown.as_ref().unwrap_or(&ask.text);
-                return match inner.notes.add(MASTER, text) {
+                if !ask.blocks.is_empty() {
+                    return Sent::NotAdded(window, NoteRefused::Images);
+                }
+                let text = ask.note.as_ref().or(ask.shown.as_ref());
+                let text = text.unwrap_or(&ask.text);
+                let note = Note {
+                    text: text.clone(),
+                    guest: ask.guest,
+                };
+                return match inner.notes.add(MASTER, note) {
                     Ok(_) => Sent::Added(window),
                     Err(why) => Sent::NotAdded(window, why),
                 };
@@ -924,16 +1138,25 @@ impl Chat {
     ///
     /// # Errors
     /// [`NoteRefused`], also when no turn runs.
-    pub fn note(&self, text: &str) -> Result<usize, NoteRefused> {
+    pub fn note(&self, note: impl Into<Note>) -> Result<usize, NoteRefused> {
+        let note = note.into();
+        note.check()?;
         let turn = self.turn().ok_or(NoteRefused::Idle)?;
         let live = locked(&turn.live);
         if !live.running() {
             return Err(NoteRefused::Idle);
         }
-        self.inner.notes.add(MASTER, text)
+        self.inner.notes.add(MASTER, note)
     }
 
-    /// The notes, for omp's extension that fetches them and for the lanes.
+    /// The notes for the chat's omp, which reads them after a tool.
+    pub fn hand_over_notes(&self) -> Vec<String> {
+        let notes = self.inner.notes.drain(MASTER);
+        self.inner.spoken(&notes);
+        notes.into_iter().map(|note| note.text).collect()
+    }
+
+    /// The notes that wait.
     pub fn notes(&self) -> &Notes {
         &self.inner.notes
     }
@@ -1012,7 +1235,7 @@ impl Chat {
             alive
         };
         // The last turn was of the other session.
-        locked(&inner.state).forget_turn();
+        inner.choose_session();
         if alive {
             self.close_session();
             let omp = inner.omp()?;
@@ -1033,12 +1256,32 @@ impl Chat {
         Ok(())
     }
 
+    /// Whether an omp or a session is being started or changed now.
+    pub fn opening(&self) -> bool {
+        matches!(self.inner.work.try_lock(), Err(TryLockError::WouldBlock))
+    }
+
+    /// Does `work` with omp and the chat's session, which are opened first when there are none. A turn that runs goes on.
+    ///
+    /// # Errors
+    /// Why there is no session.
+    pub fn in_session<T>(&self, work: impl FnOnce(&AcpClient, &str) -> T) -> Result<T, String> {
+        let (omp, session) = {
+            let _work = locked(&self.inner.work);
+            let omp = self.inner.omp()?;
+            let session = self.inner.session(&omp)?;
+            (omp, session)
+        };
+        Ok(work(omp.client(), &session))
+    }
+
     /// Leave the session; the next prompt opens a new one. A running turn is stopped first.
     pub fn new_session(&self) {
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
-        locked(&self.inner.state).forget_turn();
+        self.inner.choose_session();
         self.close_session();
+        self.inner.app.changed();
     }
 
     /// Start omp again because a person asked for it. A running turn goes on in the new one.
@@ -1047,14 +1290,22 @@ impl Chat {
     /// Why it did not work, or that a new start is under way.
     pub fn recover(&self) -> Result<(), String> {
         let inner = &self.inner;
-        let busy = "A recovery is already in progress. Try again in a moment.";
         if let Some(turn) = self.turn().filter(|t| t.running()) {
-            let omp = locked(&turn.in_omp).clone().ok_or(busy)?;
+            let omp = locked(&turn.in_omp).clone().ok_or(RECOVERING)?;
             if locked(&inner.mark).is_set() {
-                return Err(busy.into());
+                return Err(RECOVERING.into());
             }
             let reason = "Recovery was requested from the window, so the harness is canceling and respawning the agent process in place.";
             return if inner.interrupt(&turn, &omp, reason) {
+                {
+                    // Whoever asks gets the whole budget again.
+                    let mut pulse = locked(&inner.pulse);
+                    let now = inner.now();
+                    pulse.acted = Some((HealthAction::Recover, now));
+                    reason.clone_into(&mut pulse.acted_why);
+                    pulse.episode = new_episode(now);
+                }
+                self.wait_for_next(omp.number);
                 Ok(())
             } else {
                 Err("The turn is being stopped.".into())
@@ -1063,6 +1314,7 @@ impl Chat {
         let _work = locked(&inner.work);
         let (omp, had) = {
             let mut state = locked(&inner.state);
+            state.forget_fresh();
             (state.omp.take(), state.session.clone())
         };
         if let Some(omp) = omp
@@ -1078,9 +1330,48 @@ impl Chat {
         }
     }
 
+    /// Go on at the next need with `session`, which another program had open until now and has let go.
+    pub fn take_over(&self, session: &str) {
+        if !is_session_id(session) {
+            return;
+        }
+        {
+            let mut state = locked(&self.inner.state);
+            state.session = Some(session.to_owned());
+            // As after an idle time: a start that fails loses nothing.
+            state.rested = Some(session.to_owned());
+            state.why = "because another part of LUCID runs the chat now";
+            // No omp of this program has this number.
+            state.prompted = Some(Prompted {
+                omp: 0,
+                session: session.to_owned(),
+            });
+        }
+        self.inner.app.changed();
+    }
+
+    /// The next new session stands in for one that another program had, in the mode and with the model it had there.
+    pub fn stand_in(&self) {
+        locked(&self.inner.state).in_place = true;
+    }
+
+    /// Show `text` with the next turn, once.
+    pub fn tell_next(&self, text: &'static str) {
+        locked(&self.inner.state).news = Some(text);
+    }
+
+    /// As [`shut_down`](Self::shut_down), and the session for another program to go on with. None when there is none omp
+    /// could open again, or omp may still run.
+    pub fn hand_over(&self) -> Option<String> {
+        let gone = self.shut_down();
+        let mut state = locked(&self.inner.state);
+        state.forget_fresh();
+        state.session.clone().filter(|_| gone)
+    }
+
     /// Stop the turn, end omp, and start neither again. True once omp's end is confirmed.
     pub fn shut_down(&self) -> bool {
-        locked(&self.inner.state).shut = true;
+        locked(&self.inner.state).starts = Starts::Shut;
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
         let old = {

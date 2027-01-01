@@ -235,6 +235,15 @@ describe("callGate (P-AUTO.FULL2)", () => {
     }
   });
 
+  test("a sub-agent's debugger and its commands to a language server are asked about, looking is not", async () => {
+    const gate = async (tool: string, input: unknown, target = "lane-1") => (await callGate(tool, input, sub, { [TOOL_APPROVAL_ENV]: "http://127.0.0.1:1/", LUCID_INTERJECT_TARGET: target })) !== undefined;
+    expect(await gate("debug", { action: "launch", program: "/bin/true" })).toBe(true);
+    expect(await gate("lsp", { action: "request" })).toBe(true);
+    expect(await gate("lsp", { action: "rename" }, "master")).toBe(true); // the dial of a goal
+    expect(await gate("lsp", { action: "rename" })).toBe(false);
+    expect(await gate("debug", { action: "threads" })).toBe(false);
+  });
+
   test("anything but a yes is a block, an engine that is gone too", async () => {
     for (const reply of [{ data: { allow: false } }, { data: {} }, null, "yes"]) expect((await asking(reply, "bash", sub)).block).toMatchObject({ block: true });
     expect(await callGate("bash", {}, sub, { [TOOL_APPROVAL_ENV]: "http://127.0.0.1:1/", LUCID_INTERJECT_TARGET: "master" })).toMatchObject({ block: true });

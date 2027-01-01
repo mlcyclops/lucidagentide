@@ -9,7 +9,9 @@ mod chat_fake;
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chat_fake::stream_over;
 use egui::accesskit::Role;
@@ -39,6 +41,8 @@ const WIRE: &str = "{\"type\":\"no-response\",\"model\":\"anthropic/claude-opus-
 const CONFIG: &str = r#"{"ok":true,"data":[{"id":"model","currentValue":"anthropic/claude-opus-5-5","options":[{"value":"anthropic/claude-opus-5-5","name":"Claude Opus 5.5"},{"value":"anthropic/claude-sonnet-5-6","name":"Claude Sonnet 5.6"},{"value":"openai-codex/gpt-6-sol","name":"GPT 6 Sol"}]}]}"#;
 const SWITCHED: &str = r#"{"ok":true,"data":[{"id":"model","currentValue":"anthropic/claude-sonnet-5-6","options":[]}]}"#;
 const AUTH: &str = r#"{"ok":true,"data":{"majors":[{"id":"anthropic","name":"Anthropic · Claude","oauthId":"anthropic","canOauth":true,"oauthActive":true}],"others":[],"gateway":[]}}"#;
+const FILES_ON: &str =
+    r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#;
 const OFFER: &str = r#"{"ok":true,"data":{"providerId":"anthropic","from":"Work","to":{"id":"oauth:b","name":"Home","kind":"oauth"}}}"#;
 
 /// Turns answer from a queue (an empty one holds); every other call answers from its path, or is
@@ -691,6 +695,84 @@ fn cards_keep_their_spacing_and_stay_pressable_at_every_size() {
                     "{what} {theme_name} {size:?}: the press did not arrive"
                 );
             }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// A running turn takes no images, and the engine says that it took nothing of the message: text and image are in the
+/// box again and go out with the next Enter. `GAPS_SHOTS=<dir>` keeps a picture.
+#[test]
+fn a_message_that_came_back_is_ready_to_be_sent_again_at_every_size() {
+    // The words of lucid-engine's `IMAGES_NOT_ADDED`.
+    let note = "Your message was not added to the running turn: it takes text only. The message is back in the box with its images; send it when the turn is over.";
+    let returned = json!({ "type": "note", "text": note, "returned": true });
+    let turn: &'static str = format!("{returned}\n{{\"type\":\"done\"}}\n").leak();
+    let picture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.github/assets/remote-pwa-session.png"
+    );
+    for (theme_name, palette) in [
+        ("dark", theme::lucid_dark()),
+        ("light", theme::lucid_light()),
+    ] {
+        for size in [
+            NARROW,
+            WIDE,
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
+        ] {
+            let what = format!("{theme_name} {size:?}");
+            let engine = Script::new(&[turn, DONE]).answer("/api/attachments/policy", FILES_ON);
+            let mut h = harness(engine, size, palette);
+            let dropped = Arc::new(Dropped(picture.into()));
+            h.input_mut().dropped_files.push(dropped);
+            let end = Instant::now() + Duration::from_secs(60);
+            while !has(&h, "Remove image") {
+                assert!(Instant::now() < end, "{what}: no image");
+                std::thread::sleep(Duration::from_millis(5));
+                h.step();
+            }
+            send(&mut h, "What is wrong in this picture?");
+            if let Ok(dir) = std::env::var("GAPS_SHOTS")
+                && size == NARROW
+            {
+                let shot = h.render().expect("render");
+                shot.save(format!("{dir}/rust-{theme_name}.png"))
+                    .expect("save");
+            }
+            let in_the_box = h.get_by_role(Role::MultilineTextInput).value();
+            assert_eq!(
+                in_the_box.as_deref(),
+                Some("What is wrong in this picture?"),
+                "{what}"
+            );
+            assert!(has(&h, note), "{what}: it does not say why");
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{what}: {report:?}");
+            let remove = h.get_by_label("Remove image").rect();
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, size).contains_rect(remove),
+                "{what}: {remove:?}"
+            );
+            h.get_by_role(Role::MultilineTextInput).focus();
+            h.step();
+            h.key_press(Key::Enter);
+            settle(&mut h);
+            assert_eq!(engine_of(&h).sent().len(), 2, "{what}: it goes out again");
+            assert!(!has(&h, "Remove image"), "{what}: with its image");
         }
     }
 }

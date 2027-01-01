@@ -172,3 +172,10 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 `egui_kittest` snapshots and the box audit in `lucid-ui-kit`), `desktop/build/` scripts that fetch runtimes
 (kept while the engine ships on Bun) and `desktop/.mascot-qa/`. UI and shell crates hold no security policy
 (ADR-R001 item 8): they display the engine's decisions.
+
+## Where the Rust code differs
+
+- A sub-agent's shell command. The TypeScript engine's security gate sends it to the engine, which asks the user. The
+  chat of the Rust engine has the same route. An agent card (lane) that Rust starts has none yet, and omp, which can ask
+  nobody in a sub-agent, refuses the command. What
+  the user's or a project's rules deny is refused by the gate in both.

@@ -47,8 +47,10 @@ use std::time::{Duration, Instant};
 use lucid_models::acp::{AcpClient, AcpError, HeldIo, Pending, RequestOpts, Trim};
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready, remove_held_folder};
+use lucid_policy::managed_config::{DangerKind, danger_mode_allowed, managed_policy_now};
 use lucid_session::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Prompt, Question, Request, TurnEvent, Turns, Verdict,
+    CHANGES_SETTINGS, Command, Decision, Judge, Limits, MAY_CHANGE_SETTINGS, Meaning, Prompt,
+    Question, Request, TurnEvent, Turns, Verdict,
 };
 use lucid_session::session_owner::{OwnerLane, lane_holds_session};
 use lucid_workspace::fleet_resources::{PressureSample, lane_admission, push_sample};
@@ -415,21 +417,40 @@ fn told_of(request: &Request<'_>) -> String {
 impl Judge for LaneJudge {
     fn judge(&self, request: Request<'_>) -> Verdict {
         let verdict = self.inner.judge(request);
-        let always = match &verdict {
+        let switched = self.flags.auto.load(Ordering::SeqCst);
+        // Organization policy may forbid auto mode while it is on; a lane then asks as any other.
+        let auto =
+            switched && danger_mode_allowed(DangerKind::Exec, managed_policy_now().policy.config());
+        let (always, settings) = match &verdict {
             Verdict::Allow { .. } | Verdict::Refuse { .. } => return verdict,
-            Verdict::Ask => false,
-            Verdict::AskCommand(command) => command.always_ask,
+            // A plan starts when a person says so.
+            Verdict::Ask => (request.plan, false),
+            Verdict::AskCommand(command) => (
+                // A command that only names a settings file is not held up in auto mode.
+                command.always_ask && !(auto && command.reason == MAY_CHANGE_SETTINGS),
+                command.reason == CHANGES_SETTINGS,
+            ),
+            Verdict::AskSite { confirm, .. } => (*confirm, false),
+            Verdict::AskFolder(_) => (true, false),
         };
         if self.flags.remote.load(Ordering::SeqCst) {
             return Verdict::Refuse {
                 reason: "a remote agent's questions are decided by its pairing, which is not connected here".into(),
             };
         }
+        // Auto mode asks nothing, and a change of the settings is a person's: it is refused then.
+        if settings && switched {
+            return Verdict::Refuse {
+                reason: format!(
+                    "{CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it"
+                ),
+            };
+        }
         if always {
             return verdict;
         }
         let asked = Grant::of(request.tool, request.kind);
-        let mode = if self.flags.auto.load(Ordering::SeqCst) {
+        let mode = if auto {
             "auto"
         } else if locked(&self.flags.session_allow).contains(&asked) {
             "session"
@@ -447,8 +468,12 @@ impl Judge for LaneJudge {
         }
     }
 
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        self.inner.remember(command, meaning);
+    fn denied_now(&self, command: &Command) -> bool {
+        self.inner.denied_now(command)
+    }
+
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        self.inner.remember(question, meaning)
     }
 
     fn record(&self, decision: &Decision) {
@@ -1508,6 +1533,7 @@ impl Inner {
                 code,
                 input,
                 intent,
+                ..
             } => {
                 let mut state = lane.state();
                 state.last_activity_at = now;
@@ -1551,6 +1577,7 @@ impl Inner {
                 name,
                 ok,
                 elapsed,
+                ..
             } => {
                 let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
                 let (detail, wrote) = {

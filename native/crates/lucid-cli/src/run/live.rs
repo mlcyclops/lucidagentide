@@ -69,6 +69,14 @@ fn command(launch: &Launch) -> Command {
     cmd
 }
 
+/// Whether the agent of `launch`, which asks for its version, answers from inside its container of Windows.
+///
+/// # Errors
+/// What was seen instead.
+pub fn boots_here(launch: &Launch) -> Result<(), String> {
+    runtime_verdict(run_held(command(launch), Duration::from_secs(60), 1 << 20))
+}
+
 /// A line of the attach as the session writes it: the attach starts its lines as the TypeScript launcher
 /// does, and the session's lines start with `[lucid]` (ADR-R012 point 10).
 fn own_prefix(line: &str) -> String {
@@ -142,9 +150,7 @@ pub fn start_here(argv: &[String], err: &mut dyn Write) -> i32 {
             egress::start(&machine.runtime, file)
         },
         grants: &windows_host::grants,
-        boots: &|launch| {
-            runtime_verdict(run_held(command(launch), Duration::from_secs(60), 1 << 20))
-        },
+        boots: &boots_here,
         spawn: &|launch| machine.spawn(launch),
     };
     let code = run_argv(argv, env, &host, err);

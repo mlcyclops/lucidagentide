@@ -59,6 +59,13 @@ impl OpenCalls {
     pub fn get(&self, id: &str) -> Option<&PendingCall> {
         self.entries.iter().find(|(k, _)| k == id).map(|(_, v)| v)
     }
+    /// The id of the first open call with this label.
+    pub fn id_of(&self, label: &str) -> Option<&str> {
+        let mut calls = self.entries.iter();
+        calls
+            .find(|(_, call)| call.label == label)
+            .map(|(id, _)| id.as_str())
+    }
     /// Insert or replace (keeping position).
     pub fn insert(&mut self, id: String, call: PendingCall) {
         match self.entries.iter_mut().find(|(k, _)| *k == id) {

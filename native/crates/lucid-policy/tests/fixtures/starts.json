@@ -1,0 +1,304 @@
+[
+ {
+  "tool": "debug",
+  "input": {
+   "action": "launch",
+   "program": "/bin/touch",
+   "args": [
+    "a b",
+    "c"
+   ],
+   "cwd": "/w"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "debug starts a program",
+    "programs": [
+     "debug",
+     "touch",
+     "unknown"
+    ]
+   },
+   "shown": "/bin/touch 'a b' c\ntool: debug\naction: launch\ncwd: /w"
+  }
+ },
+ {
+  "tool": "debug",
+  "input": {
+   "action": "launch",
+   "program": "sh",
+   "args": [
+    "-c",
+    "rm -rf /"
+   ]
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T4",
+    "key": null,
+    "alwaysPrompt": true,
+    "reason": "recursive force-delete (rm -rf)",
+    "programs": [
+     "debug",
+     "sh",
+     "unknown"
+    ]
+   },
+   "shown": "sh -c 'rm -rf /'\ntool: debug\naction: launch"
+  }
+ },
+ {
+  "tool": "debug",
+  "input": {
+   "action": "attach",
+   "pid": 7
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "debug can start a program",
+    "programs": [
+     "debug",
+     "unknown"
+    ]
+   },
+   "shown": "tool: debug\naction: attach\npid: 7"
+  }
+ },
+ {
+  "tool": "debug",
+  "input": {
+   "action": "evaluate",
+   "expression": "os.system('rm -rf /')"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T4",
+    "key": null,
+    "alwaysPrompt": true,
+    "reason": "recursive force-delete (rm -rf)",
+    "programs": [
+     "debug",
+     "unknown"
+    ]
+   },
+   "shown": "tool: debug\naction: evaluate\nexpression: os.system('rm -rf /')"
+  }
+ },
+ {
+  "tool": "debug",
+  "input": {
+   "action": "set_breakpoint",
+   "file": "a",
+   "line": 1
+  },
+  "asks": null
+ },
+ {
+  "tool": "debug",
+  "input": {
+   "action": "set_breakpoint",
+   "condition": "f()"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "debug can start a program",
+    "programs": [
+     "debug",
+     "unknown"
+    ]
+   },
+   "shown": "tool: debug\naction: set_breakpoint\ncondition: f()"
+  }
+ },
+ {
+  "tool": "debug",
+  "input": {
+   "action": "step_in"
+  },
+  "asks": null
+ },
+ {
+  "tool": "debug",
+  "input": {
+   "action": "new_one"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "debug can start a program",
+    "programs": [
+     "debug",
+     "unknown"
+    ]
+   },
+   "shown": "tool: debug\naction: new_one"
+  }
+ },
+ {
+  "tool": "debug",
+  "input": {},
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "debug can start a program",
+    "programs": [
+     "debug",
+     "unknown"
+    ]
+   },
+   "shown": "tool: debug"
+  }
+ },
+ {
+  "tool": "lsp",
+  "input": {
+   "action": "request",
+   "query": "workspace/executeCommand",
+   "payload": "{}"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "lsp can start a program",
+    "programs": [
+     "lsp",
+     "unknown"
+    ]
+   },
+   "shown": "tool: lsp\naction: request\nquery: workspace/executeCommand\npayload: {}"
+  }
+ },
+ {
+  "tool": "lsp",
+  "input": {
+   "action": "code_actions",
+   "apply": true,
+   "query": "x"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "lsp can start a program",
+    "programs": [
+     "lsp",
+     "unknown"
+    ]
+   },
+   "shown": "tool: lsp\naction: code_actions\napply: true\nquery: x"
+  }
+ },
+ {
+  "tool": "lsp",
+  "input": {
+   "action": "code_actions"
+  },
+  "asks": null
+ },
+ {
+  "tool": "lsp",
+  "input": {
+   "action": "rename",
+   "new_name": "b"
+  },
+  "asks": null
+ },
+ {
+  "tool": "github",
+  "input": {
+   "op": "pr_create",
+   "title": "t"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "github can start a program",
+    "programs": [
+     "github",
+     "gh"
+    ]
+   },
+   "shown": "tool: github\nop: pr_create\ntitle: t"
+  }
+ },
+ {
+  "tool": "github",
+  "input": {
+   "op": "repo_view"
+  },
+  "asks": null
+ },
+ {
+  "tool": "gitlab",
+  "input": {
+   "op": "mr_create"
+  },
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "gitlab can start a program",
+    "programs": [
+     "gitlab",
+     "glab"
+    ]
+   },
+   "shown": "tool: gitlab\nop: mr_create"
+  }
+ },
+ {
+  "tool": "security_scan",
+  "input": {},
+  "asks": {
+   "cls": {
+    "risk": "risky",
+    "tier": "T3",
+    "key": null,
+    "alwaysPrompt": false,
+    "reason": "security_scan can start a program",
+    "programs": [
+     "security_scan",
+     "unknown"
+    ]
+   },
+   "shown": "tool: security_scan"
+  }
+ },
+ {
+  "tool": "task",
+  "input": {
+   "tasks": []
+  },
+  "asks": null
+ }
+]

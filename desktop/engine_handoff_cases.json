@@ -258,6 +258,23 @@
       "refuse": "owners"
     },
     {
+      "name": "a chat that this engine gets from the one beside it",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"chat\":{\"mode\":\"ask\",\"session\":true}}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "chat": {
+          "mode": "ask",
+          "session": true
+        },
+        "credentials": {}
+      }
+    },
+    {
+      "name": "a chat without a mode",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"chat\":{\"session\":true}}",
+      "refuse": "chat"
+    },
+    {
       "name": "the door to the personal store a Rust engine holds",
       "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"personalKey\":\"f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6\",\"personalUrl\":\"http://127.0.0.1:5319/internal/personal\"}",
       "accept": {

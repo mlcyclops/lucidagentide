@@ -13,7 +13,9 @@ use hyper::StatusCode;
 use lucid_policy::egress_policy::{
     EgressVerdict, clamp_posture, decide_egress, egress_allow_all_managed, load_egress,
 };
-use lucid_policy::managed_config::{ManagedEgressPolicy, PolicySources, load_policy};
+use lucid_policy::managed_config::{
+    ManagedEgressPolicy, PolicySources, load_policy, managed_policy_now,
+};
 use lucid_policy::network_whitelist::{
     PartialEgressPosture, WhitelistContext, WhitelistStore, edit_whitelist, entries_value,
     load_whitelist, remove_entry, sanitize_store, set_posture, upsert_entry,
@@ -32,14 +34,21 @@ const NOT_TAKEN: [&str; 3] = ["localAddress", "loopbackAddress", "noLookup"];
 pub struct NetworkRules {
     whitelist: PathBuf,
     egress: PathBuf,
-    policy: PolicySources,
+    /// `None` is this machine's policy.
+    policy: Option<PolicySources>,
     workspace: Workspace,
 }
 
 impl NetworkRules {
-    /// The files are in `<home>/.omp`. `folder` is the TypeScript engine's and `settings` the settings file.
+    /// The files are in `<home>/.omp`. `folder` is the TypeScript engine's and `settings` the settings file. `policy` is
+    /// other sources than this machine's, for a test.
     #[must_use]
-    pub fn new(home: &Path, folder: &Path, settings: PathBuf, policy: PolicySources) -> Self {
+    pub fn new(
+        home: &Path,
+        folder: &Path,
+        settings: PathBuf,
+        policy: Option<PolicySources>,
+    ) -> Self {
         let omp = home.join(".omp");
         Self {
             whitelist: omp.join("lucid-whitelist.json"),
@@ -66,7 +75,12 @@ impl NetworkRules {
     }
 
     fn managed(&self) -> Option<ManagedEgressPolicy> {
-        load_policy(&self.policy).policy.config()?.egress_policy()
+        // Read at every question, Group Policy too, as `managedPolicyNow` does.
+        let loaded = self
+            .policy
+            .as_ref()
+            .map_or_else(managed_policy_now, load_policy);
+        loaded.policy.config()?.egress_policy()
     }
 
     fn change(

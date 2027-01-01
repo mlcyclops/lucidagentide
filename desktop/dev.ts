@@ -119,7 +119,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, approveFolder, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
@@ -135,8 +135,8 @@ import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; 
 import { probeRateLimits } from "./ratelimit_probe.ts";
 import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
-import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
-import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
+import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, NotTaken, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
+import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, type LastSession, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
 import { heldLaneAlive, heldSessionIn, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
@@ -145,7 +145,7 @@ import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (A
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
-import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
+import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, guestNoteWaits, IMAGES_NOT_ADDED, notAddedText, pendingInterjectCount, waitingNotes } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
 import { CheckoutRegistry, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
 import { WRITE_WAIT_MAX_MS, writeRefusal, type WaitView } from "./write_claims.ts"; // P-WAIT.1: file-scoped write waits
 import { browserProcesses, setBrowserProcessSource, type ProcessView } from "./process_view.ts"; // P-INTERJECT.1: the /api/processes shape + wave-2 browser seam
@@ -205,7 +205,7 @@ import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 
 import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-UI.1 (ADR-0475): /api/vault/backup|restore
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
 import { handleMarketAuthRoutes } from "./market_auth_routes.ts"; // P-MARKET.AUTH2 (ADR-0684): /api/market/auth*, /api/market/receipts
-import { configureSecretRequestEndpoint, handleSecretRoutes, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
+import { configureSecretRequestEndpoint, handleSecretRoutes, masterSecretRequestEnv, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
 import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
 import { upsertVaultDestination } from "./vault_destinations.ts"; // ADR-0476 x ADR-0478: a remembered secrets manager becomes a destination
 import { vaultStartupCleanup } from "./vault_lifecycle.ts"; // security review: plaintext a dead engine left behind
@@ -537,7 +537,7 @@ import { asksageConfig, listDatasets, listPersonas, monthlyTokens, scanPersona, 
 import { NetProbe } from "./net_probe.ts"; // P-NETSTAT.1 (ADR-0423): the status-bar network indicator's probe
 import { probeTargetFor } from "./renderer/net_status.ts"; // P-NETSTAT.1: fixed model -> provider-host table (pure)
 import { inspectSkill, listSkills, removeSkill, rescanSkill } from "./skills_data.ts"
-import { builtinSkillOverrides, normalizeBuiltinSkillOverrides, setBuiltinSkillOverrides } from "./shopping_skills.ts";
+import { builtinSkillOverrides, normalizeBuiltinSkillOverrides, setBuiltinSkillOverrides, writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executive Trivia Wire's news feed
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
 import { detectElectronApp, electronLaunchPlan, launchEnv } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
@@ -664,8 +664,10 @@ import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
-import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
+import { OutsideChat } from "./outside_chat.ts";
+import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type ChatAsk, type InternalCalls } from "./internal_routes.ts";
 import { takePersonalDoor } from "./personal_door.ts";
+import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
@@ -714,7 +716,7 @@ import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): rea
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
-import { dangerModeAllowed, isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
+import { dangerModeAllowed, isRiskTier, managedPolicyNow, managedWorkspaceRoots } from "./managed_config.ts";
 import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_guard.ts";
 
 /** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
@@ -773,7 +775,7 @@ const HANDOFF = await takeHandoff().then(async (h) => {
     if (owns("settings") !== writesSettings()) throw new OwnersError(`the group "settings" and LUCID_SETTINGS_ROLE name two different writers of the settings file`);
     await takeGroups(engineDataDir(process.env), h.publicPort ?? 0, GROUP_LOCK_WAIT_MS); // held until this process ends
   }
-  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, internalToken: h.internalToken, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, internalToken: h.internalToken, chat: h.chat, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
 }, (e: unknown) => {
   console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
   process.exit(1);
@@ -1118,12 +1120,21 @@ const collabManager = new CollabManager({
       .catch(() => { /* non-fatal: the lane records its own error state */ });
   },
   onGuestFleetStop: (laneId) => { fleet.stop(laneId); },
-  onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
+  onGuestFleetAnswer: (laneId, askId, allow, scope, guest) => {
+    const answered = fleet.answer(laneId, askId, allow, scope);
+    if (answered.changed) return ASK_CHANGED;
+    if (answered.ok) {
+      const lane = fleet.owners().find((o) => o.id === laneId), by = `guest ${guest.name.slice(0, 48)}`;
+      emitSecurityEvent({ category: "approval", type: "lane_approval", decision: allow ? "allow" : "block", severity: "medium", tool: "fleet_agent", reason: `${by} answered a request of ${lane?.name ?? laneId}${allow && scope === "session" ? " for its session" : ""}`.slice(0, 200), sessionId: lane?.sessionId ?? undefined, identity: by });
+    }
+    return undefined;
+  },
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
   onGuestInterject: (target, text) => {
+    if (target === "master" && backend.elsewhere) { void backend.elsewhere.want({ kind: "note", text: String(text), guest: true }); return; }
     if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
-    addInterject(String(target).slice(0, 64), String(text));
+    addInterject(String(target).slice(0, 64), String(text), undefined, true);
   },
   // P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
   // conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
@@ -2076,6 +2087,28 @@ const checkouts: CheckoutRegistry = new CheckoutRegistry({
 });
 backend.onAuthoredPath = (path) => checkouts.recordWrite({ id: "master", name: "main composer" }, path, currentWorkspace());
 // P-WAIT.1: a write claim counts only while its holder's turn runs (the backstop behind endTurn).
+if (!owns("chat")) backend.elsewhere = new OutsideChat((now, before) => {
+  if (now.sessionId !== before.sessionId) publishOwnSessions();
+  if (now.sessionId !== before.sessionId || now.model !== before.model) void backend.listsThere(); // for what is chosen from them here
+  const goal = backend.goalThere(undefined);
+  if (goal && now.guestGoal === goal.id) backend.guestSpoke();
+  if (!collabManager.active) return;
+  if (now.model !== before.model) collabManager.refreshOptions(); // P-COLLAB.14
+  // As at /api/chat: a turn that began while the session is shared goes to the guests, a goal's does not.
+  if (now.startedAt !== null && now.startedAt !== before.startedAt && !goal) void shareTurnThere();
+}, undefined, () => ({ url: `http://127.0.0.1:${ENGINE_PORT}`, token: TOKEN }));
+/** Shows the guests the turn the Rust chat runs. */
+async function shareTurnThere(): Promise<void> {
+  type Shared = Parameters<typeof collabManager.tapEvent>[0];
+  const tap = (event: unknown): void => { try { collabManager.tapEvent(event as Shared); } catch { /* non-fatal */ } };
+  try {
+    await backend.elsewhere?.watch((event) => {
+      tap(event);
+      // What the turn said before this engine saw it.
+      if (event.type === "turn-snapshot" && "snapshot" in event) { const { text } = event.snapshot as { text: string }; if (text) tap({ type: "token", text }); }
+    });
+  } catch (e) { console.error(`[collab] the guests lost sight of a turn: ${e instanceof Error ? e.message : String(e)}`); }
+}
 backend.writeClaims.isRunning = (id) => id === "master" ? backend.midTurn().busy : fleet.sessionsView().some((s) => s.id === id && s.running);
 backend.checkoutBriefing = () => checkouts.briefingFor("master", currentWorkspace());
 // P-PROGRESS.1: the estimate's history starts from the latency ledger's tail (every past chat turn's
@@ -2084,7 +2117,10 @@ backend.checkoutBriefing = () => checkouts.briefingFor("master", currentWorkspac
 try {
   if (existsSync(LATENCY_LOG_PATH)) backend.durations.seedFromLatencyLines(readFileSync(LATENCY_LOG_PATH, "utf8").split("\n").slice(-200));
 } catch { /* no history yet */ }
-backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carry as the lanes
+backend.carriedNotes = () => { // ADR-0414: same carry as the lanes
+  if (guestNoteWaits("master")) backend.guestSpoke(); // the turn a guest wrote it in may be over (ADR-0865)
+  return carryPendingNotes("master");
+};
 // P-HOLDER.1 (ADR-0534): lanes run under lucid-holder when it is built or shipped, so a restart, an update or a
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
 // An engine the lucid CLI started for itself has none either: the held lanes of the data folder, and the endpoint
@@ -2363,6 +2399,8 @@ function ownSessionIds(): Set<string> {
   const ids = new Set<string>();
   const main = backend.currentSessionId();
   if (main) ids.add(main);
+  const own = backend.heldSession(); // a goal of this engine, while the chat is the Rust engine's
+  if (own) ids.add(own);
   for (const l of fleet.owners()) if (l.sessionId) ids.add(l.sessionId);
   return ids;
 }
@@ -2372,6 +2410,8 @@ function publishOwnSessions(): void {
   const stopped = new Set(ids);
   const main = backend.currentSessionId();
   if (main) stopped.delete(main);
+  const own = backend.heldSession();
+  if (own) stopped.delete(own);
   for (const l of fleet.owners()) if (l.sessionId && l.status !== "stopped") stopped.delete(l.sessionId);
   publishLiveSessions(ids, stopped);
 }
@@ -2453,7 +2493,7 @@ function imageEditEgress(url: string): { allow: boolean; reason?: string } {
       verdict: egressDecisionDetailed(url, { project: currentWorkspace() }).verdict,
       locked,
       exempt: locked && lockdownEgressExempt(url, enclaveHostSet(listLocalProviders(), managed)),
-      managed: managedConfig().config?.security?.egress ?? null,
+      managed: managedPolicyNow().config?.security?.egress ?? null,
     });
   } catch {
     v = { allow: false, reason: "The network policy could not be read." };
@@ -2474,6 +2514,37 @@ async function promptWithAttachments(prompt: string, rawIds: unknown): Promise<{
   if (!parseAttachmentIds(rawIds).length) return { ok: true, text: prompt, block: "", textPaths: [] };
   const r = await attachmentsPromptBlock(rawIds, attachDeps());
   return r.ok ? { ok: true, text: withAttachmentBlock(prompt, r.text), block: r.text, textPaths: r.textPaths } : r;
+}
+
+/** Who wrote a message that came over the edit link of a shared session, or undefined for the user. */
+const guestName = (from: unknown): string | undefined => typeof from === "string" && from.trim() ? from.slice(0, 48) : undefined;
+
+/** What a message to the main chat is for the model, the windows and a turn that runs already, or why it goes nowhere.
+ *  `model` is the one it would run on. The Rust engine asks for the same (/internal/chat/ask). */
+async function askOfChat({ text, share, attachments }: Record<string, unknown>, model: string): Promise<ChatAsk> {
+  // P-ATTACH.1 (ADR-0598): the staged files' block, built and scanned now. It goes to the MODEL after the typed
+  // text; the clean text stays what guests are mirrored and what the turn records.
+  const files = await promptWithAttachments("", attachments);
+  if (!files.ok) return { refused: files.error };
+  const noAccount = await noAccountInUse(model, [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env, signedInToOmp);
+  if (noAccount) return { refused: noAccount };
+  const shown = String(text ?? "");
+  // P-PREVIEW-PWA.3 (ADR-0240): while guests watch, the MODEL sees a trusted awareness preamble (counts only, guest
+  // names are untrusted and withheld). The relay's roster is read here; a direct P2P share that the window hosts sends
+  // its counts in the body (validated). Rebuilt per turn, so it goes with the last guest.
+  let bodyShare: ShareCounts | null = null;
+  if (share && typeof share === "object" && "view" in share && "edit" in share) {
+    const view = Number(share.view), edit = Number(share.edit);
+    if (Number.isFinite(view) && Number.isFinite(edit)) bodyShare = { view, edit };
+  }
+  const awareness = buildShareAwareness(collabManager.active ? accessCounts(collabManager.status().participants) : bodyShare);
+  const withFiles = withAttachmentBlock(shown, files.block);
+  return {
+    text: awareness ? `${awareness}\n\n${withFiles}` : withFiles,
+    shown,
+    // An interjection holds at most a few thousand characters, so it names the files' text by path.
+    note: withAttachmentReference(shown, files.textPaths).trim(),
+  };
 }
 
 /** P-ATTACH.1: delete staged copies past the policy's retention: two minutes after start, then every six
@@ -2579,11 +2650,22 @@ setInterval(() => {
 // env and must not write another instance's resume file.
 const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Number(process.env.LUCID_IDENTITY_PORT) || (PUBLIC_PORT ?? PORT) : PUBLIC_PORT ?? PORT;
 const LAST_SESSION_FILE = lastSessionPath(IDENTITY_PORT);
-const PREVIOUS_SESSION = readLastSession(LAST_SESSION_FILE);
+const { handedOver, ...lastSession }: Partial<LastSession> = readLastSession(LAST_SESSION_FILE) ?? {};
+const PREVIOUS_SESSION = lastSession.sessionId === undefined ? null : lastSession as LastSession;
 backend.configureRecovery({ persistSession: (sessionId) => { writeLastSession(LAST_SESSION_FILE, { sessionId, cwd: currentWorkspace(), at: Date.now() }); } });
+// The Rust engine had the chat until now and ended its agent: the same conversation goes on here, once.
+if (!backend.elsewhere && (HANDOFF?.chat || handedOver !== undefined)) {
+  const session = handedOver !== undefined && PREVIOUS_SESSION?.cwd === currentWorkspace() ? PREVIOUS_SESSION.sessionId : null;
+  if (PREVIOUS_SESSION && handedOver !== undefined) writeLastSession(LAST_SESSION_FILE, PREVIOUS_SESSION);
+  // The mode stays as it was without a session too, so that nothing comes out wider than it went in.
+  backend.takeOver(session, normalizeUiMode(HANDOFF?.chat?.mode ?? handedOver, BUILD.creatorBuild));
+  if (!session && (HANDOFF?.chat?.session ?? true)) backend.tellNext("Another part of LUCID runs the chat now and could not take over the conversation. This message starts a new chat session; the agent does not know what was said before.");
+}
+/** Why omp must stay though Main does not use it. */
+function neededElsewhere(): string | null { return pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null; }
 if (HANDOFF?.ompIdleMs) backend.startLean({
   idleMs: HANDOFF.ompIdleMs,
-  neededElsewhere: () => pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null,
+  neededElsewhere,
   sessionFile: sessionPathById,
   openWorkUrl: () => `http://127.0.0.1:${ENGINE_PORT}/api/agent/open-work?t=${AGENT_TOKEN}`,
 });
@@ -2858,6 +2940,13 @@ function clientError(e: unknown, generic: string): string {
   console.error(`[dev] ${generic}:`, e);
   if (e instanceof SettingsNotSaved) return e.message; // written for the user
   return generic;
+}
+
+const modesView = async () => ({ ...await backend.getModes(), fullAuto: fullAutoView() });
+/** The answer when omp refused a change: why, and as `data` what holds now. */
+async function notTaken(e: unknown, now: () => unknown): Promise<Response> {
+  if (e instanceof NotTaken) return json({ ok: false, error: e.message, data: await now() });
+  throw e;
 }
 
 // Typed read of a POST JSON body. Bun types `req.json()` as `unknown`; this helper is the single
@@ -3278,6 +3367,8 @@ enforceOneActiveAccounts();
 
 import { discoverRaw, skillNamesInUse } from "./skills_data.ts";
 import { emitCommandEvent } from "./user_commands.ts";
+/** The session of the Rust engine's chat that the recall block was read for. */
+let recalledFor = "";
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
@@ -3286,12 +3377,51 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
   securityEvent: emitSecurityEvent,
+  goalBlocked: (b) => backend.goalBlocked(b),
   pdfText: pdfTextReply,
   complete: (system, user, signal) => backend.complete(system, user, { signal }),
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,
-  currentSession: () => backend.currentSessionId() ?? null,
+  prepareAgent: async (workspace) => {
+    backend.mayStart();
+    enforceOneActiveAccounts();
+    const links = Object.entries(process.env).filter((e): e is [string, string] => /^LUCID_\w+_URL$/.test(e[0]) && !!e[1]?.includes(AGENT_TOKEN));
+    const img = process.env.LUCID_IMG2THREEJS;
+    return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}), ...masterSecretRequestEnv() }, mcpServers: mcpServersForAcp() };
+  },
+  chatPreamble: async (session, creator) => {
+    if (session !== recalledFor) { recalledFor = session; await refreshRecall(); } // as at /api/newSession
+    return backend.preambleFor(session, creator);
+  },
+  chatAsk: async (asked, model) => {
+    const goal = backend.goalThere(asked.requestId) ?? undefined;
+    const text = String(asked.text ?? "");
+    if (goal?.own) return { text, shown: text, note: text, goal };
+    const answer = await askOfChat(asked, model);
+    if ("refused" in answer) return answer;
+    if (collabManager.active) { try { collabManager.tapUserTurn(answer.shown, guestName(asked.from)); } catch { /* non-fatal */ } }
+    return { ...answer, goal };
+  },
+  chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
+  chatEnded: (turn) => backend.turnEnded(turn),
+  chatEvents: (session) => backend.outside.next(session),
+  chatAnswer: (id, answer) => backend.outside.answer(id, answer),
+  chatSync: (state, done) => { if (!backend.elsewhere) throw new Error("this engine runs the chat itself"); return backend.elsewhere.next(state, done); },
+  sessionHeld: (id) => { const l = spokeHolding(id); return l && { laneId: l.laneId, name: l.name, status: l.status }; },
+  chatNeeded: () => neededElsewhere() ?? backend.loopRuns(),
+  chatFolders: (given) => {
+    if (process.platform !== "win32" || managedSandboxFoldersLocked(managedConfig().config)) return { rx: [], rw: [] };
+    const plan = verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx: given.rx, grantRw: given.rw, skipped: [] });
+    return { rx: plan.grantRx, rw: plan.grantRw };
+  },
+  chatFolderGranted: (path, mode, reason) => approveFolder({ path, mode, reason, at: new Date().toISOString() }),
+  isUsageLimit: matchesUsageLimitText,
+  currentSession: () => { const sessionId = backend.currentSessionId() ?? null; return { sessionId, stored: backend.hadPrompt() || !!sessionPathById(sessionId), ui: backend.uiMode(), notes: waitingNotes("master") }; },
+  chatNote: ({ text, guest }) => {
+    if (guest) backend.guestSpoke();
+    if (!addInterject("master", text, undefined, guest).ok) backend.tellNext("A message that waited for the agent was lost when another part of LUCID took over the chat. Send it again.");
+  },
   cloneRepo: (url) => cloneRepo(url),
   liveSessions: () => ({
     appVersion: APP_VERSION,
@@ -3358,6 +3488,9 @@ return Bun.serve({
     }
     if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
     const internal = await handleInternal(req, p, INTERNAL_CALLS); if (internal) return internal; // its own token, on the socket file only
+    const fromRust = INTERNAL_CALLS !== null && tokenValid(req.headers.get(INTERNAL_HEADER), INTERNAL_CALLS.token);
+    // The agent of the chat that the Rust engine runs, which has a token of that engine. It opens what AGENT_TOKEN opens, by the token that engine checked.
+    const fromChat = fromRust && req.headers.get(AGENT_HEADER) === "chat";
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
     // page (and thus the token) exists, and it returns no data. Static assets/HTML aren't /api/*.
@@ -3388,11 +3521,11 @@ return Bun.serve({
       // LH-03 (ADR-0544 as amended): a request that authenticated as a held lane (above) opens CHANNEL_AUTH_ROUTES,
       // and only where every speaker it names is that lane (a beat's session is the omp session the lane runs).
       const channelAuthorized = channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
-      const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
+      const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: fromChat ? url.searchParams.get("t") ?? "" : AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }
-    const refused = refusedRequest(req.method, p, INTERNAL_CALLS !== null && tokenValid(req.headers.get(INTERNAL_HEADER), INTERNAL_CALLS.token)); if (refused) return notOwnerReply(refused);
+    const refused = refusedRequest(req.method, p, fromRust); if (refused) return notOwnerReply(refused);
     try {
       if (frameTickets && p === "/api/frame-ticket" && req.method === "POST") {
         const b = await readBody<{ ticket?: unknown; address?: unknown }>(req);
@@ -4568,15 +4701,16 @@ return Bun.serve({
         const targets = parseWebTargets(b.targets);
         if (!targets) return json({ ok: false, error: "no web address given" });
         const lane = target !== "" && target !== "master";
-        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal, fromChat)) });
       }
       // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
       if (p === "/api/agent/tool-approval" && req.method === "POST") {
         srv.timeout(req, 0); // open until the user answered
-        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
+        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown; precheck?: unknown; agent?: unknown }>(req);
         const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
         const lane = target !== "" && target !== "master";
-        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master")) });
+        if (b.precheck === true) return json({ ok: true, data: lane ? fleet.precheckCall(target, tool, b.input) : backend.precheckCall(tool, b.input) });
+        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master", typeof b.agent === "string" ? b.agent : undefined, req.signal, fromChat)) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
@@ -7606,12 +7740,12 @@ return Bun.serve({
         return json({ ok: true, data: exportCuiArchive({ dest: typeof b.dest === "string" ? b.dest : undefined, reviewer: typeof b.reviewer === "string" ? b.reviewer : undefined, designation: typeof b.designation === "object" && b.designation ? b.designation : undefined }) });
       }
       if (p === "/api/personal/exports") return json({ ok: true, data: exportHistory() });
-      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId: string; value: string }>(req); const data = await backend.setConfig(configId, value); if (configId === "model" && collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
+      if (p === "/api/setConfig" && req.method === "POST") { const { configId, value } = await readBody<{ configId?: unknown; value?: unknown }>(req); if (typeof configId !== "string" || typeof value !== "string") return json({ ok: false, error: "configId and value must be strings" }); const data = await backend.setConfig(configId, value).catch((e) => notTaken(e, () => backend.configOptions)); if (data instanceof Response) return data; if (configId === "model" && collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the model switch to edit guests */ return json({ ok: true, data }); }
       // P-ACP.2 (ADR-0027): ACP session modes (Plan / Agent). GET lists them + the active one;
       // POST {modeId} switches via session/set_mode.
       if (p === "/api/modes") {
-        if (req.method === "POST") { const b = await readBody<{ modeId?: unknown }>(req); return json({ ok: true, data: await backend.setMode(String(b.modeId ?? "default")) }); }
-        return json({ ok: true, data: { ...await backend.getModes(), fullAuto: fullAutoView() } });
+        if (req.method === "POST") { const b = await readBody<{ modeId?: unknown }>(req); const data = await backend.setMode(String(b.modeId ?? "default")).catch((e) => notTaken(e, modesView)); return data instanceof Response ? data : json({ ok: true, data }); }
+        return json({ ok: true, data: await modesView() });
       }
       // P-ACP.3: the composer's 3-way Plan/Ask/Agent. Ask = omp `default` + per-tool approval prompts.
       if (p === "/api/uimode" && req.method === "POST") {
@@ -7626,7 +7760,8 @@ return Bun.serve({
         } else if (loadSettings().mainFullAuto) {
           const s = loadSettings(); s.mainFullAuto = false; saveSettings(s); // off is kept before the session answers, on after
         }
-        const modes = await backend.setUiMode(m);
+        const modes = await backend.setUiMode(m).catch((e) => notTaken(e, modesView));
+        if (modes instanceof Response) return modes;
         if (m === "auto") {
           const s = loadSettings();
           s.mainFullAuto = true;
@@ -7655,7 +7790,7 @@ return Bun.serve({
         backend.cancel();
         return json({ ok: true, data: { cancelled: true } });
       }
-      if (p === "/api/goal/cancel" && req.method === "POST") { backend.cancelGoal(); return json({ ok: true, data: { cancelled: true } }); } // P-GOAL.2: stop the loop
+      if (p === "/api/goal/cancel" && req.method === "POST") { if ((await readBody<{ wait?: unknown }>(req)).wait === true) await backend.stopGoalForSwitch(); else backend.cancelGoal(); return json({ ok: true, data: { cancelled: true } }); } // P-GOAL.2: stop the loop
       // P-IDE.2 (ADR-0029): set/clear the active BUNDLED skill. Its prompt is TRUSTED (app corpus), so
       // it's wrapped in `<active-skill>` and delivered as a user-turn preamble (persona/recall path) —
       // never the frozen prefix. Clearing passes {clear:true}.
@@ -8385,7 +8520,7 @@ return Bun.serve({
       // foreign process squatting the engine port has to be detectable before anything is authenticated.
       // Reusing it would have both shadowed this route (the guard is registered first and wins) and hung
       // session telemetry off an unauthenticated path.
-      if (p === "/api/session-health") return json({ ok: true, data: { master: backend.healthStatus(), lanes: fleet.healthReport(), progress: backend.progressView() } }); // P-PROGRESS.1: progress rides along
+      if (p === "/api/session-health" && req.method === "GET") return json({ ok: true, data: { master: backend.healthStatus(), lanes: fleet.healthReport(), progress: backend.progressView() } }); // P-PROGRESS.1: progress rides along
       if (p === "/api/session-health/tick" && req.method === "POST") {
         const [master, lanes] = await Promise.all([backend.healthTick(), fleet.healthTick()]);
         return json({ ok: true, data: { master, lanes } });
@@ -8451,7 +8586,7 @@ return Bun.serve({
         const target = String(b.target ?? "").trim();
         const running = target === "master" ? backend.turnStatus()?.running === true : fleet.laneRunning(target);
         if (b.guest === true && target === "master" && running) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
-        const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true });
+        const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true }, b.guest === true);
         return r.ok ? json({ ok: true, data: { pending: pendingInterjectCount(target) } }) : json({ ok: false, code: r.code, error: r.reason });
       }
       // P-LIVENESS.1 (ADR-0418): the user's "Stop command" on a call marked likely stuck. Ends only the
@@ -8546,39 +8681,18 @@ return Bun.serve({
       if (p === "/api/chat" && req.method === "POST") {
         const { text, images, from, share, requestId, attachments } = await readBody<{ text?: unknown; images?: unknown; from?: unknown; share?: unknown; requestId?: unknown; attachments?: unknown }>(req);
         if (requestId !== undefined && typeof requestId !== "string") return Response.json({ ok: false, error: "requestId must be a string" }, { status: 400 });
-        // P-ATTACH.1 (ADR-0598): the staged files' block, built and scanned now. It goes to the MODEL after the
-        // typed text; the clean prompt below stays what guests are mirrored and what the turn records.
-        const files = await promptWithAttachments("", attachments);
-        if (!files.ok) {
-          const error = files.error;
-          return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: error }); emit({ type: "done" }); }, req.signal);
-        }
-        const noAccount = await noAccountInUse(backend.activeModelName(), [...GATEWAY, ...MAJORS, ...OTHERS], accountsSnapshot(), process.env, signedInToOmp);
-        if (noAccount) return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: noAccount }); emit({ type: "done" }); }, req.signal);
+        const asked = await askOfChat({ text, share, attachments }, backend.activeModelName());
+        if ("refused" in asked) return ndjsonStream("chat", async (emit) => { emit({ type: "error", message: asked.refused }); emit({ type: "done" }); }, req.signal);
         // P-VISION.1 (ADR-0136): pasted-image content blocks ride alongside the text (defensively filtered).
         const imgs = Array.isArray(images)
           ? images.filter((im): im is { data: string; mimeType: string } => !!im && typeof (im as { data?: unknown }).data === "string" && typeof (im as { mimeType?: unknown }).mimeType === "string").slice(0, 6)
           : undefined;
-        const prompt = String(text ?? "");
+        const { text: modelPrompt, shown: prompt, note: noteText } = asked;
         // P-COLLAB.3 (ADR-0192): when a share is live, mirror this turn to view-only guests. The tap is a
         // best-effort passthrough — a collab failure must never break the local chat stream.
         // P-COLLAB.15: `from` (present for a guest-driven turn) attributes the broadcast; else the host authors it.
-        const turnFrom = typeof from === "string" && from.trim() ? String(from).slice(0, 48) : undefined;
+        const turnFrom = guestName(from);
         if (collabManager.active) { try { collabManager.tapUserTurn(prompt, turnFrom); } catch { /* non-fatal */ } }
-        // P-PREVIEW-PWA.3 (ADR-0240): while guests watch, the MODEL sees a trusted awareness preamble (counts
-        // only - guest names are untrusted and withheld); the CLEAN prompt above is what guests get mirrored
-        // (P-COLLAB.15) and what the user typed. Relay roster is read here; a renderer-hosted direct-P2P share
-        // sends its counts in the body (validated). Rebuilt per turn -> appears/vanishes with the roster.
-        let bodyShare: ShareCounts | null = null;
-        if (share && typeof share === "object" && "view" in share && "edit" in share) {
-          const v = Number(share.view);
-          const e = Number(share.edit);
-          if (Number.isFinite(v) && Number.isFinite(e)) bodyShare = { view: v, edit: e };
-        }
-        const counts = collabManager.active ? accessCounts(collabManager.status().participants) : bodyShare;
-        const awareness = buildShareAwareness(counts);
-        const withFiles = withAttachmentBlock(prompt, files.block); // P-ATTACH.1
-        const modelPrompt = awareness ? `${awareness}\n\n${withFiles}` : withFiles;
         // P-REATTACH.1 + P-INTERJECT.1: a prompt that arrives while the master turn is RUNNING is an
         // INTERJECTION, not a superseding turn. The old path called backend.prompt() unconditionally,
         // which silently stole the running turn's listener and raced a second session/prompt onto the
@@ -8605,13 +8719,16 @@ return Bun.serve({
         };
         const activeTurn = backend.turnStatus();
         if (activeTurn?.running) {
-          // P-ATTACH.1: an interjection is capped at a few thousand characters, so it names the files' text by path.
-          const noteText = withAttachmentReference(prompt, files.textPaths).trim();
           return ndjsonStream("chat-interject", async (emit, connectionAbort) => {
+            // Said before the turn's snapshot, which would tell the window that the message was taken. No await until the
+            // attachment, so a turn that runs here still runs there.
+            const returned = !!imgs?.length && backend.turnStatus()?.turnId === activeTurn.turnId && backend.turnStatus()?.running === true;
+            if (returned) emit({ type: "note", text: IMAGES_NOT_ADDED, returned });
             const attachment = backend.attachTurn(emit, activeTurn.turnId, connectionAbort);
             if (!attachment.attached || !attachment.running) { attachment.detach(); await runPrompt(emit, connectionAbort); return; }
-            if (noteText && turnFrom !== undefined) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
-            if (noteText) addInterject("master", noteText);
+            if (!returned && noteText && turnFrom !== undefined) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
+            const lost = !returned && noteText ? notAddedText(addInterject("master", noteText, undefined, turnFrom !== undefined)) : null;
+            if (lost) emit({ type: "note", text: lost });
             try { await attachment.ended; } finally { attachment.detach(); }
           }, req.signal);
         }
@@ -8807,9 +8924,10 @@ return Bun.serve({
       // P-GOAL.4: loops that stopped without meeting their condition (resumable from their memory file).
       // P-GOAL.6 (ADR-0048): the /goal checker MODEL — a distinct, cheaper judge. GET returns the saved
       // choice + the auto recommendation + the accessible list; POST persists the choice ("" = auto).
-      if (p === "/api/checker-model" && req.method === "GET") return json({ ok: true, data: backend.checkerModelInfo() });
+      if (p === "/api/checker-model" && req.method === "GET") { await backend.listsThere(); return json({ ok: true, data: backend.checkerModelInfo() }); }
       if (p === "/api/checker-model" && req.method === "POST") {
         const b = await readBody<{ value?: unknown }>(req);
+        await backend.listsThere();
         backend.setCheckerModelChoice(String(b.value ?? ""));
         await settingsSaved();
         return json({ ok: true, data: backend.checkerModelInfo() });
