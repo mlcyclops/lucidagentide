@@ -7353,3 +7353,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** the `history` and `settings` groups are merged on `feat/history-engine` and pass a full Windows run; on Windows a project outside home now gets the same session folder name as in TypeScript, and a held session file is named as in use.
 - **stubbed:** restoring an archived chat still reads every head under the sessions root first, because looking in the archive first would answer differently when both folders hold the id.
 - **next:** the head opens the pull request into `staging/rust-integration`.
+- **shipped:** on `feat/center-engine` the editor, network rules, workspace, preview files, sign-in (seven routes), attachments and Agent Builder file routes are answered by `lucid-engine-rs`, 44 routes out of `center`, each compared with TypeScript; a clone no longer removes a folder that holds something and is no repository, in either engine.
+- **stubbed:** the other sign-in routes, image edit, the browser relay, preview `serve`, the tool catalog, the n8n push and the fleet goal stay in TypeScript (they need omp, an HTTPS client, or state held in that engine); `real_engine`, `real_reports` and `real_voice` fail on the base branch too.
+- **next:** the head reviews the branch and opens the pull request into `staging/rust-integration`.
