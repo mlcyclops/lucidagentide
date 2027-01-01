@@ -24,16 +24,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lucid_features::lanes::channel::ChannelMirror;
-use lucid_features::lanes::holder::{HolderPool, ProcessProbe as _, SystemProbe};
+use lucid_features::lanes::holder::{HolderPool, ProcessProbe as _, RemotePolicy, SystemProbe};
 use lucid_features::lanes::manager::{
     Force, LaneConfig, LaneHost, LaneManager, LaneRef, Sink, SpawnOptions, Towards,
 };
+use lucid_features::lanes::remote_policy::OffTask;
 use lucid_features::lanes::view::{
     Answered, ApprovalScope, LaneEvent, LaneSessionRecord, LaneStatus, PendingApproval, Staged,
     StagedPrompt,
 };
 use lucid_features::turn_progress::DurationHistory;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
+use lucid_policy::managed_config::RiskTier;
 use lucid_session::agent_turn::{
     CHANGES_SETTINGS, Command as Asked, Decision, Judge, Meaning, Question, Request, Verdict,
 };
@@ -171,6 +173,9 @@ struct Host {
     /// How far this host's clock is ahead.
     ahead_ms: AtomicUsize,
     notes: Mutex<Vec<String>>,
+    /// The lines of remote verdicts; `None`: none can be kept.
+    verdicts: Mutex<Option<Vec<String>>>,
+    off_task: Mutex<OffTask>,
 }
 
 impl Host {
@@ -186,6 +191,8 @@ impl Host {
             main_session: Mutex::new(None),
             ahead_ms: AtomicUsize::new(0),
             notes: Mutex::default(),
+            verdicts: Mutex::new(Some(Vec::new())),
+            off_task: Mutex::new(OffTask::On),
             ledger: Mutex::new(Vec::new()),
         })
     }
@@ -230,6 +237,22 @@ impl LaneHost for Host {
             settings: Arc::clone(&self.settings),
             slow_note: Arc::clone(&self.slow_note),
         })
+    }
+    fn remote_verdict(
+        &self,
+        _lane_id: &str,
+        ruling: &str,
+        tier: RiskTier,
+        _reason: &str,
+    ) -> Result<(), String> {
+        let mut lines = self.verdicts.lock().expect("verdicts");
+        let lines = lines.as_mut().ok_or("the log cannot be written")?;
+        lines.push(format!("{ruling} {}", tier.as_str()));
+        Ok(())
+    }
+    fn off_task(&self, _model: &str, assignment: &str, action: &str) -> OffTask {
+        assert!(!assignment.is_empty() && !action.is_empty());
+        *self.off_task.lock().expect("off task")
     }
     fn master_model(&self) -> String {
         "p/chat".into()
@@ -1895,4 +1918,120 @@ fn a_compaction_and_an_open_call_hold_the_ladder_off() {
     second.join().expect("the turn ends");
     assert_eq!(fleet.manager.pulse_targets().len(), 0);
     fleet.manager.shutdown();
+}
+
+/// A lane of a remote pairing in `fleet`, and what one turn of `text` on it was heard to say.
+fn remote_turn(
+    fleet: &Fleet,
+    policy: RemotePolicy,
+    text: &'static str,
+) -> (String, thread::JoinHandle<()>, Heard) {
+    let mut options = SpawnOptions::in_folder(fleet.ws());
+    options.supervised = true;
+    options.remote = Some(policy);
+    let id = fleet.manager.spawn(options).expect("a lane").id;
+    let (turn, heard) = start(fleet, &id, text);
+    (id, turn, heard)
+}
+
+/// What the lane was told of its policy's verdicts and of the questions that wait.
+fn verdicts_of(heard: &Heard) -> Vec<String> {
+    let heard = heard.lock().expect("heard");
+    heard
+        .iter()
+        .filter_map(|event| match event {
+            LaneEvent::Policy { verdict, tier, .. } => Some(format!("{verdict} {tier}")),
+            LaneEvent::Permission { kind, .. } => Some(format!("asks {kind}")),
+            _ => None,
+        })
+        .collect()
+}
+
+fn lines_of(fleet: &Fleet) -> Vec<String> {
+    let lines = fleet.host.verdicts.lock().expect("verdicts");
+    lines.clone().unwrap_or_default()
+}
+
+const HOURS: RemotePolicy = RemotePolicy {
+    approval_ms: 3_600_000.0,
+    off_task: true,
+};
+
+#[test]
+fn a_remote_lane_runs_what_its_policy_allows_and_parks_the_rest_for_its_pairing() {
+    let fleet = fleet("remote", false);
+    let (id, turn, heard) = remote_turn(&fleet, HOURS, "intent");
+    turn.join().expect("the turn");
+    assert_eq!(verdicts_of(&heard), ["allowed T0"]);
+    assert_eq!(lines_of(&fleet), ["tier_auto T0"]);
+
+    let (turn, heard) = start(&fleet, &id, "server");
+    until("the parked ask", || {
+        fleet.manager.pending_ask(&id).is_some()
+    });
+    let ask = fleet.manager.pending_ask(&id).expect("parked");
+    assert_eq!(ask.input, r#"{"text":"a"}"#);
+    assert_eq!(ask.expires_at - ask.opened_at, 3_600_000);
+    assert_eq!(fleet.status(&id), LaneStatus::NeedsApproval);
+    let shown = fleet.open_question(&id);
+    assert_eq!(shown, ask.id, "the card carries the ask's id");
+    // Nobody at this machine allows it, and another id answers nothing.
+    assert_ne!(
+        fleet
+            .manager
+            .answer(&id, &ask.id, true, ApprovalScope::Once),
+        Answered::Sent
+    );
+    assert!(!fleet.manager.answer_ask(&id, "0123", true));
+    assert!(fleet.manager.answer_ask(&id, &ask.id, true));
+    assert!(!fleet.manager.answer_ask(&id, &ask.id, true), "once");
+    turn.join().expect("the turn");
+    assert!(fleet.manager.pending_ask(&id).is_none());
+    assert_eq!(lines_of(&fleet)[1..], ["parked T2".to_owned()]);
+    assert_eq!(verdicts_of(&heard), ["asks other"]);
+    assert_eq!(
+        fleet.manager.lane_policy(&id),
+        Some((true, Some(HOURS))),
+        "its policy is told"
+    );
+
+    // The off-task check says no: parked, though the tier would allow it.
+    *fleet.host.off_task.lock().expect("off task") = OffTask::Off;
+    let (turn, _) = start(&fleet, &id, "intent");
+    until("the parked ask", || {
+        fleet.manager.pending_ask(&id).is_some()
+    });
+    let ask = fleet.manager.pending_ask(&id).expect("parked");
+    assert!(
+        ask.reason.ends_with("the off-task check answered \"off\""),
+        "{}",
+        ask.reason
+    );
+    assert!(fleet.manager.answer_ask(&id, &ask.id, false));
+    turn.join().expect("the turn");
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+#[test]
+fn a_remote_lane_runs_nothing_that_is_not_recorded_or_not_decided_in_time() {
+    let fleet = fleet("remote-closed", false);
+    let soon = RemotePolicy {
+        approval_ms: 300.0,
+        off_task: false,
+    };
+    let (id, turn, heard) = remote_turn(&fleet, soon, "server");
+    turn.join().expect("refused in time");
+    assert_eq!(verdicts_of(&heard), ["asks other"]);
+    assert!(fleet.manager.pending_ask(&id).is_none());
+    assert_eq!(fleet.status(&id), LaneStatus::Done);
+
+    *fleet.host.verdicts.lock().expect("verdicts") = None;
+    for prompt in ["intent", "server"] {
+        let (turn, heard) = start(&fleet, &id, prompt);
+        turn.join().expect("refused at once");
+        assert_eq!(verdicts_of(&heard), Vec::<String>::new(), "{prompt}");
+    }
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
 }

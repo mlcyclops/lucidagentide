@@ -333,6 +333,9 @@ pub trait Judge: Send + Sync {
     fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String>;
     /// Record a decision.
     fn record(&self, decision: &Decision);
+    /// The request [`Self::judge`] just said to ask about waits as `question`. Called on the same thread, before
+    /// anyone can answer it.
+    fn parked(&self, _question: &Question) {}
 }
 
 /// The clocks.
@@ -840,6 +843,7 @@ impl Inner {
                 _,
             ) if answerable => {
                 question.id = next_id();
+                self.judge.parked(&question);
                 live.send(TurnEvent::Question(Box::new(question.clone())));
                 live.parked.push(Parked {
                     question,

@@ -50,7 +50,7 @@ use lucid_base::health_watch::{
 use lucid_models::acp::{AcpClient, AcpError, HeldIo, Pending, RequestOpts, Trim};
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready, remove_held_folder};
-use lucid_policy::managed_config::{DangerKind, danger_mode_allowed, managed_policy_now};
+use lucid_policy::managed_config::{DangerKind, RiskTier, danger_mode_allowed, managed_policy_now};
 use lucid_relay_client::answer_chips::{ChipCode, ToolOutcome, tool_chip};
 use lucid_relay_client::linediff::DiffStat;
 use lucid_session::agent_turn::{
@@ -70,6 +70,7 @@ use super::holder::{
     HolderPool, InFlight, LaneTurnRecord, RemotePolicy, SystemProbe, end_holder_process,
     holder_identity, holder_process_alive,
 };
+use super::remote_policy::OffTask;
 use super::view::{
     Answered, ApprovalScope, FleetStatus, HealthMark, LaneEvent, LaneImage, LaneSession,
     LaneSessionRecord, LaneStatus, LaneView, LiveTurn, PendingApproval, Promoted, QueuedView,
@@ -102,6 +103,7 @@ const STAGE_IDS_KEPT: usize = 64;
 const WRITES_KEPT: usize = 256;
 
 mod health;
+mod remote;
 
 pub use health::{HealthActed, LaneHealth, OpenCallView, PulseTarget, StoppedCommand};
 
@@ -215,6 +217,24 @@ pub trait LaneHost: Send + Sync {
     fn judge(&self, lane: &LaneRef) -> Box<dyn Judge>;
     /// The main session's model, the default of a new lane.
     fn master_model(&self) -> String;
+    /// Keep the line of a verdict the tier policy of a remote lane came to. `Err`: it is not recorded, and the
+    /// call is refused. Without a controller nothing of a remote lane is allowed.
+    ///
+    /// # Errors
+    /// Why the line was not kept.
+    fn remote_verdict(
+        &self,
+        _lane_id: &str,
+        _ruling: &str,
+        _tier: RiskTier,
+        _reason: &str,
+    ) -> Result<(), String> {
+        Err(remote::NOT_CONNECTED.into())
+    }
+    /// Whether `action` belongs to what the lane was told to do, as a model sees it. Asks a model: may block.
+    fn off_task(&self, _model: &str, _assignment: &str, _action: &str) -> OffTask {
+        OffTask::Unknown
+    }
     /// The omp session the main chat holds, so that no lane loads it too.
     fn master_session_id(&self) -> Option<String> {
         None
@@ -309,6 +329,8 @@ pub struct SpawnOptions {
     pub name: Option<String>,
     /// A controller lane, pinned supervised.
     pub supervised: bool,
+    /// The policy of a remote pairing's lane; only with `supervised`.
+    pub remote: Option<RemotePolicy>,
     /// A recorded session to bring back as this lane's own.
     pub resume: Option<Resume>,
     /// The worktree the engine created for it, as it recorded it.
@@ -371,6 +393,10 @@ struct ParkedRecord {
 struct Flags {
     auto: AtomicBool,
     remote: AtomicBool,
+    /// What the remote policy made of requests whose questions wait, by question id.
+    judged: Mutex<HashMap<String, remote::Judged>>,
+    /// The request last judged, until [`Judge::parked`] names its question.
+    judging: Mutex<Option<remote::Judged>>,
     session_allow: Mutex<Vec<Grant>>,
     /// Where an allow without a person is told.
     told: OnceLock<(Weak<Inner>, Weak<Lane>)>,
@@ -381,6 +407,26 @@ struct Flags {
 struct LaneJudge {
     inner: Box<dyn Judge>,
     flags: Arc<Flags>,
+}
+
+impl LaneJudge {
+    /// A remote lane asks its pairing's policy. What the host's rules refuse stays refused.
+    fn remote(&self, request: Request<'_>, verdict: Verdict) -> Verdict {
+        if let Verdict::Refuse { .. } = verdict {
+            return verdict;
+        }
+        let told = self.flags.told.get();
+        let found = told.and_then(|(inner, lane)| Some((inner.upgrade()?, lane.upgrade()?)));
+        let policy = found.as_ref().and_then(|(_, lane)| lane.state().remote);
+        let (Some((inner, lane)), Some(policy)) = (found, policy) else {
+            return Verdict::Refuse {
+                reason: remote::NOT_CONNECTED.into(),
+            };
+        };
+        let (verdict, judged) = remote::judge(&inner, &lane, &policy, &request);
+        *locked(&self.flags.judging) = judged;
+        verdict
+    }
 }
 
 /// What a grant for the lane's lifetime covers: one tool, as omp names it, and one kind of call.
@@ -452,8 +498,18 @@ fn told_of(request: &Request<'_>) -> String {
 }
 
 impl Judge for LaneJudge {
+    fn parked(&self, question: &Question) {
+        if let Some(judged) = locked(&self.flags.judging).take() {
+            locked(&self.flags.judged).insert(question.id.clone(), judged);
+        }
+        self.inner.parked(question);
+    }
+
     fn judge(&self, request: Request<'_>) -> Verdict {
         let verdict = self.inner.judge(request);
+        if self.flags.remote.load(Ordering::SeqCst) {
+            return self.remote(request, verdict);
+        }
         let switched = self.flags.auto.load(Ordering::SeqCst);
         // Organization policy may forbid auto mode while it is on; a lane then asks as any other.
         let auto =
@@ -470,11 +526,6 @@ impl Judge for LaneJudge {
             Verdict::AskSite { confirm, .. } => (*confirm, false),
             Verdict::AskFolder(_) => (true, false),
         };
-        if self.flags.remote.load(Ordering::SeqCst) {
-            return Verdict::Refuse {
-                reason: "a remote agent's questions are decided by its pairing, which is not connected here".into(),
-            };
-        }
         // Auto mode asks nothing, and a change of the settings is a person's: it is refused then.
         if settings && switched {
             return Verdict::Refuse {
@@ -535,6 +586,8 @@ struct Held {
     reason = "each is one fact about the lane"
 )]
 struct State {
+    /// The ask of a remote lane that waits for a decision.
+    remote_ask: Option<remote::Parked>,
     name: String,
     model: String,
     status: LaneStatus,
@@ -972,8 +1025,12 @@ impl Inner {
             inner: self.host.judge(&reference),
             flags: Arc::clone(&flags),
         };
+        // A remote ask waits as long as its pairing says.
+        let wait = state
+            .remote
+            .and_then(|policy| Duration::try_from_secs_f64(policy.approval_ms / 1000.0).ok());
         let limits = Limits {
-            answer: APPROVAL_TIMEOUT,
+            answer: wait.unwrap_or(APPROVAL_TIMEOUT),
             ..Limits::default()
         };
         let lane = Arc::new(Lane {
@@ -1735,6 +1792,10 @@ impl Inner {
                     cost: view.cost,
                 })
             }
+            TurnEvent::Question(question) if lane.flags.remote.load(Ordering::SeqCst) => {
+                self.remote_question(lane, &question.id);
+                None
+            }
             TurnEvent::Question(question) => {
                 self.set_status(lane, LaneStatus::NeedsApproval);
                 if let Some(open) = lane.turns.waiting().first() {
@@ -1747,7 +1808,8 @@ impl Inner {
                     kind: approval.kind,
                 })
             }
-            TurnEvent::QuestionGone(_) => {
+            TurnEvent::QuestionGone(id) => {
+                self.ask_gone(lane, id);
                 self.after_answer(lane);
                 None
             }
@@ -1812,7 +1874,12 @@ impl Inner {
     /// A question was answered or is gone: the next one is open now, and the light goes back when
     /// none waits.
     fn after_answer(&self, lane: &Lane) {
-        if let Some(open) = lane.turns.waiting().first() {
+        if lane.flags.remote.load(Ordering::SeqCst) {
+            // Its card shows the parked ask only, not a question the off-task check still looks at.
+            if lane.state().remote_ask.is_some() {
+                return;
+            }
+        } else if let Some(open) = lane.turns.waiting().first() {
             Self::opened(lane, &open.id);
             return;
         }
@@ -1902,7 +1969,14 @@ impl Inner {
     // ── Views ──────────────────────────────────────────────────────────────────────────────────
 
     fn view(&self, lane: &Lane) -> LaneView {
-        let pending_approval = lane.turns.waiting().first().map(approval_of);
+        let pending_approval = if lane.flags.remote.load(Ordering::SeqCst) {
+            lane.state()
+                .remote_ask
+                .as_ref()
+                .map(remote::Parked::approval)
+        } else {
+            lane.turns.waiting().first().map(approval_of)
+        };
         let steps_open = lane.turns.open_calls();
         let session = lane.state().session_id.clone();
         let repo = self.host.repo(session.as_deref(), &lane.cwd);
@@ -2227,6 +2301,7 @@ impl LaneManager {
             sinks: Vec::new(),
             supervised: false,
             remote: None,
+            remote_ask: None,
             busy: false,
             promoted: false,
             transcript: Vec::new(),
@@ -2330,6 +2405,7 @@ impl LaneManager {
             now,
         );
         state.supervised = options.supervised;
+        state.remote = options.remote.filter(|_| options.supervised);
         state.worktree = options.worktree;
         if let Some(resume) = options.resume {
             state.turns = resume.turns;
@@ -2919,7 +2995,8 @@ impl LaneManager {
         let Some(lane) = self.inner.lane(lane_id) else {
             return Answered::Nothing;
         };
-        let question = match self.inner.open_question(&lane, question_id, |_| allow) {
+        let question_id = self.question_of(&lane, question_id);
+        let question = match self.inner.open_question(&lane, &question_id, |_| allow) {
             Ok(question) => question,
             Err(answered) => return answered,
         };
@@ -2972,7 +3049,8 @@ impl LaneManager {
                 .find(|c| Some(c.id.as_str()) == choice);
             chosen.is_some_and(|c| c.meaning != Meaning::Refuse)
         };
-        let question = match self.inner.open_question(&lane, question_id, allows) {
+        let question_id = self.question_of(&lane, question_id);
+        let question = match self.inner.open_question(&lane, &question_id, allows) {
             Ok(question) => question,
             Err(answered) => return answered,
         };

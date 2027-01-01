@@ -146,6 +146,17 @@ pub enum LaneEvent {
         /// The kind of the tool.
         kind: String,
     },
+    /// The tier policy of a remote lane decided a call on its own.
+    Policy {
+        /// `allowed` or `blocked`.
+        verdict: &'static str,
+        /// What it was about.
+        summary: String,
+        /// The rung of the exec ladder.
+        tier: &'static str,
+        /// Why.
+        reason: String,
+    },
     /// A question was allowed without a person.
     AutoApproved {
         /// What it was about.
@@ -258,6 +269,18 @@ impl LaneEvent {
                 put("id", json!(id));
                 put("summary", json!(summary));
                 put("kind", json!(kind));
+            }
+            Self::Policy {
+                verdict,
+                summary,
+                tier,
+                reason,
+            } => {
+                put("type", json!("policy"));
+                put("verdict", json!(verdict));
+                put("summary", json!(summary));
+                put("tier", json!(tier));
+                put("reason", json!(reason));
             }
             Self::AutoApproved { summary, mode } => {
                 put("type", json!("auto-approved"));
