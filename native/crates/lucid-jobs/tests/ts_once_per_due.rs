@@ -280,7 +280,7 @@ fn a_run_whose_end_cannot_be_recorded_is_closed_by_whoever_has_the_list_then() {
     let mut ts = Ts::start(&dir);
     let going = ("ok".to_owned(), "running".to_owned(), false);
     let cut = (
-        "error".to_owned(),
+        "interrupted".to_owned(),
         "the run's end was not recorded: LUCID was restarted or the job changed hands while it ran"
             .to_owned(),
         true,
@@ -306,7 +306,7 @@ fn a_run_whose_end_cannot_be_recorded_is_closed_by_whoever_has_the_list_then() {
     assert_eq!(row_of(&store), going, "not this program's to write");
     ts.tick();
     assert_eq!(row_of(&store), cut);
-    assert_eq!(store.load()[0].text("lastOutcome"), "error");
+    assert_eq!(store.load()[0].text("lastOutcome"), "interrupted");
 
     // The TypeScript engine is ended in the middle of a run, and the list is this program's.
     lost.store(false, Ordering::SeqCst);

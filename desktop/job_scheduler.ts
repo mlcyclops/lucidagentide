@@ -190,15 +190,15 @@ export class JobScheduler {
       try {
         this.#patch(job.id, (j) => ({
           ...j,
-          ...(j.history[0] && unended(j.history[0]) ? { lastOutcome: "error" as const } : {}),
+          ...(j.history[0] && unended(j.history[0]) ? { lastOutcome: "interrupted" as const } : {}),
           history: j.history.map((h) => {
             if (!unended(h)) return h;
             closed = true;
-            return { ...h, endedAt: now, outcome: "error" as const, note: CUT_OFF };
+            return { ...h, endedAt: now, outcome: "interrupted" as const, note: CUT_OFF };
           }),
         }));
       } finally { release(); }
-      if (closed) this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", note: CUT_OFF });
+      if (closed) this.deps.audit({ jobId: job.id, name: job.name, outcome: "interrupted", note: CUT_OFF });
     }
   }
 

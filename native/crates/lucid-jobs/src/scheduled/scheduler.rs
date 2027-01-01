@@ -383,14 +383,14 @@ impl<H: Host> Scheduler<H> {
             self.patch(id, |j| {
                 let mut history = j.history().to_vec();
                 if history.first().is_some_and(unended) {
-                    j.set("lastOutcome", "error");
+                    j.set("lastOutcome", "interrupted");
                 }
                 for row in &mut history {
                     if unended(row)
                         && let Value::Object(row) = row
                     {
                         row.insert("endedAt".to_owned(), now.into());
-                        row.insert("outcome".to_owned(), "error".into());
+                        row.insert("outcome".to_owned(), "interrupted".into());
                         row.insert("note".to_owned(), CUT_OFF.into());
                         closed = true;
                     }
@@ -398,7 +398,7 @@ impl<H: Host> Scheduler<H> {
                 j.set("history", history);
             });
             if closed {
-                self.audit(&job, "error", None, Some(CUT_OFF));
+                self.audit(&job, "interrupted", None, Some(CUT_OFF));
             }
             drop(claim);
         }

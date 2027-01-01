@@ -426,7 +426,7 @@ impl Host for EngineHost {
                 .unwrap_or_default(),
             audit.note.map(|n| format!(": {n}")).unwrap_or_default()
         );
-        let allowed = !matches!(audit.outcome, "error" | "timeout" | "suspended");
+        let allowed = !matches!(audit.outcome, "error" | "timeout" | "interrupted" | "suspended");
         let medium = !matches!(audit.outcome, "started" | "ok");
         self.record(allowed, medium, &reason);
     }

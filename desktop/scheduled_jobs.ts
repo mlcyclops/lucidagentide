@@ -25,7 +25,7 @@ import { nextFire, parseCron } from "./cron.ts";
 import type { RepoView } from "./repo_identity.ts";
 
 export type MissedPolicy = "run-once" | "skip";
-export type RunOutcome = "ok" | "error" | "timeout" | "waiting" | "suspended" | "cancelled";
+export type RunOutcome = "ok" | "error" | "timeout" | "interrupted" | "waiting" | "suspended" | "cancelled";
 
 export interface JobTarget {
   /** The lane's id when it was live at creation (may be gone later). */
