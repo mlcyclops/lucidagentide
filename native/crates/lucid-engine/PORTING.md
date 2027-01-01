@@ -12,7 +12,7 @@ commit in the last column.
 
 | TypeScript source | blob | as of |
 |---|---|---|
-| `desktop/personal.ts` | `926cbb23c285b13eb3f0f8f21e2758c90b03de34` | `b3ca8f3390` |
+| `desktop/personal.ts` | `4339946e922951d854e57565595894f48adb2f95` | `8f636e19ea` |
 
 ## Sources
 

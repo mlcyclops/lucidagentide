@@ -13,7 +13,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/market_token.ts` | `693eb973ad82d84e4b2935bdd4654c620a9e06ad` | `203da84289` |
 | `desktop/oauth_failure.ts` | `8a160f6cade1b78f7b963a2308a2886fcefba293` | `203da84289` |
 | `desktop/oscrypt_seed.ts` | `0aff6fbaeea089b1411f150a5e9c7d7a3118f46e` | `203da84289` |
-| `desktop/personal.ts` | `926cbb23c285b13eb3f0f8f21e2758c90b03de34` | `b3ca8f3390` |
+| `desktop/personal.ts` | `4339946e922951d854e57565595894f48adb2f95` | `8f636e19ea` |
 | `desktop/secret_intake_view.ts` | `859536f417adf009381a1859ab78de99ae06322e` | `c69437800a` |
 | `desktop/vault_hint.ts` | `a37dbee43dc72d69dbdb420a98f174caa739de35` | `203da84289` |
 | `harness/export/safe_export.ts` | `ecb9398635543e409e23bacf717831e33f5b33c5` | `205fee12fc` |
