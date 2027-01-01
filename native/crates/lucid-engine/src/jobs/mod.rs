@@ -13,6 +13,7 @@ mod os;
 pub const RETARGET_PATH: &str = "/internal/jobs/retarget";
 
 use std::collections::HashMap;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -231,7 +232,8 @@ impl JobsGroup {
                         jobs.reconcile_at_start();
                         mine = true;
                     } else if !jobs.host().cli_spawned {
-                        jobs.scheduler.tick();
+                        // A panic in one look has said so itself and marked nothing; the next look still comes.
+                        let _ = panic::catch_unwind(AssertUnwindSafe(|| jobs.scheduler.tick()));
                     }
                 }
             });

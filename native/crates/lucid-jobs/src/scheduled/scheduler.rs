@@ -191,6 +191,34 @@ struct Busy {
     firing: HashSet<String>,
 }
 
+/// A job marked as at work until this is dropped: a run that panics leaves no mark behind.
+struct Mark<'a> {
+    busy: &'a Mutex<Busy>,
+    id: String,
+    woken: bool,
+}
+
+impl Drop for Mark<'_> {
+    fn drop(&mut self) {
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let marks = if self.woken {
+            &mut busy.woken
+        } else {
+            &mut busy.firing
+        };
+        marks.remove(&self.id);
+    }
+}
+
+/// The one tick that is on, until this is dropped.
+struct Ticking<'a>(&'a AtomicBool);
+
+impl Drop for Ticking<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 struct Inner<H> {
     store: Store,
     host: H,
@@ -375,6 +403,7 @@ impl<H: Host> Scheduler<H> {
         if self.0.ticking.swap(true, Ordering::SeqCst) {
             return;
         }
+        let _ticking = Ticking(&self.0.ticking);
         let now = host.now();
         for job in self.0.store.load() {
             let id = job.id().to_owned();
@@ -413,7 +442,6 @@ impl<H: Host> Scheduler<H> {
                 Due::Yes { fire_at, .. } => self.fire(&job, fire_at, now, false),
             }
         }
-        self.0.ticking.store(false, Ordering::SeqCst);
     }
 
     /// A missed fire nothing makes up for: recorded, and the cursor moves past it.
@@ -453,9 +481,13 @@ impl<H: Host> Scheduler<H> {
         let started = thread::Builder::new()
             .name("job wake".into())
             .spawn(move || {
+                let _mark = Mark {
+                    busy: &scheduler.0.busy,
+                    id: job.id().to_owned(),
+                    woken: true,
+                };
                 thread::sleep(Duration::from_millis(wait));
                 scheduler.woken(&job, fire_at);
-                scheduler.busy().woken.remove(job.id());
             });
         if let Err(e) = started {
             self.0
@@ -509,9 +541,13 @@ impl<H: Host> Scheduler<H> {
         if !self.busy().firing.insert(id.clone()) {
             return;
         }
+        let _mark = Mark {
+            busy: &self.0.busy,
+            id: id.clone(),
+            woken: false,
+        };
         // Marked, then asked again: a change of owner either sees the mark and waits, or has been made by now.
         if !self.owned() {
-            self.busy().firing.remove(&id);
             return;
         }
         let claim: Option<FireClaim> = self.0.store.claim_fire(&id);
@@ -530,7 +566,6 @@ impl<H: Host> Scheduler<H> {
             }
         }
         drop(claim);
-        self.busy().firing.remove(&id);
     }
 
     #[expect(

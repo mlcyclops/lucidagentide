@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,6 +67,8 @@ fn now() -> i64 {
 struct Held {
     running: Option<mpsc::Sender<()>>,
     go: Option<mpsc::Receiver<()>>,
+    /// The next turn panics, as a fault in this program would.
+    fault: bool,
 }
 
 struct Fake {
@@ -143,6 +146,7 @@ impl Host for Fake {
     fn prompt(&self, _: &str, _: &Job) -> Turn {
         *self.runs.lock().expect("runs") += 1;
         let held = std::mem::take(&mut *self.held.lock().expect("held"));
+        assert!(!held.fault, "the turn fails as a fault would");
         if let (Some(running), Some(go)) = (held.running, held.go) {
             running.send(()).expect("the test waits");
             go.recv().expect("the test goes on");
@@ -287,6 +291,7 @@ fn a_run_whose_end_cannot_be_recorded_is_closed_by_whoever_has_the_list_then() {
     *held.lock().expect("held") = Held {
         running: Some(running),
         go: Some(wait),
+        ..Held::default()
     };
     thread::scope(|s| {
         s.spawn(|| scheduler.tick());
@@ -312,6 +317,34 @@ fn a_run_whose_end_cannot_be_recorded_is_closed_by_whoever_has_the_list_then() {
     drop(ts);
     scheduler.tick();
     assert_eq!(row_of(&store), cut);
+    fs::remove_dir_all(dir).expect("removed");
+}
+
+#[test]
+fn a_run_that_panics_leaves_its_job_free_to_run_again() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("lucid-panic-run-{}", std::process::id()));
+    let folder = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir.join(".omp")).expect("a test folder");
+    let store = Store::new(dir.join(".omp/lucid-scheduled-jobs.json"));
+    let runs = Arc::new(Mutex::new(0));
+    let held = Arc::new(Mutex::new(Held::default()));
+    let scheduler = Scheduler::new(
+        Store::new(store.file().to_path_buf()),
+        Fake {
+            lost: Arc::default(),
+            folder: folder.clone(),
+            runs: Arc::clone(&runs),
+            held: Arc::clone(&held),
+        },
+    );
+    store.save(&[due_job(&folder)]).expect("the list");
+    held.lock().expect("held").fault = true;
+    assert!(panic::catch_unwind(AssertUnwindSafe(|| scheduler.tick())).is_err());
+    assert_eq!(scheduler.running(), Vec::<String>::new());
+    // Due once more: the next look still runs it.
+    store.save(&[due_job(&folder)]).expect("the list");
+    scheduler.tick();
+    assert_eq!(*runs.lock().expect("runs"), 2);
     fs::remove_dir_all(dir).expect("removed");
 }
 
@@ -356,6 +389,7 @@ fn a_due_job_runs_once_across_a_change_of_owner() {
     *held.lock().expect("held") = Held {
         running: Some(running),
         go: Some(wait),
+        ..Held::default()
     };
     thread::scope(|s| {
         s.spawn(|| scheduler.tick());

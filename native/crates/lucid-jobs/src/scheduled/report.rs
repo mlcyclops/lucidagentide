@@ -1461,7 +1461,10 @@ pub fn spawn_detached(program: &str, args: &[String]) -> io::Result<()> {
     // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0208);
     let mut child = command.spawn()?;
-    // Collects the exit status so that no finished process stays behind.
-    std::thread::spawn(move || child.wait());
+    // Collects the exit status so that no finished process stays behind. A system with no thread to give keeps the
+    // finished process until this program ends.
+    let _ = std::thread::Builder::new()
+        .name("detached program".into())
+        .spawn(move || child.wait());
     Ok(())
 }
