@@ -40,7 +40,7 @@ export type Step =
 export interface StepScript {
   /** The chat process follows the steps too, by the end of its prompt. */
   chat?: boolean;
-  agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "as_id" | "error"; refuse?: string[]; settle_model?: "hang" };
+  agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "as_id" | "own_id" | "error"; refuse?: string[]; settle_model?: "hang" };
   /** The models the chat offers, the first one set. It does not switch to those in `refuse`. */
   models?: { offered: string[]; refuse?: string[] };
   /** The modes and commands the chat has, as omp names them. It does not take the modes in `refuse`. */
@@ -149,10 +149,11 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         if (agent.new === "hang") return;
         if (agent.new === "no_id") { ok({}); return; }
         sessions++;
-        reportStarted(`s${sessions}`);
+        const made = `s${sessions}${script.agent?.new === "own_id" ? `-${process.pid}` : ""}`;
+        reportStarted(made);
         mode = "default";
-        ok({ [agent.new === "as_id" ? "id" : "sessionId"]: `s${sessions}`, ...config(), ...modes() });
-        commands(`s${sessions}`);
+        ok({ [agent.new === "as_id" ? "id" : "sessionId"]: made, ...config(), ...modes() });
+        commands(made);
         return;
       case "session/set_mode":
         if (script.modes?.refuse?.includes(String(msg.params?.modeId))) { put(line({ id: msg.id, error: { code: -32603, message: "Unsupported ACP mode" } })); return; }

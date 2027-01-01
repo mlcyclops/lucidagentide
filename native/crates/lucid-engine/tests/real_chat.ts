@@ -414,7 +414,7 @@ await L.run(async () => {
     kept[owner] = await scenario(owner);
   }
   const [theirs, ours] = [kept.typescript!, kept.rust!];
-  appendFileSync(join(L.root, "log"), JSON.stringify(kept));
+  appendFileSync(join(L.data, "log"), JSON.stringify(kept));
   const wrong = Object.keys(theirs.said).filter((what) => !Bun.deepEquals(theirs.said[what], ours.said[what]));
   for (const what of wrong) console.log(`${what}\n  typescript ${JSON.stringify(theirs.said[what])}\n  rust       ${JSON.stringify(ours.said[what])}`);
   if (wrong.includes("what omp hears")) {

@@ -105,73 +105,93 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
     LUCID_DATA_ROOT: data, ...(prelude === "real omp" ? {} : { LUCID_GUI_SETTINGS_FILE: settings }), LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
     LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
   });
-  const port = await freePort();
-
-  const owners = join(root, "owners.json");
-  const log = join(root, "log");
   const doors: Door[] = [];
-  const ask = (method: string, path: string, body?: unknown): Promise<Response> =>
-    fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  const logs: string[] = [];
+  /** One LUCID of this home folder and this workspace, with the data folder `data` of its own. */
+  const at = async (data: string, env: Record<string, string>) => {
+    const port = await freePort();
+    const owners = join(data, "owners.json");
+    const log = join(data, "log");
+    logs.push(log);
+    const ask = (method: string, path: string, body?: unknown): Promise<Response> =>
+      fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
 
+    return {
+      root, data, home, ws, ask, port,
+      /** A request of a group. The front door sets no date on an answer of its own, the engine does. */
+      async reply<T>(path: string, method = "GET", body?: unknown): Promise<Reply<T>> {
+        const r = await ask(method, path, body);
+        const parsed = await r.json() as { ok: boolean; data: T }; // the engine's own answer; each check reads it
+        if (r.status !== 200 || !parsed.ok) throw new Error(`FAIL: ${method} ${path} ${r.status} ${JSON.stringify(parsed)}`);
+        return { by: r.headers.has("date") ? "typescript" : "rust", data: parsed.data };
+      },
+      /** What the front door and the engine wrote so far. */
+      log: (): string => readFileSync(log, "utf8"),
+      /** Starts a front door and waits for its engine. Without `to` the built-in table of owners counts. */
+      async start(to: Record<string, "rust" | "typescript"> = {}, line: { ompIdleMs?: number } = {}): Promise<Door> {
+        writeFileSync(owners, JSON.stringify(to));
+        const door: Door = Bun.spawn([binary, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "pipe", stdout: "ignore", stderr: Bun.file(log) });
+        doors.push(door);
+        door.stdin.write(handoffLine({ mainToken: UI, ...line }));
+        await door.stdin.flush();
+        await until("the engine", async () => (await ask("GET", "/api/health")).ok);
+        return door;
+      },
+      /** Has a running front door read `to` as its owners. */
+      async give(door: Door, to: Record<string, "rust" | "typescript">): Promise<void> {
+        writeFileSync(owners, JSON.stringify(to));
+        door.stdin.write("owners\n");
+        await door.stdin.flush();
+      },
+      /** Asks the engine itself, past the front door. */
+      direct(path: string): Promise<Response> {
+        const { socket }: { socket: string } = JSON.parse(readFileSync(join(data, `lucid-front-door-${port}.json`), "utf8"));
+        return fetch(`http://127.0.0.1${path}`, { unix: socket, headers: { host: `127.0.0.1:${port}`, "x-lucid-token": UI } });
+      },
+      /** Ends a front door as if it crashed, with its engine and the agents of both. */
+      async crash(door: Door): Promise<void> {
+        const { pid } = JSON.parse(readFileSync(join(data, `lucid-front-door-${port}.json`), "utf8"));
+        for (const one of [door.pid, pid]) try { process.kill(one, "SIGKILL"); } catch { /* ended with the other */ }
+        await door.exited;
+      },
+      /** Ends a front door as the app does. Windows has no signal that a program could answer. */
+      async stop(door: Door): Promise<void> {
+        door.kill("SIGTERM");
+        if (WINDOWS) await door.exited;
+        else check("it ends well", (await door.exited) === 0);
+      },
+      /** Runs `scenario`, shows the end of the front door's log when it fails, and removes everything at the end. */
+      async run(scenario: () => Promise<void>): Promise<void> {
+        try {
+          await scenario();
+          console.log("\nall passed");
+        } catch (e) {
+          for (const file of [...logs, join(home, ".omp", "lucid-acp.log")]) { // the engines, and what omp said
+            if (existsSync(file)) console.error(readFileSync(file, "utf8").slice(-4000));
+          }
+          console.error(e); // before the cleanup, which can fail too
+          throw e;
+        } finally {
+          for (const door of doors) {
+            // Windows keeps the files of a program that still runs, and the engine outlives a front door that is killed.
+            if (WINDOWS) await Bun.$`powershell -NoProfile -Command ${`Get-CimInstance Win32_Process -Filter "ProcessId=${door.pid} OR ParentProcessId=${door.pid}" | ForEach-Object { taskkill /PID $_.ProcessId /T /F }`}`.nothrow().quiet();
+            door.kill("SIGKILL");
+            await door.exited;
+          }
+          rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+          if (!users) for (const file of database()) rmSync(join(REPO, file), { force: true, maxRetries: 20, retryDelay: 100 });
+        }
+      },
+    };
+  };
   return {
-    root, data, home, ws, ask, port,
-    /** A request of a group. The front door sets no date on an answer of its own, the engine does. */
-    async reply<T>(path: string, method = "GET", body?: unknown): Promise<Reply<T>> {
-      const r = await ask(method, path, body);
-      const parsed = await r.json() as { ok: boolean; data: T }; // the engine's own answer; each check reads it
-      if (r.status !== 200 || !parsed.ok) throw new Error(`FAIL: ${method} ${path} ${r.status} ${JSON.stringify(parsed)}`);
-      return { by: r.headers.has("date") ? "typescript" : "rust", data: parsed.data };
-    },
-    /** What the front door and the engine wrote so far. */
-    log: (): string => readFileSync(log, "utf8"),
-    /** Starts a front door and waits for its engine. Without `to` the built-in table of owners counts. */
-    async start(to: Record<string, "rust" | "typescript"> = {}, line: { ompIdleMs?: number } = {}): Promise<Door> {
-      writeFileSync(owners, JSON.stringify(to));
-      const door: Door = Bun.spawn([binary, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "pipe", stdout: "ignore", stderr: Bun.file(log) });
-      doors.push(door);
-      door.stdin.write(handoffLine({ mainToken: UI, ...line }));
-      await door.stdin.flush();
-      await until("the engine", async () => (await ask("GET", "/api/health")).ok);
-      return door;
-    },
-    /** Has a running front door read `to` as its owners. */
-    async give(door: Door, to: Record<string, "rust" | "typescript">): Promise<void> {
-      writeFileSync(owners, JSON.stringify(to));
-      door.stdin.write("owners\n");
-      await door.stdin.flush();
-    },
-    /** Asks the engine itself, past the front door. */
-    direct(path: string): Promise<Response> {
-      const { socket }: { socket: string } = JSON.parse(readFileSync(join(data, `lucid-front-door-${port}.json`), "utf8"));
-      return fetch(`http://127.0.0.1${path}`, { unix: socket, headers: { host: `127.0.0.1:${port}`, "x-lucid-token": UI } });
-    },
-    /** Ends a front door as the app does. Windows has no signal that a program could answer. */
-    async stop(door: Door): Promise<void> {
-      door.kill("SIGTERM");
-      if (WINDOWS) await door.exited;
-      else check("it ends well", (await door.exited) === 0);
-    },
-    /** Runs `scenario`, shows the end of the front door's log when it fails, and removes everything at the end. */
-    async run(scenario: () => Promise<void>): Promise<void> {
-      try {
-        await scenario();
-        console.log("\nall passed");
-      } catch (e) {
-        for (const file of [log, join(home, ".omp", "lucid-acp.log")]) { // the engines, and what omp said
-          if (existsSync(file)) console.error(readFileSync(file, "utf8").slice(-4000));
-        }
-        console.error(e); // before the cleanup, which can fail too
-        throw e;
-      } finally {
-        for (const door of doors) {
-          // Windows keeps the files of a program that still runs, and the engine outlives a front door that is killed.
-          if (WINDOWS) await Bun.$`powershell -NoProfile -Command ${`Get-CimInstance Win32_Process -Filter "ProcessId=${door.pid} OR ParentProcessId=${door.pid}" | ForEach-Object { taskkill /PID $_.ProcessId /T /F }`}`.nothrow().quiet();
-          door.kill("SIGKILL");
-          await door.exited;
-        }
-        rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-        if (!users) for (const file of database()) rmSync(join(REPO, file), { force: true, maxRetries: 20, retryDelay: 100 });
-      }
+    ...await at(data, env),
+    /** Another LUCID beside it, as the released app and a second one of the same user are. */
+    async beside() {
+      const other = mkdtempSync(join(root, "data-"));
+      const own = join(other, prelude === "real omp" ? "lucid-gui.json" : "gui.json");
+      writeFileSync(own, JSON.stringify({ workspace: ws }));
+      return at(other, { ...env, LUCID_DATA_ROOT: other, ...(env.LUCID_GUI_SETTINGS_FILE ? { LUCID_GUI_SETTINGS_FILE: own } : {}) });
     },
   };
 }
