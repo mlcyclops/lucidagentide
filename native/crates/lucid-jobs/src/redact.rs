@@ -1,8 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `redactSecrets` of `desktop/ask_lucid_screen.ts`. The same code is in `lucid-features`, which
-//! depends on this crate and so cannot be used from here.
+//! `redactSecrets` of `desktop/ask_lucid_screen.ts`: anything shaped like a key, token or password value goes.
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -10,12 +9,15 @@ use std::sync::LazyLock;
 use lucid_session::util::{is_js_ws, len_utf16};
 use regex::{Captures, Regex};
 
-const REDACTED: &str = "[redacted]";
+/// What is written where a secret was removed.
+pub const REDACTED: &str = "[redacted]";
 
 /// `(?-u:\b)` and `(?i-u:..)` keep the ASCII word boundary and ASCII case folding of a JavaScript
 /// regex without the `u` flag, and `[\s\x{FEFF}--\x{85}]` is JavaScript's `\s`.
 struct Patterns {
     shapes: Vec<Regex>,
+    /// Values the text around them names: the first group stays, what follows goes.
+    places: Vec<Regex>,
     label: Regex,
     long_run: Regex,
 }
@@ -32,14 +34,26 @@ impl Patterns {
             r"(?-u:\b)AKIA[0-9A-Z]{16}(?-u:\b)",
             r"(?-u:\b)AIza[0-9A-Za-z_-]{30,}",
             r"(?-u:\b)(?i-u:Bearer)[\s\x{FEFF}--\x{85}]+[A-Za-z0-9._~+/=-]{16,}",
+            r"(?-u:\b)glpat-[A-Za-z0-9_-]{20,}",
+        ];
+        // The password of `scheme://user:pass@host`, a Basic authorization header, a secret in a link's query.
+        // The first keeps its `@`, which is the second group.
+        let places = [
+            r"((?-u:\b)[A-Za-z][A-Za-z0-9+.-]*://[^\s\x{FEFF}/:@--\x{85}]*:)[^\s\x{FEFF}/--\x{85}]+(@)",
+            r#"((?-u:\b)(?i-u:authorization)["']?[\s\x{FEFF}--\x{85}]*[:=][\s\x{FEFF}--\x{85}]*["']?(?i-u:basic)[\s\x{FEFF}--\x{85}]+)[A-Za-z0-9+/=]{8,}"#,
+            r#"([?&](?:[A-Za-z0-9_-]*[_-])?(?i-u:token|secret|password|passwd|apikey|api_key|auth|signature|sig|key)=)[^&#\s\x{FEFF}"'--\x{85}]{6,}"#,
         ];
         Ok(Self {
             shapes: shapes
                 .into_iter()
                 .map(Regex::new)
                 .collect::<Result<_, _>>()?,
+            places: places
+                .into_iter()
+                .map(Regex::new)
+                .collect::<Result<_, _>>()?,
             label: Regex::new(
-                r"(?-u:\b)(?i-u:pass(?:word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|auth(?:orization)?)[\s\x{FEFF}--\x{85}]*[:=][\s\x{FEFF}--\x{85}]*",
+                r#"(?:(?-u:\b)|_)(?i-u:pass(?:word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|auth(?:orization)?)["']?[\s\x{FEFF}--\x{85}]*[:=][\s\x{FEFF}--\x{85}]*"#,
             )?,
             long_run: Regex::new(r"[A-Za-z0-9+_=-]{32,}")?,
         })
@@ -70,7 +84,7 @@ fn secret_value_len(rest: &str) -> Option<usize> {
     (len_utf16(&rest[..end]) >= 6).then_some(end)
 }
 
-/// `password: hunter2`, `api_key=abc123`: the label stays, the value goes.
+/// `password: hunter2`, `DB_PASSWORD=abc123`, `"token":"abc123"`: the label stays, the value goes.
 fn redact_labelled(text: &str, label: &Regex) -> String {
     let mut out = String::with_capacity(text.len());
     let (mut copied, mut from) = (0, 0);
@@ -81,7 +95,7 @@ fn redact_labelled(text: &str, label: &Regex) -> String {
             copied = found.end() + len;
             from = copied;
         } else {
-            // A label starts with an ASCII letter, so one byte on is a char boundary.
+            // A label starts with an ASCII letter or `_`, so one byte on is a char boundary.
             from = found.start() + 1;
         }
     }
@@ -91,7 +105,8 @@ fn redact_labelled(text: &str, label: &Regex) -> String {
 
 /// `text` with anything shaped like a key, token or password value replaced by `[redacted]`.
 /// If the patterns cannot be built, the whole text is withheld.
-pub(super) fn redact_secrets(text: &str) -> String {
+#[must_use]
+pub fn redact_secrets(text: &str) -> String {
     let Some(patterns) = PATTERNS.as_ref() else {
         return REDACTED.to_owned();
     };
@@ -99,6 +114,15 @@ pub(super) fn redact_secrets(text: &str) -> String {
     for shape in &patterns.shapes {
         if shape.is_match(&out) {
             out = Cow::Owned(shape.replace_all(&out, REDACTED).into_owned());
+        }
+    }
+    for place in &patterns.places {
+        if place.is_match(&out) {
+            let kept = |found: &Captures<'_>| {
+                let after = found.get(2).map_or("", |m| m.as_str());
+                format!("{}{REDACTED}{after}", &found[1])
+            };
+            out = Cow::Owned(place.replace_all(&out, kept).into_owned());
         }
     }
     let out = redact_labelled(&out, &patterns.label);

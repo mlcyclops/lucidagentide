@@ -69,6 +69,8 @@ struct Held {
     go: Option<mpsc::Receiver<()>>,
     /// The next turn panics, as a fault in this program would.
     fault: bool,
+    /// The error the next turn ends with.
+    error: Option<String>,
 }
 
 struct Fake {
@@ -151,7 +153,10 @@ impl Host for Fake {
             running.send(()).expect("the test waits");
             go.recv().expect("the test goes on");
         }
-        Turn::default()
+        Turn {
+            error: held.error,
+            answer: String::new(),
+        }
     }
 
     fn cancel(&self, _: &str) {}
@@ -458,6 +463,29 @@ fn a_job_switched_off_while_an_earlier_one_ran_does_not_run() {
         .as_i64()
         .expect("a start");
     assert!(started >= began_at, "{started} < {began_at}");
+    fs::remove_dir_all(dir).expect("removed");
+}
+
+#[test]
+fn the_error_of_a_run_is_masked_in_the_history() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("lucid-masked-{}", std::process::id()));
+    let folder = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir.join(".omp")).expect("a test folder");
+    let store = Store::new(dir.join(".omp/lucid-scheduled-jobs.json"));
+    let held = Arc::new(Mutex::new(Held::default()));
+    let scheduler = Scheduler::new(
+        Store::new(store.file().to_path_buf()),
+        Fake {
+            lost: Arc::default(),
+            folder: folder.clone(),
+            runs: Arc::default(),
+            held: Arc::clone(&held),
+        },
+    );
+    store.save(&[due_job(&folder)]).expect("the list");
+    held.lock().expect("held").error = Some("no DB_PASSWORD=hunter2-long".to_owned());
+    scheduler.tick();
+    assert_eq!(row_of(&store).1, "no DB_PASSWORD=[redacted]");
     fs::remove_dir_all(dir).expect("removed");
 }
 

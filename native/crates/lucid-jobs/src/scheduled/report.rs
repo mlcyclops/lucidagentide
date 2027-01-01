@@ -18,7 +18,6 @@
 
 mod layout;
 mod page;
-mod redact;
 mod rough;
 mod spec;
 mod svg;
@@ -42,6 +41,7 @@ use sha2::{Digest as _, Sha256};
 use url::Url;
 
 use crate::js;
+use crate::redact::redact_secrets;
 
 /// The language of the fenced block that holds a report.
 pub const REPORT_FENCE: &str = "lucid-report";
@@ -305,7 +305,7 @@ fn is_hidden(c: char) -> bool {
 
 /// Text as the page may show it: secrets masked, control and bidi characters gone, clipped.
 fn clipped(s: &str, max: usize) -> String {
-    let mut s = redact::redact_secrets(s);
+    let mut s = redact_secrets(s);
     s.retain(|c| !is_hidden(c));
     let s = js_trim(&s);
     if len_utf16(s) > max {
@@ -444,7 +444,7 @@ fn chart_of(v: &Value) -> Option<ReportChart> {
 /// A sketch spec with every string masked.
 fn mask_spec(v: &Value, depth: u32) -> Value {
     match v {
-        Value::String(s) => Value::String(redact::redact_secrets(s)),
+        Value::String(s) => Value::String(redact_secrets(s)),
         Value::Array(_) | Value::Object(_) if depth > 6 => Value::Null,
         Value::Array(a) => a
             .iter()

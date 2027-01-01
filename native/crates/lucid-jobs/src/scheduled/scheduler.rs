@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 
 use super::arm::{ArmKey, Signed};
 use super::store::{Due, FireClaim, HISTORY_MAX, Job, Store, due_verdict, local};
+use crate::redact::redact_secrets;
 
 /// How often the list is looked at.
 pub const JOB_TICK: Duration = Duration::from_secs(30);
@@ -664,6 +665,7 @@ impl<H: Host> Scheduler<H> {
             match host.recover(&hit) {
                 Ok(lane) => live = Some(lane),
                 Err(why) => {
+                    let why = redact_secrets(&why);
                     let note = format!("could not bring the lane back: {why}");
                     self.patch(id, |j| {
                         let run = row(vec![
@@ -691,7 +693,10 @@ impl<H: Host> Scheduler<H> {
             && let Some(model) = model
             && let Err(why) = host.set_model(&lane.id, model)
         {
-            let note = format!("could not switch the agent to {model}: {why}");
+            let note = format!(
+                "could not switch the agent to {model}: {}",
+                redact_secrets(&why)
+            );
             self.patch(id, |j| {
                 let run = row(vec![
                     ("startedAt", now.into()),
@@ -770,11 +775,13 @@ impl<H: Host> Scheduler<H> {
         } else {
             "ok"
         };
+        // An agent's error may quote what it was given to work with; the history and the audit keep it masked.
+        let error = turn.error.as_deref().map(redact_secrets);
         let why = if timed_out {
             let minutes = crate::js::number_to_string(job.max_minutes());
             Some(format!("canceled after {minutes} min"))
         } else {
-            turn.error.clone()
+            error.clone()
         };
         let mut report = None;
         let mut note = why.clone();
@@ -818,7 +825,7 @@ impl<H: Host> Scheduler<H> {
             }
             j.set("history", history);
         });
-        self.audit(job, outcome, Some(&lane.id), turn.error.as_deref());
+        self.audit(job, outcome, Some(&lane.id), error.as_deref());
     }
 
     #[expect(

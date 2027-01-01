@@ -24,6 +24,7 @@
 import { owns } from "./engine_owners.ts";
 import { existsSync } from "node:fs";
 import { claimFire, dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
+import { redactSecrets } from "./ask_lucid_screen.ts";
 import { snapshotState, type SnapshotState } from "./job_wake.ts";
 import { ANSWER_MAX, reportInstructions } from "./job_report.ts";
 
@@ -243,8 +244,9 @@ export class JobScheduler {
       if (hit.sessionId && this.deps.sessionElsewhere?.(hit.sessionId)) return this.#waiting(job, hit.laneId, "another LUCID has the agent's session open; the run starts when it is closed there", now, manual);
       const r = await this.deps.recover({ ...hit, model: job.model || (hit.model ?? target.model) });
       if (!r.ok || !r.lane) {
-        this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${r.reason ?? "unknown"}` }, fireAt));
-        this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", note: r.reason });
+        const reason = r.reason === undefined ? undefined : redactSecrets(r.reason);
+        this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", note: `could not bring the lane back: ${reason ?? "unknown"}` }, fireAt));
+        this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", note: reason });
         return;
       }
       lane = r.lane;
@@ -257,7 +259,7 @@ export class JobScheduler {
     if (switched) {
       const r = await this.deps.setModel(laneId, job.model!);
       if (!r.ok) {
-        const note = `could not switch the agent to ${job.model}: ${r.reason ?? "unknown"}`;
+        const note = `could not switch the agent to ${job.model}: ${redactSecrets(r.reason ?? "unknown")}`;
         this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "error", laneId, note }, fireAt));
         this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", laneId, note });
         if (broughtBack) this.deps.stopBroughtBack?.(laneId);
@@ -284,6 +286,8 @@ export class JobScheduler {
       });
     } catch (e) { sawError = true; error = e instanceof Error ? e.message : String(e); }
     finally {
+      // An agent's error may quote what it was given to work with; the history and the audit keep it masked.
+      if (error !== null) error = redactSecrets(error);
       clearTimeout(timer);
       this.#inFlight.delete(job.id);
       if (restoreAuto !== null) this.deps.setAuto(laneId, restoreAuto);

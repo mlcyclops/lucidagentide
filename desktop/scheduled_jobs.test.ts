@@ -133,6 +133,13 @@ describe("JobScheduler", () => {
     await scheduler.fire(f.jobs()[0]!, sent, sent - H, true);
     expect(f.jobs()[0]!.history[0]!.startedAt).toBe(sent);
   });
+  test("the error of a run is masked in the history and the audit", async () => {
+    const f = fakeDeps({ prompt: async (_, __, on) => { on({ type: "error", message: "no DB_PASSWORD=hunter2-long" }); } });
+    const notes: (string | undefined)[] = [];
+    await new JobScheduler({ ...f.deps, audit: (e) => { notes.push(e.note); } }).tick();
+    expect(f.jobs()[0]!.history[0]!.note).toBe("no DB_PASSWORD=[redacted]");
+    expect(notes).toEqual([undefined, "no DB_PASSWORD=[redacted]"]);
+  });
   test("a lane another engine's holder runs counts as busy: nothing is recovered, the fire stays owed, and it runs once the holder has ended", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lucid-held-"));
     const holder = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]);
