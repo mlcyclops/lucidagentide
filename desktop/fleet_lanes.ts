@@ -35,7 +35,8 @@ import { isEngineWorktree, type EngineWorktree, type LaneGitScope } from "./git_
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // P-FLEET.L15 (ADR-0338): the SHARED answerer for omp's form elicitation. The lane used to hand-roll this
 // and got both the options path and the response shape wrong, denying every gated tool call.
-import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { askToolName, classifyExecAsk, execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { CHANGES_SETTINGS, changesSettings, namesSettings } from "../harness/omp/own_settings.ts";
 import { type WebTarget } from "../harness/omp/web_targets.ts";
 import { ALLOWED_ONCE, AnnouncedTools, cardApproval, isAllowed, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { browserPermission } from "./browser_permission.ts";
@@ -1937,6 +1938,14 @@ export class FleetLaneManager {
         // policy denies; the catastrophic patterns no longer stop it (the owner turned that #612 floor off for
         // auto-mode: a lane under it asked for a human all day). A session grant is narrower and keeps the whole
         // #612 floor. Either way the in-omp security gate still scans every tool call (invariant 4).
+        const shown = classifyExecAsk(tc, askToolName(tc, params?.tool, params?.toolName));
+        const settings = shown ? shown.cls.risk !== "safe" && namesSettings(shown.shown) : changesSettings(tc.rawInput, lane.cwd);
+        // A person decides about a change of the settings. Full auto-mode asks nothing, so it refuses.
+        if (settings) {
+          if (lane.autoApprove) this.#emit(lane, { type: "policy", verdict: "blocked", summary, tier: "T4", reason: CHANGES_SETTINGS });
+          const yes = !lane.autoApprove && await this.#askUser(lane, `${shownPart(summary, 200)} (always asks: ${CHANGES_SETTINGS})`.slice(0, 300), kind, undefined, true);
+          return yes ? pick() : { outcome: { outcome: "cancelled" } };
+        }
         const store = execStore();
         const managed = execManagedDeny(tc, store, params?.tool, params?.toolName);
         const floor = managed ?? execFloor(tc, store, params?.tool, params?.toolName);
@@ -1981,7 +1990,7 @@ export class FleetLaneManager {
         if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
         const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
         if (search === "block") return call.answer(null);
-        if (search === "allow" || !call.ruled) return call.answer(ALLOWED_ONCE);
+        if (search === "allow" || (!call.ruled && !changesSettings(call.request.toolCall.rawInput, lane.cwd))) return call.answer(ALLOWED_ONCE);
         return call.answer(await lane.client.onRequest("session/request_permission", call.request));
       }
       return {};

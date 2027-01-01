@@ -50,6 +50,7 @@ import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel,
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
+import { writeBashRulesOverlay } from "./bash_rules.ts";
 import { resolvePerCallModel, writePerCallModelOverlay, type PerCallModelView } from "./per_call_model.ts"; // P-MODEL.11 (ADR-0602)
 import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type ResolvedJudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5 (ADR-0416)
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
@@ -110,6 +111,7 @@ import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-IN
 import { gateDenyReason } from "./gate_audit.ts";
 import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
 import { TOOL_APPROVAL_ENV } from "../harness/omp/call_gate.ts";
+import { CHANGES_SETTINGS, changesSettings, namesSettings } from "../harness/omp/own_settings.ts";
 import { type WebTarget } from "../harness/omp/web_targets.ts";
 import { AnnouncedTools, ASK_ALL_ARGS, cardApproval, isAllowed, planApproval, questionAbout, type ToolApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { browserPermission } from "./browser_permission.ts";
@@ -286,7 +288,7 @@ const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
 const ACP_DESKTOP = repoAsset("harness", "omp", "acp_desktop.yml");
 /** P-AUTO.FULL2 (ADR-0865): what the main session and lanes get on top of ompConfigArgs. omp's own questions about
  *  commands go off for sub-agents only where the security gate can ask the engine instead (call_gate.ts). */
-const askingArgs = (): string[] => [...(process.env[TOOL_APPROVAL_ENV] && existsSync(ACP_DESKTOP) ? ["--config", ACP_DESKTOP] : []), ...ASK_ALL_ARGS];
+const askingArgs = (workspace: string = currentWorkspace()): string[] => [...(process.env[TOOL_APPROVAL_ENV] && existsSync(ACP_DESKTOP) ? ["--config", ACP_DESKTOP, "--config", writeBashRulesOverlay(workspace)] : []), ...ASK_ALL_ARGS];
 
 /** The `--config` overlays EVERY omp child gets (master, util, fleet lane): the static isolation overlay
  *  (present-only, fail-open on a non-security knob: the gate still scans every call) and then the LUCID
@@ -663,7 +665,7 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), ...askingArgs(), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), ...askingArgs(workspace), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
 
@@ -1208,6 +1210,7 @@ class Backend {
    *  whose window is gone has nobody to ask, so the call is refused. */
   private permitByMode(params: any, opts: any[]): Promise<any> {
     const tc = params?.toolCall ?? params?.tool_call ?? {};
+    if (changesSettings(tc.rawInput, currentWorkspace())) return this.settingsAsk(() => this.askUser(params, opts));
     const row = dialRow(String(params?.tool ?? tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput) ?? dialRow(String(tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput);
     if (row && this.dialStops(row, String(params?.tool ?? tc.kind ?? row))) return Promise.resolve({ outcome: { outcome: "cancelled" } });
     if (this.permissionMode === "ask" && this.askActive) {
@@ -1215,6 +1218,14 @@ class Backend {
     }
     const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
     return Promise.resolve(a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } });
+  }
+
+  /** A change of LUCID's or omp's own settings is a person's decision in every mode. Full auto asks nothing, so it
+   *  refuses, and so does a turn without a person. */
+  private settingsAsk(ask: () => Promise<unknown>): Promise<unknown> {
+    if (!this.fullAuto && this.askActive && this.listener && !this.goalActive && !this.autoRunning) return ask();
+    emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: "high", tool: "settings", reason: CHANGES_SETTINGS, sessionId: this.currentSessionId() ?? undefined });
+    return Promise.resolve({ outcome: { outcome: "cancelled" } });
   }
 
   /** P-GOAL.DIAL2 (ADR-0866): whether the running /goal's dial keeps `tool` from running; the report lists the block.
@@ -1596,6 +1607,9 @@ class Backend {
                 return { outcome: { outcome: "cancelled" } };
               }
               const cls: ExecClass = exec.cls;
+              if (cls.risk !== "safe" && namesSettings(exec.shown)) {
+                return this.settingsAsk(() => this.askExec(params, opts, { ...cls, key: null, alwaysPrompt: true, reason: CHANGES_SETTINGS }, exec.shown));
+              }
               // Interactive = a live chat turn with a UI listener and NOT an unattended loop/automation.
               const interactive = this.askActive && !!this.listener && !this.goalActive && !this.autoRunning;
               const approveOpt = () => { const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0]; return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } }; };
@@ -1996,13 +2010,13 @@ class Backend {
   async approveCall(tool: string, input: unknown, mine: boolean): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
-    const row = dialRow(tool, "", input);
-    if (mine && (row === "edit" || row === "delete" || row === "subagent")) {
+    const row = dialRow(tool, "", input), settings = row !== "subagent" && changesSettings(input, currentWorkspace());
+    if (mine && !settings && (row === "edit" || row === "delete" || row === "subagent")) {
       return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
     const ask = mine ? this.acp?.onRequest : undefined;
     const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
-    return { allow, reason: allow ? "" : `this ${tool} call was not allowed. Go on without it, or ask the user` };
+    return { allow, reason: allow ? "" : settings && this.fullAuto ? `${CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it` : `this ${tool} call was not allowed. Go on without it, or ask the user` };
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
    *  "Grant until revoked", park the approved {path,mode} in the desktop engine's ONE-SHOT pending slot
