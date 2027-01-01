@@ -25,7 +25,7 @@ describe("the lanes of the Rust engine", () => {
 
   test("a call the lanes do not answer is not allowed", async () => {
     const lanes = new RustLanes(async () => { throw new Error("gone"); });
-    for (const answer of [lanes.webRead("l1", "read", [{ url: "https://a.example" }]), lanes.approveCall("l1", "bash", {}), lanes.precheckCall("l1", "bash", {})]) {
+    for (const answer of [lanes.webRead("l1", "read", [{ url: "https://a.example", direct: false, reader: false }]), lanes.approveCall("l1", "bash", {}), lanes.precheckCall("l1", "bash", {})]) {
       expect((await answer).allow).toBe(false);
     }
     expect(await lanes.noteStreaming("s1")).toBe(false);
