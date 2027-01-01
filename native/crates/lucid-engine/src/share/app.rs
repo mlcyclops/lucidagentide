@@ -22,7 +22,7 @@ use lucid_relay_client::frames::{
     SttSource,
 };
 use lucid_relay_client::host::{GuestPrompt, HostHooks, ParticipantChange};
-use lucid_relay_client::manager::{RoomSetup, ShareApp, ShareStatus, ShareTransport};
+use lucid_relay_client::manager::{Ended, RoomSetup, ShareApp, ShareStatus, ShareTransport};
 use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions};
 use lucid_relay_client::relay_policy::{
     HostingPolicy, RelayTarget, is_hosted_relay, token_transport_ok,
@@ -34,8 +34,10 @@ use tokio::runtime::Handle;
 use tokio::time::timeout;
 
 use super::host::Cmd;
-use super::socket::{self, Wake};
-use super::{configured_relay, display_name, managed_sections, serving_base, utf16_prefix};
+use super::socket::{self, Bell, Wake};
+use super::{
+    configured_relay, display_name, managed_sections, relay_served, serving_base, utf16_prefix,
+};
 use crate::internal::InternalCalls;
 use crate::local::Asker;
 use crate::settings::SettingsGroup;
@@ -142,6 +144,12 @@ pub(super) struct Inner {
     pub(super) desk: Arc<Desk>,
     /// To the thread itself.
     pub(super) ask: Sender<Cmd>,
+    /// What the sockets ring.
+    pub(super) bell: Wake,
+    /// The address of this device's relay, when the running share is on it.
+    pub(super) embedded: RefCell<Option<String>>,
+    /// A look at what this device serves is on its way.
+    pub(super) looking: Cell<bool>,
     /// The favorite models of the window that started the share.
     pub(super) favorites: RefCell<Vec<String>>,
     context: RefCell<Option<(Instant, Rc<Context>)>>,
@@ -165,7 +173,15 @@ impl Inner {
         desk: Arc<Desk>,
         ask: Sender<Cmd>,
     ) -> Self {
+        let rung = Mutex::new(ask.clone());
+        let bell = Bell::new(move || {
+            let ask = rung.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = ask.send(Cmd::Wake);
+        });
         Self {
+            bell,
+            embedded: RefCell::default(),
+            looking: Cell::new(false),
             calls,
             runtime,
             settings,
@@ -182,8 +198,21 @@ impl Inner {
         }
     }
 
+    /// Looks, off the thread, whether this device still serves the relay of the running share. False when there is
+    /// nothing to look at or a look is on its way.
+    pub(super) fn look(&self) -> bool {
+        if self.embedded.borrow().is_none() || self.looking.replace(true) {
+            return false;
+        }
+        let (asker, ask, share) = (Arc::clone(&self.asker), self.ask.clone(), self.shares.get());
+        self.runtime.spawn_blocking(move || {
+            let _ = ask.send(Cmd::Serving(share, relay_served(&asker)));
+        });
+        true
+    }
+
     /// Asks `/internal/share/{what}`; `None` without an answer.
-    fn engine(&self, what: &str, body: &Value, max: usize) -> Option<Value> {
+    pub(super) fn engine(&self, what: &str, body: &Value, max: usize) -> Option<Value> {
         self.runtime
             .block_on(async { timeout(ENGINE_WAIT, self.calls.share_ask(what, body, max)).await })
             .ok()?
@@ -193,9 +222,14 @@ impl Inner {
 
     /// Puts what happened to the share or a guest into the audit.
     pub(super) fn audit(&self, action: &str, meta: &Value) {
-        let recorded = self.runtime.block_on(self.calls.share_audit(action, meta));
-        if let Err(e) = recorded {
-            crate::log::log(format_args!("share: the audit of {action} failed: {e}"));
+        let recorded = self.runtime.block_on(async {
+            // The record is sent by a task of its own: to stop waiting does not lose it.
+            timeout(ENGINE_WAIT, self.calls.share_audit(action, meta)).await
+        });
+        match recorded {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => crate::log::log(format_args!("share: the audit of {action} failed: {e}")),
+            Err(_) => crate::log::log(format_args!("share: the audit of {action} is not done yet")),
         }
     }
 
@@ -473,12 +507,7 @@ impl ShareApp for App {
     }
 
     fn transport(&self, room: RoomSetup) -> Result<Rc<dyn ShareTransport>, String> {
-        let ask = Mutex::new(self.0.ask.clone());
-        let wake: Wake = Arc::new(move || {
-            let ask = ask.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = ask.send(Cmd::Wake);
-        });
-        let factory = socket::factory(self.0.runtime.clone(), wake);
+        let factory = socket::factory(self.0.runtime.clone(), Arc::clone(&self.0.bell));
         let mut opts = CollabSocketOptions::<ShareKey>::new(room.url, room.key, factory);
         if room.sends_token {
             let token = Rc::clone(&self.0.token);
@@ -503,13 +532,16 @@ impl ShareApp for App {
         context.options.clone()
     }
 
-    fn relay_ended(&self, reason: &str, share: &ShareStatus) {
+    fn relay_ended(&self, reason: &str, why: Ended, share: &ShareStatus) {
         let app = &self.0;
         *app.ended.borrow_mut() = Some(reason.to_owned());
         app.shares.set(app.shares.get() + 1);
         app.desk.inbox().clear();
         let mut meta = super::host::audited(share);
-        meta["reason"] = "relay_not_approved".into();
+        meta["reason"] = match why {
+            Ended::Unreachable => "relay_unreachable".into(),
+            Ended::Refused => "relay_not_approved".into(),
+        };
         app.audit("share_stopped", &meta);
     }
 }

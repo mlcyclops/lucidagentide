@@ -857,12 +857,21 @@ socket, the routes and one thread for each share. A released app and this progra
 | Serving a relay from this device | The group `sharing`, still the TypeScript engine's; `share-host` asks `/api/collab/relay/status` |
 
 Without an answer of the TypeScript engine the posture is unknown, which guests get as the strictest, nothing of a lane
-is replayed and nothing is done. A share ends when its group goes back to the TypeScript engine.
+is replayed and nothing is done. Each question to it has a time limit. A share ends when its group goes back to the
+TypeScript engine, when its relay closes the room for good, when this device stops serving the relay it runs on, and
+when a relay sends far more than a share needs (`FLOOD_*` in `relay_client.rs`).
 
 Differences, all on the strict side:
 
 - A guest's link is checked as the whole room address: user names, queries, fragments and other schemes than `ws` and
-  `wss` are refused. No redirect is followed.
+  `wss` are refused, and the room id is made of letters, digits, `_` and `-`. No redirect is followed.
 - A message of a relay is at most 8 MiB, and what waits to be sent or read is bounded.
+- A join whose room was closed and opened again goes on watching only: the write token of the link is not said again,
+  and the window is told to join anew. The TypeScript guest ends when the room closes.
+
+Differences in what guests see:
+
+- After the host's connection came back, guests that the relay kept are back with their right without a new hello.
+- The window of a joined session says when it is being dialed again, and nothing is reported as sent meanwhile.
 
 Live test: `tests/real_share.ts`.

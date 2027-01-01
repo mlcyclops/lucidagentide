@@ -298,8 +298,11 @@ fn a_number_has_exactly_the_rights_its_hellos_prove() {
         let (mut may_write, mut want) = (false, 0);
         for step in &order {
             match step {
-                // Lowers nothing.
-                0 => drop(r.from(1, &view_hello())),
+                // Each hello says anew what the number may do.
+                0 => {
+                    r.from(1, &view_hello());
+                    may_write = false;
+                }
                 1 => {
                     r.from(1, &edit_hello());
                     may_write = true;

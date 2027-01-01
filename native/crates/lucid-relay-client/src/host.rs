@@ -65,9 +65,16 @@ pub trait HostTransport {
     fn send(&self, frame: &Frame, target_peer: u32);
     /// Closes.
     fn close(&self);
+    /// Whether a number the relay names now is one it kept over the host's reconnect.
+    fn listing(&self) -> bool {
+        false
+    }
 }
 
 impl HostTransport for CollabSocket {
+    fn listing(&self) -> bool {
+        Self::listing(self)
+    }
     fn intake(&self) -> Intake {
         Self::intake(self)
     }
@@ -226,6 +233,8 @@ struct State {
     participants: Vec<Participant>,
     /// (peer, lane it watches); the master session is not listed.
     watching: Vec<(u32, String)>,
+    /// The guests of the relay connection before, each with the lane it watched, until the relay names them again.
+    away: Vec<(Participant, Option<String>)>,
     journal: TurnJournal,
     stopped: bool,
 }
@@ -280,6 +289,7 @@ impl CollabHost {
                     options: opts.options,
                     participants: Vec::new(),
                     watching: Vec::new(),
+                    away: Vec::new(),
                     journal: TurnJournal::with_max_turns(limit.saturating_mul(2)),
                     stopped: false,
                 }),
@@ -317,6 +327,30 @@ impl CollabHost {
     #[must_use]
     pub fn participants(&self) -> Vec<Participant> {
         self.inner.state.borrow().participants.clone()
+    }
+
+    /// The lanes a guest watches now, each once.
+    #[must_use]
+    pub fn watched_lanes(&self) -> Vec<String> {
+        let mut lanes: Vec<String> = (self.inner.state.borrow().watching.iter())
+            .map(|(_, lane)| lane.clone())
+            .collect();
+        lanes.sort_unstable();
+        lanes.dedup();
+        lanes
+    }
+
+    /// Reports the guests the relay did not keep over a reconnect, once it has named those it did.
+    pub fn settle(&self) {
+        if self.inner.state.borrow().away.is_empty() || self.inner.transport.listing() {
+            return;
+        }
+        let gone = std::mem::take(&mut self.inner.state.borrow_mut().away);
+        for (guest, _) in gone {
+            self.inner
+                .hooks
+                .participant(ParticipantChange::Leave, &guest);
+        }
     }
 
     /// How many guests are joined.
@@ -445,6 +479,7 @@ impl CollabHost {
         {
             let mut s = self.inner.state.borrow_mut();
             s.participants.clear();
+            s.away.clear();
         }
         self.inner.transport.close();
     }
@@ -478,6 +513,8 @@ impl CollabHost {
         if self.inner.state.borrow().stopped {
             return;
         }
+        // The relay has named the guests it kept before it carries a message.
+        self.settle();
         let replays = !frame.is_write();
         if replays && !self.inner.intake.admit_replay(from) {
             return;
@@ -654,18 +691,13 @@ impl CollabHost {
             );
             return;
         }
-        let known = {
-            let s = self.inner.state.borrow();
-            s.participants.iter().find(|p| p.peer_id == from).cloned()
-        };
-        let guest = if self.inner.intake.token_matches(write_token) {
-            participant(from, name, Access::Edit)
+        // Each hello says anew what its sender may do.
+        let access = if self.inner.intake.token_matches(write_token) {
+            Access::Edit
         } else {
-            // A hello without the token never lowers what the number has.
-            known
-                .filter(|p| p.access == Access::Edit)
-                .unwrap_or_else(|| participant(from, name, Access::View))
+            Access::View
         };
+        let guest = participant(from, name, access);
         let can_write = guest.access == Access::Edit;
         let full = {
             let mut s = self.inner.state.borrow_mut();
@@ -735,9 +767,16 @@ impl CollabHost {
     }
 
     fn on_control(&self, msg: RelayControlMessage) {
-        let RelayControlMessage::PeerLeft { peer } = msg else {
-            // A guest registers by its own hello, with its name and token.
-            return;
+        let peer = match msg {
+            RelayControlMessage::PeerLeft { peer } => peer,
+            RelayControlMessage::PeerJoined { peer } => {
+                // A new guest registers by its own hello, with its name and token.
+                if self.inner.transport.listing() {
+                    self.take_back(peer);
+                }
+                return;
+            }
+            RelayControlMessage::RoomClosed => return,
         };
         let gone = {
             let mut s = self.inner.state.borrow_mut();
@@ -746,7 +785,10 @@ impl CollabHost {
             }
             s.watching.retain(|(p, _)| *p != peer);
             let index = s.participants.iter().position(|p| p.peer_id == peer);
-            index.map(|i| s.participants.remove(i))
+            let away = s.away.iter().position(|(p, _)| p.peer_id == peer);
+            index
+                .map(|i| s.participants.remove(i))
+                .or_else(|| away.map(|i| s.away.remove(i).0))
         };
         if let Some(gone) = gone {
             self.inner
@@ -756,20 +798,45 @@ impl CollabHost {
         }
     }
 
-    /// A (re)opened transport starts with an empty roster, and every guest is asked
-    /// to say hello, with its token, again.
-    fn start_over(&self) {
-        let gone = {
+    /// A guest the relay kept over the host's reconnect has its place, its lane and its access again.
+    fn take_back(&self, peer: u32) {
+        let guest = {
             let mut s = self.inner.state.borrow_mut();
-            s.watching.clear();
-            std::mem::take(&mut s.participants)
-        };
-        if !gone.is_empty() {
-            for guest in gone {
-                self.inner
-                    .hooks
-                    .participant(ParticipantChange::Leave, &guest);
+            let Some(index) = s.away.iter().position(|(p, _)| p.peer_id == peer) else {
+                return;
+            };
+            if s.stopped || s.participants.len() >= MAX_GUESTS {
+                return;
             }
+            let (guest, lane) = s.away.remove(index);
+            s.watching.extend(lane.map(|lane| (peer, lane)));
+            s.participants.push(guest.clone());
+            guest
+        };
+        self.inner.intake.joined(peer, guest.access);
+        self.broadcast_state();
+    }
+
+    /// A (re)opened transport starts with an empty roster, and every guest is asked to say hello, with its token,
+    /// again. A relay that kept the room also names the guests it kept, and those are back without a hello: an app
+    /// released before knows no such request.
+    fn start_over(&self) {
+        let emptied = {
+            let mut s = self.inner.state.borrow_mut();
+            let s = &mut *s;
+            let mut watching = std::mem::take(&mut s.watching);
+            let emptied = !s.participants.is_empty();
+            // Any still away stay so: the connection dropped before the relay had named them.
+            s.away.extend(s.participants.drain(..).map(|guest| {
+                let at = watching.iter().position(|(p, _)| *p == guest.peer_id);
+                let lane = at.map(|i| watching.swap_remove(i).1);
+                (guest, lane)
+            }));
+            emptied
+        };
+        // A transport that keeps nobody over its reconnect: they are gone now.
+        self.settle();
+        if emptied {
             self.broadcast_state();
         }
         self.send(HostFrame::Rejoin, 0);

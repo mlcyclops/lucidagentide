@@ -457,6 +457,15 @@ pub struct InternalCalls {
     kept: Arc<Mutex<Kept>>,
 }
 
+/// Which records make room when there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rank {
+    /// The oldest of all goes.
+    Held,
+    /// It goes before any other.
+    Spare,
+}
+
 /// A record as it goes out.
 struct Record {
     path: &'static str,
@@ -465,6 +474,7 @@ struct Record {
     what: Cow<'static, str>,
     /// The caller, when it waits to hear what became of this one. Dropping it says that the record waits.
     reply: Option<oneshot::Sender<Result<(), CallError>>>,
+    rank: Rank,
 }
 
 impl Record {
@@ -500,7 +510,11 @@ struct Kept {
 impl Kept {
     fn make_room(&mut self) {
         while self.waiting.len() > KEPT_MAX {
-            self.waiting.pop_front();
+            let spare = self
+                .waiting
+                .iter()
+                .position(|record| record.rank == Rank::Spare);
+            self.waiting.remove(spare.unwrap_or(0));
             self.dropped += 1;
         }
     }
@@ -1059,7 +1073,13 @@ impl InternalCalls {
             .await
     }
 
-    /// Puts what happened to a share or a guest of it into the audit. `Ok` as for [`Self::record_block`].
+    /// The engine's states, as they change.
+    pub(crate) fn engine_states(&self) -> watch::Receiver<EngineState> {
+        self.engine.clone()
+    }
+
+    /// Puts what happened to a share or a guest of it into the audit. `Ok` as for [`Self::record_block`]. That a guest
+    /// came or left makes room for any other record, and takes none: guests decide how often it happens.
     pub(crate) async fn share_audit(
         &self,
         action: &str,
@@ -1067,7 +1087,12 @@ impl InternalCalls {
     ) -> Result<(), CallError> {
         let body = serde_json::json!({ "action": action, "meta": meta });
         let what = "what happened to a share".into();
-        self.record("/internal/share/audit", what, &body).await
+        let rank = if action.starts_with("guest_") {
+            Rank::Spare
+        } else {
+            Rank::Held
+        };
+        self.keep("/internal/share/audit", what, &body, rank).await
     }
 
     /// Gives that engine a note that waited here. `Ok` as for [`Self::record_block`].
@@ -1363,6 +1388,17 @@ impl InternalCalls {
         what: Cow<'static, str>,
         body: &impl Serialize,
     ) -> Result<(), CallError> {
+        self.keep(path, what, body, Rank::Held).await
+    }
+
+    /// [`Self::record`], with the rank it has when there is no room.
+    async fn keep(
+        &self,
+        path: &'static str,
+        what: Cow<'static, str>,
+        body: &impl Serialize,
+        rank: Rank,
+    ) -> Result<(), CallError> {
         let body = encoded(body)?;
         let outcome = {
             let mut kept = self.kept();
@@ -1373,6 +1409,7 @@ impl InternalCalls {
                 body,
                 what,
                 reply,
+                rank,
             };
             if !first {
                 record.say_waits();
@@ -1575,5 +1612,40 @@ fn taken<T>(answer: Answer<T>) -> Result<Option<T>, CallError> {
         Err(CallError::Refused(
             why.unwrap_or_else(|| "no reason given".to_owned()),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(what: &'static str, rank: Rank) -> Record {
+        Record {
+            path: "/internal/share/audit",
+            body: Bytes::new(),
+            what: what.into(),
+            reply: None,
+            rank,
+        }
+    }
+
+    #[test]
+    fn a_spare_record_makes_room_before_any_other() {
+        let mut kept = Kept::default();
+        kept.waiting.push_back(record("kept", Rank::Held));
+        kept.waiting.push_back(record("guest", Rank::Spare));
+        for _ in 2..=KEPT_MAX {
+            kept.waiting.push_back(record("other", Rank::Held));
+        }
+        kept.make_room();
+        assert_eq!(kept.waiting.len(), KEPT_MAX);
+        assert_eq!(kept.waiting[0].what, "kept");
+        assert!(kept.waiting.iter().all(|record| record.rank == Rank::Held));
+        // Full of others, a further spare one takes the place of none.
+        kept.waiting.push_back(record("guest", Rank::Spare));
+        kept.make_room();
+        assert_eq!(kept.waiting[0].what, "kept");
+        assert!(kept.waiting.iter().all(|record| record.rank == Rank::Held));
+        assert_eq!(kept.dropped, 2);
     }
 }

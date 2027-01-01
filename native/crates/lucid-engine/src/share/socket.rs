@@ -38,11 +38,39 @@ const UNSENT_MAX: usize = 64 * 1024 * 1024;
 const DIAL: Duration = Duration::from_secs(30);
 /// For what is still to be written once the socket is closed here.
 const FLUSH: Duration = Duration::from_secs(5);
+/// For one message: a relay that reads no more does not keep the socket and what waits for it.
+const WRITE: Duration = Duration::from_secs(30);
 /// What a socket that went without a close frame reports.
 const ABNORMAL: u16 = 1006;
 
-/// Tells the thread of a share that a socket has something for it.
-pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
+/// Tells the thread of a share that a socket has something for it. It rings once, until the thread has answered: however
+/// much comes in, one call waits, so nothing else for the thread waits behind more than that.
+pub(super) struct Bell {
+    rung: AtomicBool,
+    ring: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Bell {
+    pub(super) fn new(ring: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            rung: AtomicBool::new(false),
+            ring: Box::new(ring),
+        })
+    }
+
+    fn ring(&self) {
+        if !self.rung.swap(true, Ordering::AcqRel) {
+            (self.ring)();
+        }
+    }
+
+    /// The thread is about to read: what comes from now on rings again.
+    pub(super) fn answer(&self) {
+        self.rung.swap(false, Ordering::AcqRel);
+    }
+}
+
+pub(super) type Wake = Arc<Bell>;
 
 enum Out {
     Text(String),
@@ -129,7 +157,7 @@ impl Line {
     async fn tell(&self, event: SocketEvent) {
         // A socket that was closed takes no more.
         if self.to_share.send(event).await.is_ok() {
-            (self.wake)();
+            self.wake.ring();
         }
     }
 
@@ -187,9 +215,9 @@ impl Line {
                         return (code, String::new());
                     }
                 };
-                let sent = sink.send(message).await;
+                let sent = timeout(WRITE, sink.send(message)).await;
                 self.unsent.fetch_sub(bytes, Ordering::Relaxed);
-                if sent.is_err() {
+                if !matches!(sent, Ok(Ok(()))) {
                     break;
                 }
             }
@@ -251,4 +279,28 @@ async fn dial(url: &str) -> Option<Box<dyn Stream>> {
     let name = ServerName::try_from(host).ok()?;
     let tls = TlsConnector::from(Arc::new(config)).connect(name, tcp);
     Some(Box::new(tls.await.ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn one_call_waits_however_often_the_bell_rings() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let bell = Bell::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        for _ in 0..1_000 {
+            bell.ring();
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        bell.answer();
+        bell.ring();
+        bell.ring();
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
 }

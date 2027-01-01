@@ -29,6 +29,10 @@ impl Eq for Feed {}
 pub(super) struct Lines(UnboundedSender<Bytes>);
 
 impl Lines {
+    /// Whether the window has let go of the stream.
+    pub(super) fn closed(&self) -> bool {
+        self.0.is_closed()
+    }
     /// One line of the stream. A window that went takes none.
     pub(super) fn emit(&self, event: &Value) {
         let mut line = event.to_string();

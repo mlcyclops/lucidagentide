@@ -64,15 +64,29 @@ fn display_name(values: &Object) -> String {
 
 /// The address of the relay this device serves now. That relay is the TypeScript engine's.
 fn serving_base(asker: &Asker) -> Option<String> {
+    match relay_served(asker)? {
+        Served::At(base) => Some(base),
+        Served::Nothing => None,
+    }
+}
+
+/// What that engine says it serves.
+enum Served {
+    Nothing,
+    At(String),
+}
+
+/// `None` when it does not say.
+fn relay_served(asker: &Asker) -> Option<Served> {
     let (status, body) = asker.get("/api/collab/relay/status")?;
     if status != StatusCode::OK {
         return None;
     }
     let answer: Value = lucid_base::json::from_slice(&body).ok()?;
     let relay = &answer["data"];
-    (relay["running"] == true)
-        .then(|| relay["wsBase"].as_str().map(str::to_owned))
-        .flatten()
+    let running = relay["running"].as_bool()?;
+    let base = running.then(|| relay["wsBase"].as_str()).flatten();
+    Some(base.map_or(Served::Nothing, |base| Served::At(base.to_owned())))
 }
 
 /// The wire object of a host frame, as `kind` of a stream or a status, with its `keys`.

@@ -20,7 +20,7 @@ interface Share { fullLink: string; viewLink: string }
 
 const L = await lucid((root) => {
   const steps = join(root, "home", "steps.json");
-  writeFileSync(steps, JSON.stringify({ chat: true, models: { offered: ["p/one"] }, prompts: { hello: [{ chunk: "good day" }] } }));
+  writeFileSync(steps, JSON.stringify({ chat: true, models: { offered: ["p/one"] }, prompts: { hello: [{ chunk: "good day" }], later: [{ chunk: "good night" }] } }));
   return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
 asPackage(L.root);
@@ -161,7 +161,13 @@ await L.run(async () => {
   check("without a relay nothing starts", (await post("/api/collab/start", { allowEdit: true })).error === "could not start the share");
   await L.reply("/api/collab/relay/serve", "POST", { port });
   check("this device's own relay is the TypeScript engine's", (await own<Status>("/api/collab/start", "POST", {})).relaySource === "embedded");
-  await own("/api/collab/stop", "POST", {});
+  await L.reply("/api/collab/relay/serve", "POST", { enabled: false });
+  const gone = await until("the share to end with its relay", async () => {
+    const s = (await L.reply<Status & { shareEnded?: string }>("/api/collab/status")).data;
+    return !s.active && s;
+  });
+  check("the window is told why", /relay/.test(gone.shareEnded ?? ""), gone);
+  await L.reply("/api/collab/relay/serve", "POST", { port });
   // From here on a relay that no engine takes with it when it starts anew.
   const apart = startRelayServer({ port: await freePort(), hostname: "127.0.0.1" });
   await L.reply("/api/collab/relay/serve", "POST", { enabled: false });
@@ -278,6 +284,62 @@ await L.run(async () => {
   await own("/api/collab/audit", "POST", { action: "share_started", meta: { transport: "direct-p2p", access: "view", key: "secret-here" } });
   check("a made-up action is not audited", (await post("/api/collab/audit", { action: "anything" })).ok === false);
   check("only the known fields are kept", !readFileSync(join(L.home, ".omp", "lucid-events.ndjson"), "utf8").includes("secret-here"));
+
+  console.log("a share started right after a stop");
+  await own("/api/collab/start", "POST", {});
+  await own("/api/collab/stop", "POST", {});
+  const anew = await own<Status>("/api/collab/start", "POST", {});
+  await L.ask("POST", "/api/chat", { text: "later" }).then((r) => r.text());
+  const next = await released("Cy", at(anew.viewLink));
+  await until("the guest to hold the turn of the first moment", async () => next.guest.view().transcript.some((t) => t.text.includes("good night")));
+  check("its first events reached it", true);
+  await own("/api/collab/stop", "POST", {});
+
+  console.log("a link whose room is none");
+  const odd = await post("/api/collab/join", { link: `ws://127.0.0.1:${apart.port}/r/a?b.${"A".repeat(43)}` });
+  check("it is not dialed", odd.error === "that invite link is malformed", odd);
+
+  console.log("the relay goes while this program is the guest");
+  const third = startRelayServer({ port: await freePort(), hostname: "127.0.0.1" });
+  await own("/api/collab/relay", "POST", { url: `ws://127.0.0.1:${third.port}` });
+  const lost = await own<Status>("/api/collab/start", "POST", { allowEdit: true });
+  const mine3 = await watch(lost.fullLink);
+  await until("the welcome", async () => mine3.lines.find((l) => l.kind === "welcome"));
+  third.stop();
+  await until("the window to hear of the redial", async () => mine3.lines.find((l) => l.kind === "notice" && l.redialing === true));
+  const unsent = await post("/api/collab/guest-prompt", { text: "into the void" });
+  check("nothing is said to be sent", !unsent.ok && unsent.error === "you are not connected to a shared session", unsent);
+  await post("/api/collab/leave");
+  await mine3.over;
+  await own("/api/collab/stop", "POST", {});
+
+  console.log("a relay that sends without end");
+  const flooding = Bun.serve({
+    port: await freePort(),
+    hostname: "127.0.0.1",
+    fetch: (req, server) => (server.upgrade(req, { data: undefined }) ? undefined : new Response(null, { status: 404 })),
+    websocket: {
+      open(ws) {
+        const more = (): void => {
+          if (ws.readyState !== 1) return;
+          for (let i = 0; i < 2_000; i++) ws.send('{"t":"pong"}');
+          setTimeout(more, 20);
+        };
+        more();
+      },
+      message() {},
+    },
+  });
+  await own("/api/collab/relay", "POST", { url: `ws://127.0.0.1:${flooding.port}` });
+  await own("/api/collab/start", "POST", {});
+  check("the status answers while it sends", (await own<Status>("/api/collab/status")).active);
+  const flooded = await until("the share to end", async () => {
+    const s = (await L.reply<Status & { shareEnded?: string }>("/api/collab/status")).data;
+    return !s.active && s;
+  });
+  check("with the reason", /far more than a share needs/.test(flooded.shareEnded ?? ""), flooded);
+  flooding.stop(true);
+  await own("/api/collab/relay", "POST", { url: `ws://127.0.0.1:${apart.port}` });
 
   console.log("the group goes back while a share runs");
   const moved = await own<Status>("/api/collab/start", "POST", { allowEdit: false });

@@ -24,7 +24,7 @@ use lucid_relay_client::host::{HostHooks, HostTransport};
 use lucid_relay_client::intake::Intake;
 use lucid_relay_client::link::parse_share_link;
 use lucid_relay_client::manager::{
-    CollabManager, RoomSetup, ShareApp, ShareStatus, ShareTransport, StartError,
+    CollabManager, Ended, RoomSetup, ShareApp, ShareStatus, ShareTransport, StartError,
 };
 use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions};
 use lucid_relay_client::relay_policy::{HostingPolicy, RelayTarget};
@@ -120,6 +120,8 @@ struct App {
     wires: RefCell<Vec<Rc<Wire>>>,
     tokens: RefCell<Vec<bool>>,
     ended: RefCell<Vec<(String, ShareStatus)>>,
+    /// Ends because the relay is gone.
+    gone: Cell<usize>,
     broken: Cell<bool>,
     /// The mock does not open when it connects.
     unopened: Cell<bool>,
@@ -195,7 +197,10 @@ impl ShareApp for App {
     fn options(&self) -> Option<CollabOptions> {
         None
     }
-    fn relay_ended(&self, reason: &str, share: &ShareStatus) {
+    fn relay_ended(&self, reason: &str, why: Ended, share: &ShareStatus) {
+        if why == Ended::Unreachable {
+            self.gone.set(self.gone.get() + 1);
+        }
         self.ended
             .borrow_mut()
             .push((reason.to_owned(), share.clone()));
@@ -252,6 +257,7 @@ fn setup_over(
         wires: RefCell::default(),
         tokens: RefCell::default(),
         ended: RefCell::default(),
+        gone: Cell::new(0),
         broken: Cell::new(false),
         unopened: Cell::new(false),
         refuse_after: Cell::new(None),
@@ -582,12 +588,23 @@ fn the_open_that_follows_a_failed_first_dial_is_checked() {
 fn a_dial_the_socket_refused_ends_the_share_with_the_reason() {
     let (manager, app, _) = started(Access::View);
     let end = app.wire(0).on_close.borrow().clone().expect("wired");
-    end("room closed", false);
-    assert!(manager.is_active(), "any other terminal close");
     app.refuse();
     end(REFUSED, false);
     assert!(!manager.is_active());
     assert_eq!(app.ended.borrow()[0].0, REFUSED);
+    assert_eq!(app.gone.get(), 0);
+}
+
+#[test]
+fn a_relay_that_closes_for_good_ends_the_share_with_its_reason() {
+    let (manager, app, _) = started(Access::View);
+    let end = app.wire(0).on_close.borrow().clone().expect("wired");
+    end("room closed", true);
+    assert!(manager.is_active(), "it is dialed again");
+    end("room closed", false);
+    assert!(!manager.is_active());
+    assert_eq!(app.ended.borrow()[0].0, "room closed");
+    assert_eq!((app.gone.get(), app.live()), (1, 0));
 }
 
 #[test]

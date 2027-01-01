@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyper::StatusCode;
 use lucid_policy::managed_config::{managed_locks, managed_policy_now};
@@ -26,8 +26,10 @@ use tokio::time::sleep;
 
 use super::app::{App, Desk, Inner};
 use super::{
-    as_kind, configured_relay, display_name, managed_sections, serving_base, text, utf16_prefix,
+    Served, as_kind, configured_relay, display_name, managed_sections, serving_base, text,
+    utf16_prefix,
 };
+use crate::engine::EngineState;
 use crate::internal::InternalCalls;
 use crate::local::{Asked, Asker, Local, Outcome, body_json, js_string};
 use crate::owners::OwnerTable;
@@ -43,6 +45,8 @@ const IDLE: Duration = Duration::from_secs(1);
 const ANSWER: Duration = Duration::from_mins(1);
 /// How often the engine is told again how the share stands, for one that started anew.
 const TELL_AGAIN: Duration = Duration::from_secs(5);
+/// Between two looks at whether this device still serves the relay a share runs on.
+const LOOK: Duration = Duration::from_secs(2);
 /// The largest answer with taps: one tap larger than their usual bound comes alone.
 const TAPS_MAX: usize = 32 * 1024 * 1024;
 /// What the renderer may report of a direct share (`collab/collab_audit.ts`).
@@ -72,6 +76,8 @@ pub(super) enum Cmd {
     ClearEnded,
     /// Taps of the share with this number.
     Taps(u64, Vec<Value>),
+    /// What this device serves, looked up for the share with this number; `None` without an answer.
+    Serving(u64, Option<Served>),
 }
 
 /// How the share stands, as the TypeScript engine is told, with the number of the share.
@@ -499,6 +505,7 @@ fn relay_json(relay: &RelayTarget) -> Value {
 
 /// Tells the TypeScript engine how the share stands, at each change and again while one runs.
 async fn tell(calls: InternalCalls, mut stands: watch::Receiver<Stands>) {
+    let mut engine = calls.engine_states();
     loop {
         let (_, state) = stands.borrow_and_update().clone();
         let mut active = false;
@@ -517,9 +524,19 @@ async fn tell(calls: InternalCalls, mut stands: watch::Receiver<Stands>) {
                 std::future::pending::<()>().await;
             }
         };
+        // An engine that came back knows nothing of the share: it is told at once.
+        let back = async {
+            while engine.changed().await.is_ok() {
+                if matches!(*engine.borrow(), EngineState::Up(_)) {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await;
+        };
         tokio::select! {
             changed = stands.changed() => if changed.is_err() { return },
             () = again => {}
+            () = back => {}
         }
     }
 }
@@ -576,19 +593,25 @@ impl Thread {
         ));
         let manager = CollabManager::new(Rc::new(App(Rc::clone(&app))));
         let mut wait = IDLE;
+        let mut looked = Instant::now();
         loop {
             let cmd = match asked.recv_timeout(wait) {
                 Ok(cmd) => Some(cmd),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            if let Some(cmd) = cmd {
+            // All that waits is done before the socket is read again: a stop is not held up by what a relay sends.
+            for cmd in cmd.into_iter().chain(asked.try_iter()) {
                 handle(&app, &manager, &self.stands, cmd);
             }
+            app.bell.answer();
             manager.pump();
             // The group went to the other engine: what this one hosts ends.
             if manager.is_active() && !self.owners.borrow().is_ours(GROUP) {
                 stop(&app, &manager);
+            }
+            if manager.is_active() && looked.elapsed() >= LOOK && app.look() {
+                looked = Instant::now();
             }
             publish(&app, &manager, &self.stands);
             wait = if manager.is_active() { SHARING } else { IDLE };
@@ -596,13 +619,10 @@ impl Thread {
     }
 }
 
-/// Says how the share stands, when that changed.
-fn publish(app: &Inner, manager: &CollabManager, stands: &watch::Sender<Stands>) {
-    let status = manager.status();
-    let edit = status.as_ref().is_some_and(|s| s.access == Access::Edit);
-    app.desk.editing.store(edit, Ordering::Relaxed);
+/// The state the engine is told: of a share, or of none.
+fn state_of(share: Option<&ShareStatus>, watched: &[String]) -> Value {
     let count = |access| {
-        status.as_ref().map_or(0, |s| {
+        share.map_or(0, |s| {
             s.participants
                 .iter()
                 .filter(|p| p.role == lucid_relay_client::frames::PeerRole::Guest)
@@ -610,16 +630,24 @@ fn publish(app: &Inner, manager: &CollabManager, stands: &watch::Sender<Stands>)
                 .count()
         })
     };
-    let now = (
-        app.shares.get(),
-        json!({
-            "active": status.is_some(),
-            "allowEdit": edit,
-            "view": count(Access::View),
-            "edit": count(Access::Edit),
-            "promptWaiting": app.desk.inbox().prompt.is_some(),
-        }),
-    );
+    json!({
+        "active": share.is_some(),
+        "allowEdit": share.is_some_and(|s| s.access == Access::Edit),
+        "view": count(Access::View),
+        "edit": count(Access::Edit),
+        "promptWaiting": false,
+        "watched": watched,
+    })
+}
+
+/// Says how the share stands, when that changed.
+fn publish(app: &Inner, manager: &CollabManager, stands: &watch::Sender<Stands>) {
+    let status = manager.status();
+    let edit = status.as_ref().is_some_and(|s| s.access == Access::Edit);
+    app.desk.editing.store(edit, Ordering::Relaxed);
+    let mut state = state_of(status.as_ref(), &manager.watched_lanes());
+    state["promptWaiting"] = app.desk.inbox().prompt.is_some().into();
+    let now = (app.shares.get(), state);
     // Before the first share there is nothing to say.
     if *stands.borrow() != now && !(status.is_none() && stands.borrow().1.is_null()) {
         stands.send_replace(now);
@@ -643,14 +671,8 @@ fn stop(app: &Inner, manager: &CollabManager) {
 fn tell_now(app: &Inner, manager: &CollabManager, stands: &watch::Sender<Stands>) {
     publish(app, manager, stands);
     let state = stands.borrow().1.clone();
-    if state.is_null() {
-        return;
-    }
-    let told = app
-        .runtime
-        .block_on(app.calls.share_ask("state", &state, TAPS_MAX));
-    if let Err(e) = told {
-        crate::log::log(format_args!("share: the engine was not told: {e}"));
+    if !state.is_null() {
+        app.engine("state", &state, TAPS_MAX);
     }
 }
 
@@ -664,6 +686,14 @@ fn start(
     app.desk.inbox().clear();
     app.ended.borrow_mut().take();
     let before = manager.status();
+    // The engine lets go of the share that is about to be replaced: the question it holds open for taps ends, and takes
+    // nothing of the next share.
+    if before.is_some() && manager.authorized_relay().is_ok() {
+        app.shares.set(app.shares.get() + 1);
+        let none = state_of(None, &[]);
+        stands.send_replace((app.shares.get(), none.clone()));
+        app.engine("state", &none, TAPS_MAX);
+    }
     let started = manager.start(access);
     // A start replaces a running share, and ends it even when it then fails.
     let now = manager.status();
@@ -677,6 +707,8 @@ fn start(
     }
     match started {
         Ok(share) => {
+            *app.embedded.borrow_mut() = (share.relay_source == "embedded")
+                .then(|| serving_base(&app.asker).unwrap_or_default());
             (*app.room.borrow_mut()).clone_from(&share.room_id);
             app.audit("share_started", &audited(&share));
             tell_now(app, manager, stands);
@@ -700,7 +732,11 @@ fn handle(app: &Inner, manager: &CollabManager, stands: &watch::Sender<Stands>, 
         } => {
             *app.favorites.borrow_mut() = favorites;
             let access = if edit { Access::Edit } else { Access::View };
-            let _ = done.send(start(app, manager, stands, access));
+            let started = start(app, manager, stands, access);
+            if unheard(&done, started) {
+                stop(app, manager);
+                tell_now(app, manager, stands);
+            }
         }
         Cmd::Stop(done) => {
             stop(app, manager);
@@ -744,6 +780,17 @@ fn handle(app: &Inner, manager: &CollabManager, stands: &watch::Sender<Stands>, 
         Cmd::ClearEnded => {
             app.ended.borrow_mut().take();
         }
+        Cmd::Serving(share, served) => {
+            app.looking.set(false);
+            let own = app.embedded.borrow().clone();
+            // Only a definite answer ends a share: an engine that is silent may still serve it.
+            if share == app.shares.get()
+                && let (Some(own), Some(served)) = (own, served)
+                && !matches!(&served, Served::At(at) if *at == own)
+            {
+                manager.relay_gone("this device no longer serves the relay of the share");
+            }
+        }
         Cmd::Taps(share, taps) => {
             if share != app.shares.get() {
                 return;
@@ -760,5 +807,25 @@ fn handle(app: &Inner, manager: &CollabManager, stands: &watch::Sender<Stands>, 
                 }
             }
         }
+    }
+}
+
+/// Answers a start. True when a share came up that nobody waits for any more: the window was told it failed, so it ends.
+fn unheard(done: &SyncSender<Result<Value, String>>, started: Result<Value, String>) -> bool {
+    let up = started.is_ok();
+    done.send(started).is_err() && up
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_share_nobody_waits_for_is_to_be_stopped() {
+        let (done, answered) = sync_channel(1);
+        assert!(!unheard(&done, Ok(Value::Null)));
+        drop(answered);
+        assert!(unheard(&done, Ok(Value::Null)));
+        assert!(!unheard(&done, Err("no".to_owned())));
     }
 }

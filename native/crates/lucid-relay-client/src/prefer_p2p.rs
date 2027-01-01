@@ -5,7 +5,7 @@
 //! while it is up, and over the relay otherwise. It starts on the relay and each frame goes out once, on the path
 //! current at that moment.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
 use crate::frames::Frame;
@@ -46,6 +46,7 @@ struct Inner {
     generation: Cell<u32>,
     target_peer: u32,
     relay_send: RelaySend,
+    room_lost: OnceCell<Box<dyn Fn() -> bool>>,
     mode: Cell<Mode>,
     closed: Cell<bool>,
     open_due: Cell<bool>,
@@ -107,6 +108,7 @@ impl PreferP2PTransport {
                 generation: Cell::new(0),
                 target_peer,
                 relay_send: Box::new(relay_send),
+                room_lost: OnceCell::new(),
                 mode: Cell::new(Mode::Relay),
                 closed: Cell::new(false),
                 open_due: Cell::new(false),
@@ -116,6 +118,16 @@ impl PreferP2PTransport {
                 on_mode: RefCell::new(None),
             }),
         }
+    }
+
+    /// How the transport learns what [`Self::room_lost`] answers.
+    pub(crate) fn set_room_lost(&self, ask: impl Fn() -> bool + 'static) {
+        let _ = self.inner.room_lost.set(Box::new(ask));
+    }
+
+    /// Whether the relay connection says that the room was lost.
+    pub(crate) fn room_lost(&self) -> bool {
+        self.inner.room_lost.get().is_some_and(|ask| ask())
     }
 
     /// Sets the handler fired once the transport is usable.

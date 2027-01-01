@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use hyper::StatusCode;
 use lucid_relay_client::crypto::RoomKey;
 use lucid_relay_client::frames::{HostFrame, Participant, Welcome};
-use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestStartOpts};
+use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestPhase, GuestStartOpts};
 use lucid_relay_client::link::{ParsedShareLink, parse_share_link};
 use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions};
 use lucid_relay_client::relay_policy::{RelayPolicy, RelayUrl};
@@ -103,7 +103,13 @@ impl ShareGuest {
     }
 
     fn join(&self, body: &Value) -> Outcome {
-        let Ok(link) = parse_share_link(&js_string(body.get("link"))) else {
+        // The room id goes into the address that is dialed: only what a room id is made of.
+        let plain = |id: &str| {
+            id.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        };
+        let parsed = parse_share_link(&js_string(body.get("link")));
+        let Some(link) = parsed.ok().filter(|link| plain(&link.room_id)) else {
             return failed("that invite link is malformed");
         };
         let values = match self.link.values() {
@@ -124,7 +130,6 @@ impl ShareGuest {
             Ok(url) => url,
             Err(why) => return failed(&why),
         };
-        self.leave();
         let (lines, feed) = feed();
         let (ask, asked) = channel();
         let share = Share {
@@ -140,7 +145,11 @@ impl ShareGuest {
         if let Err(e) = thread.spawn(move || share.run(&asked)) {
             return Outcome::failed(&e);
         }
-        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(ask);
+        // One step, so that of two joins at once one ends and the one that goes on can be left.
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(before) = current.replace(ask) {
+            let _ = before.send(Ask::Leave);
+        }
         Outcome::Stream(feed)
     }
 }
@@ -263,6 +272,16 @@ impl GuestHooks for Hooks {
         self.0.emit(&json!({ "kind": "error", "message": message }));
     }
 
+    fn reconnecting(&self, note: &str) {
+        self.0
+            .emit(&json!({ "kind": "notice", "message": note, "redialing": true }));
+    }
+
+    fn watching_only(&self, note: &str) {
+        self.0
+            .emit(&json!({ "kind": "notice", "message": note, "redialing": false }));
+    }
+
     fn end(&self, reason: &str) {
         self.0.emit(&json!({ "kind": "end", "reason": reason }));
         self.0.over.set(true);
@@ -282,11 +301,11 @@ impl Share {
             return;
         };
         let ask = Mutex::new(self.ask);
-        let wake: socket::Wake = Arc::new(move || {
+        let bell = socket::Bell::new(move || {
             let ask = ask.lock().unwrap_or_else(PoisonError::into_inner);
             let _ = ask.send(Ask::Wake);
         });
-        let sockets = socket::factory(self.runtime, wake);
+        let sockets = socket::factory(self.runtime, Arc::clone(&bell));
         let socket = CollabSocket::new(CollabSocketOptions::new(self.url, key, sockets));
         let opts = GuestStartOpts {
             name: self.name,
@@ -294,33 +313,42 @@ impl Share {
         };
         let guest = CollabGuest::new(socket.clone(), opts, Rc::new(Hooks(Rc::clone(&window))));
         guest.start();
+        // What the window asks for now. While there is no live session nothing is sent, and the answer is dropped, which
+        // the route reads as not connected.
+        let send = |answer: SyncSender<bool>, write: &dyn Fn() -> bool| {
+            if guest.phase() == GuestPhase::Live {
+                let _ = answer.send(write());
+            }
+        };
+        let handle = |ask: Ask| match ask {
+            Ask::Wake => {}
+            Ask::Prompt(text, images, answer) => {
+                send(answer, &|| guest.send_prompt(&text, &images, None, None));
+            }
+            Ask::Abort(answer) => send(answer, &|| guest.abort()),
+            Ask::Model(value, answer) => send(answer, &|| guest.set_model(&value)),
+            Ask::Workspace(id, answer) => send(answer, &|| guest.set_workspace(&id)),
+            Ask::Leave => guest.leave("you left the session"),
+        };
         while !window.over.get() {
             match asked.recv_timeout(TICK) {
-                Ok(Ask::Wake) | Err(RecvTimeoutError::Timeout) => {}
-                Ok(Ask::Prompt(text, images, answer)) => {
-                    let _ = answer.send(guest.send_prompt(&text, &images, None, None));
-                }
-                Ok(Ask::Abort(answer)) => {
-                    let _ = answer.send(guest.abort());
-                }
-                Ok(Ask::Model(value, answer)) => {
-                    let _ = answer.send(guest.set_model(&value));
-                }
-                Ok(Ask::Workspace(id, answer)) => {
-                    let _ = answer.send(guest.set_workspace(&id));
-                }
-                Ok(Ask::Leave) | Err(RecvTimeoutError::Disconnected) => {
-                    guest.leave("you left the session");
-                }
+                // All that waits is done before the socket is read again.
+                Ok(ask) => std::iter::once(ask)
+                    .chain(asked.try_iter())
+                    .for_each(handle),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => guest.leave("you left the session"),
             }
-            // The group went to the other engine.
-            if !self.owners.borrow().is_ours(GROUP) {
+            // The group went to the other engine, or the window closed its stream.
+            if !self.owners.borrow().is_ours(GROUP) || window.lines.closed() {
                 guest.leave("you left the session");
             }
+            bell.answer();
             socket.pump();
             if window.said.get().elapsed() >= QUIET {
                 window.emit(&json!({ "type": "ping" }));
             }
         }
+        socket.close();
     }
 }
