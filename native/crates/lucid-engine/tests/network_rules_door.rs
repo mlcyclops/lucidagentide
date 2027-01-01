@@ -9,7 +9,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use common::{Conn, Door, Folder, bun_at, door_with, up};
+use common::{Conn, Door, Folder, bun_at, door_with, in_json, up};
 use lucid_engine::network_rules::NetworkRules;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
@@ -179,10 +179,7 @@ async fn every_step_answers_and_writes_as_typescript_does() {
         if !made.is_empty() {
             got = got.replace(&made, "made");
         }
-        got = got.replace(
-            mine.0.to_str().expect("text"),
-            theirs.0.to_str().expect("text"),
-        );
+        got = got.replace(&in_json(&mine.0), &in_json(&theirs.0));
         let got: Value = serde_json::from_str(&got).expect("JSON");
         assert_eq!(got, expected[i], "step {i}: {step}");
     }

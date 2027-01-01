@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use common::{Conn, Door, Folder, bun_at, door_with, repo, up};
+use common::{Conn, Door, Folder, bun_at, door_with, in_json, repo, up};
 use lucid_engine::editor::Editor;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
@@ -112,20 +112,17 @@ async fn every_step_answers_and_writes_as_typescript_does() {
     ];
     let expected = bun_at(&theirs.0, TYPESCRIPT, &json!({ "steps": steps }));
     let door = front(&mine.0, environment()).await;
-    let home = mine.0.to_str().expect("text");
+    // The folders as they stand in a JSON text, where Windows has its separators twice.
+    let (home, other) = (in_json(&mine.0), in_json(&theirs.0));
     for (i, step) in steps.iter().enumerate() {
         let path = step["path"].as_str().expect("a path");
-        let body = step["body"].to_string().replace("$HOME", home);
+        let body = step["body"].to_string().replace("$HOME", &home);
         let (status, body) = send(&door, path, TOKEN, &body).await;
         assert_eq!(status, 200, "step {i}");
         let body = String::from_utf8(body).expect("text");
-        let mut got: Value = serde_json::from_str(&body.replace(home, "$HOME")).expect("JSON");
-        let mut want: Value = serde_json::from_str(
-            &expected[i]
-                .to_string()
-                .replace(theirs.0.to_str().expect("text"), "$HOME"),
-        )
-        .expect("JSON");
+        let mut got: Value = serde_json::from_str(&body.replace(&home, "$HOME")).expect("JSON");
+        let mut want: Value =
+            serde_json::from_str(&expected[i].to_string().replace(&other, "$HOME")).expect("JSON");
         for side in [&mut got, &mut want] {
             if let Some(mtime) = side["data"].get_mut("mtime") {
                 assert!(mtime.is_number(), "step {i}");
@@ -267,6 +264,7 @@ async fn a_save_without_a_scanner_is_refused() {
     assert!(!home.0.join("a.txt").exists());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_pipe_is_no_file_and_holds_nothing_up() {
     let home = Folder::new();

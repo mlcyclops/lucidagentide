@@ -498,6 +498,12 @@ pub(crate) async fn door_to(engine: SocketAddr) -> Door {
     door(up(engine), OwnerTable::embedded(), Limits::default()).await
 }
 
+/// `folder` as it stands inside a JSON text.
+pub(crate) fn in_json(folder: &std::path::Path) -> String {
+    let quoted = serde_json::json!(folder).to_string();
+    quoted.trim_matches('"').to_owned()
+}
+
 /// The repository root.
 pub(crate) fn repo() -> std::path::PathBuf {
     // Not `canonicalize`: on Windows that gives a form that bun does not take as a folder.
