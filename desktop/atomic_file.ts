@@ -59,7 +59,8 @@ function linkTarget(path: string): string {
 /** Replace the content of a user's file, or make it. The new content is written beside the file and renamed onto it,
  *  so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
  *  `unchanged` is asked directly before the file changes; false writes nothing and returns false. Throws as a plain
- *  write would (no such right, a folder, no space). */
+ *  write would (no such right, a folder, no space). A file that cannot be replaced is written where it is: one whose
+ *  folder takes no new file, and on Windows one that another program holds open. */
 export function replaceFile(path: string, data: string | Uint8Array, unchanged: () => boolean = () => true): boolean {
   const target = linkTarget(path);
   let old: Stats | undefined;
@@ -67,9 +68,16 @@ export function replaceFile(path: string, data: string | Uint8Array, unchanged: 
   // A file the user may not write stays as it is: a rename would replace it all the same.
   if (old) closeSync(openSync(target, "r+"));
   const tmp = join(dirname(target), `.${basename(target).slice(0, 64)}.${crypto.randomUUID().slice(0, 8)}.tmp`);
+  const refused = (e: unknown): boolean => !!old && ["EACCES", "EPERM", "EBUSY"].includes(errCode(e) ?? "");
   let beside = false;
   try {
-    const fd = openSync(tmp, "wx", old ? 0o600 : 0o666);
+    let fd: number;
+    try { fd = openSync(tmp, "wx", old ? 0o600 : 0o666); } catch (e) {
+      if (!refused(e)) throw e;
+      if (!unchanged()) return false;
+      writeFileSync(target, data);
+      return true;
+    }
     beside = true;
     let owned = true;
     try {
@@ -84,7 +92,11 @@ export function replaceFile(path: string, data: string | Uint8Array, unchanged: 
     if (!unchanged()) { unlinkSync(tmp); return false; }
     // Another user's file that cannot be given back to them is written where it is, and stays theirs.
     if (!owned) { writeFileSync(target, data); unlinkSync(tmp); return true; }
-    withRetry(() => renameSync(tmp, target));
+    try { withRetry(() => renameSync(tmp, target)); } catch (e) {
+      if (!refused(e)) throw e;
+      writeFileSync(target, data);
+      unlinkSync(tmp);
+    }
     return true;
   } catch (e) {
     if (beside) { try { unlinkSync(tmp); } catch { /* already renamed */ } }

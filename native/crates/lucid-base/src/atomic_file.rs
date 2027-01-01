@@ -200,6 +200,9 @@ fn keep_owner(_: &File, _: &std::fs::Metadata) -> io::Result<bool> {
 /// so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
 /// `unchanged` is asked directly before the file changes; `false` writes nothing and gives `false`.
 ///
+/// A file that cannot be replaced is written where it is: one whose folder takes no new file, and on Windows one that
+/// another program holds open.
+///
 /// # Errors
 ///
 /// As a plain write: no such right, a folder, no space.
@@ -237,7 +240,13 @@ pub fn replace_file(
         &mut options,
         if old.is_some() { 0o600 } else { 0o666 },
     );
-    let mut file = options.open(&tmp)?;
+    let mut file = match options.open(&tmp) {
+        Ok(file) => file,
+        Err(e) if old.is_some() && e.kind() == io::ErrorKind::PermissionDenied => {
+            return write_in_place(&target, data, unchanged);
+        }
+        Err(e) => return Err(e),
+    };
     let result = (|| {
         file.write_all(data)?;
         let owned = match &old {
@@ -254,16 +263,38 @@ pub fn replace_file(
             return Ok(false);
         }
         // Another user's file that cannot be given back to them is written where it is, and stays theirs.
-        if owned {
-            with_retry(|| std::fs::rename(&tmp, &target))?;
-        } else {
+        if !owned {
             std::fs::write(&target, data)?;
+            return Ok(true);
         }
-        Ok(true)
+        match with_retry(|| std::fs::rename(&tmp, &target)) {
+            Err(e) if old.is_some() && held(&e) => {
+                std::fs::write(&target, data)?;
+                Ok(true)
+            }
+            renamed => renamed.map(|()| true),
+        }
     })();
     // Nothing is there after a rename.
     let _ = std::fs::remove_file(&tmp);
     result
+}
+
+fn write_in_place(
+    target: &Path,
+    data: &[u8],
+    unchanged: impl FnOnce() -> bool,
+) -> io::Result<bool> {
+    if !unchanged() {
+        return Ok(false);
+    }
+    std::fs::write(target, data)?;
+    Ok(true)
+}
+
+/// Whether a rename failed because of who holds or may change the file.
+fn held(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied || matches!(err_code(e), Some("EBUSY" | "EPERM"))
 }
 
 /// How many names the file at `path` has.
@@ -303,6 +334,46 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).expect("new"), "three");
         assert_eq!(std::fs::read_dir(&dir).expect("listed").count(), 1);
         replace_file(&dir, b"x", || true).expect_err("a folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A program that opens a file without leave to delete or rename it, as many on Windows do.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_is_written_where_it_is() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!("lucid-replace-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").expect("made");
+        // FILE_SHARE_READ and FILE_SHARE_WRITE.
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&file)
+            .expect("held");
+        assert!(replace_file(&file, b"two", || true).expect("saved"));
+        assert_eq!(std::fs::read_to_string(&file).expect("new"), "two");
+        assert_eq!(std::fs::read_dir(&dir).expect("listed").count(), 1);
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_a_folder_that_takes_no_new_one_is_still_saved() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!("lucid-replace-ro-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").expect("made");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("set");
+        assert!(replace_file(&file, b"two", || true).expect("saved"));
+        assert!(!replace_file(&file, b"three", || false).expect("asked"));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("set");
+        assert_eq!(std::fs::read_to_string(&file).expect("new"), "two");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

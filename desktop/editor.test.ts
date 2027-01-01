@@ -158,6 +158,17 @@ describe("what a save leaves on disk", () => {
     expect(readFileSync(file, "utf8")).toBe("two\n");
     expect(readdirSync(dir).sort()).toEqual(["link.sh", "run.sh"]);
   });
+  test.skipIf(process.platform === "win32")("a file in a folder that takes no new one is still saved", async () => {
+    const dir = join(root, "closed"); mkdirSync(dir);
+    const p = join(dir, "a.txt"); writeFileSync(p, "one\n");
+    chmodSync(dir, 0o555);
+    try {
+      expect((await saveEditorFile({ path: p, content: "two\n", baseSha: sha256("one\n") }, { scanner: cleanScanner })).ok).toBe(true);
+      expect(readFileSync(p, "utf8")).toBe("two\n");
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  });
   test("a change made while the save is scanned is kept", async () => {
     const p = join(root, "meanwhile.ts"); writeFileSync(p, "one\n");
     const writes = fake(() => { writeFileSync(p, "theirs\n"); return []; });
