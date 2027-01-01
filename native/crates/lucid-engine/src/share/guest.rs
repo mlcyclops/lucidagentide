@@ -154,6 +154,20 @@ impl ShareGuest {
     }
 }
 
+/// What the window reads while the link is dialed again. The socket's reason is named only when it says more than
+/// that the connection is lost, and never with its close code.
+fn redial_notice(reason: &str) -> String {
+    let why = reason
+        .rsplit_once(" (code ")
+        .map_or(reason, |(why, _)| why)
+        .trim();
+    if why.is_empty() || why.starts_with("connection lost") {
+        "Connection lost. Trying again.".to_owned()
+    } else {
+        format!("Connection lost ({why}). Trying again.")
+    }
+}
+
 /// `{ ok: false, error }` of `json()`.
 fn failed(error: &str) -> Outcome {
     Outcome::json(&json!({ "ok": false, "error": error }))
@@ -272,9 +286,10 @@ impl GuestHooks for Hooks {
         self.0.emit(&json!({ "kind": "error", "message": message }));
     }
 
-    fn reconnecting(&self, note: &str) {
+    fn reconnecting(&self, reason: &str) {
+        let message = redial_notice(reason);
         self.0
-            .emit(&json!({ "kind": "notice", "message": note, "redialing": true }));
+            .emit(&json!({ "kind": "notice", "message": message, "redialing": true }));
     }
 
     fn watching_only(&self, note: &str) {
@@ -350,5 +365,29 @@ impl Share {
             }
         }
         socket.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redial_notice;
+
+    #[test]
+    fn a_redial_is_told_once_and_without_a_code() {
+        for lost in [
+            "connection lost (code 1006)",
+            "connection lost, replacement closed before ready (code 1006)",
+            "",
+        ] {
+            assert_eq!(
+                redial_notice(lost),
+                "Connection lost. Trying again.",
+                "{lost}"
+            );
+        }
+        assert_eq!(
+            redial_notice("relay restarting"),
+            "Connection lost (relay restarting). Trying again."
+        );
     }
 }

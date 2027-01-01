@@ -306,7 +306,8 @@ await L.run(async () => {
   const mine3 = await watch(lost.fullLink);
   await until("the welcome", async () => mine3.lines.find((l) => l.kind === "welcome"));
   third.stop();
-  await until("the window to hear of the redial", async () => mine3.lines.find((l) => l.kind === "notice" && l.redialing === true));
+  const redial = await until("the window to hear of the redial", async () => mine3.lines.find((l) => l.kind === "notice" && l.redialing === true));
+  check("it says once that the link is lost, without a close code", /^Connection lost( \((?!connection lost|code )[^()]*\))?\. Trying again\.$/.test(String(redial.message)), redial);
   const unsent = await post("/api/collab/guest-prompt", { text: "into the void" });
   check("nothing is said to be sent", !unsent.ok && unsent.error === "you are not connected to a shared session", unsent);
   await post("/api/collab/leave");

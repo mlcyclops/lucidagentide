@@ -179,8 +179,8 @@ pub trait GuestHooks {
     fn user_turn(&self, _text: &str, _from: &str, _seq: Option<u64>) {}
     /// Anything in [`CollabGuest::view`] may have changed.
     fn view_changed(&self) {}
-    /// The link dropped and is being dialed again.
-    fn reconnecting(&self, _note: &str) {}
+    /// The link dropped and is being dialed again. `reason` is the socket's own, without the view note's wording.
+    fn reconnecting(&self, _reason: &str) {}
     /// The room was closed and opened again, so the join goes on watching only: the link's write token is not sent to
     /// whoever holds the room now.
     fn watching_only(&self, _note: &str) {}
@@ -878,9 +878,9 @@ impl CollabGuest {
             let mut s = self.inner.state.borrow_mut();
             s.view.phase = GuestPhase::Reconnecting;
             s.retrying = true;
-            s.view.note = Some(note.clone());
+            s.view.note = Some(note);
         }
-        self.inner.hooks.reconnecting(&note);
+        self.inner.hooks.reconnecting(reason);
         self.inner.hooks.view_changed();
     }
 
