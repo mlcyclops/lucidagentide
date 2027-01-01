@@ -2028,6 +2028,45 @@ async fn owners_that_never_worked_give_way_to_the_table_and_the_user_is_told() {
     program.kill().await.expect("it can be killed");
 }
 
+/// Where this program would start no agent, because the only sandbox program is one that others could have put there, the
+/// chat stays with the TypeScript engine, whatever the owners say.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_chat_that_would_not_start_here_is_not_taken() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let data = Folder::new();
+    let (owners, bin) = (data.0.join("owners.json"), data.0.join("bin"));
+    std::fs::write(&owners, r#"{ "chat": "rust" }"#).expect("written");
+    std::fs::create_dir(&bin).expect("made");
+    let said = async || {
+        // Without a line on its input it ends before it starts an engine.
+        let ran = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
+            .args(["--port", &common::free_port().to_string(), "--owners"])
+            .arg(&owners)
+            .arg("--engine-folder")
+            .arg(&data.0)
+            .args(["--", "/nowhere/engine"])
+            .env("LUCID_ENGINE_HANDOFF", "stdin")
+            .env("LUCID_DATA_ROOT", &data.0)
+            .env("HOME", &data.0)
+            .env("PATH", &bin)
+            .stdin(Stdio::null())
+            .output();
+        let ran = soon("its end", ran).await.expect("it runs");
+        String::from_utf8_lossy(&ran.stderr).into_owned()
+    };
+    let kept = "the TypeScript engine keeps the chat";
+    let log = said().await;
+    assert!(!log.contains(kept), "no sandbox at all is no refusal: {log}");
+
+    let bwrap = bin.join("bwrap");
+    std::fs::write(&bwrap, "#!/bin/sh\n").expect("written");
+    std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o777)).expect("changed");
+    let log = said().await;
+    assert!(log.contains(kept), "{log}");
+}
+
 const TOKEN: &str = "internal-token-of-this-start-0123";
 
 /// A supervised engine in this process.

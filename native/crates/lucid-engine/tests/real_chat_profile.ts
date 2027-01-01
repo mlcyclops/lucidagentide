@@ -83,7 +83,7 @@ const parts = [["home", L.home], ["data", L.data]] as const;
 function back(): void {
   for (const [name, folder] of parts) {
     rmSync(folder, { recursive: true, force: true });
-    cpSync(join(copy, name), folder, { recursive: true, verbatimSymlinks: true, filter: (from) => !from.endsWith(".sock") });
+    cpSync(join(copy, name), folder, { recursive: true, verbatimSymlinks: true, filter: (from) => !from.endsWith(".sock") && !from.endsWith(".lock") });
   }
 }
 
@@ -102,7 +102,7 @@ await L.run(async () => {
   await end(old);
   await running;
   mkdirSync(copy);
-  for (const [name, folder] of parts) cpSync(folder, join(copy, name), { recursive: true, verbatimSymlinks: true, filter: (from) => !from.endsWith(".sock") });
+  for (const [name, folder] of parts) cpSync(folder, join(copy, name), { recursive: true, verbatimSymlinks: true, filter: (from) => !from.endsWith(".sock") && !from.endsWith(".lock") });
 
   const all: Partial<Record<Owner, Record<string, unknown>>> = {};
   for (const owner of ["typescript", "rust"] satisfies Owner[]) {

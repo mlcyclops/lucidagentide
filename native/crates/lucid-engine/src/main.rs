@@ -39,6 +39,7 @@ use std::time::Duration;
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::repo_root::resolved_repo;
+use lucid_cli::sandbox::can_start;
 use lucid_engine::agents::AgentBuilder;
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
@@ -158,18 +159,37 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     })
 }
 
+/// `table`, in which the TypeScript engine keeps the chat when this program would start no agent on this computer: it
+/// runs no sandbox program that somebody else could have put there.
+fn with_a_chat_that_starts(table: OwnerTable) -> OwnerTable {
+    if !table.is_ours("chat") {
+        return table;
+    }
+    let home = std::env::home_dir().unwrap_or_default();
+    let home = home.to_string_lossy();
+    // The workspace is not known yet. A start looks again, with it.
+    let Err(why) = can_start(&home, &home) else {
+        return table;
+    };
+    log(format_args!(
+        "the TypeScript engine keeps the chat, which would not start here: {why}"
+    ));
+    table.with_owners(r#"{ "chat": "typescript" }"#).unwrap_or(table)
+}
+
 /// The table this program was built with and the owners in `file`. A file that is named and cannot be used stops the
 /// program: nobody may guess who writes a file.
 fn owner_table(file: Option<&Path>) -> Result<OwnerTable, String> {
     let table = OwnerTable::embedded();
     let Some(file) = file else {
-        return Ok(table);
+        return Ok(with_a_chat_that_starts(table));
     };
     let place = file.display();
     let text = std::fs::read_to_string(file)
         .map_err(|e| format!("the owners in {place} cannot be read: {e}"))?;
     table
         .with_owners(&text)
+        .map(with_a_chat_that_starts)
         .map_err(|e| format!("the owners in {place} cannot be used: {e}"))
 }
 

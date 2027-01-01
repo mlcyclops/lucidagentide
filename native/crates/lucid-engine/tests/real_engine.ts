@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { handoffLine } from "../../../../desktop/engine_handoff.ts";
 import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
+import { withoutSandbox } from "./real_common.ts";
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const BINARY = process.argv[2];
@@ -62,13 +63,11 @@ const [data, home, ws, bin] = ["data", "home", "ws", "bin"].map((d) => { const p
 const settings = join(data, "gui.json");
 writeFileSync(settings, JSON.stringify({ workspace: ws }));
 const omp = buildFakeOmp(join(root, "shim"), REPO, `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify(process.env));`);
-// A stand-in for bwrap: the fake agent needs this checkout and bun.
-writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 const env: Record<string, string> = {};
 for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
 Object.assign(env, isolatedHome(home), {
   LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
-  LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
+  LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), withoutSandbox(env.PATH ?? "", join(root, "links"))].join(delimiter),
   ...(process.env.LUCID_HOLDER_BIN ? { LUCID_HOLDER_BIN: process.env.LUCID_HOLDER_BIN } : {}),
 });
 

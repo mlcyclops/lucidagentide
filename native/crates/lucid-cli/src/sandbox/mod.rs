@@ -483,6 +483,20 @@ pub fn live_resolution(home: &str, workspace: &str) -> BackendResolution {
     })
 }
 
+/// Whether a start here would be decided as the TypeScript decides it: contained, or not contained and said so. On
+/// Windows no container is tried for it, which takes seconds.
+///
+/// # Errors
+/// Why this program would refuse a start here ([`live_resolution`]).
+pub fn can_start(home: &str, workspace: &str) -> Result<(), String> {
+    let resolution = if cfg!(windows) {
+        windows_host::resolution_untried(home, workspace)
+    } else {
+        live_resolution(home, workspace)
+    };
+    resolution.map(drop)
+}
+
 /// The line that says a start is not contained (`sandboxDisclosure`): the same bytes for every caller.
 pub fn sandbox_disclosure(platform: &str) -> String {
     format!(

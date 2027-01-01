@@ -330,6 +330,9 @@ impl Launcher {
         let home = self.config.home.to_string_lossy();
         let workspace = text(&now.workspace)?;
         let mut resolution = live_resolution(&home, &workspace);
+        if let Err(why) = &resolution {
+            return Err(format!("The agent was not started: {why}"));
+        }
         let prepared = self
             .runtime
             .block_on(self.calls.prepare_agent(&now.workspace))

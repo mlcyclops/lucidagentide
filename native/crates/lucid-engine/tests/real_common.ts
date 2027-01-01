@@ -5,7 +5,7 @@
 // the house fake agent, and front doors on it before the REAL engine (desktop/dev.ts).
 
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -38,6 +38,19 @@ export function asPackage(root: string): string {
   renameSync(shim, join(dist, "cli.js"));
   symlinkSync(join(dist, "cli.js"), shim);
   return join(root, "trace");
+}
+
+/** PATH without bubblewrap, for an agent that needs this checkout and bun: on Linux one folder of links to all of
+ *  `path` but that. */
+export function withoutSandbox(path: string, links: string): string {
+  if (process.platform !== "linux") return path;
+  mkdirSync(links);
+  for (const dir of path.split(delimiter)) {
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch { /* named on PATH and not there */ }
+    for (const name of names) if (name !== "bwrap") try { symlinkSync(join(dir, name), join(links, name)); } catch { /* an earlier folder has it */ }
+  }
+  return links;
 }
 
 /** A keyring of the system in `root`, kept in files. */
@@ -91,10 +104,7 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
   const settings = join(data, prelude === "real omp" ? "lucid-gui.json" : "gui.json");
   writeFileSync(settings, JSON.stringify({ workspace: ws }));
   let omp = join(REPO, "node_modules", ".bin", WINDOWS ? "omp.exe" : "omp");
-  if (prelude !== "real omp") {
-    omp = buildFakeOmp(join(root, "shim"), REPO, prelude(root));
-    writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // the fake agent needs this checkout and bun
-  }
+  if (prelude !== "real omp") omp = buildFakeOmp(join(root, "shim"), REPO, prelude(root));
   // The gate of the real omp keeps its database in the checkout; real_usage.ts runs only without one.
   const database = (): string[] => [...new Bun.Glob("agent_obs.duckdb*").scanSync(REPO)];
   const users = database().length > 0;
@@ -103,7 +113,7 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
   if (WINDOWS) mkdirSync(env.LOCALAPPDATA = join(home, "AppData", "Local"), { recursive: true });
   Object.assign(env, isolatedHome(home), {
     LUCID_DATA_ROOT: data, ...(prelude === "real omp" ? {} : { LUCID_GUI_SETTINGS_FILE: settings }), LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
-    LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
+    LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), prelude === "real omp" ? env.PATH : withoutSandbox(env.PATH ?? "", join(root, "links"))].join(delimiter),
   });
   const doors: Door[] = [];
   const logs: string[] = [];

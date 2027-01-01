@@ -234,6 +234,26 @@ fn find_helper(
 
 /// The container of a session of this machine in `workspace`.
 pub(super) fn resolution(home: &str, workspace: &str) -> BackendResolution {
+    let cmd = cmd_exe(&process_env());
+    resolution_by(
+        home,
+        workspace,
+        &|mxc| mxc::round_trip(mxc, &cmd),
+        &|helper| appcontainer::probe(helper, &cmd),
+    )
+}
+
+/// [`resolution`] with every container that is there taken for one that works: nothing is started to try it.
+pub(super) fn resolution_untried(home: &str, workspace: &str) -> BackendResolution {
+    resolution_by(home, workspace, &|_| Ok(()), &|_| true)
+}
+
+fn resolution_by(
+    home: &str,
+    workspace: &str,
+    mxc_works: &dyn Fn(&Mxc) -> Result<(), String>,
+    helper_works: &dyn Fn(&str) -> bool,
+) -> BackendResolution {
     let env = process_env();
     let repo = repo_root()?;
     let data_root = engine_root_on_disk(&env, home);
@@ -270,13 +290,7 @@ pub(super) fn resolution(home: &str, workspace: &str) -> BackendResolution {
     } else {
         Requirement::None
     };
-    let cmd = cmd_exe(&env);
-    resolve(
-        &found,
-        &|mxc| mxc::round_trip(mxc, &cmd),
-        &|helper| appcontainer::probe(helper, &cmd),
-        required,
-    )
+    resolve(&found, mxc_works, helper_works, required)
 }
 
 /// The shell omp's settings `yml` name, by its real place (`pinnedShell`): `None` when no such file is there, or when it
