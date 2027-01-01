@@ -7379,3 +7379,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 shipped: P-CENTER.2: 13 more requests in the front door; an import, save or restore of an agent keeps a hand edit; the Rust window says why a file did not open; a token-only clone address sends the token as the password.
 stubbed: 369 requests still answered by the TypeScript engine; group personal is on feat/personal-engine.
 next: the route group personal in Rust.
+## Installers and updater, one pull request into staging
+- **shipped:** `feat/installers` (caa9b7b58) and `staging/rust-integration` merged into `feat/updater`; the installer test cleanup also resets the runner's temp folder permissions.
+- **stubbed:** nothing is published, signed with a real certificate or released; installs and updates by hand on Windows, macOS and from a real AppImage are untried.
+- **next:** the head opens one pull request into `staging/rust-integration`; `APP_VERSION` goes above 2.8.4 at release.
