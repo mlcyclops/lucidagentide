@@ -1372,7 +1372,7 @@ impl FrontDoor {
             Ok(reply(
                 StatusCode::OK,
                 "application/json",
-                answer.to_string().into(),
+                answer.to_string(),
             ))
         })))
     }
