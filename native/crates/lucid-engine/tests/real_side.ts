@@ -9,6 +9,7 @@
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 300 bun native/crates/lucid-engine/tests/real_side.ts BINARY'
 
+import { readdirSync, readFileSync } from "node:fs";
 import { asPackage, check, lucid, type Door } from "./real_common.ts";
 
 type Owner = "rust" | "typescript";
@@ -46,6 +47,24 @@ const REQUESTS: [string, string, string, unknown?][] = [
   ["a picture that is not there", "GET", "/api/image/edited?path=nothing.png"],
 ];
 
+/** The agent processes of this program's short questions: they alone have its data root. */
+function shortAnswerAgents(): string[] {
+  // A process that has ended has no command line any more.
+  const command = (pid: string) => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; } };
+  return readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && command(pid).includes("acp") && command(pid).some((arg) => arg.includes("/engine-side/")));
+}
+
+/** A change in the TypeScript engine that its own short-answer process does not outlive. */
+async function endsTheProcess(what: string, path: string, body?: unknown): Promise<void> {
+  await seen("POST", "/api/ask-lucid", { text: "Still there?" });
+  const before = shortAnswerAgents();
+  check(`${what}: a process is there before`, before.length > 0, before);
+  await seen("POST", path, body);
+  await seen("POST", "/api/ask-lucid", { text: "And now?" });
+  const after = shortAnswerAgents();
+  check(`${what}: the next question has a new process`, after.length > 0 && !after.some((pid) => before.includes(pid)), { before, after });
+}
+
 async function run(by: Owner): Promise<Map<string, Seen>> {
   const door: Door = await L.start(Object.fromEntries(GROUPS.map((g) => [g, by])));
   const out = new Map<string, Seen>();
@@ -68,6 +87,10 @@ async function run(by: Owner): Promise<Map<string, Seen>> {
     for (const path of ["/api/explain", "/api/ask-lucid", "/api/model/chosen"]) {
       const r = await fetch(`http://127.0.0.1:${L.port}${path}`, { method: "POST", body: "{}", signal: AbortSignal.timeout(60_000) });
       check(`${path} needs the token`, r.status === 401 || r.status === 403, r.status);
+    }
+    if (process.platform === "linux") {
+      await endsTheProcess("the agent is restarted", "/api/config/refresh");
+      await endsTheProcess("the chat's folder is about to change", "/api/agents/folder", { mode: "none" });
     }
   }
   await L.stop(door);

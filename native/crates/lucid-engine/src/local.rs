@@ -8,7 +8,7 @@
 use std::convert::Infallible;
 use std::fmt;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use crate::reports::{AskEngine, saved_names};
+use crate::side::Side;
 
 /// How long a group waits for an answer of the TypeScript engine.
 const ASK_WAIT: Duration = Duration::from_secs(10);
@@ -290,6 +291,12 @@ pub trait Local: Send + Sync + fmt::Debug {
 
     /// The answer. Blocks.
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome;
+
+    /// The process of this group that works in the chat's folder: it is held while the TypeScript engine moves that
+    /// folder.
+    fn works_in_folder(&self) -> Option<Arc<Side>> {
+        None
+    }
 }
 
 /// The body as `await req.json()` gives it, or the answer to one that is no JSON.

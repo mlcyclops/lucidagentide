@@ -343,6 +343,11 @@ impl Local for Assist {
         true
     }
 
+    /// `ask` shares the process.
+    fn works_in_folder(&self) -> Option<Arc<Side>> {
+        Some(Arc::clone(&self.side))
+    }
+
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome {
         let body = match body_json(body) {
             Ok(body) => body,

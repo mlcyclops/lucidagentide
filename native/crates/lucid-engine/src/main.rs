@@ -361,6 +361,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
             let choice = Arc::new(ModelChoice::new(Arc::clone(&own), served.clone()));
             let beside = side_process(&group, &told, Arc::clone(&own), calls.clone());
+            beside.follow(served.clone());
             _side = Some(StopSide(Arc::clone(&beside)));
             let mut locals = local_groups(
                 &group,

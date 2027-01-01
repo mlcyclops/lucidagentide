@@ -688,7 +688,32 @@ impl FrontDoor {
                 _ => {}
             }
         }
-        self.pass_on(request, &path, label, talk)
+        self.pass_folder_change(request, &path, label, talk)
+    }
+
+    /// Passes on what no group took. A change of an agent's folder can move the chat's: the process of the short questions works in that one,
+    /// and Windows will not rename a folder then: it is ended, and none starts, until the TypeScript engine is through
+    /// (`holdForFolderChange` does the same for its own).
+    fn pass_folder_change(
+        &self,
+        request: Request<Incoming>,
+        path: &str,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Started, Refusal> {
+        let moves = request.method() == Method::POST && path == "/api/agents/folder";
+        let side = moves
+            .then(|| self.locals.iter().find_map(|l| l.works_in_folder()))
+            .flatten();
+        let Some(side) = side else {
+            return self.pass_on(request, path, label, talk);
+        };
+        let delivery = self.delivery(label)?;
+        let request = self.outgoing(request, talk);
+        Ok(Started::Own(tokio::spawn(async move {
+            let _held = side.hold().await;
+            delivery.send(request).reply().await
+        })))
     }
 
     /// Passes a request on, once it has what it needs of the group `voice` where that is this program's.

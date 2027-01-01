@@ -11,7 +11,7 @@ mod host;
 
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
-use std::hash::Hasher;
+use std::hash::{Hash as _, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,7 @@ use lucid_models::short_answers::{Answer, Limits, Progress, Question, ShortAnswe
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::runtime::Handle;
+use tokio::sync::{oneshot, watch::Receiver};
 
 pub use ask::Ask;
 pub use assist::{Assist, Post, Transport};
@@ -30,6 +31,7 @@ use crate::SCAN_WAIT;
 use crate::internal::{GateDecision, GateKind, InternalCalls};
 use crate::local::Writer;
 use crate::log::log;
+use crate::owners::OwnerTable;
 use crate::settings::SettingsGroup;
 
 /// The models as the TypeScript engine has them (`checkerModelInfo()`), and the buddy's pick. Empty: none.
@@ -47,6 +49,19 @@ pub struct Models {
     pub newest: String,
     /// The mid-tier one of a buddy.
     pub buddy: String,
+    /// How often the TypeScript engine restarted its agent.
+    pub restarts: u64,
+}
+
+/// `seen` is the models of now; when they cannot be had the last ones count, so that a slow answer neither empties the
+/// list nor passes for a restart.
+fn kept(last: &Mutex<Models>, seen: Result<Models, String>) -> Models {
+    let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+    match seen {
+        Ok(models) => *last = models,
+        Err(why) => log(format_args!("side: the models are not known: {why}")),
+    }
+    last.clone()
 }
 
 /// One model omp offers.
@@ -72,6 +87,8 @@ struct Use {
 /// One process for the short questions of all groups.
 pub struct Side {
     shared: Arc<Shared>,
+    /// The models as the TypeScript engine had them last.
+    models: Mutex<Models>,
     short: ShortAnswers,
     used: Mutex<Use>,
     scanner: Scanner,
@@ -109,6 +126,7 @@ impl Side {
         );
         Arc::new(Self {
             shared,
+            models: Mutex::default(),
             short,
             used: Mutex::default(),
             scanner,
@@ -129,13 +147,10 @@ impl Side {
 
     /// The models of now, which the rule for the next question is made of. Blocks.
     pub fn models(&self) -> Models {
-        let models: Models = self
+        let seen = self
             .view("models", "")
-            .and_then(|view| serde_json::from_value(view).map_err(|e| e.to_string()))
-            .unwrap_or_else(|why| {
-                log(format_args!("side: the models are not known: {why}"));
-                Models::default()
-            });
+            .and_then(|view| serde_json::from_value(view).map_err(|e| e.to_string()));
+        let models = kept(&self.models, seen);
         let offered = models.options.iter().map(|o| o.value.clone()).collect();
         self.shared.offer(offered);
         models
@@ -232,10 +247,62 @@ impl Side {
         self.short.close();
     }
 
-    /// A process that was started before a change of the keys, the lock or the folder is ended first.
+    /// Ends the process and keeps a new one from starting until what is returned is dropped: a folder that is about to
+    /// be moved must have no process in it. A question asked meanwhile is not started.
+    pub async fn hold(self: Arc<Self>) -> Held {
+        let (ready, is_ready) = oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let side = Arc::clone(&self);
+        self.shared.runtime.spawn_blocking(move || {
+            let held = side.short.without_process(|| {
+                // Nothing waits for it once the request that asked is gone.
+                let _ = ready.send(());
+                // Returns when `Held` is dropped.
+                let _ = released.recv();
+            });
+            if held.is_none() {
+                log(format_args!(
+                    "side: the process may not have ended, so the folder may still be in use"
+                ));
+            }
+        });
+        // An error: the process could not be held, which the line above says.
+        let _ = is_ready.await;
+        Held { _release: release }
+    }
+
+    /// Ends the process when the program no longer answers a question with it.
+    pub fn follow(self: &Arc<Self>, mut owners: Receiver<OwnerTable>) {
+        let side = Arc::downgrade(self);
+        self.shared.runtime.spawn(async move {
+            while owners.changed().await.is_ok() {
+                let ours = {
+                    let owners = owners.borrow_and_update();
+                    owners.is_ours("ask") || owners.is_ours("assist")
+                };
+                let Some(side) = side.upgrade() else {
+                    return;
+                };
+                if !ours
+                    && tokio::task::spawn_blocking(move || side.short.restart())
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// A process that was started before a change of the keys, the lock, the folder or a restart is ended first.
     fn begin(self: &Arc<Self>) -> Busy<'_> {
         let mut seen = DefaultHasher::new();
         self.shared.stamp(&mut seen);
+        self.models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .restarts
+            .hash(&mut seen);
         let stamp = seen.finish().max(1);
         let mut used = self.used();
         if used.stamp != 0 && used.stamp != stamp {
@@ -264,6 +331,12 @@ impl Side {
             self.short.restart();
         }
     }
+}
+
+/// While it is there, no process starts: see [`Side::hold`].
+#[derive(Debug)]
+pub struct Held {
+    _release: std::sync::mpsc::Sender<()>,
 }
 
 /// One question is at the process.
@@ -315,5 +388,26 @@ impl Shared {
                 log(format_args!("side: a refusal is not in the audit: {e}"));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_that_cannot_be_had_leaves_the_last_one() {
+        let last = Mutex::default();
+        let listed = Models {
+            current: "anthropic/fake-1".to_owned(),
+            restarts: 2,
+            ..Models::default()
+        };
+        assert_eq!(kept(&last, Ok(listed)).restarts, 2);
+        let after = kept(&last, Err("it took too long".to_owned()));
+        assert_eq!(
+            (after.current.as_str(), after.restarts),
+            ("anthropic/fake-1", 2)
+        );
     }
 }

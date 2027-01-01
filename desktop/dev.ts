@@ -3378,7 +3378,7 @@ async function sideView(view: SideView, arg: string): Promise<unknown> {
     case "models": {
       await backend.listsThere();
       const info = backend.checkerModelInfo();
-      return { ...info, buddy: recommendBuddyModel(info.options, info.current)?.value ?? "" };
+      return { ...info, buddy: recommendBuddyModel(info.options, info.current)?.value ?? "", restarts: backend.restartCount };
     }
     case "status": return fleet.status();
     case "goal": return fleetGoal.snapshot();
