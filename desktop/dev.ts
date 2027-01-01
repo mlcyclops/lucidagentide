@@ -3393,6 +3393,12 @@ import { discoverRaw, skillNamesInUse } from "./skills_data.ts";
 import { emitCommandEvent } from "./user_commands.ts";
 /** The session of the Rust engine's chat that the recall block was read for. */
 let recalledFor = "";
+let recalled = Promise.resolve();
+/** Reads it once for each session, as /api/newSession does. */
+function recallFor(session: string): Promise<void> {
+  if (session !== recalledFor) { recalledFor = session; recalled = refreshRecall(); }
+  return recalled;
+}
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
@@ -3414,7 +3420,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     return { skills: await writeShoppingSkillsOverlay(workspace), env: { ...Object.fromEntries(links), ...(img ? { LUCID_IMG2THREEJS: img } : {}), ...masterSecretRequestEnv() }, mcpServers: mcpServersForAcp() };
   },
   chatPreamble: async (session, creator) => {
-    if (session !== recalledFor) { recalledFor = session; await refreshRecall(); } // as at /api/newSession
+    await recallFor(session);
     return backend.preambleFor(session, creator);
   },
   chatAsk: async (asked, model) => {
@@ -3430,7 +3436,11 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   chatEnded: (turn) => backend.turnEnded(turn),
   chatEvents: (session) => backend.outside.next(session),
   chatAnswer: (id, answer) => backend.outside.answer(id, answer),
-  chatSync: (state, done) => { if (!backend.elsewhere) throw new Error("this engine runs the chat itself"); return backend.elsewhere.next(state, done); },
+  chatSync: (state, done) => {
+    if (!backend.elsewhere) throw new Error("this engine runs the chat itself");
+    if (state.sessionId) void recallFor(state.sessionId); // the first message need not wait for it
+    return backend.elsewhere.next(state, done);
+  },
   sessionHeld: (id) => { const l = spokeHolding(id); return l && { laneId: l.laneId, name: l.name, status: l.status }; },
   chatNeeded: () => neededElsewhere() ?? backend.loopRuns(),
   chatFolders: (given) => {
