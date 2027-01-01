@@ -1049,12 +1049,13 @@ async fn a_clone_keeps_what_it_did_not_make_and_takes_no_login_from_an_address()
         "{error}"
     );
 
-    // A login in the address is sent as given, a plain user name alone is dropped, neither is kept.
+    // A login in the address is sent, a token alone as the password; a plain user name alone is dropped. None is kept.
     for (login, sent) in [
-        // "me:made-up-pass", "deploy-1:made@up" and "ghp_madeup1234:"
+        // "me:made-up-pass", "deploy-1:made@up" and "x-access-token:ghp_madeup1234"
         ("me:made-up-pass", Some("bWU6bWFkZS11cC1wYXNz")),
         ("deploy-1:made%40up", Some("ZGVwbG95LTE6bWFkZUB1cA==")),
-        ("ghp_madeup1234", Some("Z2hwX21hZGV1cDEyMzQ6")),
+        ("ghp_madeup1234", Some("eC1hY2Nlc3MtdG9rZW46Z2hwX21hZGV1cDEyMzQ=")),
+        ("glpat-madeup1234:", Some("eC1hY2Nlc3MtdG9rZW46Z2xwYXQtbWFkZXVwMTIzNA==")),
         ("org-name", None),
     ] {
         clear();

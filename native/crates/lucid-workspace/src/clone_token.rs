@@ -376,7 +376,9 @@ fn decode_component(s: &str) -> String {
 
 /// An http(s) address without its user and password, which git never sees, and the login they held. A
 /// user name alone counts only when it is a token: Azure and Bitbucket put a plain user name in their
-/// clone address. Other addresses come back as they are: ssh needs its user.
+/// clone address. Such a token is sent like any other, as the password: GitHub and GitLab both document
+/// it so, and GitLab refuses a token given as the user name. Other addresses come back as they are: ssh
+/// needs its user.
 pub fn address_login(url: &str) -> (String, Option<Login>) {
     static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^((?i-u:https?)://)([^/?#]*)@([^/?#@]*)([/?#].*)?$")
@@ -392,7 +394,11 @@ pub fn address_login(url: &str) -> (String, Option<Login>) {
     let part = |at| found.get(at).map_or("", |m| m.as_str());
     let (user, password) = part(2).split_once(':').unwrap_or((part(2), ""));
     let (user, password) = (decode_component(user), decode_component(password));
-    let login = (!password.is_empty() || is_token_name(&user)).then_some(Login { user, password });
+    let login = if password.is_empty() {
+        is_token_name(&user).then(|| Login::token(&user))
+    } else {
+        Some(Login { user, password })
+    };
     (format!("{}{}{}", part(1), part(3), part(4)), login)
 }
 
