@@ -611,6 +611,18 @@ export function compareGuards(table: Table, sources: Sources, notAsking = NOT_AS
   return problems;
 }
 
+/** Groups that share a process's memory, so one program must own them all: the fleet goal's agents are the lanes. */
+export const TOGETHER: readonly (readonly string[])[] = [["fleet", "fleet-goal"]];
+
+export function compareTogether(table: Table, together = TOGETHER): string[] {
+  const owner = new Map(table.groups.map((g) => [g.name, g.owner]));
+  return together.flatMap((names) => {
+    const owners = names.map((name) => `${name}: ${owner.get(name) ?? "no such group"}`);
+    const one = new Set(names.map((name) => owner.get(name))).size === 1 && owner.has(names[0]!);
+    return one ? [] : [`groups that change owner together differ (${owners.join(", ")}); change them in one step in ${TABLE}`];
+  });
+}
+
 export function check(root: string): string[] {
   const path = join(root, TABLE);
   if (!existsSync(path)) return [`${TABLE}: missing`];
@@ -618,7 +630,7 @@ export function check(root: string): string[] {
   if (!table) return problems;
   const sources = closure(root);
   const read = readRoutes(root, sources);
-  return [...read.problems, ...compareRoutes(table, read.routes), ...compareFiles(table, sources), ...compareGuards(table, sources)];
+  return [...read.problems, ...compareTogether(table), ...compareRoutes(table, read.routes), ...compareFiles(table, sources), ...compareGuards(table, sources)];
 }
 
 if (import.meta.main) {
