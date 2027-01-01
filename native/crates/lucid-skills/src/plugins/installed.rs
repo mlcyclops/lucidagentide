@@ -103,7 +103,9 @@ pub fn read_installed(root: &Path, id: &str) -> Option<Installed> {
     if !super::manifest::valid_version(version) {
         return None;
     }
-    let dir = folder.join(version);
+    // Rebuilt from its parts here and below, as `path.join` of the TypeScript engine writes it: one kind of separator
+    // on Windows.
+    let dir: PathBuf = folder.join(version).components().collect();
     let manifest = validate(read_json(&dir.join(PLUGIN_MANIFEST))?, Files::Required).ok()?;
     if manifest.id != id || manifest.version != version {
         return None;
@@ -295,5 +297,5 @@ pub fn resolve_world_asset(root: &Path, pathname: &str) -> Option<(PathBuf, &'st
     {
         return None;
     }
-    Some((p.dir.join(rel), content_type))
+    Some((p.dir.join(rel).components().collect(), content_type))
 }

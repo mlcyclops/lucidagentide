@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_policy::egress_policy::{
@@ -89,17 +89,29 @@ fn long_input_is_read_in_one_pass() {
         format!("{labels}:/x"),
         format!("https:{labels}"),
     ];
-    let start = Instant::now();
+    let start = thread_time();
     for t in &inputs {
         assert_eq!(normalize_host(t), None);
         let _ = parse_host_entry(t);
     }
-    // Read again from every character, this takes minutes; the room above 5 s is for a busy machine.
-    assert!(
-        start.elapsed() < Duration::from_secs(20),
-        "{:?}",
-        start.elapsed()
-    );
+    // Read again from every character, this takes minutes.
+    let spent = thread_time().saturating_sub(start);
+    assert!(spent < Duration::from_secs(20), "{spent:?}");
+}
+
+/// The time this thread has had a processor: a loaded machine does not count against the reading. Without
+/// Linux's counter it is the time of day.
+fn thread_time() -> Duration {
+    let ran = fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|s| s.split(' ').next()?.parse().ok());
+    ran.map_or_else(
+        || {
+            static ZERO: LazyLock<Instant> = LazyLock::new(Instant::now);
+            ZERO.elapsed()
+        },
+        Duration::from_nanos,
+    )
 }
 
 fn asks(url: &str, store: &EgressStore) -> bool {

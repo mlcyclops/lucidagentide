@@ -489,12 +489,14 @@ impl Normal {
                     .unwrap_or(stamps.len());
                 format!("<stamp{n}>")
             });
-            let mut content = self.value(content);
-            // `current.json` is compared as text; the ledger's key order is free.
-            if name.contains("plugin-ledger") && !name.ends_with('/') {
+            // `current.json` is compared as text; the ledger's key order is free. The ledger is read before its
+            // values are made alike: a path of Windows is spelled otherwise in the text of a JSON file.
+            let content = if name.contains("plugin-ledger") && !name.ends_with('/') {
                 let text = content.as_str().expect("text");
-                content = serde_json::from_str(text).unwrap_or_else(|_| text.into());
-            }
+                self.value(&serde_json::from_str(text).unwrap_or_else(|_| text.into()))
+            } else {
+                self.value(content)
+            };
             let numbered = self.text(&numbered);
             assert!(
                 out.insert(numbered, content).is_none(),

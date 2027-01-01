@@ -305,9 +305,15 @@ impl Side {
     fn told(&self) -> Value {
         let mut told = serde_json::to_string(&self.seen).expect("json");
         let base = text(&self.scratch.0);
-        told = told.replace(base, "BASE");
-        // The record's paths are written with backslashes on every platform.
-        told = told.replace(&base.replace('/', "\\\\"), "BASE");
+        // git answers with forward slashes and the record's paths are written with backslashes, on every platform.
+        for spelling in [
+            base.to_owned(),
+            base.replace('\\', "/"),
+            base.replace('/', "\\"),
+        ] {
+            let in_json = serde_json::to_string(&spelling).expect("json");
+            told = told.replace(&in_json[1..in_json.len() - 1], "BASE");
+        }
         for (i, chance) in self.chance.iter().enumerate() {
             told = told.replace(chance, &format!("CHANCE{i}"));
         }
@@ -544,7 +550,9 @@ fn kept_worktrees(side: &mut Side) {
 #[test]
 fn the_same_plans() {
     let scratch = Scratch::new("wt-plan");
-    let root = "/work/My Repo";
+    // A folder of Windows has a drive; a path without one gets the drive of this process there.
+    let drive = if cfg!(windows) { "C:" } else { "" };
+    let root = &format!("{drive}/work/My Repo");
     let names = [
         "UI polish",
         "Fix: the ../../ login bug!",
@@ -563,9 +571,9 @@ fn the_same_plans() {
         format!("{root}/..cache"),
         format!("{root}/a/.."),
         format!("{root}-sibling"),
-        "/work".to_owned(),
-        "/elsewhere/x".to_owned(),
-        "/work/my repo/src".to_owned(),
+        format!("{drive}/work"),
+        format!("{drive}/elsewhere/x"),
+        format!("{drive}/work/my repo/src"),
     ];
     let mut inputs = Vec::new();
     for (i, name) in names.iter().enumerate() {

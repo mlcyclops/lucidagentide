@@ -1,0 +1,42 @@
+name: Is this check needed
+description: >-
+  `cargo xtask needed` on the files a pull request changes (rules in native/xtask/src/needed.rs). Needs a checkout
+  with fetch-depth 2. Everything is needed for the label ci-full, for a pull request to master or staging/main
+  (a release), for a stack, and without a pull request.
+outputs:
+  relay:
+    description: "'false' only if no changed file can change its result"
+    value: ${{ steps.needed.outputs.relay }}
+  scanner:
+    description: "'false' only if no changed file can change its result"
+    value: ${{ steps.needed.outputs.scanner }}
+  settings:
+    description: "'false' only if no changed file can change its result"
+    value: ${{ steps.needed.outputs.settings }}
+  owners:
+    description: "'false' only if no changed file can change its result"
+    value: ${{ steps.needed.outputs.owners }}
+  smoke:
+    description: "'false' only if no changed file can change its result"
+    value: ${{ steps.needed.outputs.smoke }}
+  gate:
+    description: "'false' only if no changed file can change its result"
+    value: ${{ steps.needed.outputs.gate }}
+  omp_start:
+    description: "'false' only if no changed file can change its result"
+    value: ${{ steps.needed.outputs.omp_start }}
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: "1.100"
+    - id: needed
+      shell: bash
+      working-directory: native
+      env:
+        # A pull request's merge commit: HEAD^1 is the target branch.
+        BASE: >-
+          ${{ github.event_name == 'pull_request' && github.event.label.name != 'ci-full' && github.base_ref != 'master'
+          && github.base_ref != 'staging/main' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
+      run: cargo run -q --locked -p xtask -- needed $BASE

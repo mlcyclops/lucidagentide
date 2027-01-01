@@ -95,6 +95,25 @@ struct Script {
     waits: Mutex<Vec<u64>>,
 }
 
+/// `v` with the files of the flags that name one spelled long: this engine names its start folder as the system does,
+/// TypeScript as it was named, which on Windows may be a short name (`RUNNER~1`).
+fn long_names(v: &Value) -> Value {
+    match v {
+        Value::String(s) => ["--config=", "--tsconfig-override="]
+            .iter()
+            .find_map(|flag| {
+                let real = std::fs::canonicalize(s.strip_prefix(flag)?).ok()?;
+                Some(Value::String(format!("{flag}{}", real.display())))
+            })
+            .unwrap_or_else(|| v.clone()),
+        Value::Array(a) => a.iter().map(long_names).collect(),
+        Value::Object(m) => {
+            Value::Object(m.iter().map(|(k, v)| (k.clone(), long_names(v))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 fn strings(value: &Value) -> Vec<String> {
     let list = value.as_array().expect("a list");
     list.iter()
@@ -430,7 +449,7 @@ async fn the_rust_parts_answer_as_the_typescript_ones() {
     for (exe, theirs) in exes.iter().zip(ts["args"].as_array().expect("a list")) {
         let args = vec!["main.js".to_owned(), "x".to_owned()];
         let ours = node_args(Path::new(exe), args, &env, &home).expect("a start folder");
-        assert_eq!(&json!(ours), theirs, "{exe}");
+        assert_eq!(long_names(&json!(ours)), long_names(theirs), "{exe}");
     }
 
     // Each side reads what the other wrote.
@@ -478,7 +497,7 @@ async fn the_rust_parts_answer_as_the_typescript_ones() {
             .collect();
         let ours = json!({ "name": server.name, "command": server.command, "args": server.args,
             "env": variables });
-        assert_eq!(&ours, theirs, "{case}");
+        assert_eq!(long_names(&ours), long_names(theirs), "{case}");
     }
 
     let cases = autostart.as_array().expect("a list");
