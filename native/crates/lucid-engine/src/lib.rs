@@ -86,4 +86,7 @@ pub mod voice;
 pub mod workspace;
 pub mod workspaces;
 
+/// As long as `desktop/dev.ts` gives its scanner for one text.
+pub(crate) const SCAN_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
 use log::log;

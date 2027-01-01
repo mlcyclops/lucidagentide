@@ -28,12 +28,10 @@ use uuid::Uuid;
 use self::js::{get, str_at};
 use self::share::{FromN8n, Parsed};
 use self::store::{Store, safe_id};
+use crate::SCAN_WAIT;
 use crate::local::{Asked, Local, Outcome};
 use crate::log::log;
 use crate::workspace::Workspace;
-
-/// As long as the engine gives its scanner for an imported agent.
-const SCAN_WAIT: Duration = Duration::from_secs(8);
 /// How long a change waits for the one of another front door.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 const LOCK: &str = "agent-builder-write";

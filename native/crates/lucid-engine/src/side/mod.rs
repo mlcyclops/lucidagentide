@@ -26,6 +26,7 @@ pub use assist::{Assist, Post, Transport};
 pub use host::Config;
 use host::Shared;
 
+use crate::SCAN_WAIT;
 use crate::internal::{GateDecision, GateKind, InternalCalls};
 use crate::local::Writer;
 use crate::log::log;
@@ -95,7 +96,10 @@ impl Side {
         let scanner = Scanner::new(
             config.env.clone(),
             config.repo.root.clone(),
-            ScanLimits::default(),
+            ScanLimits {
+                timeout: SCAN_WAIT,
+                ..ScanLimits::default()
+            },
         );
         let shared = Arc::new(Shared::new(config, vault, settings, calls, runtime));
         let short = ShortAnswers::new(

@@ -47,6 +47,7 @@ use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 use tokio::time::timeout_at;
 
+use crate::SCAN_WAIT;
 use crate::internal::{GateDecision, GateKind, InternalCalls};
 use crate::local::{Asked, Local, Outcome, truthy};
 use crate::log::log;
@@ -238,7 +239,14 @@ impl ImageEdit {
     ) -> Self {
         Self {
             home: home.to_path_buf(),
-            scanner: Scanner::new(env.clone(), folder.to_string_lossy(), Limits::default()),
+            scanner: Scanner::new(
+                env.clone(),
+                folder.to_string_lossy(),
+                Limits {
+                    timeout: SCAN_WAIT,
+                    ..Limits::default()
+                },
+            ),
             env,
             values: Box::new(move || settings.stored().map_err(|e| e.to_string())),
             workspace: Workspace::new(home.to_path_buf(), folder.to_path_buf(), settings_file),
@@ -301,10 +309,15 @@ impl ImageEdit {
     }
 
     /// Whether one request may leave; a block is audited. A workspace that cannot be read blocks.
-    fn egress(&self, values: &Map<String, Value>, url: &str) -> Verdict {
+    fn egress(&self, url: &str) -> Verdict {
         let host = http_host(Some(url));
-        let verdict = match self.workspace.current() {
-            Ok(project) => {
+        // The settings are read for every request, so a lockdown turned on meanwhile stops the next one.
+        let read = (self.values)().and_then(|values| {
+            let project = self.workspace.current().map_err(|e| e.to_string())?;
+            Ok((values, project))
+        });
+        let verdict = match read {
+            Ok((values, project)) => {
                 let enclaves: Vec<_> = values
                     .get("localProviders")
                     .and_then(Value::as_array)
@@ -338,7 +351,7 @@ impl ImageEdit {
                     &load_whitelist(&omp.join("lucid-whitelist.json")),
                     &load_egress(&omp.join("lucid-egress.json")),
                 );
-                let locked = self.locked(values);
+                let locked = self.locked(&values);
                 let exempt = locked && {
                     let managed_lock = managed_asksage_only(self.policy().config());
                     let hosts = enclave_host_set(Some(&enclaves), managed_lock);
@@ -431,7 +444,7 @@ impl ImageEdit {
             &ImageEditDeps {
                 env: &|name| self.variable(&values, name),
                 fetch: &*self.transport,
-                egress: &|url| self.egress(&values, url),
+                egress: &|url| self.egress(url),
                 // The organization's model policy covers image models too.
                 allowed: &|model| model_allowed(model, self.policy().config()),
                 timeout: IMAGE_EDIT_LIMITS.timeout,
