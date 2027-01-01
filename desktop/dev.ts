@@ -3424,6 +3424,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     return backend.preambleFor(session, creator);
   },
   chatAsk: async (asked, model) => {
+    await backend.elsewhere?.settled();
     const goal = backend.goalThere(asked.requestId) ?? undefined;
     const text = String(asked.text ?? "");
     if (goal?.own) return { text, shown: text, note: text, goal };

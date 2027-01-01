@@ -75,6 +75,8 @@ export class OutsideChat {
   private wake: (() => void) | null = null;
   /** When the last question came or was answered. */
   private seenAt = -Infinity;
+  /** Asked for before the first question: an agent may live there since before this engine was started. */
+  private missed: Want | null = null;
 
   /** `changed` runs with each state the Rust engine tells. */
   constructor(private readonly changed: (now: ChatState, before: ChatState) => void = () => {}, private readonly lostMs = LOST_MS, private readonly door?: () => Door) {}
@@ -91,6 +93,9 @@ export class OutsideChat {
     for (const { n, ok } of done) this.waiting.find((w) => w.n === n)?.done(ok);
     this.waiting = this.waiting.filter((w) => !done.some((d) => d.n === w.n));
     this.seenAt = Date.now();
+    // One without a session starts its agent only now.
+    if (this.missed && state.sessionId) void this.want(this.missed);
+    this.missed = null;
     this.changed(state, before);
     if (!this.waiting.length) {
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -107,7 +112,11 @@ export class OutsideChat {
   /** Has the chat do `want`; true once it did, or when there is no chat it could concern. Its agent starts only after
    *  this engine prepared it, so one that begins to ask later knows the change already. A note waits for a chat. */
   async want(want: Want): Promise<boolean> {
-    if (!this.there && want.kind !== "note") return true;
+    if (!this.there && want.kind !== "note") {
+      const again = want.kind === "restart" || (want.kind === "keep" && !this.missed);
+      if (again && this.seenAt === -Infinity) this.missed = want;
+      return true;
+    }
     if (this.waiting.length >= WAITING_MAX || (want.kind === "note" && want.text.length > NOTE_MAX)) return false;
     const { promise, resolve } = Promise.withResolvers<boolean>();
     const n = ++this.count;
@@ -119,6 +128,12 @@ export class OutsideChat {
       clearInterval(watch);
       this.waiting = this.waiting.filter((w) => w.n !== n);
     }
+  }
+
+  /** Until the agent there is the one that was asked for, so that no message goes to the one before it. Not for ever. */
+  async settled(maxMs = 5_000): Promise<void> {
+    const open = (): boolean => this.missed !== null || this.waiting.some((w) => w.want.kind === "restart" || w.want.kind === "keep");
+    for (const end = Date.now() + maxMs; open() && Date.now() < end;) await Bun.sleep(20);
   }
 
   /** Whether a turn runs there now, asked and not remembered. */

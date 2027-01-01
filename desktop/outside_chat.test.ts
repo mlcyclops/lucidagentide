@@ -39,6 +39,22 @@ test("an engine that asks no more holds nothing up, but a note waits for the nex
   expect((await chat.next(idle, [])).wants).toMatchObject([{ kind: "note", text: "t", guest: true }]);
 });
 
+test("a new agent asked for before the first question is for a session that is open already", async () => {
+  const open = new OutsideChat();
+  expect(await open.want({ kind: "restart" })).toBe(true);
+  void open.want({ kind: "keep" });
+  expect((await open.next(idle, [])).wants).toMatchObject([{ kind: "restart" }]);
+  const over = open.settled();
+  expect(await Promise.race([over.then(() => "over"), Bun.sleep(100).then(() => "waits")])).toBe("waits");
+  const last = open.next(idle, [{ n: 1, ok: true }], 20);
+  await over;
+  await last;
+  const fresh = new OutsideChat();
+  void fresh.want({ kind: "restart" });
+  expect((await fresh.next({ ...idle, sessionId: null }, [], 1)).wants).toEqual([]);
+  expect((await fresh.next(idle, [], 1)).wants).toEqual([]);
+});
+
 test("what is no state is refused", () => {
   expect(chatStateOf(idle)).toEqual(idle);
   for (const bad of [null, 5, {}, { ...idle, sessionId: 5 }, { ...idle, startedAt: "1" }, { ...idle, task: null }, { ...idle, fullAuto: 1 }, { ...idle, guestGoal: 1 }]) expect(chatStateOf(bad)).toBeNull();

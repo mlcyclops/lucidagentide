@@ -913,6 +913,18 @@ impl FrontDoor {
         Request::from_parts(parts, body)
     }
 
+    /// The session that is open, as the one that runs the chat knows it.
+    fn open_session(&self, headers: &HeaderMap, label: &Arc<str>) -> Result<OpenSession, Refusal> {
+        if self.owners.borrow().is_ours("chat")
+            && let Some(chat) = self.chat.clone()
+        {
+            return Ok(Box::pin(async move { Ok(chat.open_session()) }));
+        }
+        let delivery = self.delivery(label)?;
+        let question = app_request(self.public_port, "/api/session/busy", headers);
+        Ok(Box::pin(async move { delivery.session_id(question).await }))
+    }
+
     /// This program's own answer to a read of the group `usage`.
     fn answer(
         &self,
@@ -921,20 +933,14 @@ impl FrontDoor {
         read: Read,
         label: &Arc<str>,
     ) -> Result<Own, Refusal> {
-        // Which session is open is known to the engine that runs it.
         let session = matches!(read, Read::Memory(_))
-            .then(|| {
-                Ok::<_, Refusal>((
-                    self.delivery(label)?,
-                    app_request(self.public_port, "/api/session/busy", request.headers()),
-                ))
-            })
+            .then(|| self.open_session(request.headers(), label))
             .transpose()?;
         let usage = Arc::clone(usage);
         let guard = self.guard("usage");
         Ok(tokio::spawn(async move {
             let id = match session {
-                Some((delivery, question)) => delivery.session_id(question).await?,
+                Some(session) => session.await?,
                 None => None,
             };
             let _at_work = guard.await?;
@@ -1454,7 +1460,9 @@ impl FrontDoor {
         for name in [header::CONTENT_LENGTH, header::TRANSFER_ENCODING] {
             again.headers_mut().remove(name);
         }
-        let session = app_request(self.public_port, "/api/session/busy", request.headers());
+        let Ok(session) = self.open_session(request.headers(), label) else {
+            return;
+        };
         let what = Arc::clone(label);
         tokio::spawn(async move {
             // The copies are made before the engine is asked, so both start from the same files.
@@ -1466,7 +1474,7 @@ impl FrontDoor {
                 Err(e) => return e.log(&what),
             };
             let id = match read {
-                Read::Memory(_) => delivery.session_id(session).await.ok().flatten(),
+                Read::Memory(_) => session.await.ok().flatten(),
                 _ => None,
             };
             let other = second.answer(read, id).await;
@@ -1481,6 +1489,7 @@ enum Started {
     Own(Own),
 }
 
+type OpenSession = Pin<Box<dyn Future<Output = Result<Option<String>, Refusal>> + Send>>;
 type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
 
 /// A `GET` of this program's own, with what the client sent to say who it is: to the engine it is a request of the

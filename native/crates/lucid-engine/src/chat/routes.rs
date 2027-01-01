@@ -172,6 +172,12 @@ impl ChatGroup {
         Arc::clone(&self.left)
     }
 
+    /// The session that is open. The chat does not begin for it.
+    pub(crate) fn open_session(&self) -> Option<String> {
+        let chat = locked(&self.open).clone()?;
+        chat.session()
+    }
+
     /// The chat, which begins with the first use.
     pub(super) fn chat(&self) -> Chat {
         locked(&self.open)
@@ -354,6 +360,8 @@ impl ChatGroup {
         let blocks = images(body.remove("images"));
         // Only a message over the edit link of a shared session carries a name, whatever the guest made of it.
         let guest = body.contains_key("from");
+        // That engine waits until this chat has heard what it still wants of it.
+        let chat = self.chat();
         // Its files, its account and the note on who watches are the TypeScript engine's.
         let ask = match self.host.ask(&body) {
             Ok(ChatAsk::Ready {
@@ -363,11 +371,7 @@ impl ChatGroup {
                 goal,
             }) => {
                 // A note for a turn that runs goes by what that turn began with.
-                if !self
-                    .chat()
-                    .status(None, None)
-                    .is_some_and(|turn| turn.running)
-                {
+                if !chat.status(None, None).is_some_and(|turn| turn.running) {
                     let goal = goal.map(|goal| *goal);
                     self.host.approvals.sends(request_id.as_deref(), goal);
                 }
@@ -387,7 +391,7 @@ impl ChatGroup {
             }
         };
         let asked = ask.text.clone();
-        let sent = self.chat().send(ask);
+        let sent = chat.send(ask);
         if let Sent::Started(_) = sent {
             self.host.works_on(&asked);
         }
