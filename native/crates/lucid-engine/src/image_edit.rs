@@ -47,7 +47,7 @@ use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 use tokio::time::timeout_at;
 
-use crate::internal::{Block, GateDecision, GateKind, InternalCalls};
+use crate::internal::{GateDecision, GateKind, InternalCalls};
 use crate::local::{Asked, Local, Outcome, truthy};
 use crate::log::log;
 use crate::netstat::system_web;
@@ -72,8 +72,6 @@ pub enum Audit<'a> {
     Scan {
         /// Why, at most 200 UTF-16 units.
         reason: &'a str,
-        /// How many findings there were.
-        findings: usize,
     },
     /// The network rules refused an address.
     Egress {
@@ -147,13 +145,7 @@ fn audit_of(calls: InternalCalls) -> Record {
         let engine = Handle::current();
         let session = engine.block_on(calls.current_session()).ok().flatten();
         let sent = match audit {
-            Audit::Scan { reason, findings } => engine.block_on(calls.record_block(&Block {
-                tool: TOOL,
-                severity: "high",
-                findings: &findings.to_string(),
-                reason,
-                session_id: session.as_deref(),
-            })),
+            Audit::Scan { reason } => engine.block_on(calls.record_scan_refusal(TOOL, reason)),
             Audit::Egress { reason } => engine.block_on(calls.record_decision(&GateDecision {
                 kind: GateKind::Egress,
                 decision: "block",
@@ -422,7 +414,6 @@ impl ImageEdit {
             };
             (self.audit)(Audit::Scan {
                 reason: slice_utf16(reason, 200),
-                findings: scan.findings().len(),
             });
             let error = format!("The change was blocked by the security scan: {reason}");
             return Err(refuse(slice_utf16(&error, 400)));

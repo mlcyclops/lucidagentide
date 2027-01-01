@@ -1242,12 +1242,16 @@ impl InternalCalls {
         taken(answer.await?)?.ok_or_else(no_data)
     }
 
-    /// Records that the scan refused an attached file, in the audit of the security panel. `reason` is 1 to 300
-    /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
+    /// Records that the scan refused an attached file or a change to a picture, as an event of the security panel with
+    /// nothing to approve. `reason` is 1 to 300 characters (UTF-16 units). `Ok` as for [`Self::record_block`].
     ///
     /// # Errors
     /// See [`Self::record_block`].
-    pub async fn record_attachment_block(&self, reason: &str) -> Result<(), CallError> {
+    pub async fn record_scan_refusal(
+        &self,
+        tool: &'static str,
+        reason: &str,
+    ) -> Result<(), CallError> {
         #[derive(Serialize)]
         struct Refused<'a> {
             #[serde(rename = "type")]
@@ -1257,10 +1261,10 @@ impl InternalCalls {
         }
         let body = Refused {
             kind: "scanner_block",
-            tool: "attachment",
+            tool,
             reason,
         };
-        let what = "a blocked attachment".into();
+        let what = format!("a refusal of {tool}").into();
         self.record("/internal/security/event", what, &body).await
     }
 

@@ -195,10 +195,11 @@ function launchOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "exec", decision: "allow", severity: "info", type, tool, reason };
 }
 
-/** The Rust engine's scan refused an attached file: the event dev.ts records for one that it refused itself. */
-function attachBlockOf(b: Record<string, unknown>, sessionId: string | null): SecurityEventInput | null {
+/** The Rust engine's scan refused an attached file or a change to a picture: the event dev.ts records for one that it
+ *  refused itself. No quarantine record, for there is nothing to approve. */
+function scanRefusalOf(b: Record<string, unknown>, sessionId: string | null): SecurityEventInput | null {
   const { type, tool, reason } = b;
-  if (type !== "scanner_block" || tool !== "attachment" || !isReason(reason)) return null;
+  if (type !== "scanner_block" || (tool !== "attachment" && tool !== "ask-lucid-image-edit") || !isReason(reason)) return null;
   return { category: "scanner", type, decision: "block", severity: "high", tool, reason, sessionId: sessionId ?? undefined };
 }
 
@@ -286,7 +287,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CURRENT_SESSION: run = () => done(calls.currentSession()); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? scanRefusalOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
     case SIDE_VIEW: run = async ({ view, arg }) => (SIDE_VIEWS.includes(view as SideView) && typeof arg === "string" ? done({ view: await calls.sideView(view as SideView, arg) }) : bad("not a view")); break;
