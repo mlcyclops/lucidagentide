@@ -7368,3 +7368,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 shipped: P-CENTER.2: 13 more requests in the front door; an import, save or restore of an agent keeps a hand edit; the Rust window says why a file did not open; a token-only clone address sends the token as the password.
 stubbed: 369 requests still answered by the TypeScript engine; group personal is on feat/personal-engine.
 next: the route group personal in Rust.
+shipped: P-CENTER.3: the route group personal in the Rust engine: store, key, gate, import job and a signed door for the TypeScript engine; the memory promotion gate in Rust.
+stubbed: Windows not run for this part; PORTING blob rows for harness/personal wait for the merge.
+next: the Windows run and pull request of personal; then the sign-in remainder.
