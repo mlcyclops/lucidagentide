@@ -337,7 +337,7 @@ struct Detected {
 /// Names that are the engine's own, or that a credential usually has (`launchEnv` of the engine).
 fn not_for_apps(name: &str) -> bool {
     static NAMES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(LUCID|OMP|PI)_|(^|_)(API_?KEY|KEY|KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|PAT)$|^ELECTRON_RUN_AS_NODE$")
+        Regex::new(r"(?i)^(LUCID|OMP|PI)_|(^|_)(API_?KEY|KEY|KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PASSPHRASE|PAT|ACCESSTOKEN|KEY_BASE|CREDENTIALS|_AUTH)$|^GIT_CONFIG_VALUE_\d+$|^ELECTRON_RUN_AS_NODE$")
             .expect("constant pattern")
     });
     NAMES.is_match(name)
