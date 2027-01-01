@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lucid_base::processes::pid_alive;
@@ -59,8 +59,48 @@ struct Bench {
     calls: Arc<Mutex<Calls>>,
     /// Whether the engine refuses to prepare.
     refuses: Arc<AtomicBool>,
+    /// Ends its chats. Each has an agent, threads and files, which stay while nobody does.
+    ends: Vec<Box<dyn FnOnce() + Send>>,
     _engine: SmallEngine,
     _state: watch::Sender<EngineState>,
+}
+
+/// So many tests have a bench at once: with an agent, its pipes and sockets in each, a program that may open 256 files
+/// (a Mac) would run out of them.
+const SIDE_BY_SIDE: usize = 4;
+
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// One of the [`SIDE_BY_SIDE`]. Each test has a thread of its own, which keeps it until the test is over.
+struct Turn;
+
+impl Turn {
+    fn new() -> Self {
+        let (count, free) = &RUNNING;
+        let mut count = free
+            .wait_while(count.lock().expect("whole"), |n| *n >= SIDE_BY_SIDE)
+            .expect("whole");
+        *count += 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let (count, free) = &RUNNING;
+        *count.lock().expect("whole") -= 1;
+        free.notify_one();
+    }
+}
+
+thread_local!(static TURN: Turn = Turn::new());
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        for end in self.ends.drain(..) {
+            end();
+        }
+    }
 }
 
 /// What the small engine was told, and what it has for the turn that asks for events.
@@ -167,6 +207,7 @@ impl Bench {
     /// Whose omp is ended after `idle`.
     fn resting(settings: &Value, policy: Option<&Value>, mut steps: Value, idle: Duration) -> Self {
         limit_run();
+        TURN.with(|_| ());
         steps["chat"] = json!(true);
         let folder = Folder::new();
         // With its links resolved: the sandbox shows folders by their real names.
@@ -262,6 +303,7 @@ impl Bench {
         Self {
             folder,
             launcher: Some(launcher),
+            ends: Vec::new(),
             calls: calls_of,
             refuses,
             _engine: engine,
@@ -322,7 +364,12 @@ impl Bench {
         let host = Host::new(self.launcher.take().expect("one chat"));
         let files = Files::of_engine(&self.root(), 7);
         let clocks = Clocks::default();
-        Arc::new(Chat::new(Box::new(host), Arc::new(AskAll), clocks, files))
+        let chat = Arc::new(Chat::new(Box::new(host), Arc::new(AskAll), clocks, files));
+        let ended = Arc::clone(&chat);
+        self.ends.push(Box::new(move || {
+            ended.shut_down();
+        }));
+        chat
     }
 
     /// What omp was sent: the method and its parameters.
@@ -334,6 +381,22 @@ impl Bench {
         lines
             .filter_map(|l| Some((l["method"].as_str()?.to_owned(), l["params"].clone())))
             .collect()
+    }
+
+    /// Until omp has its prompt number `count`: a call before that is of no turn.
+    async fn prompted(&self, count: usize) {
+        let trace = self.root().join("trace");
+        soon("the prompt", async {
+            while fs::read_to_string(&trace)
+                .unwrap_or_default()
+                .matches("\"session/prompt\"")
+                .count()
+                < count
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
     }
 
     /// The user turned "allow every site" off.
@@ -450,7 +513,9 @@ async fn front_with(bench: &mut Bench, clocks: Clocks) -> std::net::SocketAddr {
     let host = Host::new(bench.launcher.take().expect("one chat"));
     let files = Files::of_engine(&bench.root(), 7);
     let token = TOKEN.to_owned();
-    let chat = ChatGroup::new(host, clocks, files, token);
+    let chat = Arc::new(ChatGroup::new(host, clocks, files, token));
+    let ended = Arc::clone(&chat);
+    bench.ends.push(Box::new(move || ended.shut_down()));
     let owners = OwnerTable::embedded().with_owners(r#"{ "chat": "rust" }"#);
     let (_, owners) = watch::channel(owners.expect("a table"));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
@@ -458,7 +523,7 @@ async fn front_with(bench: &mut Bench, clocks: Clocks) -> std::net::SocketAddr {
     let addr = listener.local_addr().expect("bound");
     let (_, engine) = watch::channel(EngineState::Down("not needed".to_owned()));
     let door = FrontDoor::new(addr.port(), engine, owners, Limits::default());
-    tokio::spawn(door.with_chat(Arc::new(chat)).serve(listener));
+    tokio::spawn(door.with_chat(chat).serve(listener));
     addr
 }
 
@@ -921,8 +986,12 @@ async fn card(addr: std::net::SocketAddr, path: &str, body: &Value) -> (Conn, Va
 }
 
 async fn next_card(window: &mut Conn) -> Value {
+    soon("a card", a_card(window)).await
+}
+
+async fn a_card(window: &mut Conn) -> Value {
     loop {
-        let line = soon("a card", window.until(b"\n")).await.expect("a stream");
+        let line = window.until(b"\n").await.expect("a stream");
         let line = String::from_utf8_lossy(&line);
         let Some(event) = line.find('{').map(|at| &line[at..]) else {
             continue;
@@ -1245,6 +1314,7 @@ async fn a_guests_words_in_a_goal_get_the_dial_of_guests() {
     let wait = json!({ "text": "wait", "goal": goal });
     window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
     soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    bench.prompted(1).await;
     come(a_command("c1"));
     let told = bench.calls("/internal/chat/answer", 1).await;
     assert_eq!(told[0]["allow"], true, "the goal's own: {told:?}");
@@ -1323,6 +1393,7 @@ async fn a_guests_note_makes_the_turn_a_guests_when_the_agent_takes_it() {
     let wait = json!({ "text": "wait" });
     window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
     soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    bench.prompted(1).await;
     let token = bench.agent_token().await;
     let notes_for = format!("/api/interject/pending?target=master&t={token}");
     let agent = |path: String| async move {
@@ -1360,6 +1431,8 @@ async fn a_guests_note_makes_the_turn_a_guests_when_the_agent_takes_it() {
     let mut window = Conn::open(addr).await;
     window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
     soon("the turn", window.until(b"\"turn-snapshot\"")).await;
+    bench.prompted(2).await;
+    // The small engine may still hold a question of the turn before, and give the command to that.
     tokio::time::sleep(Duration::from_millis(300)).await;
     come(a_command("c3"));
     let card = next_card(&mut window).await;
@@ -1518,6 +1591,7 @@ async fn a_call_omp_does_not_ask_about_is_decided_in_the_turn_that_runs() {
             .events
             .extend(events);
     };
+    bench.prompted(1).await;
     come(vec![shell("s1", "ls"), page("p1"), page("p2")]);
     let site = next_card(&mut window).await;
     assert_eq!(site["url"], "https://a.example/x", "{site}");

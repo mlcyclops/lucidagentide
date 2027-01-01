@@ -44,10 +44,12 @@ pub(crate) const AGAIN: Duration = Duration::from_millis(20);
 /// How long one test program may run. A thread ends it then, also when the program hangs where no test can see it.
 const LONGEST_RUN: Duration = Duration::from_secs(600);
 
-/// Starts the clock for [`LONGEST_RUN`].
+/// Starts the clock for [`LONGEST_RUN`], and makes room for the files of the tests that run side by side.
 pub(crate) fn limit_run() {
     static CLOCK: std::sync::Once = std::sync::Once::new();
     CLOCK.call_once(|| {
+        #[cfg(unix)]
+        lucid_base::open_files::raise();
         std::thread::spawn(|| {
             std::thread::sleep(LONGEST_RUN);
             // The exit code of a program that ran out of time, as `timeout` has it.
