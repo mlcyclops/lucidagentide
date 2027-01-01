@@ -951,6 +951,14 @@ pub struct VaultRead {
     pub problem: Option<String>,
 }
 
+impl VaultRead {
+    /// Whether the vault does not open only because the keyring has not answered yet.
+    #[must_use]
+    pub fn waits_for_keyring(&self) -> bool {
+        self.problem.as_deref() == Some(NOT_ANSWERED)
+    }
+}
+
 /// A change: refs to set and refs to delete. Every other ref keeps what the vault holds.
 #[derive(Debug, Clone, Default)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]

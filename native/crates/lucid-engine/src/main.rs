@@ -63,7 +63,7 @@ use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
-use lucid_engine::settings::{self, SettingsGroup};
+use lucid_engine::settings::{self, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
@@ -308,6 +308,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
+            let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
@@ -315,6 +316,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
             let mut locals = local_groups(&group, &command.folder, calls.clone(), &own);
             locals.push(workspaces);
+            locals.push(sign_in);
             door = door
                 .with_internal(calls)
                 .with_settings(Arc::clone(&own))

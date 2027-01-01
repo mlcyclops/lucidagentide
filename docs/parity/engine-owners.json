@@ -553,15 +553,27 @@
       "files": []
     },
     {
-      "name": "center",
+      "name": "sign-in",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "ANY /api/accounts",
         "POST /api/accounts/add",
         "POST /api/accounts/after-limit",
-        "POST /api/accounts/remove",
         "POST /api/accounts/rename",
+        "POST /api/auth/key",
+        "POST /api/auth/logout-all",
+        "POST /api/auth/relogin-restored"
+      ],
+      "lent": ["GET /api/accounts", "POST /api/accounts", "POST /api/accounts/add", "POST /api/accounts/after-limit", "POST /api/accounts/rename", "POST /api/auth/key", "POST /api/auth/logout-all", "POST /api/auth/relogin-restored"],
+      "files": []
+    },
+    {
+      "name": "center",
+      "step": 4,
+      "owner": "typescript",
+      "routes": [
+        "POST /api/accounts/remove",
         "POST /api/accounts/switch",
         "ANY /api/agent",
         "POST /api/agent-talk",
@@ -599,13 +611,10 @@
         "ANY /api/attention/ack",
         "ANY /api/audit",
         "ANY /api/auth",
-        "POST /api/auth/key",
         "ANY /api/auth/login-warning",
         "POST /api/auth/logout",
-        "POST /api/auth/logout-all",
         "POST /api/auth/oauth",
         "POST /api/auth/oauth-code",
-        "POST /api/auth/relogin-restored",
         "GET /api/automations",
         "POST /api/automations",
         "POST /api/automations/delete",

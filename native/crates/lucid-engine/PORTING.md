@@ -339,6 +339,27 @@ The built-in table gives it to this program. It answers the store sign-in and wo
 When the vault cannot be opened, a sign-in and a change of the receipts are refused and nothing is changed, here and in
 the TypeScript engine. The vault is that of the group `settings`, opened once for both.
 
+## The group `sign-in`
+
+The built-in table gives it to this program (`src/settings/sign_in.rs`). It answers `/api/accounts`, its `add`, `rename`
+and `after-limit`, and `/api/auth/key`, `/api/auth/logout-all` and `/api/auth/relogin-restored`, as `desktop/dev.ts`.
+It writes the settings through this program's `settings` group, so all its routes are lent: while the TypeScript engine
+has `settings`, each request goes to it unread. A stored key reaches the engine and the agent by
+`/internal/credentials/reload` and then `/internal/agent/restart`. omp's `agent.db` is written by both engines; SQLite's
+own lock holds them apart, and both wait 2 s for it. `src/settings/sign_in_providers.json` is the provider table of
+`auth_status.ts`; the differential tests compare every row.
+
+Staying with the TypeScript engine (group `center`): `/api/accounts/remove` and `switch`, which must ask the running
+agent whether it is busy and change the credential in the same step, then restart it in its session; `/api/auth`, which
+tells what that engine holds in memory about failed sign-ins and updates; `/api/auth/oauth`, `oauth-code` and
+`login-warning`, which run omp or read its modules; `/api/auth/logout`, which runs `omp auth-broker logout`.
+
+Differences: clearing a key whose variable the engine was started with is passed to the engine, which also removes the
+variable from itself; a later answer of this program still shows that variable until the next start. A new key under a
+name no provider has and the engine reserves is stored but not put into the environment. A new account's key is named
+in the vault `account:<id>@<random>` and the file says so (`keyRef`), where the TypeScript owner keeps the implied name;
+both engines read both. A save that fails says "Nothing was saved: ..." as in the group `settings`.
+
 ## The group `workspace`
 
 The built-in table gives it to this program (`src/workspaces.rs`): the current workspace and its recents
