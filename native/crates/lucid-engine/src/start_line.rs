@@ -35,7 +35,7 @@ pub struct Told {
     pub settings_token: Option<String>,
     /// Stored credentials for the engine, by the variable name it uses for each.
     pub credentials: BTreeMap<String, String>,
-    /// omp stops after this time without use, in milliseconds. `None`: [`IDLE_STOP_MS`].
+    /// omp stops after this time without use, in milliseconds. `None`: the time of the session.
     pub omp_idle_ms: Option<u32>,
 }
 

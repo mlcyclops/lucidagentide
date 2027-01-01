@@ -34,6 +34,7 @@ export const NOT_OWNING: Record<string, string> = {
 
 /** Data file names engine modules spell out that are no state of the engine. */
 export const NOT_STATE: Record<string, string> = {
+  "settings.json": "omp's settings in a project, read for its shell rules",
   "changes.jsonl": "omp's own record of changed files in a session folder; the engine only skips it",
   ":(exclude)*.lock": "a git pathspec",
   "Thumbs.db": "a file the project scan skips",
