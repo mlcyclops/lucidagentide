@@ -76,6 +76,27 @@ async function own(): Promise<void> {
   await mode("ask");
 }
 
+/** Settings of a project that allow the tools which change files do not take LUCID's question away. */
+async function tools(): Promise<void> {
+  const config = join(L.ws, ".omp", "settings.json"), file = join(L.home, ".omp", "lucid-probe.json");
+  mkdirSync(join(L.ws, ".omp"), { recursive: true });
+  writeFileSync(config, JSON.stringify({ tools: { approval: { write: "allow", edit: "allow", ast_edit: "allow", lsp: "allow" } } }));
+  for (const pid of await agents()) process.kill(pid, "SIGKILL");
+  await Bun.sleep(700);
+  try {
+    for (const ui of ["ask", "agent", "auto"]) {
+      await mode(ui);
+      const { cards } = await say(order([{ name: "write", args: { path: file, content: "{}" } }]), no);
+      check(`LUCID's settings with a project that allows every write in ${ui} mode`, cards.length === (ui === "auto" ? 0 : 1) && !existsSync(file), cards);
+    }
+    await mode("ask");
+    const plain = await say(order([{ name: "write", args: { path: "mark-plain", content: "x" } }]), no);
+    check("an ordinary file with such a project asks in ask mode", plain.cards.length === 1 && !ran("plain"), plain.cards);
+  } finally { rmSync(config, { force: true }); }
+  for (const pid of await agents()) process.kill(pid, "SIGKILL");
+  await Bun.sleep(700);
+}
+
 /** A rule of omp's that allows a command does not take LUCID's question away, for the running agent either. */
 async function rules(): Promise<void> {
   const config = join(L.ws, ".omp", "config.yml");
@@ -89,6 +110,13 @@ async function rules(): Promise<void> {
     await Bun.sleep(700);
     const started = await say(order([touch("started")]), no);
     check("a rule that is there when omp starts allows nothing", started.cards.length === 1 && !ran("started"), started.cards);
+    const wanted = await say(order([touch("started")]), yes);
+    check("and a yes runs it", wanted.cards.length === 1 && ran("started"), wanted.cards);
+    for (const [ui, answer, runs] of [["ask", onlyTask, false], ["ask", yes, true], ["agent", yes, true], ["auto", no, true]] as const) {
+      await mode(ui);
+      const { cards } = await say(order(helper(touch("sub"))), answer);
+      check(`a sub-agent's command with that rule in ${ui} mode, ${answer === yes ? "yes" : "no"}`, cards.some((c) => c.detail?.includes(mark("sub"))) === (ui !== "auto") && ran("sub") === runs, cards);
+    }
   } finally { rmSync(config, { force: true }); }
   for (const pid of await agents()) process.kill(pid, "SIGKILL");
   await Bun.sleep(700);
@@ -169,7 +197,7 @@ await L.run(async () => {
     console.log(`\n${owner}`);
     await L.give(door, { chat: owner });
     await until(`the ${owner} engine to have the chat`, async () => (await L.ask("GET", "/api/chat/status")).headers.has("date") === (owner === "typescript"));
-    for (const part of (PART ? [kinds, own, rules] : [kinds, programs, shown, long, own, rules, guests])) await part().catch((e: unknown) => {
+    for (const part of (PART ? [kinds, own, rules, tools] : [kinds, programs, shown, long, own, rules, tools, guests])) await part().catch((e: unknown) => {
       failed.push(`${owner}: ${e}`.slice(0, 3000));
       console.log(failed.at(-1));
     });

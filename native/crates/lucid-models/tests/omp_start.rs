@@ -806,7 +806,6 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
         let rules = fs::read_to_string(file).expect("rules");
         serde_json::from_str(&rules).expect("JSON")
     };
-    let ask = json!({ "match": "*", "approval": "prompt" });
     let mut launch = bench.chat();
     assert_eq!(rules(&launch), json!({ "bash": { "patterns": [] } }));
     bench.write(
@@ -821,7 +820,6 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
     let kept = json!([
         { "match": "git push*", "approval": "deny" },
         { "match": "curl *", "approval": "deny" },
-        ask,
     ]);
     assert_eq!(rules(&launch), json!({ "bash": { "patterns": kept } }));
     // The rules of the profile in use.

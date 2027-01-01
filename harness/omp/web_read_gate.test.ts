@@ -254,8 +254,8 @@ describe("callGate (P-AUTO.FULL2)", () => {
   });
 });
 
-test("acp_desktop.yml turns off exactly the questions the gate asks instead", async () => {
+test("acp_desktop.yml turns off the questions the gate asks instead, and no rule of the user for what changes files counts", async () => {
   const config = Bun.YAML.parse(await Bun.file(new URL("./acp_desktop.yml", import.meta.url)).text()) as { tools: { approval: Record<string, string> } };
   const instead = [...RULED_TOOLS].filter((t) => t !== "sandbox_grant_dir" && t !== "web" && t !== "fetch"); // omp 19 has no tool `web` or `fetch`
-  expect(Object.keys(config.tools.approval).sort()).toEqual(instead.sort());
+  expect(Object.keys(config.tools.approval).sort()).toEqual([...instead, "write", "edit", "ast_edit", "lsp"].sort());
 });

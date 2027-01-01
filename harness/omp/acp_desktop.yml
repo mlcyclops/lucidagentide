@@ -4,6 +4,8 @@
 # value below is none omp knows, so the approval mode decides: `always-ask` for the main agent (omp asks LUCID as
 # before), no question for a sub-agent. For a sub-agent, and for every web search, the security gate asks the engine
 # (call_gate.ts), which blocks unless it gets a yes. The engine passes this file only together with the gate's route.
+# The four that change files are here so that an `allow` of the user's or the project's settings does not take omp's
+# question to LUCID away: a file can be LUCID's own settings.
 tools:
   approval:
     bash: lucid
@@ -15,3 +17,7 @@ tools:
     browser: lucid
     browser_open: lucid
     web_search: lucid
+    write: lucid
+    edit: lucid
+    ast_edit: lucid
+    lsp: lucid

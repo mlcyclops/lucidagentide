@@ -4,15 +4,11 @@
 import { expect, test } from "bun:test";
 import { bashRules } from "./bash_rules.ts";
 
-test("without a rule that allows a command LUCID adds none", () => {
+test("what the user and the project deny stays, and LUCID adds no rule of its own", () => {
   expect(bashRules([])).toEqual([]);
-  expect(bashRules([null, "allow", [{ match: "rm *", approval: "deny" }, { match: "x", approval: "prompt" }, 1, null]])).toEqual([]);
-});
-
-test("with one, what the user and the project deny stays and the rest asks", () => {
-  const ask = { match: "*", approval: "prompt" };
+  expect(bashRules([null, "allow", [{ match: "rm *", approval: "deny" }, { match: "x", approval: "prompt" }, 1, null]])).toEqual([{ match: "rm *", approval: "deny" }]);
   expect(bashRules([[{ match: "git push*", approval: " Deny " }, { match: "*", approval: "allow" }], [{ match: "curl *", approval: "deny" }]]))
-    .toEqual([{ match: "git push*", approval: " Deny " }, { match: "curl *", approval: "deny" }, ask]);
+    .toEqual([{ match: "git push*", approval: " Deny " }, { match: "curl *", approval: "deny" }]);
   expect(bashRules([[{ paths: ["/a"], patterns: [{ match: "x", approval: "ALLOW" }, { match: "y", approval: "deny" }] }]]))
-    .toEqual([{ paths: ["/a"], patterns: [{ match: "y", approval: "deny" }] }, ask]);
+    .toEqual([{ paths: ["/a"], patterns: [{ match: "y", approval: "deny" }] }]);
 });

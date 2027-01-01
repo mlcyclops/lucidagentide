@@ -3,9 +3,9 @@
 
 //! omp's rules for shell commands (`bash.patterns`) in a session LUCID decides about. omp takes the
 //! first rule that fits. LUCID's settings file comes first, with every rule of the user and of the
-//! project that denies a command, then "ask" for the rest. The question goes to LUCID, so a rule
-//! that allows a command does not take it past LUCID's own. Nobody can be asked in a sub-agent, so
-//! omp would refuse its commands: without a rule that allows, LUCID adds none, and the gate decides.
+//! project that denies a command, so that none of theirs that allows it is before. Whether the rest
+//! runs is LUCID's question, which a rule that allows does not take away. LUCID adds no rule that
+//! asks: omp has nobody to ask in a sub-agent and would refuse its commands, also after a yes.
 
 use std::path::Path;
 use std::process::Command;
@@ -54,27 +54,9 @@ pub(super) fn of(
             .filter(|done| done.success)
             .ok_or_else(failed)?;
         let lists: Vec<Value> = serde_json::from_slice(&read.stdout).map_err(|_| failed())?;
-        if lists.iter().any(allowing) {
-            denied = lists.iter().flat_map(denying).collect();
-            denied.push(json!({ "match": "*", "approval": "prompt" }));
-        }
+        denied = lists.iter().flat_map(denying).collect();
     }
     Ok(json!({ "bash": { "patterns": denied } }).to_string())
-}
-
-/// Whether a list has a rule that neither denies nor asks.
-fn allowing(rules: &Value) -> bool {
-    let entries = rules.as_array().into_iter().flatten();
-    entries.filter_map(Value::as_object).any(|entry| {
-        let other = |said: &Value| {
-            let said = said.as_str().unwrap_or_default().trim();
-            !(said.eq_ignore_ascii_case("deny") || said.eq_ignore_ascii_case("prompt"))
-        };
-        entry.get("approval").is_some_and(other)
-            || LISTS
-                .iter()
-                .any(|list| entry.get(*list).is_some_and(allowing))
-    })
 }
 
 /// The entries of a list of rules that deny, with the folders they are for.
@@ -108,26 +90,6 @@ fn denying(rules: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_rule_that_allows_is_found_wherever_it_stands() {
-        let rule = |approval: &str| json!([{ "match": "x", "approval": approval }]);
-        for yes in [
-            rule(" Allow"),
-            rule("sometimes"),
-            json!([{ "paths": ["/a"], "values": rule("allow") }]),
-        ] {
-            assert!(allowing(&yes), "{yes}");
-        }
-        for no in [
-            rule("deny"),
-            rule(" Prompt "),
-            json!("allow"),
-            json!([1, null]),
-        ] {
-            assert!(!allowing(&no), "{no}");
-        }
-    }
 
     #[test]
     fn only_rules_that_deny_are_kept_with_their_folders() {
