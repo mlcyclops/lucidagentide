@@ -7395,3 +7395,6 @@ next: the Windows run and pull request of personal; then the sign-in remainder.
 shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
 stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
 next: pull request of personal; release note: quit the old version before starting the new one.
+shipped: share-engine: the route groups share-guest and share-host in the Rust engine (19 of the 22 /api/collab routes), with TypeScript and Rust guests proven against both hosts over a local relay.
+stubbed: guest-auto, relay/serve and relay/status stay TypeScript (group sharing); no Windows or macOS run; a Rust-hosted share keeping the voice server up has no test.
+next: the Windows run and pull request of the share groups; then the three routes left in sharing.
