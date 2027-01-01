@@ -406,7 +406,7 @@ impl PairingStore {
                 return store;
             }
         };
-        let parsed = serde_json::from_str::<Value>(&raw).ok().and_then(|v| {
+        let parsed = lucid_base::json::parse(&raw).ok().and_then(|v| {
             v.get("pairings")?
                 .as_array()?
                 .iter()

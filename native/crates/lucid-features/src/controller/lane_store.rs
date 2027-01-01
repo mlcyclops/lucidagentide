@@ -103,7 +103,8 @@ impl LaneStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(format!("controller lane store unreadable: {e}")),
         };
-        let lanes = serde_json::from_slice::<Stored>(&raw)
+        // As `JSON.parse` reads it: the TypeScript engine writes what `JSON.stringify` does, half an emoji included.
+        let lanes = lucid_base::json::from_slice::<Stored>(&raw)
             .ok()
             .map(|stored| stored.lanes)
             .filter(|lanes| {

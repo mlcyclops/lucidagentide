@@ -110,6 +110,30 @@ fn lane_records_pass_between_the_programs_with_what_either_does_not_know() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// The TypeScript engine cuts long texts by UTF-16 units and stores what it was sent, half an emoji included.
+#[test]
+fn half_an_emoji_in_either_file_breaks_neither() {
+    let root = folder("halves");
+    let lanes = root.join("controller-lanes.json");
+    let stored = r#"{ "lanes": [{ "id": "lane-1a2b3c4d", "pairingId": "p1", "name": "n", "cwd": "/w",
+        "model": "p/m", "sessionId": null, "turns": 1,
+        "transcript": [{ "role": "user", "text": "say \ud83d" }] }] }"#;
+    fs::write(&lanes, stored).expect("lanes");
+    let read = LaneStore::new(lanes).all().expect("the lanes");
+    assert_eq!(read[0].transcript[0].text, "say \u{fffd}");
+
+    let file = root.join("controller-pairings.json");
+    let pairings = Pairings::new(file.clone());
+    let options = PairOptions::default();
+    let paired = pairings.pair("p", "/w", options).expect("paired");
+    let text = fs::read_to_string(&file).expect("pairings");
+    let text = text.replacen("\"name\"", "\"note\": \"\\ud83d\", \"name\"", 1);
+    fs::write(&file, text).expect("pairings");
+    assert_eq!(pairings.broken(), None);
+    assert!(pairings.verify(Some(&paired.token)).is_some());
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_file_that_does_not_read_is_left_as_it_is_and_opens_nothing() {
     let root = folder("broken");

@@ -833,7 +833,7 @@ impl Controller {
                 let _place = place;
                 let unheard: Sink = Arc::new(|_| {});
                 manager.prompt(&lane, &wire, &unheard, Vec::new());
-                controller.settle(&lane, &run);
+                controller.settle(&manager, &lane, &run);
             })
             .map_err(|e| failed(e.to_string()))?;
         Ok(Reply::Json(

@@ -307,6 +307,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut running = None;
     // The lanes are let go of with it.
     let mut _lanes = None;
+    // Declared after it, so dropped before it: the controller lets go of its lanes before the fleet does.
+    let mut _controller = None;
     // And the one that answers beside it.
     let mut _side = None;
     let mut settings = None;
@@ -439,9 +441,6 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 Arc::clone(&workspaces),
             );
             _lanes = Some(StopFleet(Arc::clone(&fleet)));
-            // Kept lanes would not see what the TypeScript engine does with them meanwhile.
-            let kept = Arc::clone(&fleet);
-            switch.on_leave("fleet", move || kept.shut_down());
             let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
             let mut env = group.env.clone();
             env.extend(told.credentials.clone());
@@ -451,6 +450,11 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             fleet.on_dismiss(move |lane| dismissing.forget(lane));
             let left = Arc::clone(&controller);
             switch.on_leave("controller", move || left.release());
+            _controller = Some(StopController(Arc::clone(&controller)));
+            // After the controller's, which has to let go first. Kept lanes would not see what the TypeScript engine
+            // does with them meanwhile.
+            let kept = Arc::clone(&fleet);
+            switch.on_leave("fleet", move || kept.shut_down());
             controller.start(served.clone());
             let working = Arc::clone(&controller);
             switch.guards().also_busy(move || {
@@ -977,6 +981,15 @@ struct StopChat(Arc<ChatGroup>);
 impl Drop for StopChat {
     fn drop(&mut self) {
         self.0.shut_down();
+    }
+}
+
+/// Lets go of the controller's lanes when the program ends.
+struct StopController(Arc<ControllerGroup>);
+
+impl Drop for StopController {
+    fn drop(&mut self) {
+        self.0.release();
     }
 }
 

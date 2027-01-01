@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use lucid_features::controller::routes::{Reply, Request};
 use lucid_features::controller::{Controller, ControllerHost, Scanned};
@@ -377,6 +379,26 @@ fn a_restart_brings_a_lane_back_idle_and_says_what_was_cut_off() {
     );
     assert_eq!(world.get("lanes", &token).1["data"]["lanes"], json!([]));
     assert_eq!(world.record(&lane), Value::Null);
+    world.end();
+}
+
+#[test]
+fn a_turn_that_runs_when_the_lanes_are_let_go_stays_marked_for_who_takes_them() {
+    let world = world("ctl-leave");
+    let token = world.pair("p", false);
+    let lane = world.spawn(&token);
+    let (status, said) = world.post("prompt", &token, &json!({ "laneId": lane, "text": "hang" }));
+    assert_eq!(status, 202, "{said}");
+    until("the turn", || {
+        world.fleet.manager.lane_running(&lane) == Some(true)
+    });
+    // The order of a program that gives the group away, or ends: the controller first, then the lanes.
+    world.controller.release();
+    world.fleet.manager.shutdown();
+    // Nothing says when the turn's thread is done with it; it has nothing left to wait for.
+    thread::sleep(Duration::from_millis(500));
+    let record = world.record(&lane);
+    assert!(record["inFlight"]["runId"].is_string(), "{record}");
     world.end();
 }
 

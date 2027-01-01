@@ -93,6 +93,13 @@ impl Controller {
         self.opened.notify_all();
     }
 
+    /// After a restore: a release meanwhile leaves the routes shut until the next look.
+    fn open_if_held(&self) {
+        if self.holds_lanes() {
+            self.open();
+        }
+    }
+
     /// One look, for the program that owns the group: takes the lanes when no other has them, and brings them
     /// back; or, once they are here, brings back what a holder of a closed engine has let go of. Blocks.
     pub fn tick(self: &Arc<Self>) {
@@ -137,7 +144,7 @@ impl Controller {
             Ok(_) => {}
             Err(e) => self.host.log(&format!("lane restore failed: {e}")),
         }
-        self.open();
+        self.open_if_held();
     }
 
     /// Whether a turn of a controller's lane is under way, one with an open question included: a change of the group's
@@ -159,7 +166,13 @@ impl Controller {
         })
     }
 
-    /// The group left this program: the lanes are let go of, and with them the lock.
+    /// Whether the controller's lanes are this program's.
+    fn holds_lanes(&self) -> bool {
+        self.gate().lock.is_some()
+    }
+
+    /// The group left this program, or the program ends: the lanes are let go of, and with them the lock. Call it
+    /// before the lanes themselves are, so that no turn that goes on elsewhere is recorded as over.
     pub fn release(&self) {
         let mut gate = self.gate();
         gate.lock = None;
@@ -183,7 +196,7 @@ impl Controller {
             self.host.log(&format!("lane restore failed: {e}"));
         }
         self.gate().waiting.retain(|id| !free.contains(id));
-        self.open();
+        self.open_if_held();
     }
 
     /// Brings recorded lanes back, all or `only`, and gives the ids that came back.
@@ -195,7 +208,10 @@ impl Controller {
                 self.host.log(&format!("{id} did not come back: {why}"));
             }
         }
-        if self.pairings.broken().is_some() || self.records.broken().is_some() {
+        if let Some(why) = self.pairings.broken().or_else(|| self.records.broken()) {
+            self.host.log(&format!(
+                "{why}: no controller lane runs until the file is put right"
+            ));
             // Nothing says which pairing has a lane or under what policy, so none runs. The files stay.
             for view in lanes.lane_views() {
                 if lanes
@@ -211,6 +227,10 @@ impl Controller {
         for record in self.records.all()? {
             if only.is_some_and(|only| !only.contains(&record.id)) {
                 continue;
+            }
+            // Let go of meanwhile: the rest is for whoever takes them.
+            if !self.holds_lanes() {
+                return Ok(back);
             }
             match self.bring_back(&lanes, &record)? {
                 Brought::Back => back.push(record.id),
@@ -404,17 +424,20 @@ impl Controller {
             .spawn(move || {
                 let _place = place;
                 manager.join_resumed(&lane);
-                controller.settle(&lane, &run);
+                controller.settle(&manager, &lane, &run);
             })
             .map_err(|e| e.to_string())?;
         Ok(())
     }
 
-    /// Records a settled turn and drops its mark. A lane closed meanwhile stays gone; a newer turn keeps its
-    /// own mark. A record that cannot be written keeps the mark: at worst a finished turn is reported interrupted
-    /// after a restart, never run twice.
-    pub(super) fn settle(&self, lane_id: &str, run_id: &str) {
-        let lanes = self.host.lanes();
+    /// Records a settled turn of `lanes`, the manager it ran on, and drops its mark. A lane closed meanwhile stays
+    /// gone; a newer turn keeps its own mark. A record that cannot be written keeps the mark: at worst a finished
+    /// turn is reported interrupted after a restart, never run twice. Once the lanes are let go of
+    /// ([`release`](Self::release)) the turn is not over but with whoever takes them, so nothing is written.
+    pub(super) fn settle(&self, lanes: &LaneManager, lane_id: &str, run_id: &str) {
+        if !self.holds_lanes() {
+            return;
+        }
         let view = lanes.lane_views().into_iter().find(|v| v.id == lane_id);
         let written = self.records.update(lane_id, |record| {
             if record.in_flight.as_ref().is_none_or(|f| f.run_id != run_id) {
