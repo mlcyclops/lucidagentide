@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::Bytes;
 use hyper::header::{HeaderMap, HeaderValue, InvalidHeaderValue};
@@ -331,6 +333,33 @@ struct Busy {
 #[derive(Serialize)]
 struct Nothing {}
 
+/// For the text of an attached PDF: up to 4,000,000 UTF-16 units, each at most six bytes of JSON.
+const PDF_MAX: usize = 32 * 1024 * 1024;
+
+/// What the engine's PDF reader made of a file (`PdfTextReply` of `desktop/attachments.ts`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum PdfText {
+    /// Its text, the pages joined, and how many pages it has.
+    Text {
+        /// The text.
+        text: String,
+        /// The page count.
+        pages: u64,
+    },
+    /// The text is over the extraction limit.
+    Over {
+        /// Always true.
+        over: bool,
+    },
+    /// Why there is no text.
+    Unreadable {
+        /// The reader's words.
+        error: String,
+    },
+}
+
 impl InternalCalls {
     /// `token` is the one the engine was handed at its start ([`crate::engine::HandOver::internal_token`]), and
     /// `public_port` the port it expects in `Host`.
@@ -550,6 +579,44 @@ impl InternalCalls {
             .data("/internal/history/steps", &ask, STEPS_MAX)
             .await?;
         Ok(found.ok_or_else(no_data)?.steps)
+    }
+
+    /// The text of an attached PDF, whose reader is in that engine. It waits as long as the reader takes.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn pdf_text(&self, data: &[u8]) -> Result<PdfText, CallError> {
+        #[derive(Serialize)]
+        struct Pdf {
+            data: String,
+        }
+        let body = Pdf {
+            data: STANDARD.encode(data),
+        };
+        let answer = self.ask("/internal/attachments/pdf", &body, None, PDF_MAX);
+        taken(answer.await?)?.ok_or_else(no_data)
+    }
+
+    /// Records that the scan refused an attached file, in the audit of the security panel. `reason` is 1 to 300
+    /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    pub async fn record_attachment_block(&self, reason: &str) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Refused<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            tool: &'static str,
+            reason: &'a str,
+        }
+        let body = Refused {
+            kind: "scanner_block",
+            tool: "attachment",
+            reason,
+        };
+        let what = "a blocked attachment".into();
+        self.record("/internal/security/event", what, &body).await
     }
 
     /// What would be cut off if the engine ended now (a chat turn, an import, a render), or `None`.
@@ -843,7 +910,8 @@ impl InternalCalls {
             })?,
             None => exchange.await,
         }?;
-        serde_json::from_slice(&body).map_err(|_| {
+        // The engine writes JSON as JavaScript does, which may hold half a surrogate pair.
+        lucid_base::json::from_slice(&body).map_err(|_| {
             if status.is_success() {
                 CallError::NoAnswer("its answer cannot be read".to_owned())
             } else {

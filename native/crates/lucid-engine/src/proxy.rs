@@ -927,10 +927,20 @@ impl FrontDoor {
             .any(|g| g.name() == name && g.has_files())
             .then(|| self.guard(name));
         let delivery = self.delivery_later(label);
-        let (limit, wait) = (self.limits.body, self.limits.body_wait);
+        let cap = group.body_max(&local::Asked::new(
+            request.method().as_str(),
+            &path,
+            request.uri().query(),
+        ));
+        let (door, wait) = (self.limits.body, self.limits.body_wait);
+        let limit = cap.as_ref().map_or(door, |(max, _)| door.min(*max));
         let (mut parts, body) = request.into_parts();
         parts.version = Version::HTTP_11;
         drop_connection_headers(&mut parts.headers);
+        // A declared length past the group's limit is answered before a byte is read.
+        let declared_over = cap
+            .as_ref()
+            .is_some_and(|(max, _)| body.size_hint().lower() > *max);
         let upload = Upload {
             sent: Arc::new(Sent::new(&body)),
             body: Limited::new(body, usize::try_from(limit).unwrap_or(usize::MAX)),
@@ -938,11 +948,22 @@ impl FrontDoor {
             pause: None,
         };
         Ok(tokio::spawn(async move {
-            let body = upload
-                .collect()
-                .await
-                .map_err(|e| upload_refusal(&*e, limit))?
-                .to_bytes();
+            let collected = if declared_over {
+                None
+            } else {
+                match upload.collect().await {
+                    Ok(body) => Some(body.to_bytes()),
+                    Err(e) if cap.is_some() && e.is::<LengthLimitError>() => None,
+                    Err(e) => return Err(upload_refusal(&*e, limit)),
+                }
+            };
+            let Some(body) = collected else {
+                let over = cap.map(|(_, over)| over);
+                return match over {
+                    Some(over) => outcome_reply(over, delivery, parts, Bytes::new()).await,
+                    None => Err(Refusal::TooLarge(limit)),
+                };
+            };
             let at_work = match guard {
                 Some(guard) => Some(guard.await?),
                 None => None,
@@ -960,19 +981,7 @@ impl FrontDoor {
             })
             .await
             .map_err(|e| Refusal::Broken(e.to_string()))?;
-            match outcome {
-                Outcome::Data(body) => Ok(data_reply(body)),
-                Outcome::Unstored(status, body) => {
-                    let mut response = data_reply(body);
-                    *response.status_mut() = status;
-                    Ok(response)
-                }
-                // `Response.json` of the engine.
-                Outcome::Status(status, body) => {
-                    Ok(reply(status, "application/json;charset=utf-8", body))
-                }
-                Outcome::Pass => ask_engine(delivery, parts, sent).await,
-            }
+            outcome_reply(outcome, delivery, parts, sent).await
         }))
     }
 
@@ -1390,6 +1399,26 @@ async fn read_small(body: Incoming, max: u64, wait: Duration) -> Result<Bytes, R
         .await
         .map_err(|_| Refusal::Stalled)?;
     Ok(read.map_err(|e| upload_refusal(&*e, max))?.to_bytes())
+}
+
+/// The reply a group's `outcome` makes; one that passes asks the engine with `parts` and `sent`.
+async fn outcome_reply(
+    outcome: Outcome,
+    delivery: impl FnMut() -> Result<Delivery, Refusal>,
+    parts: RequestParts,
+    sent: Bytes,
+) -> Result<Response<Reply>, Refusal> {
+    match outcome {
+        Outcome::Data(body) => Ok(data_reply(body)),
+        Outcome::Unstored(status, body) => {
+            let mut response = data_reply(body);
+            *response.status_mut() = status;
+            Ok(response)
+        }
+        // `Response.json` of the engine.
+        Outcome::Status(status, body) => Ok(reply(status, "application/json;charset=utf-8", body)),
+        Outcome::Pass => ask_engine(delivery, parts, sent).await,
+    }
 }
 
 /// Sends a request on to the engine with its body as read, and gives the reply.

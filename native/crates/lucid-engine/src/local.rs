@@ -165,6 +165,12 @@ pub trait Local: Send + Sync + fmt::Debug {
         false
     }
 
+    /// The largest body of this request, for one that takes less than the front door does, and the answer to a
+    /// larger one. Nothing of a larger one is kept.
+    fn body_max(&self, _asked: &Asked<'_>) -> Option<(u64, Outcome)> {
+        None
+    }
+
     /// Where the group asks the TypeScript engine, for one that does.
     fn asker(&self) -> Option<&Asker> {
         None

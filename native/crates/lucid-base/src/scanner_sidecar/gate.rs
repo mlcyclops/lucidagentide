@@ -207,6 +207,72 @@ pub fn scan_and_decide(scanner: &Scanner, text: &str, policy: &GatePolicy<'_>) -
     })
 }
 
+/// `SCAN_CHUNK_CHARS`: the UTF-16 units of one request of [`scan_and_decide_large`].
+const CHUNK_UNITS: usize = 200_000;
+/// `MAX_FULL_SCAN_CHARS`: the longest text, in UTF-16 units, that is scanned at all.
+const FULL_SCAN_UNITS: usize = 8_000_000;
+
+/// Scans a text too large for one request and decides (`scanAndDecideLarge` of
+/// `harness/security/large_scan.ts`). It is cut at line breaks, else at white space, and the first chunk whose
+/// findings block ends the scan. A chunk that cannot be scanned, and a text over 8,000,000 UTF-16 units, is a
+/// decision that blocks. Blocks the calling thread.
+pub fn scan_and_decide_large(
+    scanner: &Scanner,
+    text: &str,
+    policy: &GatePolicy<'_>,
+) -> GateDecision {
+    let units = text.encode_utf16().count();
+    if units > FULL_SCAN_UNITS {
+        let why = format!(
+            "text of {units} characters is over the {FULL_SCAN_UNITS} character scan limit"
+        );
+        return GateDecision {
+            reason: format!("fail-closed: {why}"),
+            ..GateDecision::unscanned("")
+        };
+    }
+    guarded(|| {
+        let mut findings = Vec::new();
+        let (mut left, mut before) = (text, 0);
+        loop {
+            let (chunk, rest) = left.split_at(chunk_end(left, CHUNK_UNITS));
+            let found = scanner.scan(chunk)?.into_findings();
+            let blocks = found.iter().any(|f| {
+                f.severity >= policy.block_at_or_above && !policy.non_blocking.contains(&f.kind)
+            });
+            findings.extend(found.into_iter().map(|mut f| {
+                f.index += before;
+                f
+            }));
+            if blocks || rest.is_empty() {
+                return Ok(decide_from_findings(findings, policy));
+            }
+            before += u64::try_from(chunk.chars().count()).unwrap_or(u64::MAX);
+            left = rest;
+        }
+    })
+}
+
+/// Where the first chunk of `text` ends, in bytes: at most `max` UTF-16 units (`chunkForScan`).
+fn chunk_end(text: &str, max: usize) -> usize {
+    let mut units = 0;
+    let Some((end, _)) = text.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > max
+    }) else {
+        return text.len();
+    };
+    let window = &text[..end];
+    if let Some(at) = window.rfind('\n') {
+        at + 1
+    } else {
+        window
+            .rfind([' ', '\t'])
+            .filter(|&at| at > 0)
+            .map_or(end, |at| at + 1)
+    }
+}
+
 fn guarded(decide: impl FnOnce() -> Result<GateDecision, ScanUnavailable>) -> GateDecision {
     // A client that panicked while it held its state panics on every later call, so nothing reads a half
     // changed state as a scan.
@@ -281,6 +347,35 @@ mod tests {
         assert_eq!(
             decision.reason(),
             "quarantined: 1 finding(s), max severity exceeds info"
+        );
+    }
+
+    #[test]
+    fn a_large_text_is_cut_as_typescript_cuts_it() {
+        for (text, max, first) in [
+            ("ab\ncd\nef", 5, "ab\n"),
+            ("ab cd\tef", 7, "ab cd\t"),
+            (" abcdefgh", 4, " abc"),
+            ("abc🦀d", 4, "abc"),
+            ("abcd", 4, "abcd"),
+        ] {
+            assert_eq!(&text[..chunk_end(text, max)], first, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_over_the_scan_limit_blocks_without_a_scan() {
+        let scanner = Scanner::new(
+            std::collections::HashMap::new(),
+            "/nowhere",
+            crate::scanner_sidecar::Limits::default(),
+        );
+        let text = "a".repeat(FULL_SCAN_UNITS + 1);
+        let decision = scan_and_decide_large(&scanner, &text, &GatePolicy::default());
+        assert!(decision.block() && decision.fail_closed());
+        assert_eq!(
+            decision.reason(),
+            "fail-closed: text of 8000001 characters is over the 8000000 character scan limit"
         );
     }
 
