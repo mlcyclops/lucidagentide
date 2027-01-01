@@ -145,7 +145,7 @@ import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (A
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
-import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, IMAGES_NOT_ADDED, notAddedText, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
+import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, guestNoteWaits, IMAGES_NOT_ADDED, notAddedText, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
 import { CheckoutRegistry, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
 import { WRITE_WAIT_MAX_MS, writeRefusal, type WaitView } from "./write_claims.ts"; // P-WAIT.1: file-scoped write waits
 import { browserProcesses, setBrowserProcessSource, type ProcessView } from "./process_view.ts"; // P-INTERJECT.1: the /api/processes shape + wave-2 browser seam
@@ -1117,7 +1117,7 @@ const collabManager = new CollabManager({
   onGuestInterject: (target, text) => {
     if (target === "master" && backend.elsewhere) { void backend.elsewhere.want({ kind: "note", text: String(text), guest: true }); return; }
     if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
-    addInterject(String(target).slice(0, 64), String(text));
+    addInterject(String(target).slice(0, 64), String(text), undefined, true);
   },
   // P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
   // conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
@@ -2078,7 +2078,10 @@ backend.checkoutBriefing = () => checkouts.briefingFor("master", currentWorkspac
 try {
   if (existsSync(LATENCY_LOG_PATH)) backend.durations.seedFromLatencyLines(readFileSync(LATENCY_LOG_PATH, "utf8").split("\n").slice(-200));
 } catch { /* no history yet */ }
-backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carry as the lanes
+backend.carriedNotes = () => { // ADR-0414: same carry as the lanes
+  if (guestNoteWaits("master")) backend.guestSpoke(); // the turn a guest wrote it in may be over (ADR-0865)
+  return carryPendingNotes("master");
+};
 // P-HOLDER.1 (ADR-0534): lanes run under lucid-holder when it is built or shipped, so a restart, an update or a
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
 // An engine the lucid CLI started for itself has none either: the held lanes of the data folder, and the endpoint
@@ -8537,7 +8540,7 @@ return Bun.serve({
         const target = String(b.target ?? "").trim();
         const running = target === "master" ? backend.turnStatus()?.running === true : fleet.laneRunning(target);
         if (b.guest === true && target === "master" && running) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
-        const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true });
+        const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true }, b.guest === true);
         return r.ok ? json({ ok: true, data: { pending: pendingInterjectCount(target) } }) : json({ ok: false, code: r.code, error: r.reason });
       }
       // P-LIVENESS.1 (ADR-0418): the user's "Stop command" on a call marked likely stuck. Ends only the
@@ -8678,7 +8681,7 @@ return Bun.serve({
             const attachment = backend.attachTurn(emit, activeTurn.turnId, connectionAbort);
             if (!attachment.attached || !attachment.running) { attachment.detach(); await runPrompt(emit, connectionAbort); return; }
             if (!returned && noteText && turnFrom !== undefined) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
-            const lost = !returned && noteText ? notAddedText(addInterject("master", noteText)) : null;
+            const lost = !returned && noteText ? notAddedText(addInterject("master", noteText, undefined, turnFrom !== undefined)) : null;
             if (lost) emit({ type: "note", text: lost });
             try { await attachment.ended; } finally { attachment.detach(); }
           }, req.signal);
