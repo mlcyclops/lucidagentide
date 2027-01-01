@@ -52,6 +52,11 @@ Below, `2.9.0` stands for the new version and `<sha>` for the commit that is rel
    (cd native && cargo xtask release-check ../set 2.9.0)
    ```
 
+   It must say that the files are complete and agree. It refuses, among other things, a version that is not above
+   2.8.4 and a Windows file signed with any certificate but TECHLEAD 187 LLC's, so a test certificate too. Add
+   `--unsigned-windows` only if the run was started with `allow_unsigned_windows`: it accepts a Windows file with no
+   signature.
+
 6. Do the hand tests below with these files.
 7. Publish.
 

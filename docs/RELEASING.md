@@ -4,6 +4,9 @@ A release is not done when the tag builds. It is done when every place that name
 one, and `bun tools/release_sites_check.ts` passes against the live sites. Do every step below in the same session as
 the tag.
 
+The Rust app is released another way: follow `docs/RUST-RELEASE.md`. Section 1 below is the Electron release;
+sections 2 to 6 hold for both.
+
 ## Pricing rule (every site)
 
 No add-on, plugin, world, partner-app or subscription price appears on a marketing page: lucid-agents.com, the docs

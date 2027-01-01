@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! `cargo xtask release-check <folder> <version> [--unsigned-windows]`: whether `folder` holds exactly the files
-//! of the release `version`, ready to upload. It looks at the names, the sizes, `SHA256SUMS.txt`, the feed files
-//! against the packages, the version inside every package, and that a signature is there. It does not judge who
-//! signed: `verify-win-signatures.ps1` does that on Windows.
+//! of the release `version`, ready to upload. It looks at the version itself, the names, the sizes,
+//! `SHA256SUMS.txt`, the feed files against the packages, the version inside every package, that a signature is
+//! there, and that the Windows files are signed with the publisher's certificate. Whether a signature holds is for
+//! the system to say: `verify-win-signatures.ps1` asks Windows.
 //!
 //! Runs on 64-bit Linux with `bsdtar` (libarchive-tools): the `AppImage` is asked to unpack the one file itself.
 
@@ -20,6 +21,13 @@ use sha2::{Digest as _, Sha256};
 
 use crate::package::feed;
 
+mod msi;
+
+/// The last release of the Electron app: every release of the Rust app is above it.
+const LAST_ELECTRON: (u64, u64, u64) = (2, 8, 4);
+/// Whose certificate signs a released Windows file (`win-signing.cjs`, `verify-win-signatures.ps1`): the installed
+/// app takes no update signed by another.
+const PUBLISHER: &str = "TECHLEAD 187 LLC";
 const FEEDS: [&str; 3] = ["latest.yml", "latest-mac.yml", "latest-linux.yml"];
 const SUMS: &str = "SHA256SUMS.txt";
 /// Less than this is no package of the app: each holds Bun, Python and omp.
@@ -103,6 +111,12 @@ fn check(
     inside: &Inside,
 ) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
+    if !above_electron(version) {
+        let (a, b, c) = LAST_ELECTRON;
+        problems.push(format!(
+            "version {version} is not above {a}.{b}.{c}, the last release of the Electron app"
+        ));
+    }
     let packages = packages(version);
     let mut there = BTreeMap::new();
     let entries = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -144,6 +158,14 @@ fn check(
         versions(name, path, version, windows, inside, &mut problems);
     }
     Ok(problems)
+}
+
+fn above_electron(version: &str) -> bool {
+    let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
+    let mut next = || parts.next().flatten();
+    let three = (next(), next(), next());
+    matches!(three, (Some(a), Some(b), Some(c)) if (a, b, c) > LAST_ELECTRON)
+        && parts.next().is_none()
 }
 
 /// `SHA256SUMS.txt` names every other file once, with its hash.
@@ -263,33 +285,34 @@ fn versions(
                 Ok(bytes) => bytes,
                 Err(e) => return problems.push(format!("{name}: {e}")),
             };
-            let signed = if kind == "exe" {
+            let (found, want, signature) = if kind == "exe" {
                 let Some(program) = pe(&bytes) else {
                     return problems.push(format!("{name} is no Windows program"));
                 };
                 let want = format!("{version}.0");
-                if program.version.as_deref() != Some(want.as_str()) {
-                    problems.push(format!(
-                        "{name} has version {}, not {want}",
-                        program.version.as_deref().unwrap_or("none")
-                    ));
-                }
-                program.signed
+                (program.version, want, program.signature.to_vec())
             } else {
-                // ponytail: an MSI keeps its strings unpacked, so the version is in its bytes; reading the
-                // Property table itself would need a compound-file reader.
-                if !holds(&bytes, version.as_bytes()) {
-                    problems.push(format!("{name} does not say version {version}"));
-                }
-                // The name of the stream an Authenticode signature of an MSI is kept in.
-                let stream: Vec<u8> = "\u{5}DigitalSignature"
-                    .encode_utf16()
-                    .flat_map(u16::to_le_bytes)
-                    .collect();
-                holds(&bytes, &stream)
+                let Some(msi) = msi::Msi::open(&bytes) else {
+                    return problems.push(format!("{name} is no MSI"));
+                };
+                (
+                    msi.property("ProductVersion"),
+                    version.to_owned(),
+                    msi.signature().unwrap_or_default(),
+                )
             };
-            if !signed && matches!(windows, Windows::Signed) {
-                problems.push(format!("{name} is not signed"));
+            if found.as_deref() != Some(want.as_str()) {
+                let found = found.as_deref().unwrap_or("none");
+                problems.push(format!("{name} has version {found}, not {want}"));
+            }
+            if signature.is_empty() {
+                if matches!(windows, Windows::Signed) {
+                    problems.push(format!("{name} is not signed"));
+                }
+            } else if !names_publisher(&signature) {
+                problems.push(format!(
+                    "{name} is signed, but not by {PUBLISHER} (a test certificate?)"
+                ));
             }
         }
         _ => says(&format!("resources/repo/{VERSION_TS}"), &ts),
@@ -300,15 +323,27 @@ fn holds(bytes: &[u8], needle: &[u8]) -> bool {
     bytes.windows(needle.len()).any(|at| at == needle)
 }
 
-/// What a Windows program says about itself.
-struct Program {
-    /// The product version of the version resource, `a.b.c.d`.
-    version: Option<String>,
-    /// It carries an Authenticode signature; whether that one holds is Windows' to say.
-    signed: bool,
+/// Whether a certificate in this signature is issued to `PUBLISHER`: a common name (OID 2.5.4.3) of that text, as
+/// `UTF8String` or `PrintableString`.
+/// ponytail: that this certificate made the signature, and that it holds, is for Windows to say.
+fn names_publisher(signature: &[u8]) -> bool {
+    signature.windows(7 + PUBLISHER.len()).any(|at| {
+        at.starts_with(&[0x06, 0x03, 0x55, 0x04, 0x03])
+            && matches!(at[5], 0x0c | 0x13)
+            && usize::from(at[6]) == PUBLISHER.len()
+            && at[7..] == *PUBLISHER.as_bytes()
+    })
 }
 
-fn pe(bytes: &[u8]) -> Option<Program> {
+/// What a Windows program says about itself.
+struct Program<'a> {
+    /// The product version of the version resource, `a.b.c.d`.
+    version: Option<String>,
+    /// Its certificate table, with the Authenticode signature; empty if it has none.
+    signature: &'a [u8],
+}
+
+fn pe(bytes: &[u8]) -> Option<Program<'_>> {
     let word = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
     let long = |at: usize| {
         let four = bytes.get(at..at + 4)?.try_into().ok()?;
@@ -320,8 +355,13 @@ fn pe(bytes: &[u8]) -> Option<Program> {
     }
     let optional = head + 24;
     let directories = optional + if word(optional)? == 0x20b { 112 } else { 96 };
-    // The fifth directory is the certificate table.
-    let signed = long(directories - 4)? > 4 && long(directories + 36)? > 0;
+    // The fifth directory is the certificate table; its first number is a place in the file.
+    let signature = if long(directories - 4)? > 4 {
+        let (at, size) = (long(directories + 32)?, long(directories + 36)?);
+        bytes.get(at..at.checked_add(size)?)?
+    } else {
+        &[]
+    };
     let mut section = optional + usize::from(word(head + 20)?);
     let mut version = None;
     for _ in 0..word(head + 6)? {
@@ -342,7 +382,7 @@ fn pe(bytes: &[u8]) -> Option<Program> {
         }
         section += 40;
     }
-    Some(Program { version, signed })
+    Some(Program { version, signature })
 }
 
 /// Reads one file out of a real package.
@@ -419,14 +459,18 @@ fn appimage(package: &Path, member: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    use msi::tests::msi;
+
     const V: &str = "2.9.0";
 
-    /// The size of a certificate table; 0 is none.
-    const SIGNED: u32 = 0x100;
-    const UNSIGNED: u32 = 0;
+    /// A signature as far as it is read: the common name of a certificate, a `UTF8String` as in a real one.
+    const SIGNED: &[u8] = b"\x06\x03\x55\x04\x03\x0c\x10TECHLEAD 187 LLC";
+    /// What `sign.ps1 -Throwaway` leaves.
+    const TEST_SIGNED: &[u8] = b"\x06\x03\x55\x04\x03\x0c\x0dLUCID dry run";
+    const UNSIGNED: &[u8] = b"";
 
-    /// A Windows program with a version resource and a certificate table of `certificate` bytes.
-    fn program(version: [u16; 4], certificate: u32) -> Vec<u8> {
+    /// A Windows program with a version resource, and `signature` as its certificate table.
+    fn program(version: [u16; 4], signature: &[u8]) -> Vec<u8> {
         let mut out = vec![0; 0x400];
         let mut put = |at: usize, what: &[u8]| out[at..at + what.len()].copy_from_slice(what);
         put(0, b"MZ");
@@ -436,7 +480,9 @@ mod tests {
         put(0x94, &224_u16.to_le_bytes()); // size of the optional header
         put(0x98, &0x10b_u16.to_le_bytes()); // PE32
         put(0x98 + 92, &16_u32.to_le_bytes()); // directories
-        put(0x98 + 96 + 36, &certificate.to_le_bytes());
+        put(0x98 + 96 + 32, &0x400_u32.to_le_bytes());
+        let size = u32::try_from(signature.len()).expect("short");
+        put(0x98 + 96 + 36, &size.to_le_bytes());
         let section = 0x98 + 224;
         put(section, b".rsrc\0\0\0");
         put(section + 16, &0x100_u32.to_le_bytes());
@@ -446,18 +492,7 @@ mod tests {
         for (at, half) in [(18, a), (16, b), (22, c), (20, d)] {
             put(0x210 + at, &half.to_le_bytes());
         }
-        out
-    }
-
-    fn msi(version: &str, certificate: u32) -> Vec<u8> {
-        let mut out = format!("ProductVersion{version}").into_bytes();
-        if certificate != UNSIGNED {
-            out.extend(
-                "\u{5}DigitalSignature"
-                    .encode_utf16()
-                    .flat_map(u16::to_le_bytes),
-            );
-        }
+        out.extend(signature);
         out
     }
 
@@ -524,9 +559,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a table of broken sets")]
     fn a_broken_set_is_refused_and_says_why() {
         type Break = fn(&Path);
-        let cases: [(&str, Break, &str); 11] = [
+        let cases: [(&str, Break, &str); 13] = [
             (
                 "missing",
                 |d| fs::remove_file(d.join("latest-mac.yml")).expect("remove"),
@@ -587,7 +623,7 @@ mod tests {
                     write(d, "LucidAgent-2.9.0-x64.msi", &msi("2.8.4", SIGNED));
                     finish(d);
                 },
-                "LucidAgent-2.9.0-x64.msi does not say version 2.9.0",
+                "LucidAgent-2.9.0-x64.msi has version 2.8.4, not 2.9.0",
             ),
             (
                 "unsigned-msi",
@@ -596,6 +632,26 @@ mod tests {
                     finish(d);
                 },
                 "LucidAgent-2.9.0-x64.msi is not signed",
+            ),
+            (
+                "test-setup",
+                |d| {
+                    write(
+                        d,
+                        "LucidAgent-Setup.exe",
+                        &program([2, 9, 0, 0], TEST_SIGNED),
+                    );
+                    finish(d);
+                },
+                "LucidAgent-Setup.exe is signed, but not by TECHLEAD 187 LLC",
+            ),
+            (
+                "test-msi",
+                |d| {
+                    write(d, "LucidAgent-2.9.0-x64.msi", &msi(V, TEST_SIGNED));
+                    finish(d);
+                },
+                "LucidAgent-2.9.0-x64.msi is signed, but not by TECHLEAD 187 LLC",
             ),
             (
                 "unsigned-mac",
@@ -621,6 +677,27 @@ mod tests {
             let said = problems(&dir, Windows::Signed, 1);
             assert!(said.contains(want), "{tag}: {said}");
         }
+    }
+
+    #[test]
+    fn a_version_not_above_the_last_electron_release_is_refused() {
+        for (version, above) in [
+            ("2.8.5", true),
+            ("2.10.0", true),
+            ("3.0.0", true),
+            ("2.8.4", false),
+            ("2.7.9", false),
+            ("2.9", false),
+            ("2.9.0.1", false),
+            ("2.9.0-rc1", false),
+        ] {
+            assert_eq!(above_electron(version), above, "{version}");
+        }
+        let said = check(&good("floor"), "2.8.4", Windows::Signed, 1, &reader).expect("check");
+        assert!(
+            said[0].starts_with("version 2.8.4 is not above 2.8.4"),
+            "{said:?}"
+        );
     }
 
     #[test]
