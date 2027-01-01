@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { groupLockSync } from "../common_lock.ts";
+import { groupLock } from "../common_lock.ts";
 
 const WAIT_MS = 10_000;
 
@@ -25,10 +25,11 @@ function realPlace(place: string): string {
   }
 }
 
-/** `run` under the write lock of `place`. Throws when another engine still holds it. */
-export function withWriteLock<T>(place: string, run: () => T, home: string = homedir()): T {
+/** `run` under the write lock of `place`, held until it has ended. The wait does not stop this process: its chats and
+ *  routes go on. Throws when another engine still holds the lock. */
+export async function withWriteLock<T>(place: string, run: () => T | Promise<T>, home: string = homedir()): Promise<T> {
   const name = `skills-write-${createHash("sha256").update(realPlace(place)).digest("hex").slice(0, 16)}`;
-  const lock = groupLockSync(join(home, ".omp"), name, WAIT_MS);
+  const lock = await groupLock(join(home, ".omp"), name, WAIT_MS);
   if (!lock) throw new Error("another engine is writing there; try again");
-  try { return run(); } finally { lock.release(); }
+  try { return await run(); } finally { lock.release(); }
 }

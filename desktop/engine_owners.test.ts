@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_FOLDER_GRANTED, CHAT_FOLDERS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_NOTE, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, MODEL_COMPLETE, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, WORKSPACE_CHANGED } from "./internal_routes.ts";
+import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_FOLDER_GRANTED, CHAT_FOLDERS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_NOTE, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, MODEL_COMPLETE, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, PLUGIN_STATE, SKILLS_DISCOVER, WORKSPACE_CHANGED } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -746,6 +746,8 @@ describe("internal calls", () => {
     const draft = { name: "standup", description: "Today", body: "Say what changed", mode: "send" };
     expect((await call(CHAT_HANDOFF, { title: "x", args: { commandJson: JSON.stringify(draft) } })).json.data.events).toEqual([{ type: "slash-command-created", command: expect.objectContaining(draft) }]);
     expect((await call(CHAT_HANDOFF, { title: "x", args: { commandJson: "{", specJson: "{}" } })).json.data.events).toEqual([]);
+    // The running plugins' servers come with their environments: more than an ordinary internal body.
+    expect((await call(PLUGIN_STATE, { mcp: "no", env: "x".repeat(200_000) })).text).toContain("no servers");
     // Which sessions are held, and the activity recorded beside one.
     expect((await call(HISTORY_LIVE)).json).toEqual({ ok: true, data: { appVersion: APP_VERSION, sessionId: session, busy: false, driven: null, lanes: [] } });
     for (const bad of [{}, { sessionId: 1, userTotal: 0 }, { sessionId: session }]) expect((await call(HISTORY_STEPS, bad)).status).toBe(400);

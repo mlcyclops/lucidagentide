@@ -36,7 +36,7 @@ import { bunFlags } from "../omp_bin.ts";
 import { mustOwn } from "../engine_owners.ts";
 import { system32Exe } from "../exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { recordBlock } from "../security_log.ts";
-import { uninstallPlugin } from "./install.ts";
+import { uninstallBesideRust } from "./install.ts";
 import { listInstalled, pluginDataDir, pluginsRoot, readInstalled, type InstalledPlugin } from "./installed.ts";
 import {
   autostartPlugins, clearRunIntent, readRunIntents, readRunIntentVersion, runIntentDir, setRunIntent, type AutostartOutcome,
@@ -486,7 +486,7 @@ export class PluginRuntime {
   async uninstall(id: string, keepData: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
     const stopped = await this.stop(id, { byUser: true });
     if (!stopped.ok) return stopped;
-    return uninstallPlugin(id, keepData, this.root());
+    return uninstallBesideRust(id, keepData, this.root());
   }
 
   /** ADR-0546: once per launch, after the engine serves, start every plugin the user left running (bounded retry).

@@ -21,6 +21,7 @@ use lucid_skills::plugins::restore::Healer;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
 
 use super::host::Host;
 use super::runtime::{PluginRuntime, RuntimeDeps, StopBy};
@@ -73,6 +74,8 @@ pub struct Plugins {
     calls: InternalCalls,
     /// The running set changed: the engine is to be told.
     changed: Arc<Notify>,
+    /// The repair and start at launch, while they may still run: its sender gives the starts up.
+    startup: tokio::sync::Mutex<Option<(watch::Sender<bool>, JoinHandle<()>)>>,
 }
 
 impl std::fmt::Debug for Plugins {
@@ -112,6 +115,12 @@ impl Plugins {
         });
         let notify = Arc::clone(&changed);
         deps.on_mcp_change = Box::new(move || notify.notify_one());
+        let recorder = Arc::clone(&gate);
+        deps.record = Box::new(move |block| {
+            let recorder = Arc::clone(&recorder);
+            // The recording waits on the TypeScript engine, which no task of the runtime may do.
+            tokio::task::spawn_blocking(move || RequestHost::new(recorder).record_block(&block));
+        });
         let runtime = PluginRuntime::new(deps);
         let installer = Installer::new(
             Places::from_env(env, &home),
@@ -133,6 +142,7 @@ impl Plugins {
             port,
             calls,
             changed,
+            startup: tokio::sync::Mutex::default(),
         }
     }
 
@@ -180,20 +190,17 @@ impl Plugins {
             let up = matches!(*engine.borrow_and_update(), EngineState::Up(_));
             if !owners.borrow_and_update().is_ours("plugins") {
                 if std::mem::take(&mut active) {
-                    self.runtime.stop_all().await;
+                    self.hand_back().await;
                 }
             } else if up && !active {
                 active = true;
-                let group = Arc::clone(&self);
-                let startup = self.healer.clone();
-                tokio::spawn(async move {
-                    // Restores what a glitch damaged before anything starts.
-                    let _ = tokio::task::spawn_blocking(move || startup.startup()).await;
-                    for outcome in group.runtime.autostart().await {
-                        log(format_args!("[plugins] autostart: {outcome:?}"));
-                    }
-                    group.changed.notify_one();
-                });
+                let mut startup = self.startup.lock().await;
+                // Asked under the lock: a hand back of meanwhile finds either this task or none to come.
+                if owners.borrow().is_ours("plugins") {
+                    let (give_up, asked) = watch::channel(false);
+                    let task = tokio::spawn(Arc::clone(&self).start_up(asked));
+                    *startup = Some((give_up, task));
+                }
             } else if up {
                 // An engine that started again knows of nothing that runs.
                 self.tell().await;
@@ -204,6 +211,34 @@ impl Plugins {
                 () = self.changed.notified() => if active && up { self.tell().await },
             }
         }
+    }
+
+    /// Restores what a glitch damaged, then starts what was left running, until `given_up`.
+    async fn start_up(self: Arc<Self>, mut given_up: watch::Receiver<bool>) {
+        let healer = self.healer.clone();
+        // A repair under way is not broken off: it writes packages.
+        let _ = tokio::task::spawn_blocking(move || healer.startup()).await;
+        tokio::select! {
+            biased;
+            _ = given_up.wait_for(|up| *up) => {}
+            outcomes = self.runtime.autostart() => {
+                for outcome in outcomes {
+                    log(format_args!("[plugins] autostart: {outcome:?}"));
+                }
+                self.changed.notify_one();
+            }
+        }
+    }
+
+    /// The group is another engine's: nothing of this program writes or runs a plugin once this has returned.
+    pub async fn hand_back(&self) {
+        // Held to the end: who asks meanwhile waits for the same end.
+        let mut startup = self.startup.lock().await;
+        if let Some((give_up, task)) = startup.take() {
+            let _ = give_up.send(true);
+            let _ = task.await;
+        }
+        self.runtime.stop_all().await;
     }
 
     fn block_on<T>(call: impl Future<Output = T>) -> T {

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use lucid_base::leftover_reaper::{ProcessOps as _, QUERY_LIMIT, SystemProcesses};
 use lucid_base::version::APP_VERSION;
 use lucid_cli::omp_launch::bun_flags;
 use lucid_cli::repo::Env;
@@ -465,17 +466,31 @@ fn try_exit(tree: &Mutex<Option<Tree>>) -> Option<String> {
     }
 }
 
-/// Ends the tree: SIGTERM, then after [`GRACE`] or the plugin's own end, SIGKILL for all that is left.
+/// Ends the tree after an asked-for stop: SIGTERM, then after [`GRACE`] SIGKILL for all that is left. The grace is
+/// the whole group's, not only the plugin's own process's: a worker or a database it started may still be saving.
 async fn end(tree: &Mutex<Option<Tree>>) {
     if let Some(tree) = locked(tree).as_mut() {
         tree.terminate();
     }
     let kill_at = Instant::now() + GRACE;
-    while try_exit(tree).is_none() {
-        if Instant::now() >= kill_at
-            && let Some(tree) = locked(tree).as_mut()
-        {
-            tree.kill();
+    loop {
+        let exited = try_exit(tree).is_some();
+        if Instant::now() >= kill_at {
+            if exited {
+                return;
+            }
+            if let Some(tree) = locked(tree).as_mut() {
+                tree.kill();
+            }
+        } else if exited {
+            // A listing that cannot be had proves nothing: the grace runs out.
+            let listed =
+                tokio::task::spawn_blocking(|| SystemProcesses::new().list(None, QUERY_LIMIT));
+            if let Ok(Ok(rows)) = listed.await
+                && locked(tree).as_ref().is_none_or(|tree| tree.alone(&rows))
+            {
+                return;
+            }
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

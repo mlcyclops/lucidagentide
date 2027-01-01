@@ -57,7 +57,7 @@ lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start
 `lucid_cli::start_folder`, and git by those of `desktop/host_git.ts`, ported in `lucid_workspace::host_git`.
 | `desktop/chat_link.ts` | `dc43321d6b4ba139e630f3653297a7dfa68bb38b` | `90ea84a10` |
 | `desktop/sessions.ts` (`archiveSession`, `deleteSession`, `autoArchive`, `archivePolicy`) | `bde2b4cc1ce23aa3e6beec6c183912f6c19334e6` | `90ea84a10` |
-| `desktop/plugins/runtime.ts` | `b3032d1fa75be8179796ca5b2eaced8642876e20` | with the port |
+| `desktop/plugins/runtime.ts` | `39f6e92f6dbeddf3e1d5dd9cf7cf1ee78c53000f` | with the port |
 | `desktop/plugins/intent.ts` | `2841848c919444667c635529f4340c2f6a5375e3` | with the port |
 | `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | with the port |
 | `desktop/remote_spokes.ts` | `b6f444d56cc923fc6f7fdd062e63b09f0eea7a38` | with the port |
@@ -783,7 +783,9 @@ Where it differs:
 - A port of `ports.json` outside the plugin range is ignored; the file is written whole or not at all.
 - The health check follows a redirect only to the plugin's own origin.
 - A plugin's process is recorded in `plugin-data/.running-processes/`, and the next engine ends what a killed one
-  left (Linux: the whole tree; macOS: while its leader lives; Windows: the job ends with the engine).
+  left of its process group (Linux: also once the leader is gone; macOS: while it lives; Windows: the job ends with
+  the engine). A child that started a session of its own (`setsid`) is not ended, as in TypeScript.
+- A stop the user asked for gives the whole process group the 3 seconds, not only the plugin's own process.
 - Windows: a `.bat` or `.cmd` is refused as a plugin program.
 - The hub is reached without a proxy, its redirects are not followed (`fetch` would send the host token on), and a
   reply over 32 MiB is refused.

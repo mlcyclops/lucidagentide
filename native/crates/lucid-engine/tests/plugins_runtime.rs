@@ -26,7 +26,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const data = process.env.LUCID_PLUGIN_DATA;
 const has = (name) => fs.existsSync(path.join(data, name));
-const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+// A child that is still saving when it is asked to end, where the plugin says so. Neither outlives a broken off test.
+const saver = 'const fs = require("node:fs"), d = process.env.LUCID_PLUGIN_DATA + "/";'
+  + 'process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(d + "saved", ""); process.exit(0); }, 700));'
+  + 'fs.writeFileSync(d + "ready", "");';
+const child = spawn(process.execPath, ["-e", (has("saving") ? saver : "") + "setTimeout(() => {}, 300000)"], { stdio: "ignore" });
+setTimeout(() => process.exit(0), 300000);
 const facts = { server: process.pid, child: child.pid, env: process.env };
 fs.writeFileSync(path.join(data, "facts.tmp"), JSON.stringify(facts));
 fs.renameSync(path.join(data, "facts.tmp"), path.join(data, "facts.json"));
@@ -335,6 +340,28 @@ async fn a_server_plugin_starts_answers_offers_mcp_and_stops_with_all_it_started
     drop(holder);
     runtime.stop_all().await;
     assert_eq!(home.intents(), std::slice::from_ref(&id));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stop_gives_what_the_plugin_started_the_time_to_save() {
+    let home = Home::new();
+    let id = home.id("saving");
+    home.server(&id);
+    let data = home.data(&id);
+    std::fs::create_dir_all(&data).expect("the data folder");
+    std::fs::write(data.join("saving"), "").expect("written");
+    let runtime = home.runtime();
+    runtime.start(&id).await.expect("starts");
+    let facts = home.facts(&id).await;
+    until(|| data.join("ready").exists().then_some(())).await;
+    // The plugin's own process ends at once; its child needs 700 ms more.
+    runtime.stop(&id, StopBy::User).await.expect("stops");
+    assert!(
+        data.join("saved").exists(),
+        "the child was killed while it saved"
+    );
+    ended(pids(&facts)).await;
 }
 
 #[tokio::test]

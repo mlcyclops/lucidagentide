@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdout, Command, Stdio};
 
 #[cfg(unix)]
+use lucid_base::leftover_reaper::ProcRow;
 use lucid_base::owned_child::OwnedChild;
 
 /// What to start.
@@ -230,6 +231,21 @@ impl Tree {
             // Closing the job ends every process in it.
             self.job = None;
             let _ = self.child.kill();
+        }
+    }
+
+    /// Whether nothing of the group but the plugin's own process is among `rows`, a listing just taken. Windows
+    /// ends the whole job at once, so nothing is left to wait for there.
+    pub(super) fn alone(&self, rows: &[ProcRow]) -> bool {
+        #[cfg(unix)]
+        {
+            let members = self.child.members(rows);
+            members.is_some_and(|m| m.iter().all(|pid| *pid == self.pid))
+        }
+        #[cfg(windows)]
+        {
+            let _ = rows;
+            true
         }
     }
 

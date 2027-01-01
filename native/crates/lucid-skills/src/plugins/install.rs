@@ -672,7 +672,12 @@ impl Installer {
 
     /// The write lock of `plugins/<id>`.
     pub(crate) fn lock_plugin(&self, id: &str) -> io::Result<FileLock> {
-        Locks::of_home(&self.places.home).writer(&self.root().join(id), PLUGIN_LOCK_WAIT)
+        self.lock_plugin_within(id, PLUGIN_LOCK_WAIT)
+    }
+
+    /// [`Self::lock_plugin`] with its own wait.
+    pub(crate) fn lock_plugin_within(&self, id: &str, wait: Duration) -> io::Result<FileLock> {
+        Locks::of_home(&self.places.home).writer(&self.root().join(id), wait)
     }
 
     /// The write lock of the ledger of this plugins folder.

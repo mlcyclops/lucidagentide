@@ -370,9 +370,10 @@ impl ChatFiles {
         let Some(lanes) = answer.as_ref().and_then(|a| a["data"]["lanes"].as_array()) else {
             return Err(Outcome::failed(&"the engine did not list its agents"));
         };
+        // As the TypeScript's `sessionsView`: a stopped agent has no folder to read in.
         Ok(lanes
             .iter()
-            .find(|l| &l["id"] == lane)
+            .find(|l| &l["id"] == lane && l["status"] != "stopped")
             .and_then(|l| l["cwd"].as_str())
             .map(str::to_owned))
     }
@@ -420,3 +421,26 @@ impl Local for ChatFiles {
 
 #[cfg(test)]
 mod differential;
+
+#[cfg(test)]
+mod tests {
+    use hyper::body::Bytes;
+
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stopped_agent_has_no_folder() {
+        let at = std::env::temp_dir();
+        let files = ChatFiles::new(&at, &at, at.join("none.json"));
+        files.asker.fill(Box::new(|_, _, _| {
+            Box::pin(async {
+                let lanes = br#"{"data":{"lanes":[{"id":"a","cwd":"/a","status":"idle"},{"id":"b","cwd":"/b","status":"stopped"}]}}"#;
+                Ok((StatusCode::OK, Bytes::from_static(lanes)))
+            })
+        }));
+        let asked = tokio::task::spawn_blocking(move || {
+            ["a", "b"].map(|id| files.root(Some(&id.into())).ok().flatten())
+        });
+        assert_eq!(asked.await.expect("asked"), [Some("/a".to_owned()), None]);
+    }
+}

@@ -18,9 +18,9 @@ mod pack;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::{BufRead as _, BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ use base64::engine::general_purpose::STANDARD;
 use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
 use lucid_skills::gov::TrustLabel;
 use lucid_skills::host::{Block, GateDecision};
+use lucid_skills::lock::Locks;
 use lucid_skills::plugins::authenticode::{authenticode_verdict, needs_authenticode};
 use lucid_skills::plugins::install::{
     Confirm, Data, Done, Fetched, InstallHost, Installer, Loopback, Places, STORE_IDS,
@@ -37,9 +38,10 @@ use lucid_skills::plugins::install::{
 use lucid_skills::plugins::installed::{
     installed_files_problem, list_installed, list_installed_worlds, resolve_world_asset,
 };
+use lucid_skills::plugins::ledger::ledger_path;
 use lucid_skills::plugins::manifest::{Files, safe_rel_path, validate};
 use lucid_skills::plugins::package::{Refusal, parse_offered_index, sha256_hex, verify_signature};
-use lucid_skills::plugins::restore::Healer;
+use lucid_skills::plugins::restore::{Healer, adopt_installed};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -674,6 +676,89 @@ fn an_entry_file_must_be_listed_itself() {
         validate(manifest, Files::Required).map(|m| m.id),
         Err("entry file constructor is not in the package".to_owned())
     );
+}
+
+/// The other engine in TypeScript and this one take the same write lock for one place.
+#[test]
+fn the_write_lock_of_typescript_keeps_this_engine_out() {
+    let scratch = Scratch::new("two-locks");
+    let place = scratch.0.join("plugins").join("web-plugin");
+    // Holds the lock until its stdin closes.
+    let hold = "const { withWriteLock } = await import(process.env.MODULE);\n\
+        await withWriteLock(process.env.PLACE, () => { console.log('held'); return Bun.stdin.text(); }, process.env.AT);";
+    let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
+    let mut holder = Command::new(bun)
+        .args(["-e", hold])
+        .env(
+            "MODULE",
+            Path::new(REPO).join("desktop/plugins/write_lock.ts"),
+        )
+        .env("PLACE", &place)
+        .env("AT", &scratch.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("bun runs");
+    let mut said = String::new();
+    BufReader::new(holder.stdout.take().expect("piped"))
+        .read_line(&mut said)
+        .expect("read");
+    assert_eq!(said, "held\n");
+    let locks = Locks::of_home(&scratch.0);
+    assert!(
+        locks.writer(&place, Duration::ZERO).is_err(),
+        "both held it"
+    );
+    drop(holder.stdin.take());
+    assert!(holder.wait().expect("ended").success());
+    locks.writer(&place, Duration::ZERO).expect("free again");
+}
+
+/// A thread that has to wait for `held`: it has not ended after a while.
+fn waits<T: Send + 'static>(
+    run: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    let waiting = std::thread::spawn(run);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!waiting.is_finished(), "it did not wait for the write lock");
+    waiting
+}
+
+#[test]
+fn health_and_adoption_look_again_once_a_write_has_ended() {
+    let scratch = Scratch::new("waits");
+    let at = &scratch.0;
+    let (root, pkgs, home) = (at.join("data"), at.join("pkgs"), at.join("home"));
+    fs::create_dir_all(&pkgs).expect("made");
+    let key = pack::Key::new();
+    let run = Run::new(root, &home, &pkgs, &key);
+    let web = pack::Package::web("web-a", "1.0.0").zip(&pack::Sign::With(&key));
+    run.installer
+        .install_bytes(&web, "web-a")
+        .map_err(|r| r.reason)
+        .expect("installed");
+    let places = run.installer.places.plugins_root.clone();
+    let (package, aside) = (places.join("web-a"), at.join("aside"));
+    let locks = Locks::of_home(&home);
+    let healer = Healer::new(run.installer.clone(), Arc::new(|_: &str| {}));
+
+    // A writer has the version folder away: health waits for it and then finds the package whole.
+    let held = locks.writer(&package, Duration::ZERO).expect("locked");
+    fs::rename(package.join("1.0.0"), &aside).expect("moved");
+    let asked = waits(move || healer.health());
+    fs::rename(&aside, package.join("1.0.0")).expect("back");
+    drop(held);
+    let seen = serde_json::to_value(asked.join().expect("answered")).expect("JSON");
+    assert_eq!(seen["needsRestore"], json!([]), "{seen}");
+
+    // A package without a record, which is uninstalled while the adoption waits, is not recorded.
+    fs::remove_file(ledger_path(&places)).expect("no ledger");
+    let held = locks.writer(&package, Duration::ZERO).expect("locked");
+    let installer = run.installer;
+    let adopting = waits(move || adopt_installed(&installer).expect("adopted"));
+    fs::remove_dir_all(&package).expect("uninstalled");
+    drop(held);
+    assert_eq!(adopting.join().expect("ended"), Vec::<String>::new());
 }
 
 /// Installers of one data folder, as two engines would be, switching versions of one plugin and adding others at

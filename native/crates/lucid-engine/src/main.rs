@@ -74,7 +74,6 @@ use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::personal::{self, Personal};
-use lucid_engine::plugins::runtime::PluginRuntime;
 use lucid_engine::plugins::{self, Plugins};
 use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
@@ -361,7 +360,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 },
                 calls.clone(),
             ));
-            running = Some(StopPlugins(plugins.runtime()));
+            running = Some(StopPlugins(Arc::clone(&plugins)));
             let history = history_group(
                 &group,
                 &command.folder,
@@ -439,6 +438,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(settings) = &settings {
                 old = old.with_settings(Arc::clone(settings));
             }
+            if let Some(StopPlugins(plugins)) = &running {
+                old = old.with_plugins(Arc::clone(plugins));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -464,7 +466,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
             }
             if let Some(StopPlugins(plugins)) = &running {
-                let _ = tokio::time::timeout(LAST_PLUGINS, plugins.stop_all()).await;
+                let _ = tokio::time::timeout(LAST_PLUGINS, plugins.runtime().stop_all()).await;
             }
             // Secrets that lie in plain text for a while do not outlast this program.
             if let Some(settings) = settings {
@@ -795,11 +797,11 @@ impl Drop for StopWhisper {
 }
 
 /// Ends the process trees of the plugins when dropped, waiting for nothing.
-struct StopPlugins(PluginRuntime);
+struct StopPlugins(Arc<Plugins>);
 
 impl Drop for StopPlugins {
     fn drop(&mut self) {
-        self.0.end_all_now();
+        self.0.runtime().end_all_now();
     }
 }
 

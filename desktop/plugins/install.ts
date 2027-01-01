@@ -367,10 +367,17 @@ export function verifyPackageBytes(bytes: Buffer, expectId: string | null, deps:
 
 /** Unpack a verified package, run the disk and scan gates, then switch the version in atomically. */
 async function installVerified(bytes: Buffer, entries: ZipEntry[], check: VerifiedPackage, deps: InstallDeps): Promise<InstallResult> {
-  const { manifest, payload } = check;
-  if (manifest.kind !== "world") mustOwn("plugins"); // Agent Worlds stay in this engine (ADR-R010)
-
+  if (check.manifest.kind !== "world") mustOwn("plugins"); // Agent Worlds stay in this engine (ADR-R010)
   const root = deps.root ?? pluginsRoot();
+  const run = (): Promise<InstallResult> => unpackAndSwitch(bytes, entries, check, deps, root);
+  if (owns("plugins")) return run();
+  // Rust writes these folders too. The lock is held from the unpack on: its repair would remove the staging folder.
+  try { return await withWriteLock(join(root, check.manifest.id), run); }
+  catch (e) { return { ok: false, gate: "manifest", reason: `install failed: ${(e as Error).message}` }; }
+}
+
+async function unpackAndSwitch(bytes: Buffer, entries: ZipEntry[], check: VerifiedPackage, deps: InstallDeps, root: string): Promise<InstallResult> {
+  const { manifest, payload } = check;
   const pluginDir = join(root, manifest.id);
   const staging = join(pluginDir, `.staging-${randomBytes(6).toString("hex")}`);
   const cleanup = (): void => { try { rmSync(staging, { recursive: true, force: true }); } catch { /* best effort */ } };
@@ -403,26 +410,12 @@ async function installVerified(bytes: Buffer, entries: ZipEntry[], check: Verifi
   // Every gate passed. Stop a running copy, then move the version in and flip the pointer atomically.
   try {
     await deps.beforeSwitch?.(manifest.id);
-  } catch (e) {
-    cleanup();
-    return { ok: false, gate: "manifest", reason: `install failed: ${(e as Error).message}` };
-  }
-  const switchIn = (): InstallResult | null => moveIn(bytes, check, { root, pluginDir, staging }, deps);
-  let failed: InstallResult | null;
-  try { failed = owns("plugins") ? switchIn() : withWriteLock(pluginDir, switchIn); }
-  catch (e) { cleanup(); return { ok: false, gate: "manifest", reason: `install failed: ${(e as Error).message}` }; }
-  return failed ?? { ok: true, id: manifest.id, version: manifest.version, signed: check.signed, keyId: check.keyId };
-}
-
-/** The switch of [`installVerified`], under the plugin's write lock: move the staged version in and record it. */
-function moveIn(bytes: Buffer, check: VerifiedPackage, { root, pluginDir, staging }: { root: string; pluginDir: string; staging: string }, deps: InstallDeps): InstallResult | null {
-  const { manifest } = check;
-  const cleanup = (): void => { try { rmSync(staging, { recursive: true, force: true }); } catch { /* best effort */ } };
-  try {
     const target = join(pluginDir, manifest.version);
     let displaced: string | null = null;
+    if (!existsSync(staging)) throw new Error("the unpacked files were removed meanwhile; try again");
     if (existsSync(target)) { displaced = join(pluginDir, `.old-${randomBytes(6).toString("hex")}`); renameSync(target, displaced); }
-    renameSync(staging, target);
+    try { renameSync(staging, target); }
+    catch (e) { if (displaced) renameSync(displaced, target); throw e; } // the version that was there stays
     // A world keeps its ORIGINAL signed package beside the version dir (never inside it, so the payload still
     // matches the signed file list): Export hands back exactly these bytes, which install on any machine.
     const kept = manifest.kind === "world" ? worldPackageName(manifest.id, manifest.version) : null;
@@ -451,13 +444,20 @@ function moveIn(bytes: Buffer, check: VerifiedPackage, { root, pluginDir, stagin
   if ((deps.source ?? "catalog") === "catalog") {
     try {
       const record = () => recordInstall(manifest, bytes, root);
-      const entry = owns("plugins") ? record() : withWriteLock(ledgerPath(root), record);
+      const entry = owns("plugins") ? record() : await withWriteLock(ledgerPath(root), record);
       if (entry.backupSkipped) logPluginAttempt({ action: "backup", id: manifest.id, version: manifest.version, ok: false, reason: entry.backupSkipped });
     } catch (e) {
       logPluginAttempt({ action: "ledger", id: manifest.id, version: manifest.version, ok: false, reason: `the install ledger could not be written: ${(e as Error).message}` });
     }
   }
-  return null;
+  return { ok: true, id: manifest.id, version: manifest.version, signed: check.signed, keyId: check.keyId };
+}
+
+/** `uninstallPlugin`, the user's, while Rust writes these folders too: under the locks it takes. */
+export async function uninstallBesideRust(id: string, keepData: boolean, root = pluginsRoot()): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (owns("plugins") || !PLUGIN_ID_RE.test(id)) return uninstallPlugin(id, keepData, root);
+  try { return await withWriteLock(join(root, id), () => withWriteLock(ledgerPath(root), () => uninstallPlugin(id, keepData, root))); }
+  catch (e) { return { ok: false, error: `uninstall failed: ${(e as Error).message}` }; }
 }
 
 /** Remove the installed package: the USER's uninstall (only the runtime's uninstall, behind the uninstall routes,
@@ -466,12 +466,6 @@ function moveIn(bytes: Buffer, check: VerifiedPackage, { root, pluginDir, stagin
  *  recorded item whose package is already gone is just forgotten. */
 export function uninstallPlugin(id: string, keepData: boolean, root = pluginsRoot()): { ok: true } | { ok: false; error: string } {
   if (!PLUGIN_ID_RE.test(id)) return { ok: false, error: "invalid plugin id" };
-  if (owns("plugins")) return removeInstalled(id, keepData, root);
-  try { return withWriteLock(join(root, id), () => withWriteLock(ledgerPath(root), () => removeInstalled(id, keepData, root))); }
-  catch (e) { return { ok: false, error: `uninstall failed: ${(e as Error).message}` }; }
-}
-
-function removeInstalled(id: string, keepData: boolean, root: string): { ok: true } | { ok: false; error: string } {
   const dir = join(root, id);
   const recorded = readLedger(root).entries[id] !== undefined;
   if (!existsSync(dir) && !recorded) return { ok: false, error: "that plugin is not installed" };

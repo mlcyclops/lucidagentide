@@ -12,6 +12,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use lucid_base::common_lock::FileLock;
 use serde::Serialize;
@@ -27,6 +28,10 @@ use super::ledger::{
 };
 use super::manifest::Kind;
 use super::package::{Gate, sha256_hex};
+
+/// How long a health report waits for the write of a package that looks broken to end.
+const HEALTH_WAIT: Duration = Duration::from_secs(10);
+const NO_RECORD: &str = "LUCID has no record of installing it";
 
 /// Where a recorded item stands on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -233,13 +238,18 @@ pub fn restore_from_backup(installer: &Installer, id: &str) -> Outcome {
         id: id.to_owned(),
         reason,
     };
-    let Some(e) = read_ledger(&root).get(id).cloned() else {
-        return unknown("LUCID has no record of installing it".to_owned());
-    };
+    // Before the lock, which leaves a file behind: the id may be anything a caller sent.
+    if read_ledger(&root).get(id).is_none() {
+        return unknown(NO_RECORD.to_owned());
+    }
     // Held over the look and the repair: another process may be installing it now.
     let held = match installer.lock_plugin(id) {
         Ok(held) => held,
         Err(err) => return unknown(format!("the restore failed: {err}")),
+    };
+    // Read under the lock: it may have been removed or updated while this waited.
+    let Some(e) = read_ledger(&root).get(id).cloned() else {
+        return unknown(NO_RECORD.to_owned());
     };
     let Err((was, _)) = classify(&root, id) else {
         if e.restore_problem.is_some() {
@@ -419,6 +429,14 @@ pub fn adopt_installed(installer: &Installer) -> io::Result<Vec<String>> {
         {
             continue;
         }
+        // Removed or updated since the listing: what is there now is looked at under its write lock, which no
+        // uninstall gets past. One that is busy is adopted at a later start.
+        let Ok(_plugin) = installer.lock_plugin(&m.id) else {
+            continue;
+        };
+        if read_installed(root, &m.id).is_none_or(|now| now.manifest.version != m.version) {
+            continue;
+        }
         let mut bytes = None;
         let mut why = "installed before LUCID kept backups; the LUCID store restores it".to_owned();
         if m.kind == Kind::World {
@@ -578,9 +596,34 @@ impl Healer {
         }
     }
 
+    /// A package that is being written looks broken: each one that does is looked at again under its write lock.
+    fn settled_health(&self) -> HealthReport {
+        let root = &self.installer.places.plugins_root;
+        let mut report = check_installed_health(root);
+        for item in report.items.iter_mut().filter(|i| i.status != Status::Ok) {
+            // Still busy after the wait: what was seen stands.
+            let Ok(_held) = self.installer.lock_plugin_within(&item.id, HEALTH_WAIT) else {
+                continue;
+            };
+            match classify(root, &item.id) {
+                Ok(()) => {
+                    (item.status, item.problem, item.restore_problem) = (Status::Ok, None, None);
+                }
+                Err((status, problem)) => (item.status, item.problem) = (status, Some(problem)),
+            }
+        }
+        report.needs_restore.retain(|id| {
+            report
+                .items
+                .iter()
+                .any(|i| &i.id == id && i.status != Status::Ok)
+        });
+        report
+    }
+
     fn view(&self, repairs: &[Repair], outcomes: Option<Vec<Outcome>>) -> HealthView {
         HealthView {
-            report: check_installed_health(&self.installer.places.plugins_root),
+            report: self.settled_health(),
             repairs: repairs.to_vec(),
             outcomes,
         }
