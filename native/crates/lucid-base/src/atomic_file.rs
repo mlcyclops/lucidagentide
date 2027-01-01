@@ -200,8 +200,8 @@ fn keep_owner(_: &File, _: &std::fs::Metadata) -> io::Result<bool> {
 /// so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
 /// `unchanged` is asked directly before the file changes; `false` writes nothing and gives `false`.
 ///
-/// A file that cannot be replaced is written where it is: one whose folder takes no new file, and on Windows one that
-/// another program holds open.
+/// A file that a replacement would change in another way is written where it is: one with a second name, an ACL or
+/// extended attributes, one whose folder takes no new file, and on Windows one that another program holds open.
 ///
 /// # Errors
 ///
@@ -221,13 +221,16 @@ pub fn replace_file(
     if old.is_some() {
         OpenOptions::new().write(true).open(&target)?;
     }
-    let name: String = target
+    #[cfg(unix)]
+    if old.is_some() && (second_name(&target)? || carries_more(&target)) {
+        return write_in_place(&target, data, unchanged);
+    }
+    let name = target
         .file_name()
         .ok_or(io::ErrorKind::InvalidInput)?
-        .to_string_lossy()
-        .chars()
-        .take(64)
-        .collect();
+        .to_string_lossy();
+    // By bytes, which is what the file system counts.
+    let name = &name[..name.floor_char_boundary(64)];
     let suffix = std::collections::hash_map::RandomState::new()
         .build_hasher()
         .finish()
@@ -247,6 +250,12 @@ pub fn replace_file(
         }
         Err(e) => return Err(e),
     };
+    // A folder with a default ACL gives it to the new file, which could then reach more people than the old one.
+    #[cfg(unix)]
+    if old.is_some() && carries_more(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return write_in_place(&target, data, unchanged);
+    }
     let result = (|| {
         file.write_all(data)?;
         let owned = match &old {
@@ -267,8 +276,8 @@ pub fn replace_file(
             std::fs::write(&target, data)?;
             return Ok(true);
         }
-        match with_retry(|| std::fs::rename(&tmp, &target)) {
-            Err(e) if old.is_some() && held(&e) => {
+        match with_retry(|| put_in_place(&tmp, &target, old.as_ref())) {
+            Err(e) if old.is_some() && (cfg!(windows) || held(&e)) => {
                 std::fs::write(&target, data)?;
                 Ok(true)
             }
@@ -278,6 +287,101 @@ pub fn replace_file(
     // Nothing is there after a rename.
     let _ = std::fs::remove_file(&tmp);
     result
+}
+
+/// Whether the file at `path` is also known by another name, which a replacement would leave with the old text.
+#[cfg(unix)]
+fn second_name(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    Ok(std::fs::metadata(path)?.nlink() > 1)
+}
+
+/// Whether the file at `path` has an ACL or extended attributes, which a replacement would not have. True where
+/// the system cannot be asked.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn carries_more(path: &Path) -> bool {
+    let mut names = [0_u8; 4096];
+    let listed = match rustix::fs::listxattr(path, &mut names[..]) {
+        Ok(length) => names[..length].split(|b| *b == 0).any(|name| {
+            // A new file gets these by itself.
+            !name.is_empty() && name != b"security.selinux" && name != b"com.apple.provenance"
+        }),
+        // A file system without attributes, as against a list too long to hold.
+        Err(e) => e == rustix::io::Errno::RANGE,
+    };
+    listed || has_acl(path)
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn carries_more(_: &Path) -> bool {
+    true
+}
+
+/// Linux keeps an ACL as an extended attribute.
+#[cfg(target_os = "linux")]
+fn has_acl(_: &Path) -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn has_acl(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    unsafe extern "C" {
+        fn acl_get_file(
+            path: *const std::ffi::c_char,
+            kind: std::ffi::c_int,
+        ) -> *mut std::ffi::c_void;
+        fn acl_free(object: *mut std::ffi::c_void) -> std::ffi::c_int;
+    }
+    const ACL_TYPE_EXTENDED: std::ffi::c_int = 0x100;
+
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: `path` ends with a zero byte and lives through the call.
+    let acl = unsafe { acl_get_file(path.as_ptr(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        return false;
+    }
+    // SAFETY: `acl` is what `acl_get_file` gave, freed once.
+    unsafe { acl_free(acl) };
+    true
+}
+
+/// Renames `tmp` onto `target`. On Windows a target that is there keeps its ACL, attributes and named streams.
+#[cfg(not(windows))]
+fn put_in_place(tmp: &Path, target: &Path, _: Option<&std::fs::Metadata>) -> io::Result<()> {
+    std::fs::rename(tmp, target)
+}
+
+#[cfg(windows)]
+fn put_in_place(tmp: &Path, target: &Path, old: Option<&std::fs::Metadata>) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+
+    if old.is_none() {
+        return std::fs::rename(tmp, target);
+    }
+    let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
+    let (to, from) = (wide(target), wide(tmp));
+    // SAFETY: both names end with a zero and live through the call; the rest is not used.
+    let done = unsafe {
+        ReplaceFileW(
+            to.as_ptr(),
+            from.as_ptr(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if done == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 fn write_in_place(
@@ -374,6 +478,133 @@ mod tests {
         assert!(!replace_file(&file, b"three", || false).expect("asked"));
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("set");
         assert_eq!(std::fs::read_to_string(&file).expect("new"), "two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lucid-replace-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_with_dots_is_followed_from_the_folder_it_is_in() {
+        use std::os::unix::fs::symlink;
+
+        let dir = scratch("dots");
+        std::fs::create_dir_all(dir.join("real/deep/dir")).expect("dirs");
+        std::fs::write(dir.join("real/deep/b.txt"), "old").expect("made");
+        std::fs::write(dir.join("b.txt"), "other").expect("made");
+        symlink("real/deep/dir", dir.join("short")).expect("linked folder");
+        symlink("../b.txt", dir.join("real/deep/dir/a.txt")).expect("linked file");
+        assert!(replace_file(&dir.join("short/a.txt"), b"mine", || true).expect("saved"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("real/deep/b.txt")).expect("linked"),
+            "mine"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("b.txt")).expect("beside"),
+            "other"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_second_name_and_attributes_stay() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = scratch("kept");
+        let (file, other, marked) = (dir.join("a.txt"), dir.join("b.txt"), dir.join("m.txt"));
+        std::fs::write(&file, "one").expect("made");
+        std::fs::hard_link(&file, &other).expect("second name");
+        assert!(replace_file(&file, b"two", || true).expect("saved"));
+        assert_eq!(std::fs::read_to_string(&other).expect("other name"), "two");
+
+        std::fs::write(&marked, "one").expect("made");
+        rustix::fs::setxattr(&marked, "user.tag", b"x", rustix::fs::XattrFlags::empty())
+            .expect("marked");
+        let inode = std::fs::metadata(&marked).expect("there").ino();
+        assert!(replace_file(&marked, b"two", || true).expect("saved"));
+        assert_eq!(std::fs::metadata(&marked).expect("there").ino(), inode);
+        let mut value = [0_u8; 8];
+        let length = rustix::fs::getxattr(&marked, "user.tag", &mut value[..]).expect("kept");
+        assert_eq!(&value[..length], b"x");
+        assert!(!replace_file(&marked, b"three", || false).expect("asked"));
+        assert_eq!(std::fs::read_to_string(&marked).expect("text"), "two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder whose default ACL names a user must not give that user a replaced file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_default_acl_of_the_folder_reaches_no_saved_file() {
+        let dir = scratch("default-acl");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").expect("made");
+        let uid = rustix::process::getuid().as_raw();
+        let set = std::process::Command::new("setfacl")
+            .args(["-d", "-m", &format!("u:{uid}:rwx")])
+            .arg(&dir)
+            .status();
+        if !set.is_ok_and(|s| s.success()) {
+            return;
+        }
+        assert!(replace_file(&file, b"two", || true).expect("saved"));
+        assert!(!carries_more(&file));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_the_user_may_not_write_stays() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = scratch("read-only");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").expect("made");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).expect("set");
+        // root may write it all the same.
+        if OpenOptions::new().write(true).open(&file).is_err() {
+            assert!(replace_file(&file, b"two", || true).is_err());
+            assert_eq!(std::fs::read_to_string(&file).expect("text"), "one");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_name_of_wide_letters_can_be_saved() {
+        let dir = scratch("long");
+        let file = dir.join("\u{1F600}".repeat(62));
+        std::fs::write(&file, "one").expect("made");
+        assert!(replace_file(&file, b"two", || true).expect("saved"));
+        assert_eq!(std::fs::read_to_string(&file).expect("text"), "two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_files_own_acl_entry_stays() {
+        let dir = scratch("acl");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").expect("made");
+        let icacls = |args: &[&str]| {
+            let out = std::process::Command::new("icacls")
+                .arg(&file)
+                .args(args)
+                .output()
+                .expect("icacls runs");
+            assert!(out.status.success());
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        // Authenticated Users may read.
+        icacls(&["/grant", "*S-1-5-11:R"]);
+        let before = icacls(&[]);
+        assert!(replace_file(&file, b"two", || true).expect("saved"));
+        assert_eq!(std::fs::read_to_string(&file).expect("text"), "two");
+        assert_eq!(icacls(&[]), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

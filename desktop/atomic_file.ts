@@ -7,7 +7,7 @@
 // (P-VAULT-KEYS.1, ADR-0472): temp file + fsync + rename, so a reader sees the old bytes or the new
 // bytes, never a torn file, and the result is user-only (0600; best-effort on Windows).
 
-import { closeSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readlinkSync, renameSync, realpathSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 export const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | undefined)?.code;
@@ -51,16 +51,63 @@ function linkTarget(path: string): string {
   for (let hop = 0; hop < 32; hop++) {
     let next: string;
     try { next = readlinkSync(target); } catch { break; }
-    target = resolve(dirname(target), next);
+    // The folder as the system finds it: `..` in a link is taken from there, not from the words of the path.
+    target = resolve(realpathSync(dirname(target)), next);
   }
   return target;
+}
+
+/** Attributes a new file gets by itself, so that a replacement loses nothing. */
+const GIVEN_BY_THE_SYSTEM = new Set(["security.selinux", "com.apple.provenance"]);
+
+type Symbols = Record<string, (...args: unknown[]) => unknown>;
+let cLibrary: { symbols: Symbols; ptr: (b: Uint8Array) => unknown } | undefined;
+
+/** Whether the file at `path` has an ACL or extended attributes, which a replacement would not have. True where
+ *  the system cannot be asked. */
+function carriesMore(path: string): boolean {
+  if (process.platform !== "linux" && process.platform !== "darwin") return false;
+  const mac = process.platform === "darwin";
+  try {
+    if (!cLibrary) {
+      // Loaded on first use: Electron bundles this module for Node, which has no bun:ffi.
+      const spec = "bun:ffi";
+      const { dlopen, ptr, FFIType: t } = require(spec);
+      const list = { args: mac ? [t.ptr, t.ptr, t.u64, t.i32] : [t.ptr, t.ptr, t.u64], returns: t.i64 };
+      const acl = { acl_get_file: { args: [t.ptr, t.i32], returns: t.ptr }, acl_free: { args: [t.ptr], returns: t.i32 } };
+      cLibrary = { symbols: dlopen(mac ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { listxattr: list, ...(mac ? acl : {}) }).symbols, ptr };
+    }
+    const { symbols, ptr } = cLibrary;
+    const name = ptr(Buffer.from(`${path}\0`));
+    const names = Buffer.alloc(4096);
+    const length = Number(symbols.listxattr!(name, ptr(names), names.length, ...(mac ? [0] : [])));
+    // A file system without attributes answers with an error, as does a list too long to hold.
+    if (length > 0 && names.toString("utf8", 0, length).split("\0").some((n) => n && !GIVEN_BY_THE_SYSTEM.has(n))) return true;
+    if (!mac) return false;
+    const acl = symbols.acl_get_file!(name, 0x100 /* ACL_TYPE_EXTENDED */);
+    if (acl) symbols.acl_free!(acl);
+    return !!acl;
+  } catch {
+    return true;
+  }
+}
+
+/** Puts `tmp` in the place of `target` on Windows, which keeps the target's ACL and attributes. Throws where that
+ *  is refused. */
+function replaceOnWindows(target: string, tmp: string): void {
+  const { dlopen, ptr, FFIType: t } = require("bun:ffi");
+  const { ReplaceFileW } = dlopen("kernel32.dll", { ReplaceFileW: { args: [t.ptr, t.ptr, t.ptr, t.u32, t.ptr, t.ptr], returns: t.i32 } }).symbols;
+  const wide = (s: string) => Buffer.from(`${s}\0`, "utf16le");
+  const [to, from] = [wide(target), wide(tmp)];
+  if (!ReplaceFileW(ptr(to), ptr(from), null, 0, null, null)) throw Object.assign(new Error("the file could not be replaced"), { code: "EPERM" });
 }
 
 /** Replace the content of a user's file, or make it. The new content is written beside the file and renamed onto it,
  *  so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
  *  `unchanged` is asked directly before the file changes; false writes nothing and returns false. Throws as a plain
- *  write would (no such right, a folder, no space). A file that cannot be replaced is written where it is: one whose
- *  folder takes no new file, and on Windows one that another program holds open. */
+ *  write would (no such right, a folder, no space). A file that a replacement would change in another way is written
+ *  where it is: one with a second name, an ACL or extended attributes, one whose folder takes no new file, and on
+ *  Windows one that another program holds open. */
 export function replaceFile(path: string, data: string | Uint8Array, unchanged: () => boolean = () => true): boolean {
   const target = linkTarget(path);
   let old: Stats | undefined;
@@ -69,16 +116,18 @@ export function replaceFile(path: string, data: string | Uint8Array, unchanged: 
   if (old) closeSync(openSync(target, "r+"));
   const tmp = join(dirname(target), `.${basename(target).slice(0, 64)}.${crypto.randomUUID().slice(0, 8)}.tmp`);
   const refused = (e: unknown): boolean => !!old && ["EACCES", "EPERM", "EBUSY"].includes(errCode(e) ?? "");
+  const inPlace = (): boolean => { if (!unchanged()) return false; writeFileSync(target, data); return true; };
+  if (old && (old.nlink > 1 || carriesMore(target))) return inPlace();
   let beside = false;
   try {
     let fd: number;
     try { fd = openSync(tmp, "wx", old ? 0o600 : 0o666); } catch (e) {
       if (!refused(e)) throw e;
-      if (!unchanged()) return false;
-      writeFileSync(target, data);
-      return true;
+      return inPlace();
     }
     beside = true;
+    // A folder with a default ACL gives it to the new file, which could then reach more people than the old one.
+    if (old && carriesMore(tmp)) { closeSync(fd); unlinkSync(tmp); return inPlace(); }
     let owned = true;
     try {
       writeFileSync(fd, data);
@@ -92,10 +141,10 @@ export function replaceFile(path: string, data: string | Uint8Array, unchanged: 
     if (!unchanged()) { unlinkSync(tmp); return false; }
     // Another user's file that cannot be given back to them is written where it is, and stays theirs.
     if (!owned) { writeFileSync(target, data); unlinkSync(tmp); return true; }
-    try { withRetry(() => renameSync(tmp, target)); } catch (e) {
+    try { withRetry(() => (old && process.platform === "win32" ? replaceOnWindows(target, tmp) : renameSync(tmp, target))); } catch (e) {
       if (!refused(e)) throw e;
       writeFileSync(target, data);
-      unlinkSync(tmp);
+      try { unlinkSync(tmp); } catch { /* a refused replacement may have taken it */ }
     }
     return true;
   } catch (e) {
