@@ -385,7 +385,7 @@
     {
       "name": "chat",
       "step": 4,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/chat",
         "POST /api/chat/attach",
