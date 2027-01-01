@@ -109,6 +109,17 @@ describe("command queue", () => {
   });
 });
 
+describe("a command nobody answered in time", () => {
+  test("is not handed to the window later, so a retry runs once", async () => {
+    enqueueBrowserCommand({ id: "slow", op: "click", x: 1, y: 2 });
+    enqueueBrowserCommand({ id: "shut", op: "close" });
+    expect((await waitBrowserResult("slow", 1)).ok).toBe(false);
+    expect((await waitBrowserResult("shut", 1)).ok).toBe(false);
+    // A close stays: a window that was too busy to take it must still get it.
+    expect(drainBrowserCommands().map((c) => c.id)).toEqual(["shut"]);
+  });
+});
+
 describe("status store", () => {
   test("starts inactive and transitions through open -> shots -> close", () => {
     expect(getBrowserStatus()).toEqual({ active: false, title: "", url: "", startedAt: null, shots: 0 });

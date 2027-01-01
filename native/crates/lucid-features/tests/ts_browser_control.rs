@@ -184,6 +184,18 @@ fn ts_queue_times_out_cleanly_and_a_late_complete_is_parked() {
 }
 
 #[test]
+fn ts_queue_a_command_nobody_answered_in_time_is_not_handed_out_later() {
+    let c = BrowserControl::default();
+    c.enqueue(command("slow", BrowserOp::Click));
+    c.enqueue(command("shut", BrowserOp::Close));
+    for id in ["slow", "shut"] {
+        assert!(!c.wait_result(id).wait(Duration::from_millis(1)).ok);
+    }
+    // A close stays: a window that was too busy to take it must still get it.
+    assert_eq!(ids(&c.drain()), ["shut"]);
+}
+
+#[test]
 fn ts_queue_the_kill_switch_fails_every_waiter_and_drops_the_queue() {
     let c = BrowserControl::default();
     c.enqueue(command("k1", BrowserOp::Capture));

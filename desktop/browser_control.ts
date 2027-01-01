@@ -134,6 +134,8 @@ export function waitBrowserResult(id: string, timeoutMs: number): Promise<Browse
     const idx = live.waiters.indexOf(wake);
     if (idx !== -1) live.waiters.splice(idx, 1);
     if (live.waiters.length === 0 && !live.result) pending.delete(id);
+    // A command the window has not taken is dropped, or a retry would run it twice. A close is wanted however late.
+    queue = queue.filter((c) => c.id !== id || c.op === "close");
     resolve({ ok: false, error: "timed out waiting for the browser window" });
   }, timeoutMs);
   const wake = (r: BrowserCommandResult): void => {
