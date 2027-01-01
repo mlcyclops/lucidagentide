@@ -7,7 +7,7 @@ import { test, expect, describe } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, SPEC_HISTORY_KEEP } from "./file_store.ts";
+import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, SPEC_HISTORY_KEEP, exportDir } from "./file_store.ts";
 import { newSpecId, SPEC_VERSION, type AgentSpec } from "./spec.ts";
 
 function root(): string {
@@ -187,4 +187,23 @@ describe("spec trust sidecar (P-AGENT.9)", () => {
       rmSync(r, { recursive: true, force: true });
     }
   });
+});
+
+test("only a spec id that is a file name names an export folder", () => {
+  expect(exportDir("/w", "agent_1", "electron")).toBe(join("/w", ".omp", "agent-exports", "agent_1", "electron"));
+  for (const id of ["", "..", "../out", "a/b", "a\\b"]) expect(exportDir("/w", id, "electron")).toBeNull();
+});
+
+test("a trust note that cannot be read or understood blocks, and none at all does not", () => {
+  const r = mkdtempSync(join(tmpdir(), "trust-note-"));
+  try {
+    const dir = join(r, ".omp", "agents");
+    mkdirSync(join(dir, "folder.trust.json"), { recursive: true });
+    writeFileSync(join(dir, "broken.trust.json"), "{");
+    writeFileSync(join(dir, "odd.trust.json"), '{"trustLabel":"toString"}');
+    for (const id of ["folder", "broken", "odd"]) expect(loadSpecTrust(r, id).trustLabel).toBe("quarantined");
+    expect(loadSpecTrust(r, "none").trustLabel).toBe("trusted");
+  } finally {
+    rmSync(r, { recursive: true, force: true });
+  }
 });

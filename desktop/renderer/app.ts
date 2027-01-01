@@ -13922,12 +13922,11 @@ function renderCodeSide(id: string | null): void {
   </div>`;
   syncKgSideOpen();
 }
-/** Open the file at `abs` in the Monaco IDE panel. False when the engine cannot read it. */
-async function openFileInIde(abs: string): Promise<boolean> {
+/** Open the file at `abs` in the Monaco IDE panel. When the engine cannot read it, say why. */
+async function openFileInIde(abs: string, shown = abs): Promise<void> {
   const r = await bridge.editorRead(abs).catch(() => null);
-  if (!r?.ok || typeof r.content !== "string") return false;
-  await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime });
-  return true;
+  if (r?.ok && typeof r.content === "string") { await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime }); return; }
+  showToast({ tone: "warn", title: "Couldn't open the file", desc: r?.error ?? `${shown} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
 }
 /** Open a code-graph file (relative to the workspace root) in the Monaco IDE panel. */
 async function openCodeFile(id: string): Promise<void> {
@@ -13935,8 +13934,7 @@ async function openCodeFile(id: string): Promise<void> {
   if (!rel) return;
   if (!codeGraphRoot) { showToast({ tone: "warn", title: "Can't open", desc: "The workspace root is unknown - re-run the code graph.", timeout: 2600 }); return; }
   const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
-  if (await openFileInIde(abs)) return;
-  showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
+  await openFileInIde(abs, rel);
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
 // Validates (non-empty), warns on Caps Lock, and has a show/hide toggle. On success the graph mounts.

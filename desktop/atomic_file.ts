@@ -7,7 +7,8 @@
 // (P-VAULT-KEYS.1, ADR-0472): temp file + fsync + rename, so a reader sees the old bytes or the new
 // bytes, never a torn file, and the result is user-only (0600; best-effort on Windows).
 
-import { closeSync, fchmodSync, fstatSync, fsyncSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 export const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | undefined)?.code;
 
@@ -40,6 +41,53 @@ export function writeAtomic(path: string, data: string | Uint8Array, rename: (fr
     return st;
   } catch (e) {
     try { unlinkSync(tmp); } catch { /* already renamed or never created */ }
+    throw e;
+  }
+}
+
+/** The file a path leads to: a link stays a link, its target is what is replaced. */
+function linkTarget(path: string): string {
+  let target = path;
+  for (let hop = 0; hop < 32; hop++) {
+    let next: string;
+    try { next = readlinkSync(target); } catch { break; }
+    target = resolve(dirname(target), next);
+  }
+  return target;
+}
+
+/** Replace the content of a user's file, or make it. The new content is written beside the file and renamed onto it,
+ *  so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
+ *  `unchanged` is asked directly before the file changes; false writes nothing and returns false. Throws as a plain
+ *  write would (no such right, a folder, no space). */
+export function replaceFile(path: string, data: string | Uint8Array, unchanged: () => boolean = () => true): boolean {
+  const target = linkTarget(path);
+  let old: Stats | undefined;
+  try { old = statSync(target); } catch (e) { if (errCode(e) !== "ENOENT") throw e; }
+  // A file the user may not write stays as it is: a rename would replace it all the same.
+  if (old) closeSync(openSync(target, "r+"));
+  const tmp = join(dirname(target), `.${basename(target).slice(0, 64)}.${crypto.randomUUID().slice(0, 8)}.tmp`);
+  let beside = false;
+  try {
+    const fd = openSync(tmp, "wx", old ? 0o600 : 0o666);
+    beside = true;
+    let owned = true;
+    try {
+      writeFileSync(fd, data);
+      if (old) {
+        const made = fstatSync(fd);
+        if (made.uid !== old.uid || made.gid !== old.gid) { try { fchownSync(fd, old.uid, old.gid); } catch { owned = false; } }
+        try { fchmodSync(fd, old.mode & 0o7777); } catch { /* best-effort on Windows */ }
+      }
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    if (!unchanged()) { unlinkSync(tmp); return false; }
+    // Another user's file that cannot be given back to them is written where it is, and stays theirs.
+    if (!owned) { writeFileSync(target, data); unlinkSync(tmp); return true; }
+    withRetry(() => renameSync(tmp, target));
+    return true;
+  } catch (e) {
+    if (beside) { try { unlinkSync(tmp); } catch { /* already renamed */ } }
     throw e;
   }
 }
