@@ -10,6 +10,7 @@ use std::fs;
 use lucid_policy::egress_policy::{egress_decision, egress_posture};
 use lucid_policy::exec_policy::exec_store;
 use lucid_policy::managed_config::managed_config;
+use lucid_policy::network_whitelist::WhitelistContext;
 
 #[test]
 fn a_policy_that_changes_while_lucid_runs_counts_at_the_next_question() {
@@ -23,12 +24,12 @@ fn a_policy_that_changes_while_lucid_runs_counts_at_the_next_question() {
 
     fs::write(&file, "{}").expect("written");
     let _ = managed_config(); // what is read once per process is read now
-    assert!(exec_store().deny_programs.is_empty());
+    assert_eq!(exec_store().deny_programs, Vec::<String>::new());
     let text = r#"{"security":{"exec":{"denylist":["curl"]},"egress":{"deniedHosts":["closed.test"],"disableDangerMode":true}}}"#;
     fs::write(&file, text).expect("written");
     assert_eq!(exec_store().deny_programs, ["curl"]);
     assert!(!egress_posture().allow_all);
-    let verdict = egress_decision("https://closed.test/x", &Default::default());
+    let verdict = egress_decision("https://closed.test/x", &WhitelistContext::default());
     assert_eq!(verdict.as_str(), "prompt");
     fs::remove_dir_all(&dir).expect("removed");
 }

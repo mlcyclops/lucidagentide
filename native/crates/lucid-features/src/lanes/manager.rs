@@ -419,7 +419,9 @@ impl Judge for LaneJudge {
         let (always, settings) = match &verdict {
             Verdict::Allow { .. } | Verdict::Refuse { .. } => return verdict,
             Verdict::Ask => (false, false),
-            Verdict::AskCommand(command) => (command.always_ask, command.reason == CHANGES_SETTINGS),
+            Verdict::AskCommand(command) => {
+                (command.always_ask, command.reason == CHANGES_SETTINGS)
+            }
         };
         if self.flags.remote.load(Ordering::SeqCst) {
             return Verdict::Refuse {
@@ -429,7 +431,9 @@ impl Judge for LaneJudge {
         // Auto mode asks nothing, and a change of the settings is a person's: it is refused then.
         if settings && self.flags.auto.load(Ordering::SeqCst) {
             return Verdict::Refuse {
-                reason: format!("{CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it"),
+                reason: format!(
+                    "{CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it"
+                ),
             };
         }
         if always {

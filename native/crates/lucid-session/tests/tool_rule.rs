@@ -135,7 +135,10 @@ fn bash(line: &str) -> Value {
 fn a_tool_that_starts_a_program_is_asked_about_as_a_command() {
     let launch = json!({ "action": "launch", "program": "sh", "args": ["-c", "rm -rf build"] });
     let started = command(says(Desk::default(), "debug", &launch));
-    assert!(started.always_ask && started.program.is_none(), "{started:?}");
+    assert!(
+        started.always_ask && started.program.is_none(),
+        "{started:?}"
+    );
     assert!(refused(&says(nobody(), "debug", &launch)));
     assert!(refused(&says(nobody(), "security_scan", &json!({}))));
 }
