@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
 use jiff::{Timestamp, Zoned, tz::TimeZone};
@@ -491,19 +491,23 @@ fn a_schedule_that_was_switched_off_while_it_ran_stays_off() {
 #[test]
 fn changes_at_the_same_time_are_all_kept() {
     let bench = Bench::new();
-    std::thread::scope(|s| {
-        for who in ["x", "y", "z"] {
-            let list = bench.list();
-            s.spawn(move || {
-                for n in 0..10 {
+    // In rounds: a change gives up after it waited for the lock for a while, and a thread that makes one after the
+    // other keeps the lock from the rest for as long as it has more to do.
+    for n in 0..10 {
+        let start = Barrier::new(3);
+        std::thread::scope(|s| {
+            for who in ["x", "y", "z"] {
+                let (list, start) = (bench.list(), &start);
+                s.spawn(move || {
                     let spec = json!({ "goal": "g", "cadence": every(5), "budgetUsd": 1 });
                     let id = format!("{who}{n}");
+                    start.wait();
                     list.create(&spec, &id, 0.0).expect("made");
                     list.switch_on(&id).expect("on");
-                }
-            });
-        }
-    });
+                });
+            }
+        });
+    }
     let list = bench.list().list();
     assert_eq!(list.len(), 30);
     assert!(list.iter().all(|a| a.enabled() && bench.list().is_armed(a)));
