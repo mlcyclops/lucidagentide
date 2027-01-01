@@ -129,7 +129,7 @@ export interface InternalCalls {
   /** Which sessions are held and by which agent `id` is. With `release`, the main chat, if it holds `id` and no
    *  agent does, opens a new session first. */
   heldSessions(id: string, release: boolean): Promise<InternalHeld>;
-  /** What runs of the plugins the Rust engine runs. With `panel`, gives where the remote-agents hub's panel opens. */
+  /** The MCP servers of the plugins the Rust engine runs. */
   pluginState(state: PluginState): Promise<unknown>;
   /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
   sessionSteps(sessionId: string, userTotal: number): unknown[];
@@ -140,7 +140,7 @@ export interface InternalCalls {
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
 }
 export interface InternalHeld { holder: string | null; own: string[]; elsewhere: string[]; spokes: string[] }
-export interface PluginState { mcp: PluginMcpServer[]; hub: { url: string; token: string } | null; panel: boolean }
+export interface PluginState { mcp: PluginMcpServer[] }
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
@@ -307,7 +307,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_HELD: run = async ({ id, release }) => (typeof id === "string" ? done(await calls.heldSessions(id, release === true)) : bad("no session")); break;
-    case PLUGIN_STATE: run = async ({ mcp, hub, panel }) => (Array.isArray(mcp) ? done(await calls.pluginState({ mcp: mcp as PluginMcpServer[], hub: (hub ?? null) as PluginState["hub"], panel: panel === true })) : bad("no servers")); break;
+    case PLUGIN_STATE: run = async ({ mcp }) => (Array.isArray(mcp) ? done(await calls.pluginState({ mcp: mcp as PluginMcpServer[] })) : bad("no servers")); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;
   }

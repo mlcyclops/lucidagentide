@@ -1623,6 +1623,9 @@ async fn outcome_reply(
         }
         // `Response.json` of the engine.
         Outcome::Status(status, body) => Ok(reply(status, "application/json;charset=utf-8", body)),
+        Outcome::Words(status, text) => {
+            Ok(reply(status, "text/plain;charset=utf-8", text.to_owned()))
+        }
         Outcome::Pass => ask_engine(delivery, parts, sent).await,
         Outcome::Raw {
             status,

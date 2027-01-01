@@ -2748,8 +2748,6 @@ const plugins = new PluginRuntime({
   onMcpChange: () => backend.restart(),
 });
 process.on("exit", () => { try { plugins.stopAllSync(); } catch { /* dying anyway */ } });
-// Where the remote-agents hub takes its calls when the Rust engine runs the plugins, as it says.
-let hubElsewhere: { url: string; token: string } | null = null;
 // P-WORLDS.HEAL1: the install ledger's self-heal (desktop/plugins/restore.ts). A restore stops a running copy before
 // the damaged folder moves aside, like an update's switch.
 const pluginHealer = createPluginHealer({ beforeSwitch: async (id) => { await plugins.stop(id); } });
@@ -3108,7 +3106,7 @@ const controllerDeps: ControllerDeps = {
 // P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin, reached over its /host/* routes with the token the
 // plugin runtime minted for this engine. Recalled text and parked actions pass the same fail-closed scanner.
 const remoteSpokesDeps: RemoteSpokesDeps = {
-  endpoint: () => (owns("plugins") ? plugins.hostEndpoint(REMOTE_SPOKES_PLUGIN) : hubElsewhere),
+  endpoint: () => plugins.hostEndpoint(REMOTE_SPOKES_PLUGIN),
   installed: () => plugins.list().some((p) => p.id === REMOTE_SPOKES_PLUGIN),
   scan: (text) => scanAndDecide(agentScanner(), text),
   record: recordBlock,
@@ -3442,10 +3440,9 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     }
     return { holder, own: [...ownSessionIds()], elsewhere: [...otherEnginesSessions()], spokes: [...laneSessionNames().keys()] };
   },
-  pluginState: async ({ mcp, hub, panel }) => {
-    hubElsewhere = hub;
+  pluginState: async ({ mcp }) => {
     if (replacePluginMcp(mcp)) backend.restart();
-    return panel ? remoteSpokesPanelUrl(remoteSpokesDeps, `http://127.0.0.1:${ENGINE_PORT}`) : null;
+    return null;
   },
   sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()

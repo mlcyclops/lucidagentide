@@ -60,6 +60,10 @@ lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start
 | `desktop/plugins/runtime.ts` | `b3032d1fa75be8179796ca5b2eaced8642876e20` | with the port |
 | `desktop/plugins/intent.ts` | `2841848c919444667c635529f4340c2f6a5375e3` | with the port |
 | `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | with the port |
+| `desktop/remote_spokes.ts` | `b6f444d56cc923fc6f7fdd062e63b09f0eea7a38` | with the port |
+| `desktop/renderer/remote_spokes_model.ts` (what `remote_spokes.ts` uses) | `72256b36f4174eb3817c8187c691dde0a0f80908` | with the port |
+| `desktop/controller/remote_policy.ts` (`askDigest`, `MAX_REMOTE_INPUT`) | `7c041530f73e9f731c03204f370b5839fd2bb2dd` | with the port |
+| `harness/prompt/untrusted.ts` (`neutralizeDelimiters`) | `9930859f93bca73b34055386b62b5e242dbf4421` | with the port |
 
 ## Lent requests
 
@@ -722,10 +726,14 @@ media route also takes the UI token as `t` in its query, for a player's `src`. I
 `/api/worlds*` and `/worlds/**`. A world is a package of the same store and ledger, so while Rust owns the group that
 engine writes a world under the write locks Rust takes (`desktop/plugins/write_lock.ts`). The packages are
 `lucid_skills::plugins`; the running ones are `src/plugins/{runtime,process,web,intent,ports,probe,leftovers}.rs`.
-Rust starts the plugins and ends them with itself. What of them the TypeScript engine needs, their MCP servers and
-where the `remote-spokes` hub takes its calls, it is told at `/internal/plugins/state`, again after every start of
-that engine. `/api/remote-spokes` stays there. `tests/plugins_runtime.rs` and
+Rust starts the plugins and ends them with itself. What of them the TypeScript engine needs, their MCP servers, it
+is told at `/internal/plugins/state`, again after every start of that engine. `tests/plugins_runtime.rs` and
 `tests/plugins_differential.rs` cover the runtime, `tests/real_plugins.ts` the group before the real engine.
+
+`src/plugins/spokes.rs` answers `/api/remote-spokes*` as `desktop/remote_spokes.ts` does, and opens the hub's panel
+when the plugin starts; the hub's replies are mapped in `spokes_model.rs`. What a spoke wrote passes the gate of the
+group `skills`, and blocks are recorded at `/internal/security/block`. `spokes_differential.rs` compares the two on
+one fake hub and scanner.
 
 Where it differs:
 
@@ -735,6 +743,11 @@ Where it differs:
 - A plugin's process is recorded in `plugin-data/.running-processes/`, and the next engine ends what a killed one
   left (Linux: the whole tree; macOS: while its leader lives; Windows: the job ends with the engine).
 - Windows: a `.bat` or `.cmd` is refused as a plugin program.
+- The hub is reached without a proxy, its redirects are not followed (`fetch` would send the host token on), and a
+  reply over 32 MiB is refused.
+- Half a surrogate pair from the window or the hub, and one that a length limit would cut off, is U+FFFD or left out.
+- A hub reply that JSON readers here cannot hold (a number past a double, nesting past 127) counts as no JSON.
+- `/api/remote-spokes/constructor` and other names every JavaScript object has are not found.
 
 ## The group `settings`
 

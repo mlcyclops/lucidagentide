@@ -723,7 +723,9 @@
         "POST /api/plugins/restore",
         "POST /api/plugins/start",
         "POST /api/plugins/stop",
-        "POST /api/plugins/uninstall"
+        "POST /api/plugins/uninstall",
+        "ANY /api/remote-spokes",
+        "ANY /api/remote-spokes/**"
       ],
       "files": [
         { "file": "data:plugins/**", "by": ["desktop/plugins/install.ts", "desktop/plugins/ledger.ts", "desktop/plugins/runtime.ts", "desktop/plugins/intent.ts", "desktop/plugins/restore.ts"] },
@@ -881,8 +883,6 @@
         "ANY /api/processes",
         "GET /api/release-cleanup",
         "POST /api/release-cleanup/ack",
-        "ANY /api/remote-spokes",
-        "ANY /api/remote-spokes/**",
         "ANY /api/repo/context",
         "POST /api/sandbox/grant",
         "ANY /api/secret/cancel",

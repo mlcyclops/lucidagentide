@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use hyper::StatusCode;
 use hyper::body::Bytes;
-use lucid_base::scanner_sidecar::{GatePolicy, Limits, Scanner, TrustLabel, scan_and_decide};
+use lucid_base::scanner_sidecar::{self, GatePolicy, Limits, Scanner, TrustLabel, scan_and_decide};
 use lucid_session::turn_recovery::snowflake_next;
 use lucid_session::util::slice_utf16;
 use lucid_skills::gov;
@@ -102,6 +102,12 @@ impl SkillsHost {
         let _ = self.chat_status.set(chat_status);
     }
 
+    /// The decision of the gate on `text`, with what it found. A scan that cannot be had is a decision too, one
+    /// that blocks.
+    pub(crate) fn decide(&self, text: &str) -> scanner_sidecar::GateDecision {
+        scan_and_decide(&self.scanner, text, &GatePolicy::default())
+    }
+
     /// Waits for `call` on this thread.
     fn wait<T>(call: impl Future<Output = T>) -> T {
         Handle::current().block_on(call)
@@ -125,6 +131,11 @@ impl RequestHost {
             recording: Mutex::default(),
             unasked: OnceLock::new(),
         }
+    }
+
+    /// The engine this request is of.
+    pub(crate) fn engine(&self) -> &SkillsHost {
+        &self.engine
     }
 
     /// Why this request could not ask the engine for the installed skills, the names in use or whether a turn runs.
@@ -188,8 +199,7 @@ fn command_event<'a>(event: &str, fields: &[(&str, &'a str)]) -> Option<CommandE
 
 impl lucid_skills::host::SkillsHost for RequestHost {
     fn scan(&self, text: &str) -> Result<GateDecision, String> {
-        // A scan that cannot be had is a decision too, one that blocks.
-        let decision = scan_and_decide(&self.engine.scanner, text, &GatePolicy::default());
+        let decision = self.engine.decide(text);
         Ok(GateDecision {
             block: decision.block(),
             reason: decision.reason().to_owned(),

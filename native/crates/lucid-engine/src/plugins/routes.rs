@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hyper::StatusCode;
+use lucid_base::scanner_sidecar::GateDecision;
 use lucid_cli::repo::resolve_omp;
+use lucid_skills::host::{Block, SkillsHost as _};
 use lucid_skills::plugins::install::{
     Confirm, Data, Failed, InstallResult, Installer, Places, addons_dir, inspect_reply,
     read_offered_addons,
@@ -22,21 +24,13 @@ use tokio::sync::{Notify, watch};
 
 use super::host::Host;
 use super::runtime::{PluginRuntime, RuntimeDeps, StopBy};
+use super::spokes;
 use crate::engine::EngineState;
-use crate::internal::{self, InternalCalls};
+use crate::internal::InternalCalls;
 use crate::local::{Asked, Local, Outcome, body_json, js_string};
 use crate::log::log;
 use crate::owners::OwnerTable;
-use crate::skills::SkillsHost;
-
-/// The plugin whose panel the window opens, and whose `/host/*` routes the TypeScript engine calls.
-const HUB: &str = "remote-spokes";
-/// Whether the TypeScript engine is asked where the hub's panel opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Panel {
-    Closed,
-    Open,
-}
+use crate::skills::{RequestHost, SkillsHost};
 
 /// Whether the reply to an install says if the package was signed (the handlers differ).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +49,8 @@ pub struct Config {
     pub folder: PathBuf,
     /// The environment of the TypeScript engine.
     pub env: HashMap<String, String>,
+    /// The front door's public port, whose origin the hub's panel is opened for.
+    pub port: u16,
 }
 
 impl std::fmt::Debug for Config {
@@ -71,6 +67,9 @@ pub struct Plugins {
     healer: Healer,
     installer: Installer,
     addons: PathBuf,
+    /// The security gate of installs and of what a spoke wrote.
+    gate: Arc<SkillsHost>,
+    port: u16,
     calls: InternalCalls,
     /// The running set changed: the engine is to be told.
     changed: Arc<Notify>,
@@ -86,7 +85,12 @@ impl Plugins {
     /// Nothing is read or started before a request or [`Plugins::run`].
     #[must_use]
     pub fn new(config: Config, calls: InternalCalls) -> Self {
-        let Config { home, folder, env } = config;
+        let Config {
+            home,
+            folder,
+            env,
+            port,
+        } = config;
         let desktop = folder.join("desktop");
         let resources = env
             .get("LUCID_RESOURCES")
@@ -112,7 +116,7 @@ impl Plugins {
         let installer = Installer::new(
             Places::from_env(env, &home),
             Arc::new(Host {
-                gate,
+                gate: Arc::clone(&gate),
                 runtime: runtime.clone(),
             }),
         );
@@ -125,6 +129,8 @@ impl Plugins {
             healer,
             installer,
             addons,
+            gate,
+            port,
             calls,
             changed,
         }
@@ -137,7 +143,7 @@ impl Plugins {
     }
 
     /// What the TypeScript engine is told.
-    fn state(&self, panel: Panel) -> Value {
+    fn state(&self) -> Value {
         let mcp: Vec<Value> = self
             .runtime
             .mcp_servers()
@@ -151,15 +157,11 @@ impl Plugins {
                 json!({ "name": s.name, "command": s.command, "args": s.args, "env": env })
             })
             .collect();
-        let hub = self
-            .runtime
-            .host_endpoint(HUB)
-            .map(|(url, token)| json!({ "url": url, "token": token }));
-        json!({ "mcp": mcp, "hub": hub, "panel": panel == Panel::Open })
+        json!({ "mcp": mcp })
     }
 
     async fn tell(&self) {
-        if let Err(e) = self.calls.plugin_state(&self.state(Panel::Closed)).await {
+        if let Err(e) = self.calls.plugin_state(&self.state()).await {
             log(format_args!(
                 "[plugins] the engine was not told what runs: {e}"
             ));
@@ -236,17 +238,22 @@ impl Plugins {
     fn start(&self, id: &str) -> Outcome {
         let data = match Self::block_on(self.runtime.start(id)) {
             // The hub's panel opens only with a secret that it mints for this engine.
-            Ok(_) if id == HUB => {
-                match Self::block_on(self.calls.plugin_state(&self.state(Panel::Open))) {
-                    Ok(panel) => panel.unwrap_or_default(),
-                    Err(e) => json!({ "ok": false, "error": internal_words(&e) }),
-                }
+            Ok(_) if id == spokes::PLUGIN => {
+                let origin = format!("http://127.0.0.1:{}", self.port);
+                spokes::panel_url(&self.around(), &origin)
             }
             Ok(url) => json!({ "ok": true, "url": url }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
         self.changed.notify_one();
         Outcome::data(&data)
+    }
+
+    fn around(&self) -> Around<'_> {
+        Around {
+            runtime: &self.runtime,
+            host: RequestHost::new(Arc::clone(&self.gate)),
+        }
     }
 
     fn uninstall(&self, id: &str, data: Data) -> Value {
@@ -318,9 +325,28 @@ impl Plugins {
     }
 }
 
-fn internal_words(e: &internal::CallError) -> String {
-    log(format_args!("[plugins] the hub's panel: {e}"));
-    "The Remote Agents panel could not be opened; try again.".to_owned()
+/// What the remote-spokes routes of one request need.
+struct Around<'a> {
+    runtime: &'a PluginRuntime,
+    host: RequestHost,
+}
+
+impl spokes::Around for Around<'_> {
+    fn endpoint(&self) -> Option<(String, String)> {
+        self.runtime.host_endpoint(spokes::PLUGIN)
+    }
+
+    fn installed(&self) -> bool {
+        self.runtime.list().iter().any(|p| p.id == spokes::PLUGIN)
+    }
+
+    fn scan(&self, text: &str) -> GateDecision {
+        self.host.engine().decide(text)
+    }
+
+    fn record(&self, block: &Block) {
+        self.host.record_block(block);
+    }
 }
 
 fn not_found() -> Outcome {
@@ -338,6 +364,9 @@ impl Local for Plugins {
 
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome {
         match (asked.method, asked.path) {
+            (_, path) if path.starts_with("/api/remote-spokes") => {
+                spokes::answer(&self.around(), asked, body)
+            }
             ("GET", "/api/plugins") => self.list(),
             ("GET", "/api/plugins/license") => {
                 let id = asked.param("id").unwrap_or_default();

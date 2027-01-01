@@ -353,6 +353,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                     home: group.home.clone(),
                     folder: command.folder.clone(),
                     env: group.env.clone(),
+                    port,
                 },
                 calls.clone(),
             ));

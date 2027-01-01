@@ -12,6 +12,10 @@ mod probe;
 mod process;
 mod routes;
 pub mod runtime;
+mod spokes;
+#[cfg(test)]
+mod spokes_differential;
+mod spokes_model;
 pub mod web;
 
 pub use routes::{Config, Plugins};

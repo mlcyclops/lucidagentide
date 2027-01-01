@@ -50,11 +50,13 @@ await L.run(async () => {
   check("and is listed as running", running.one?.state === "running" && running.one.url === started.data.url, running);
   const worlds = await reply<{ worlds: unknown[] }>("/api/worlds");
   check("Agent Worlds stay the engine's", worlds.by === "typescript" && Array.isArray(worlds.data.worlds), worlds);
-  const spokes = await reply<unknown>("/api/remote-spokes");
-  check("the engine still answers for the hub", spokes.by === "typescript", spokes);
+  const spokes = await reply<{ plugin?: string }>("/api/remote-spokes");
+  check("Rust answers for the hub", spokes.by === "rust" && spokes.data.plugin === "missing", spokes);
 
   await L.give(door, { plugins: "typescript" });
   await until("the engine's turn", async () => (await listed()).by === "typescript");
+  const theirSpokes = await reply<{ plugin?: string }>("/api/remote-spokes");
+  check("the engine answers the same for the hub", theirSpokes.by === "typescript" && Bun.deepEquals(theirSpokes.data, spokes.data), theirSpokes);
   // What Rust recorded as running, the engine starts again.
   const theirs = await until("the plugin under the engine", async () => {
     const now = await listed();
