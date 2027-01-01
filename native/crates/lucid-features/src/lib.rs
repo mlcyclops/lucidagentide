@@ -17,6 +17,7 @@ pub mod browser_snapshot;
 pub mod call_pulse;
 pub mod call_pulse_proc;
 pub mod console_host;
+pub mod controller;
 pub mod eta_backtest;
 pub mod evals;
 pub mod fleet_goal;
