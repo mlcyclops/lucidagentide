@@ -16,7 +16,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-attach` | 8 | 1856 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 25 | 4822 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
-| `lucid-models` | 27 | 4124 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
+| `lucid-models` | 26 | 4064 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
 | `lucid-workspace` | 20 | 5098 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
@@ -228,7 +228,6 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `market_config.ts` | 43 | 0 | 4 in market_config.test.ts | - | preload |
 | `claude_releases.ts` | 95 | 0 | 9 in claude_releases.test.ts | - | model_pricing, renderer/app |
 | `model_pricing.ts` | 127 | 1 | 23 in model_pricing.test.ts | claude_releases | scripts/demo_p_model_8 |
-| `bash_rules.ts` | 60 | 0 | 3 in bash_rules.test.ts | start_folder | acp_backend |
 | `model_roles.ts` | 60 | 0 | 6 in model_roles.test.ts | - | acp_backend, scripts/demo_p_model_8 |
 | `engine_pf_smoke.ts` | 89 | 1 | 14 in engine_pf_smoke.test.ts | engine_launch, exe_path | scripts/demo_p_winboot_2c |
 | `local_providers_runtime.ts` | 140 | 1 | 10 in local_providers_runtime.test.ts | local_providers, network_whitelist | main, vault_env |
@@ -549,6 +548,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `audit_export.ts` | @oh-my-pi |
 | `auth_status.ts` | @oh-my-pi |
 | `automations.ts` | gate decision: suspends a scheduled agent whose trust label is not trusted |
+| `bash_rules.ts` | @oh-my-pi |
 | `checkout_owners.ts` | harness/prompt/assembler.ts |
 | `cli_attach.ts` | harness/omp/engine_channel.ts |
 | `collab/collab_audit.ts` | @oh-my-pi |
