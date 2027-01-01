@@ -307,6 +307,8 @@ async fn an_image_page_is_the_one_typescript_writes() {
     }
 }
 
+// The stand-in app is a shell script.
+#[cfg(unix)]
 #[tokio::test]
 async fn an_app_starts_only_when_it_is_one_and_the_request_is_the_users() {
     use std::os::unix::fs::PermissionsExt as _;
