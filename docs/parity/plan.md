@@ -91,6 +91,17 @@ hold in memory, so one program has to own `chat`, `fleet` and these routes:
 - the wait notice on Main's status and on a lane's card;
 - the registry of who writes in which checkout (`checkout_registry.ts`, `checkout_owners.ts`).
 
+### Open: scheduled jobs on a day the clock changes
+
+Both engines share these, so neither is ahead. A fix needs one rule for a skipped and a repeated local time, applied
+to the in-app due check, the wake's early-arrival check and the OS task alike.
+
+- A job at a time the spring change skips does not run that day (`0 0 * * *` in Cairo on 30 April 2027).
+- A job in the repeated autumn hour runs in both passes (`0,30 2 * * *` in Berlin runs four times on 31 October 2027).
+- With LUCID closed, systemd skips a wake that falls in the skipped hour, and in autumn a wake comes an hour early and
+  is refused. A Windows task registered for a skipped time starts an hour late and is refused every day until it is
+  registered again.
+
 ### The lucid CLI (ADR-R012)
 
 `lucid` in a terminal is the program of `native/crates/lucid-cli/`. It runs beside the engine waves, not after
