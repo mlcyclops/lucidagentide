@@ -94,7 +94,7 @@ async fn front_with(home: &Path, mut env: HashMap<String, String>) -> Door {
         variable: None,
         registry: GroupPolicy::Absent,
     };
-    let rules = Arc::new(NetworkRules::new(home, &repo(), settings, policy));
+    let rules = Arc::new(NetworkRules::new(home, &repo(), settings, Some(policy)));
     let owners = OwnerTable::embedded()
         .with_owners(r#"{"preview-files":"rust","network-rules":"rust"}"#)
         .expect("a table");
