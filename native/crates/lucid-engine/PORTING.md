@@ -864,6 +864,5 @@ Differences, all on the strict side:
 - A guest's link is checked as the whole room address: user names, queries, fragments and other schemes than `ws` and
   `wss` are refused. No redirect is followed.
 - A message of a relay is at most 8 MiB, and what waits to be sent or read is bounded.
-- A token for a gated relay goes only over `wss`, or over `ws` to this machine.
 
 Live test: `tests/real_share.ts`.
