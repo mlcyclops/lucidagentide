@@ -119,6 +119,11 @@ async function run(by: Owner): Promise<Seen[]> {
     const asking = post("a turn that asks", "prompt", { laneId: one, text: "run" });
     const pending = await card(one);
     await get("the card", "status");
+    // The "Needs you" inbox is the TypeScript engine's in both runs; under `rust` it reads what this program pushed.
+    await until(`the card of a lane of ${by} in the inbox`, async () => {
+      const feed = await (await L.ask("GET", "/api/attention?names=app")).json() as { data?: { items?: { lane_id: string }[] }; items?: { lane_id: string }[] };
+      return (feed.data?.items ?? feed.items)?.some((i) => i.lane_id === one);
+    });
     await post("a second prompt is staged", "prompt", { laneId: one, text: "second", stageId: "stage-0001" });
     await post("the same stage again", "prompt", { laneId: one, text: "second", stageId: "stage-0001" });
     await post("queued", "queue", { laneId: one, text: "say", stageId: "stage-0002" });
