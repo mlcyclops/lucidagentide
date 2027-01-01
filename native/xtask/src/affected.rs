@@ -25,7 +25,7 @@ use crate::queue;
 
 /// One workspace package.
 #[derive(Debug)]
-struct Crate {
+pub(crate) struct Crate {
     name: String,
     /// Folder relative to the repository root, e.g. `native/crates/lucid-ui`.
     dir: String,
@@ -35,8 +35,20 @@ struct Crate {
     reads_evidence: bool,
 }
 
+#[cfg(test)]
+impl Crate {
+    pub(crate) fn new(name: &str, dir: &str, deps: &[&str]) -> Self {
+        Self {
+            name: name.to_owned(),
+            dir: dir.to_owned(),
+            deps: deps.iter().map(|d| (*d).to_owned()).collect(),
+            reads_evidence: false,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
-enum Selection {
+pub(crate) enum Selection {
     /// Documents only: nothing to build or test.
     Nothing,
     Some(BTreeSet<String>),
@@ -44,7 +56,7 @@ enum Selection {
 }
 
 /// Markdown and capture notes that no Rust test reads. Allow list: a path not on it is not a document.
-fn is_document(path: &str) -> bool {
+pub(crate) fn is_document(path: &str) -> bool {
     if path.starts_with("docs/parity/captures/") || path.starts_with("docs/parity/triage/") {
         return true;
     }
@@ -57,7 +69,7 @@ fn is_document(path: &str) -> bool {
 }
 
 /// What `changed` (paths relative to the repository root) has to run, and why.
-fn choose(changed: &[&str], crates: &[Crate]) -> (Selection, Vec<String>) {
+pub(crate) fn choose(changed: &[&str], crates: &[Crate]) -> (Selection, Vec<String>) {
     let mut why = Vec::new();
     if changed.is_empty() {
         why.push("no changed file found: everything".to_owned());
@@ -251,8 +263,30 @@ fn write_runner(names: &str) -> Result<(PathBuf, PathBuf), String> {
     Ok((config, queue))
 }
 
+/// The workspace's packages, and the files changed between the merge base of `base` and `HEAD`.
 #[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
-fn report_choice(base: Option<&str>) -> Result<(), String> {
+pub(crate) fn changes(base: &str) -> Result<(Vec<Crate>, Vec<String>), String> {
+    let (root, crates) = workspace()?;
+    let git = OsStr::new("git");
+    let from = output(git, &["merge-base", base, "HEAD"], &root)?;
+    let from = from.trim();
+    // Without rename detection both names of a renamed file are listed.
+    let diff = output(
+        git,
+        &["diff", "--name-only", "--no-renames", "-z", from, "HEAD"],
+        &root,
+    )?;
+    let changed: Vec<String> = diff
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    println!("{} changed file(s) since {from}", changed.len());
+    Ok((crates, changed))
+}
+
+/// The workspace folder and its packages.
+fn workspace() -> Result<(PathBuf, Vec<Crate>), String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let git = OsStr::new("git");
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -267,20 +301,16 @@ fn report_choice(base: Option<&str>) -> Result<(), String> {
         .ok_or("cargo metadata: no workspace_root")?;
     let prefix = output(git, &["rev-parse", "--show-prefix"], &root)?;
     let crates = crates_from_metadata(&meta, prefix.trim(), names_evidence)?;
+    Ok((root, crates))
+}
 
+#[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
+fn report_choice(base: Option<&str>) -> Result<(), String> {
     let (selection, why) = match base {
         None => (Selection::All, vec!["no base given: everything".to_owned()]),
         Some(base) => {
-            let from = output(git, &["merge-base", base, "HEAD"], &root)?;
-            let from = from.trim();
-            // Without rename detection both names of a renamed file are listed.
-            let diff = output(
-                git,
-                &["diff", "--name-only", "--no-renames", "-z", from, "HEAD"],
-                &root,
-            )?;
-            let changed: Vec<&str> = diff.split('\0').filter(|p| !p.is_empty()).collect();
-            println!("{} changed file(s) since {from}", changed.len());
+            let (crates, changed) = changes(base)?;
+            let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
             choose(&changed, &crates)
         }
     };

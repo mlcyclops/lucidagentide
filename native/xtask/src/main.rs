@@ -15,6 +15,7 @@
 
 mod affected;
 mod licenses;
+mod needed;
 mod package;
 mod queue;
 
@@ -269,12 +270,13 @@ fn main() -> ExitCode {
     match args.next().as_deref().and_then(OsStr::to_str) {
         Some("parity") => {}
         Some("affected") => return affected::affected(args),
+        Some("needed") => return needed::needed(args),
         Some("package") => return package::package(args),
         Some("test-runner") => return affected::test_runner(args),
         Some("test-queue") => return queue::test_queue(args),
         _ => {
             eprintln!(
-                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected [base] | cargo xtask package <system> | \
+                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected [base] | cargo xtask needed [base] | cargo xtask package <system> | \
                  cargo xtask test-queue <folder> <programs at a time>"
             );
             return ExitCode::from(2);

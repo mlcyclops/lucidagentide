@@ -37,7 +37,7 @@ env:
 jobs:
   engine:
     name: tsc, bun test (linux-x64)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
     steps:
