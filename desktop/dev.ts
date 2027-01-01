@@ -3412,7 +3412,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   },
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
   chatEnded: (turn) => backend.turnEnded(turn),
-  chatEvents: (session) => backend.outside.next(session),
+  chatEvents: (session, got) => backend.outside.next(session, got),
   chatAnswer: (id, answer) => backend.outside.answer(id, answer),
   chatSync: (state, done) => {
     if (!backend.elsewhere) throw new Error("this engine runs the chat itself");

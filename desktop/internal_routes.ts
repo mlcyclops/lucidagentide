@@ -106,7 +106,7 @@ export interface InternalCalls {
   chatStartupModel(configOptions: unknown[], remembered: string): string;
   chatEnded(turn: EndedTurn): void;
   /** What the agent's tools told this engine since the last call, for the turn of `session`; waits for the first. */
-  chatEvents(session: string): Promise<unknown[]>;
+  chatEvents(session: string, got: number): Promise<{ n: number; events: unknown[] }>;
   /** Whether a call that was among those events may run. False when it does not wait (any more). */
   chatAnswer(id: string, answer: WebAnswer): boolean;
   /** How the chat of the Rust engine stands, and which wants it carried out. Gives what is wanted of it, or waits. */
@@ -285,7 +285,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
       ? done({ model: calls.chatStartupModel(configOptions, remembered) }) : bad("no models"); break;
     case CHAT_ENDED: run = (body) => { const t = endedOf(body); if (!t) return bad("not a turn"); calls.chatEnded(t); return done(); }; break;
     case CHAT_LIMIT: run = ({ error }) => typeof error === "string" ? done({ limited: calls.isUsageLimit(error) }) : bad("no error"); break;
-    case CHAT_EVENTS: run = async ({ session }) => typeof session === "string" && session ? done({ events: await calls.chatEvents(session) }) : bad("not a turn"); break;
+    case CHAT_EVENTS: run = async ({ session, got }) => typeof session === "string" && session && typeof got === "number" ? done(await calls.chatEvents(session, got)) : bad("not a turn"); break;
     case CHAT_ANSWER: run = ({ id, allow, reason, anySite }) => typeof id === "string" && typeof allow === "boolean" && typeof reason === "string"
       ? done({ taken: calls.chatAnswer(id, { allow, reason, ...(allow && anySite === true ? { anySite } : {}) }) }) : bad("not an answer"); break;
     case CHAT_SYNC: run = (body) => sync(calls, body); break;

@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -29,7 +30,7 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use super::host::Host;
-use crate::internal::{Block, CallError};
+use crate::internal::{Block, CallError, TurnEvents};
 use crate::log::log;
 
 /// The end of omp's session file that is read for its last message, as TypeScript reads it.
@@ -47,6 +48,8 @@ pub(super) struct Beside {
     lengths: OnceLock<Mutex<DurationHistory>>,
     /// Asks the TypeScript engine what the agent's tools told it.
     listens: Mutex<Option<JoinHandle<()>>>,
+    /// The number of the last answer to that.
+    heard: AtomicU64,
     /// LUCID's extensions that did not load, until a window was told.
     left_out: Mutex<Vec<String>>,
     /// What the processes of a silent call do.
@@ -141,8 +144,12 @@ impl Host {
         let host = self.clone();
         let listens = self.launcher.runtime().spawn(async move {
             loop {
-                match calls.chat_events(&session).await {
-                    Ok(events) => {
+                match calls
+                    .chat_events(&session, host.beside.heard.load(Ordering::SeqCst))
+                    .await
+                {
+                    Ok(TurnEvents { n, events }) => {
+                        host.beside.heard.store(n, Ordering::SeqCst);
                         for event in events {
                             let taken = match text(&event, "type") {
                                 "beat" => say.beat(),

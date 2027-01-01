@@ -376,6 +376,16 @@ pub enum What {
     },
 }
 
+/// What the agent's tools told the engine for a turn.
+#[derive(Debug, Deserialize)]
+#[non_exhaustive]
+pub struct TurnEvents {
+    /// The number of this answer, for the next question.
+    pub n: u64,
+    /// In the order they came.
+    pub events: Vec<serde_json::Value>,
+}
+
 /// A chat turn of this program that is over, for the profile and the logs of the TypeScript engine.
 #[derive(Clone, Serialize)]
 #[expect(clippy::exhaustive_structs, reason = "the chat builds it")]
@@ -951,17 +961,20 @@ impl InternalCalls {
     }
 
     /// What the agent's tools told that engine for the turn in `session` since the last call: events of the window's
-    /// stream, and `{"type":"beat"}`. Waits for the first, but not for long.
+    /// stream, and `{"type":"beat"}`. Waits for the first, but not for long. `got`: the number of the last answer that
+    /// arrived, 0 before the first; what went into a later one comes again.
     ///
     /// # Errors
     /// See [`CallError`].
-    pub async fn chat_events(&self, session: &str) -> Result<Vec<serde_json::Value>, CallError> {
+    pub async fn chat_events(&self, session: &str, got: u64) -> Result<TurnEvents, CallError> {
         #[derive(Serialize)]
         struct Turn<'a> {
             session: &'a str,
+            got: u64,
         }
-        self.events("/internal/chat/events", &Turn { session })
-            .await
+        let turn = Turn { session, got };
+        let came = self.data("/internal/chat/events", &turn, MESSAGE_MAX);
+        came.await?.ok_or_else(no_data)
     }
 
     /// Says how the chat stands and which wants it carried out, and gets what that engine wants of it. Waits for the

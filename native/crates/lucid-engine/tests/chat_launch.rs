@@ -108,6 +108,8 @@ impl Drop for Bench {
 struct Calls {
     told: Vec<(String, Value)>,
     events: Vec<Value>,
+    /// The number of its last answer with events, and those.
+    given: (u64, Vec<Value>),
     /// What it wants of the chat, until that says it is done.
     wants: Vec<Value>,
     /// How the chat stood when it asked last.
@@ -157,7 +159,17 @@ async fn helper(
             }
             "/internal/chat/events" => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                json!({ "events": std::mem::take(&mut calls.lock().expect("not poisoned").events) })
+                let mut calls = calls.lock().expect("not poisoned");
+                // The real one gives out again what the chat does not say it has.
+                if calls.given.0 == body["got"] {
+                    calls.given.1.clear();
+                }
+                let new = std::mem::take(&mut calls.events);
+                if !new.is_empty() {
+                    calls.given.0 += 1;
+                    calls.given.1.extend(new);
+                }
+                json!({ "n": calls.given.0, "events": calls.given.1 })
             }
             "/internal/chat/sync" => {
                 let (wants, patient) = {
@@ -1444,8 +1456,6 @@ async fn a_guests_note_makes_the_turn_a_guests_when_the_agent_takes_it() {
     window.send(post(addr, "/api/chat", TOKEN, &wait)).await;
     soon("the turn", window.until(b"\"turn-snapshot\"")).await;
     bench.prompted(2).await;
-    // The small engine may still hold a question of the turn before, and give the command to that.
-    tokio::time::sleep(Duration::from_millis(300)).await;
     come(a_command("c3"));
     let card = next_card(&mut window).await;
     assert!(choose(addr, &card, "exec:deny").await);
