@@ -112,8 +112,9 @@ pub trait Provenance {
 #[derive(Debug, Clone, Copy)]
 #[expect(clippy::exhaustive_structs, reason = "the gate's whole input")]
 pub struct Promotion<'a> {
-    /// What the caller says the fact is. It counts only when no source is named.
-    pub trust: TrustLabel,
+    /// What the caller says the fact is. It counts only when no source is named, and anything but one of the four
+    /// labels counts as quarantined.
+    pub trust: Option<&'a str>,
     /// The artifact the fact comes from. An empty id names none.
     pub source: Option<&'a str>,
     /// Every artifact the fact was derived from, besides `source`.
@@ -232,7 +233,7 @@ pub fn gate<'a, P: Provenance>(
         .iter()
         .map(|&(_, label)| label)
         .max()
-        .unwrap_or(promotion.trust);
+        .unwrap_or_else(|| most_severe([promotion.trust], TrustLabel::Trusted));
 
     if trust.blocked() {
         // With no source at all, the caller's own label is blocked and nothing can approve it.

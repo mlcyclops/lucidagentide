@@ -6,6 +6,7 @@
 //! Only trusted and untrusted facts go in, each escaped so that no control character and no markup rides along. The
 //! block enters the user's turn, never the frozen prompt prefix.
 
+use lucid_policy::hidden::hidden_code_point;
 use std::collections::HashMap;
 
 use super::{Graph, Text, ops};
@@ -43,22 +44,13 @@ pub struct Recall {
 /// invisible one is written as `\u{hex}`.
 fn escape(text: &Text, out: &mut Vec<u16>) {
     for c in text.code_points() {
-        let dangerous = matches!(
-            c,
-            0..=0x08
-                | 0x0B..=0x1F
-                | 0x7F
-                | 0x061C
-                | 0x180E
-                | 0x200B..=0x200D
-                | 0x202A..=0x202E
-                | 0x2060
-                | 0x2066..=0x2069
-                | 0xFEFF
-                | 0xE0000..=0xE007F
-        );
-        if dangerous {
+        if hidden_code_point(c) {
             out.extend(format!("\\u{{{c:x}}}").encode_utf16());
+            continue;
+        }
+        // A statement stays on its own line of the block.
+        if c == u32::from('\n') {
+            out.push(u16::from(b' '));
             continue;
         }
         match char::from_u32(c) {

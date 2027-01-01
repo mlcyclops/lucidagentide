@@ -113,6 +113,16 @@
       ]
     },
     {
+      "name": "no source: a label outside the four is quarantined",
+      "artifacts": {},
+      "steps": [
+        { "promote": { "trustLabel": "TRUSTED" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } },
+        { "promote": { "trustLabel": "safe" }, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } },
+        { "promote": {}, "want": { "promoted": false, "reason": "blocked: source is quarantined (human review required before promotion)", "sourceTrust": "quarantined", "event": { "artifact": null, "reason": "quarantined" } } }
+      ]
+    },
+    {
       "name": "an empty source id names no source",
       "artifacts": {},
       "steps": [

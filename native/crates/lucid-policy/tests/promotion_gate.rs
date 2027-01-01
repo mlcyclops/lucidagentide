@@ -87,7 +87,7 @@ fn the_gate_answers_the_shared_cases() {
                 .map(|d| list(d).iter().map(text).collect())
                 .unwrap_or_default();
             let promotion = Promotion {
-                trust: TrustLabel::parse(text(&input["trustLabel"])).expect("a label"),
+                trust: input.get("trustLabel").and_then(Value::as_str),
                 source: input.get("sourceArtifactId").map(text),
                 derived_from: &derived,
             };
@@ -119,7 +119,7 @@ fn a_database_that_cannot_be_read_promotes_nothing() {
     };
     let derived = ["a"];
     let promotion = Promotion {
-        trust: TrustLabel::Trusted,
+        trust: Some("trusted"),
         source: None,
         derived_from: &derived,
     };

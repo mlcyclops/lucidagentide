@@ -13,6 +13,7 @@ pub mod env_names;
 pub mod exec_policy;
 mod fsread;
 pub mod gate_audit;
+pub mod hidden;
 pub mod incident_report;
 pub mod incident_store;
 pub mod json;

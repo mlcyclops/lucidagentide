@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import * as personal from "../../../../desktop/personal.ts";
 import { searchGraph, vetAgentWrite } from "../../../../harness/personal/agent_kg.ts";
 import { EXTRACT_SYSTEM, heuristicExtractor, modelExtractor } from "../../../../harness/personal/distiller.ts";
+import { escapeMarkdown } from "../../../../harness/export/safe_export.ts";
 import { buildRecallFromGraph } from "../../../../harness/personal/recall.ts";
 import type { PersonalGraph, PersonalScope, ScopeView } from "../../../../harness/personal/store.ts";
 
@@ -29,6 +30,18 @@ async function run([name, ...args]: Op): Promise<unknown> {
       // The facts the combined view holds, as store.graph() and nonCui() filter them.
       const g = args[0] as PersonalGraph;
       return buildRecallFromGraph({ ...g, facts: g.facts.filter((f) => f.status === "active" && f.scope !== "cui") });
+    }
+    case "hidden": {
+      // The code points escapeMarkdown writes out as their number, as [first, last] ranges.
+      const ranges: [number, number][] = [];
+      for (let c = 0; c <= 0x10ffff; c++) {
+        if (c >= 0xd800 && c <= 0xdfff) continue;
+        if (!escapeMarkdown(String.fromCodePoint(c)).startsWith("\\u{")) continue;
+        const last = ranges.at(-1);
+        if (last && last[1] === c - 1) last[1] = c;
+        else ranges.push([c, c]);
+      }
+      return ranges;
     }
     case "enable": return void personal.enablePersonal(true);
     case "unlock": return personal.unlockPersonal(a[0]!);

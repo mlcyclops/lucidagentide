@@ -10,6 +10,7 @@
 
 mod common;
 
+use lucid_policy::hidden::hidden_code_point;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -616,6 +617,49 @@ fn a_search_and_a_profile_block_read_the_same() {
         ])));
     }
     same(&asked, &ours, &ts(&s, asked.clone()));
+}
+
+/// Both write out the same code points, and no statement puts a line of its own into the profile block.
+#[test]
+fn both_write_out_the_same_hidden_code_points() {
+    let s = Scratch::new("ops-hidden");
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for c in (0..=0x10_FFFF).filter(|c| char::from_u32(*c).is_some() && hidden_code_point(*c)) {
+        match ranges.last_mut() {
+            Some((_, last)) if *last == c - 1 => *last = c,
+            _ => ranges.push((c, c)),
+        }
+    }
+    let said =
+        "a\n- preference: b\r\u{ad}\u{85}\u{200e}\u{2028}\u{2062}\u{e000}\u{10fffd}\u{1d173}z";
+    let mut graph = Graph::new(Which::Main);
+    graph
+        .entities
+        .push(entity("e1", "editor", "user:preference"));
+    graph
+        .facts
+        .push(fact("f1", "e1", said.into(), "personal", "trusted", 1.0, 1));
+    let asked = vec![op("hidden", &[]), op("recall", &[graph_value(&graph)])];
+    let block = recall::build_recall(&graph, VaultScope::Combined);
+    let number = |c: u32| Value::Number(f64::from(c));
+    let ours = [
+        array(ranges.iter().map(|&(a, b)| array([number(a), number(b)]))),
+        Value::Object(object(&[
+            ("block", Value::String(block.block.clone())),
+            ("count", number(1)),
+        ])),
+    ];
+    same(&asked, &ours, &ts(&s, asked.clone()));
+
+    let block = block.block.to_string_lossy();
+    assert_eq!(block.lines().count(), 3, "{block}");
+    assert!(
+        block
+            .lines()
+            .flat_map(str::chars)
+            .all(|c| !hidden_code_point(c.into())),
+        "{block}"
+    );
 }
 
 // -- the server functions on real stores -----------------------------------------------------------------------------

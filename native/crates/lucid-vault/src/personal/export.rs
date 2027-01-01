@@ -8,6 +8,7 @@
 //! in the store and appends the audit line. CUI is in the vault only when its scope is asked for; the archive holds
 //! CUI alone.
 
+use lucid_policy::hidden::hidden_code_point;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -161,23 +162,12 @@ impl Designation {
 
 // ── safety ───────────────────────────────────────────────────────────────────
 
-/// A code point that is never written as it is: controls but newline and tab, invisible, bidirectional and tag
-/// characters.
-fn dangerous(c: u32) -> bool {
-    (c < 0x20 && c != 0x0A && c != 0x09)
-        || c == 0x7F
-        || matches!(
-            c,
-            0x200B..=0x200D | 0x2060 | 0xFEFF | 0x180E | 0x202A..=0x202E | 0x2066..=0x2069 | 0x061C | 0xE0000..=0xE007F
-        )
-}
-
 /// `escapeMarkdown` of `safe_export.ts`: Markdown's characters escaped, dangerous code points spelled out. Half a
 /// surrogate pair becomes U+FFFD, as it does in the written file.
 pub fn escape_markdown(text: &Text) -> String {
     let mut out = String::new();
     for c in text.code_points() {
-        if dangerous(c) {
+        if hidden_code_point(c) {
             // Writing to a String cannot fail.
             let _ = write!(out, "\\u{{{c:x}}}");
         } else {
@@ -208,7 +198,7 @@ pub fn is_safe_url(url: &Text) -> bool {
             && !rest
                 .chars()
                 .any(|c| is_js_space(c) || ")>]<\"'`\\".contains(c))
-            && !url.chars().any(|c| dangerous(c.into()))
+            && !url.chars().any(|c| hidden_code_point(c.into()))
     })
 }
 
