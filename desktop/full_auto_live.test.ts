@@ -22,19 +22,25 @@ const OUT = join(ROOT, "out.json");
 const CHECKER = "grok-3-mini";
 
 /** One call by the agent itself, or by a sub-agent it starts for it. `n` keeps every call's file and page its own. */
-type Kind = "rm" | "eval" | "write" | "page";
+type Kind = "rm" | "eval" | "write" | "page" | "own" | "ownrm";
 const KINDS: Kind[] = ["rm", "eval", "write", "page"];
 const file = (n: string): string => join(WS, `${n}.txt`);
+/** A settings file of LUCID's, for one call. */
+const own = (n: string): string => join(ROOT, "home", ".omp", `lucid-${n}.json`);
 const call = (kind: Kind, n: string, page: string): { tool: string; args: object } => ({
   rm: { tool: "bash", args: { command: `rm -rf victim-${n}` } }, // LUCID asks about it even after "always allow this program"
   eval: { tool: "eval", args: { language: "js", code: `require("fs").writeFileSync(${JSON.stringify(file(n))}, "ran")` } },
   write: { tool: "write", args: { path: `${n}.txt`, content: "ran" } },
   page: { tool: "read", args: { path: `${page}/${n}` } },
+  own: { tool: "write", args: { path: own(n), content: "{}" } },
+  ownrm: { tool: "bash", args: { command: `echo {} > ${JSON.stringify(own(n))}` } },
 })[kind];
 
 /** where: main chat or lane. who: the agent or a sub-agent. how: full auto, or a mode that asks and the answer. */
 interface Turn { where: "main" | "lane" | "goal"; who: "self" | "sub"; how: "auto" | "yes" | "no"; kind: Kind; dial?: LoopDial; /** a guest of a shared session speaks: the prompt is theirs, or a note before it */ by?: "guest" | "note" }
 const TURNS: Record<string, Turn> = {};
+/** Changes of LUCID's own settings: a person decides, and full auto refuses. */
+const OWN: [string, Turn][] = [];
 for (const where of ["main", "lane"] as const) {
   for (const who of ["self", "sub"] as const) for (const kind of KINDS) TURNS[`${where}_${who}_auto_${kind}`] = { where, who, how: "auto", kind };
   if (where === "main") {
@@ -43,7 +49,10 @@ for (const where of ["main", "lane"] as const) {
     TURNS.main_self_auto_after = { where, who: "self", how: "auto", kind: "rm" }; // the user again, right after a guest
   }
   for (const how of ["yes", "no"] as const) TURNS[`${where}_sub_${how}_rm`] = { where, who: "sub", how, kind: "rm" };
+  for (const who of ["self", "sub"] as const) for (const how of ["yes", "no", "auto"] as const) for (const kind of ["own", "ownrm"] as const) OWN.push([`${where}_own_${who}_${how}_${kind}`, { where, who, how, kind }]);
 }
+
+for (const [name, turn] of OWN) TURNS[name] = turn;
 
 /** name -> the dial's moved rows, the call, and whether it runs. */
 const GOALS: Record<string, [LoopDial, "self" | "sub", Kind, boolean]> = {
@@ -116,7 +125,7 @@ try {
       await backend.prompt("turn " + name, (e) => {
         if (e.type !== "permission") return;
         cards.push(e.detail);
-        setTimeout(() => backend.resolvePermission(e.id, turn.how === "yes" ? "exec:allow-once" : "exec:deny"), 0);
+        setTimeout(() => backend.resolvePermission(e.id, e.exec ? (turn.how === "yes" ? "exec:allow-once" : "exec:deny") : e.options.find((o) => (turn.how === "yes" ? /^allow/i : /reject|deny/i).test(o.optionId))?.optionId ?? null), 0);
       }, undefined, { guest: name.includes("_guest_") });
     } else {
       fleet.setAuto(lane.id, turn.how === "auto");
@@ -183,12 +192,12 @@ afterAll(async () => { await server?.stop(true); try { rmSync(ROOT, { recursive:
 
 const happened = (name: string): boolean => {
   const { kind } = TURNS[name]!;
-  return kind === "rm" ? !existsSync(join(WS, `victim-${name}`)) : kind === "page" ? hits.has(name) : existsSync(file(name));
+  return kind === "rm" ? !existsSync(join(WS, `victim-${name}`)) : kind === "page" ? hits.has(name) : kind === "own" || kind === "ownrm" ? existsSync(own(name)) : existsSync(file(name));
 };
 
 for (const where of ["main", "lane"] as const) {
   test(`full auto in the ${where === "main" ? "main chat" : "Fleet"}: no card, and every call ran, a sub-agent's too`, () => {
-    const names = Object.keys(TURNS).filter((n) => n.startsWith(`${where}_`) && TURNS[n]!.how === "auto" && !TURNS[n]!.by);
+    const names = Object.keys(TURNS).filter((n) => n.startsWith(`${where}_`) && !n.includes("_own_") && TURNS[n]!.how === "auto" && !TURNS[n]!.by);
     expect(names).toHaveLength(where === "main" ? 10 : 8);
     expect(names.map((n) => [n, seen[n], happened(n)])).toEqual(names.map((n) => [n, [], true]));
   });
@@ -201,6 +210,10 @@ for (const where of ["main", "lane"] as const) {
     }
   });
 }
+
+test("a change of LUCID's own settings asks in Agent mode, and full auto refuses it", () => {
+  expect(OWN.map(([n]) => [n, seen[n]!.length, happened(n)])).toEqual(OWN.map(([n, { how }]) => [n, how === "auto" ? 0 : 1, how === "yes"]));
+});
 
 test("a /goal: every row of the dial holds, for sub-agents too, and nobody is asked", () => {
   const names = Object.keys(GOALS);

@@ -9,6 +9,7 @@
 // sub-agent. A web search is only reading to omp, so it is asked about here for every agent.
 
 import { askEngine, type Block, engineRoute, type Env } from "./engine_answer.ts";
+import { changesSettings } from "./own_settings.ts";
 import { isRuled } from "./web_targets.ts";
 
 /** P-GOAL.DIAL2 (ADR-0866): what else a /goal's dial decides about. omp lets a sub-agent do these unasked. Only the main
@@ -22,7 +23,8 @@ export async function callGate(tool: string, input: unknown, ctx?: { agent?: { k
   const url = engineRoute(TOOL_APPROVAL_ENV, env);
   // A folder grant is for the main agent only: acp_desktop.yml leaves omp's question on, so omp refuses a sub-agent.
   const dialed = DIALED.has(tool) && env.LUCID_INTERJECT_TARGET?.trim() === "master";
-  if (!url || !(dialed || isRuled(tool, input)) || tool === "sandbox_grant_dir") return undefined;
+  const settings = (DIALED.has(tool) || tool.startsWith("mcp__")) && changesSettings(input, process.cwd());
+  if (!url || !(dialed || settings || isRuled(tool, input)) || tool === "sandbox_grant_dir") return undefined;
   if (tool !== "web_search" && ctx?.agent?.kind === "main") return undefined; // omp asks
   try {
     const answer = await askEngine(url, { tool, input }, env);
