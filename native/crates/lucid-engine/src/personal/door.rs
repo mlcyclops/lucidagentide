@@ -200,7 +200,7 @@ impl Personal {
         } else {
             Extractor::Heuristic
         };
-        let found = match distiller::candidates(&self.scanner, said, &extractor, None) {
+        let found = match distiller::candidates(&self.scanner, said, &extractor, None, None) {
             Err(nothing) => return Ok(answer(nothing.learned, nothing.blocked)),
             Ok(found) if found.is_empty() => return Ok(answer(0, false)),
             Ok(found) => found,

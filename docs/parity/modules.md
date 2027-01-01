@@ -666,7 +666,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/web_targets.ts` | harness/omp/web_targets.ts |
 | `harness/personal/agent_kg.ts` | @oh-my-pi |
 | `harness/personal/distiller.ts` | harness/security/gate.ts |
-| `harness/personal/importer.ts` | harness/security/gate.ts |
+| `harness/personal/importer.ts` | harness/security/scanner_client.ts |
 | `harness/personal/recall.ts` | @oh-my-pi |
 | `harness/personal/store.ts` | @oh-my-pi |
 | `harness/prompt/assembler.ts` | harness/prompt/assembler.ts |

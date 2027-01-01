@@ -9,6 +9,7 @@
 mod common;
 mod personal_zip;
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -25,7 +26,7 @@ use lucid_vault::personal::distiller::Extractor;
 use lucid_vault::personal::export::{
     Build, Designation, build_cui_archive, build_vault, is_safe_url, locale_compare,
 };
-use lucid_vault::personal::importer::{Options, Summary, gather, load_export_data};
+use lucid_vault::personal::importer::{Options, SCANNER_WAIT, Summary, gather, load_export_data};
 use lucid_vault::personal::ops::Scope;
 use lucid_vault::personal::unzip::{
     Unpacked, ZipError, list_zip_entries, read_all_zip_entries, read_zip_entries_matching,
@@ -735,6 +736,8 @@ fn an_import_remembers_the_same_graph() {
             max_messages: *cap,
             cancel: None,
             halt: None,
+            scanner_wait: SCANNER_WAIT,
+            done: &HashSet::new(),
         };
         let mut graph = Graph::new(Which::Main);
         let summary = gather(&scanner, &conversations, &options, |_| {})

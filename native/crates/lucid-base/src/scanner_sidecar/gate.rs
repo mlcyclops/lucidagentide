@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Deserialize;
 
-use super::client::{ScanUnavailable, Scanner};
+use super::client::{ScanUnavailable, Scanner, Wait};
 
 /// How bad a finding is, the lowest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -131,6 +131,7 @@ pub struct GateDecision {
     trust_label: TrustLabel,
     findings: Vec<Finding>,
     fail_closed: bool,
+    no_answer: bool,
 }
 
 impl GateDecision {
@@ -159,6 +160,11 @@ impl GateDecision {
         self.fail_closed
     }
 
+    /// True when no answer came at all: still a block, and worth another try.
+    pub fn no_answer(&self) -> bool {
+        self.no_answer
+    }
+
     fn unscanned(why: &str) -> Self {
         Self {
             block: true,
@@ -166,6 +172,7 @@ impl GateDecision {
             trust_label: TrustLabel::Quarantined,
             findings: Vec::new(),
             fail_closed: true,
+            no_answer: false,
         }
     }
 }
@@ -195,14 +202,25 @@ fn decide_from_findings(findings: Vec<Finding>, policy: &GatePolicy<'_>) -> Gate
         trust_label,
         findings,
         fail_closed: false,
+        no_answer: false,
     }
 }
 
 /// Scans `text` and decides (`scanAndDecide`). Every failure to get a scan, a panic of the client included,
 /// is a decision that blocks. Blocks the calling thread.
 pub fn scan_and_decide(scanner: &Scanner, text: &str, policy: &GatePolicy<'_>) -> GateDecision {
+    scan_and_decide_waiting(scanner, text, policy, None)
+}
+
+/// [`scan_and_decide`], and with `wait` for a scan that is worth waiting for.
+pub fn scan_and_decide_waiting(
+    scanner: &Scanner,
+    text: &str,
+    policy: &GatePolicy<'_>,
+    wait: Option<&Wait<'_>>,
+) -> GateDecision {
     guarded(|| {
-        let answer = scanner.scan(text)?;
+        let answer = scanner.scan_waiting(text, wait)?;
         Ok(decide_from_findings(answer.into_findings(), policy))
     })
 }
@@ -278,8 +296,14 @@ fn guarded(decide: impl FnOnce() -> Result<GateDecision, ScanUnavailable>) -> Ga
     // changed state as a scan.
     match catch_unwind(AssertUnwindSafe(decide)) {
         Ok(Ok(decision)) => decision,
-        Ok(Err(why)) => GateDecision::unscanned(&why.to_string()),
-        Err(_) => GateDecision::unscanned("the scanner client panicked"),
+        Ok(Err(why)) => GateDecision {
+            no_answer: !why.answered(),
+            ..GateDecision::unscanned(&why.to_string())
+        },
+        Err(_) => GateDecision {
+            no_answer: true,
+            ..GateDecision::unscanned("the scanner client panicked")
+        },
     }
 }
 

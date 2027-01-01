@@ -5,6 +5,7 @@
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::client::ScanUnavailable;
+use super::client::{CANCEL_STEP, ScanUnavailable};
 use super::start::SpawnSpec;
 use crate::jsnode::js_trim;
 
@@ -29,6 +30,8 @@ pub(super) struct Reply {
 pub(super) enum Outcome {
     Answered(Result<Reply, ScanUnavailable>),
     TimedOut,
+    /// The wait was given up; the sidecar goes on.
+    Cancelled,
     /// The sidecar is gone, and why.
     Ended(String),
 }
@@ -112,8 +115,15 @@ impl Sidecar {
         self.ended.get().copied()
     }
 
-    /// Sends one request and reads lines until one answers it, the sidecar ends, or the time is up.
-    pub(super) fn ask(&mut self, id: &str, text: &str, timeout: Duration) -> Outcome {
+    /// Sends one request and reads lines until one answers it, the sidecar ends, the time is up, or `cancel`
+    /// is set.
+    pub(super) fn ask(
+        &mut self,
+        id: &str,
+        text: &str,
+        timeout: Duration,
+        cancel: Option<&AtomicBool>,
+    ) -> Outcome {
         let Some(deadline) = Instant::now().checked_add(timeout) else {
             return Outcome::TimedOut;
         };
@@ -132,13 +142,18 @@ impl Sidecar {
             if left.is_zero() {
                 return Outcome::TimedOut;
             }
-            match self.lines.recv_timeout(left) {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Outcome::Cancelled;
+            }
+            let step = cancel.map_or(left, |_| left.min(CANCEL_STEP));
+            match self.lines.recv_timeout(step) {
                 Ok(line) => {
                     if let Some(reply) = settle(&line, id) {
                         return Outcome::Answered(reply);
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => return Outcome::TimedOut,
+                // The time left is asked about above.
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
@@ -219,7 +234,7 @@ fn settle(line: &str, id: &str) -> Option<Result<Reply, ScanUnavailable>> {
         return None;
     }
     if let Some(error) = reply.get("error") {
-        return Some(Err(ScanUnavailable::new(format!(
+        return Some(Err(ScanUnavailable::reply(format!(
             "scanner error: {}",
             js_string(error)
         ))));
