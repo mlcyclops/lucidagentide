@@ -33,6 +33,7 @@ use lucid_features::lanes::channel::{
 use lucid_settings::owner::{self, MAX_BODY, ROUTE, TOKEN_HEADER};
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Sleep, sleep, timeout};
@@ -59,6 +60,9 @@ use crate::settings::{self, SettingsGroup};
 use crate::skills::{self, Skills};
 use crate::usage::{self, Asked, Plan, Read, Usage};
 use crate::voice::{self, Action, InUse, Prepare, Voice};
+
+/// Where the TypeScript engine says that LUCID ends: this program, which would start it again, ends too.
+pub const END_PATH: &str = "/internal/engine/end";
 
 /// Tells the TypeScript engine, beside the internal token, that the agent of the chat sent a request (`AGENT_HEADER` of
 /// `desktop/internal_routes.ts`).
@@ -187,8 +191,12 @@ pub struct FrontDoor {
     locals: Vec<Arc<dyn Local>>,
     /// When a window last called, in milliseconds.
     ui_seen: Arc<AtomicI64>,
-    /// The group `jobs` and the token with which the TypeScript engine asks it to move jobs.
-    jobs_back: Option<(Arc<JobsGroup>, Box<str>)>,
+    /// The token of the calls the TypeScript engine makes to this program besides the settings and `personal`.
+    back: Box<str>,
+    /// Told when the TypeScript engine says that LUCID ends.
+    end: Arc<Notify>,
+    /// The group `jobs`, which the TypeScript engine asks to move jobs.
+    jobs_back: Option<Arc<JobsGroup>>,
     /// The group `personal`, whose door the TypeScript engine comes in by.
     personal: Option<Arc<Personal>>,
     /// Opens the routes of `locals`.
@@ -226,6 +234,8 @@ impl FrontDoor {
             chat: None,
             locals: Vec::new(),
             ui_seen: Arc::default(),
+            back: Box::default(),
+            end: Arc::default(),
             jobs_back: None,
             personal: None,
             ui_token: String::new(),
@@ -345,10 +355,19 @@ impl FrontDoor {
         headers.remove(AGENT);
     }
 
-    /// Lets the TypeScript engine, which holds `token`, move the jobs of `jobs`.
+    /// Takes the calls the TypeScript engine, which holds `token`, makes back: at [`END_PATH`] that LUCID ends,
+    /// which `end` is then told.
     #[must_use]
-    pub fn with_jobs_back(mut self, jobs: Arc<JobsGroup>, token: &str) -> Self {
-        self.jobs_back = Some((jobs, token.into()));
+    pub fn with_calls_back(mut self, token: &str, end: Arc<Notify>) -> Self {
+        self.back = token.into();
+        self.end = end;
+        self
+    }
+
+    /// Lets the TypeScript engine move the jobs of `jobs`, once [`Self::with_calls_back`] has its token.
+    #[must_use]
+    pub fn with_jobs_back(mut self, jobs: Arc<JobsGroup>) -> Self {
+        self.jobs_back = Some(jobs);
         self
     }
 
@@ -1263,6 +1282,13 @@ impl FrontDoor {
         if path.starts_with(DOOR_PATH) {
             return self.start_door(request, path);
         }
+        if path == END_PATH {
+            self.called_back(&request)?;
+            self.end.notify_one();
+            let answer = r#"{"ok":true}"#.into();
+            let answer = reply(StatusCode::OK, "application/json", answer);
+            return Ok(Started::Own(tokio::spawn(async move { Ok(answer) })));
+        }
         if path == jobs::RETARGET_PATH {
             return self.start_retarget(request);
         }
@@ -1307,12 +1333,22 @@ impl FrontDoor {
     /// request without one learns nothing.
     /// The TypeScript engine moves jobs with the folder it changes, with the token only the two engines know. As for
     /// the settings this waits for no guard: the list's own hold refuses while its owner changes.
-    fn start_retarget(&self, request: Request<Incoming>) -> Result<Started, Refusal> {
-        let (jobs, token) = self.jobs_back.as_ref().ok_or(Refusal::Forbidden)?;
-        let ours = self.owners.borrow().is_ours("jobs");
+    /// That the request is a `POST` with the token the two engines were given.
+    fn called_back(&self, request: &Request<Incoming>) -> Result<(), Refusal> {
         let given = joined(request.headers(), crate::internal::HEADER);
         let asked = request.method() == Method::POST && request.uri().query().is_none();
-        if !ours || !asked || !token_valid(given.as_deref(), token) {
+        let known = !self.back.is_empty() && token_valid(given.as_deref(), &self.back);
+        if asked && known {
+            Ok(())
+        } else {
+            Err(Refusal::Forbidden)
+        }
+    }
+
+    fn start_retarget(&self, request: Request<Incoming>) -> Result<Started, Refusal> {
+        self.called_back(&request)?;
+        let jobs = self.jobs_back.as_ref().ok_or(Refusal::Forbidden)?;
+        if !self.owners.borrow().is_ours("jobs") {
             return Err(Refusal::Forbidden);
         }
         let jobs = Arc::clone(jobs);

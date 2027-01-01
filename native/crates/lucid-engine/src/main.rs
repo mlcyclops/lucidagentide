@@ -95,7 +95,7 @@ use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
 const EXIT_PORT_BUSY: u8 = 48;
@@ -265,10 +265,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let signal = stop_signal()?;
     // The app looks after omp's helper when it closes. When it was killed, nobody else is left to do that.
     let helpers = Cell::new(None);
+    // The TypeScript engine says so when it ends LUCID (`proxy::END_PATH`).
+    let told_to_end = Arc::new(Notify::new());
     let stop = async {
         tokio::select! {
             () = signal => {}
             () = parent::ended(parent::from_env()) => helpers.set(Some(look_at_helpers())),
+            () = told_to_end.notified() => {}
         }
     };
     // Known before the first request comes.
@@ -388,7 +391,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 door.ui_seen(),
             );
             jobs.start();
-            door = door.with_jobs_back(Arc::clone(&jobs), &internal);
+            door = door
+                .with_calls_back(&internal, Arc::clone(&told_to_end))
+                .with_jobs_back(Arc::clone(&jobs));
             locals.push(jobs);
             locals.push(Arc::new(goal));
             locals.push(fleet);

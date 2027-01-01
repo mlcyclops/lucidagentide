@@ -2176,8 +2176,17 @@ const stopCliSpawned = (why: string): void => {
   if (!CLI_SPAWNED || cliStopping || cliClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
   cliStopping = true;
   console.log(`[cli] ${why}; stopping the engine the lucid CLI started`);
-  setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+  endEngine();
 };
+/** This engine is done: its lanes are stopped, and the Rust engine in front of it, which would start it again, ends too
+ *  and stops its own (lucid-engine `proxy::END_PATH`). Waits so the answer to whoever asked is away first. */
+function endEngine(): void {
+  setTimeout(async () => {
+    try { fleet.stopAll(); } catch { /* exiting anyway */ }
+    if (INTERNAL_CALLS) await askRust("/internal/engine/end", "");
+    process.exit(0);
+  }, 50);
+}
 const cliClients = new CliClients({
   channels: fleet.channels,
   pidAlive: ownPidAlive,
@@ -2365,14 +2374,13 @@ const jobScheduler = new JobScheduler({
 // finished or undone from, and the audit. The route and the start-up recovery share it. The jobs are written through
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
-/** Ask the Rust engine to move jobs with their folder (lucid-engine `jobs::RETARGET_PATH`). Null once it has (with no
- *  moves: it can), else why not. */
-function rustJobs(moves: { id: string; from: string; to: string }[]): Promise<string | null> {
+/** A call back to the Rust engine in front of this one, with the token the two share. Null once it has done it, else why
+ *  not. */
+function askRust(path: string, body: string): Promise<string | null> {
   const port = HANDOFF?.publicPort, token = INTERNAL_CALLS?.token;
   if (!port || !token) return Promise.resolve("the engine that owns them cannot be reached");
   const { promise, resolve } = Promise.withResolvers<string | null>();
-  const body = JSON.stringify({ moves });
-  const call = httpRequest({ host: "127.0.0.1", port, path: "/internal/jobs/retarget", method: "POST", headers: { [INTERNAL_HEADER]: token, "content-type": "application/json", "content-length": Buffer.byteLength(body) }, signal: AbortSignal.timeout(30_000) }, (res) => {
+  const call = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers: { [INTERNAL_HEADER]: token, "content-type": "application/json", "content-length": Buffer.byteLength(body) }, signal: AbortSignal.timeout(30_000) }, (res) => {
     let text = "";
     res.setEncoding("utf8").on("data", (d) => { text += d; });
     res.on("end", () => {
@@ -2385,6 +2393,10 @@ function rustJobs(moves: { id: string; from: string; to: string }[]): Promise<st
   call.end(body);
   return promise;
 }
+/** Move jobs with their folder where the Rust engine owns the list (lucid-engine `jobs::RETARGET_PATH`); with no moves,
+ *  only whether it can. */
+const rustJobs = (moves: { id: string; from: string; to: string }[]): Promise<string | null> =>
+  askRust("/internal/jobs/retarget", JSON.stringify({ moves }));
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   lanes: async () => (await fleet.status()).lanes,
   main: {
@@ -7982,7 +7994,7 @@ return Bun.serve({
         const refused = shutdownRefusal({ client: req.headers.get(CLI_CLIENT_HEADER), attached: uiAttachedAt(uiSeenAt, Date.now()), wakeSpawned: WAKE_SPAWNED });
         if (refused) return new Response(JSON.stringify({ ok: false, error: refused.error }), { status: refused.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: "engine shutdown requested by lucid job wake" });
-        setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+        endEngine();
         return json({ ok: true, data: { stopping: true } });
       }
       // P-WAKE.1 (ADR-0483 item 2): an OS or cloud trigger, through `lucid job wake`. UI token only. It fires only an

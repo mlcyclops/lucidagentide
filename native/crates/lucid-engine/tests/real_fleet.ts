@@ -186,6 +186,22 @@ async function run(by: Owner): Promise<Seen[]> {
     for (const l of await lanes()) await post(`remove ${l.status}`, "remove", { laneId: l.id, force: true });
     await get("no lane left", "status");
     await L.stop(door);
+
+    // The engine is told to end, as `lucid job wake` tells the one it started: the whole program ends, and of the
+    // lanes what the TypeScript engine ends of its own.
+    const wake = { "x-lucid-client": "job-wake" };
+    const started = await L.start({ fleet: by }, {}, { LUCID_ENGINE_WAKE_SPAWNED: "1" });
+    const last = idOf(await (await L.ask("POST", "/api/fleet/spawn", { cwd: L.ws, name: "last" }, wake)).json());
+    await until("the last lane", async () => (await (await L.ask("GET", "/api/fleet/status", undefined, wake)).json() as { data: { lanes: Lane[] } }).data.lanes.find((l) => l.id === last && l.status !== "starting" && l.status !== "working"));
+    const answer = await (await L.ask("POST", "/api/engine/shutdown", undefined, wake)).json();
+    const code = await Promise.race([started.exited, Bun.sleep(15_000).then(() => "it runs on")]);
+    check(`told to end, the program ends: ${by}`, code === 0, { code, answer });
+    await Bun.sleep(1000); // what was asked to stop has stopped
+    const left = (await Bun.$`ps -eo pid=,args=`.text()).split("\n").filter((l) => l.includes(L.root));
+    const kinds = left.map((l) => (l.includes("lucid-holder") ? "holder" : l.includes("cli.js") || l.includes("/omp") ? "agent" : l)).sort();
+    for (const l of left) try { process.kill(Number.parseInt(l, 10), "SIGKILL"); } catch { /* gone by now */ }
+    out.push({ what: "what runs on after the end", status: 0, body: [answer, kinds] });
+    console.log(`  left running: ${JSON.stringify(kinds)}`);
   });
   return same(out, L.root);
 }
