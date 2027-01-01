@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import cases from "./own_settings_cases.json";
-import { callGate, TOOL_APPROVAL_ENV } from "./call_gate.ts";
+import { callGate, TOOL_APPROVAL_ENV, unaskable } from "./call_gate.ts";
 import { changesSettings, namesSettings } from "./own_settings.ts";
 
 test("the settings are found by name and by folder", () => {
@@ -85,4 +85,44 @@ test("the main agent is told why when a change of the settings is refused unaske
   // A command that only names a settings file is omp's to ask about, as any other.
   expect(await callGate("bash", { command: "git commit -m 'lucid-exec.json'" }, main, env)).toBeUndefined();
   expect(asked).toEqual([{ target: "master", tool: "bash", input: { command }, precheck: true }]);
+});
+
+// A command reaches the user's folder by an ordinary path too: read from the session's folder, or from where it `cd`s.
+test("a settings file written by a path relative to the session's folder is found, and so is a folder that is moved there", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  try {
+    const ws = join(home, "ws"), env = { HOME: home, USERPROFILE: home };
+    mkdirSync(join(ws, ".omp", "skills"), { recursive: true });
+    mkdirSync(join(home, ".omp", "profiles"), { recursive: true });
+    mkdirSync(join(ws, "proj"));
+    for (const command of [
+      "printf x > ../.omp/lucid-exec.json", `cd ${home}/.omp && printf x > gui.json`, "cd ../.omp && printf x > gui.json", "cd .. && cd .omp && touch gui.json",
+      `cp gui.json ${home}/.omp`, "mv -t ../.omp gui.json", "printf x > $PWD/../.omp/gui.json", "printf x | tee ../.omp/gui.json",
+    ]) expect([command, namesSettings(command, ws, env)]).toEqual([command, "points"]);
+    for (const command of ["git commit -m 'guard lucid-exec.json'", "cp -r .omp/skills/* out", "cat docs/lucid-gui.json", "cd .omp && cat config.yml"])
+      expect([command, namesSettings(command, ws, env)]).toEqual([command, "doubt"]);
+    const moves = (file: string, new_name: string) => changesSettings({ action: "rename_file", file, new_name }, ws, env);
+    expect([moves("proj", join(home, ".omp", "profiles", "p", "agent")), moves(join(home, ".omp", "profiles"), "out"), moves("proj", "proj2")]).toEqual([true, true, false]);
+    const lsp = (action: string, apply?: boolean) => changesSettings({ action, file: ".omp/settings.json", apply }, ws, env);
+    expect([lsp("diagnostics"), lsp("hover"), lsp("code_actions"), lsp("code_actions", true), lsp("rename")]).toEqual([false, false, false, true, true]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+// omp refuses a sub-agent what it would ask about: said at once, and the engine, which shows the cards, is not asked.
+test("a sub-agent's call that omp refuses whatever is answered is refused with no card", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  const from = process.cwd();
+  try {
+    mkdirSync(join(ws, ".omp"));
+    writeFileSync(join(ws, ".omp", "config.yml"), JSON.stringify({ tools: { approval: { write: "prompt" } } }));
+    process.chdir(ws);
+    const env = { [TOOL_APPROVAL_ENV]: "http://127.0.0.1:1/x", LUCID_INTERJECT_TARGET: "master" };
+    const answer = await unaskable("write", { path: "a.ts" }, { agent: { kind: "sub" } }, env);
+    expect(answer?.reason).toBe("Blocked by LUCID: the project's setting asks before write, and a sub-agent has nobody to ask. Run it in the main chat.");
+    expect(await unaskable("write", { path: "a.ts" }, { agent: { kind: "main" } }, env)).toBeUndefined();
+    expect(await unaskable("write", { path: "a.ts" }, { agent: { kind: "sub" } }, {})).toBeUndefined();
+  } finally {
+    process.chdir(from);
+    rmSync(ws, { recursive: true, force: true });
+  }
 });

@@ -132,6 +132,54 @@ fn starts_debugging(tool: Option<&str>, arguments: Option<&Value>) -> Option<boo
     })
 }
 
+/// Whether text is run as a program by a debugger: its `shell`, `!`, `|`, `pipe`, `platform shell`, `python` and
+/// other commands that run one or start the debuggee again, and a call that starts one from inside it. Over-asks for a
+/// variable so named. As `DEBUGGER_RUNS` of `desktop/exec_policy.ts`.
+fn runs_a_program(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let command = lower
+        .split(|c: char| c.is_whitespace() || c == ';' || c == '(')
+        .any(|word| {
+            if let Some(rest) = word.strip_prefix(['!', '|']) {
+                return !rest.starts_with('=');
+            }
+            let end = word.find(|c| !part(c)).unwrap_or(word.len());
+            let (name, rest) = word.split_at(end);
+            !rest.starts_with(['.', '[', ']'])
+                && (matches!(
+                    name,
+                    "pi" | "make" | "guile" | "gu" | "platform" | "script" | "source" | "run" | "r"
+                ) || ["she", "pip", "py", "start"]
+                    .iter()
+                    .any(|start| name.starts_with(start))
+                    || word.starts_with("interpreter-exec"))
+        });
+    command
+        || lower.split(|c| !part(c)).any(|name| {
+            matches!(
+                name,
+                "system" | "popen" | "subprocess" | "__import__" | "child_process"
+            ) || ["execl", "execv", "posix_spawn", "spawn"]
+                .iter()
+                .any(|start| name.starts_with(start))
+        })
+}
+
+/// Whether a call in a debugger's session may start a program: it is then asked about, whatever was allowed of the
+/// session. A request of the adapter's own can do anything.
+fn debugger_starts(arguments: Option<&Value>) -> bool {
+    let Some(arguments) = arguments else {
+        return false;
+    };
+    arguments["action"]
+        .as_str()
+        .is_some_and(|action| action.eq_ignore_ascii_case("custom_request"))
+        || ["expression", "condition", "hit_condition"]
+            .iter()
+            .any(|key| arguments[*key].as_str().is_some_and(runs_a_program))
+}
+
 impl Grant {
     fn of(command: &Command, arguments: Option<&Value>) -> Self {
         if command.programs.is_empty() {
@@ -143,7 +191,9 @@ impl Grant {
 
     fn covers(&self, command: &Command, tool: Option<&str>, arguments: Option<&Value>) -> bool {
         match self {
-            Self::DebugSession => starts_debugging(tool, arguments) == Some(false),
+            Self::DebugSession => {
+                starts_debugging(tool, arguments) == Some(false) && !debugger_starts(arguments)
+            }
             Self::Programs(programs, reach) => {
                 !command.programs.is_empty()
                     && command.reach <= *reach
@@ -1095,7 +1145,9 @@ impl Turns {
         {
             live.grants
                 .push(Grant::of(command, asked.arguments.as_ref()));
-            if debugging.is_some() {
+            if debugging == Some(true)
+                || (debugging == Some(false) && !debugger_starts(asked.arguments.as_ref()))
+            {
                 live.grants.push(Grant::DebugSession);
             }
         }

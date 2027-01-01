@@ -63,7 +63,22 @@ pub(super) enum Named {
 enum Takes {
     One,
     Many,
+    /// A folder that is moved: it may go where there is none yet.
+    Moved,
 }
+
+/// What the tool `lsp` does without changing a file.
+const LSP_READS: [&str; 9] = [
+    "diagnostics",
+    "definition",
+    "type_definition",
+    "implementation",
+    "references",
+    "hover",
+    "symbols",
+    "status",
+    "capabilities",
+];
 
 /// A variable of the environment.
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -207,7 +222,7 @@ impl Places {
 
     /// Whether one argument of a tool that changes files leads to one of them.
     fn leads_there(&self, written: &str, takes: Takes, folder: &Path) -> bool {
-        let many = takes == Takes::Many;
+        let many = takes != Takes::One;
         let plain = unwrapped(js_trim(written));
         let plain = plain.strip_prefix('@').unwrap_or(plain);
         let plain = plain.strip_prefix("file://").unwrap_or(plain);
@@ -251,7 +266,59 @@ impl Places {
                 return true;
             }
         }
-        many && (wild.is_some() || full.is_dir()) && led.iter().any(|p| self.reaches(p))
+        many && (wild.is_some() || takes == Takes::Moved || full.is_dir())
+            && led.iter().any(|p| self.reaches(p))
+    }
+
+    /// Whether a word of a command leads into the user's own folder: a path as written, read from the session's folder
+    /// and from every folder the command `cd`s to. A project below the user's folder (a clone) is not the user's.
+    fn words_lead_there(&self, text: &str, folder: &Path) -> bool {
+        let here = resolve(&std::env::current_dir().unwrap_or_default(), folder);
+        let spelled = text
+            .replace("${PWD}", &here.to_string_lossy())
+            .replace("$PWD", &here.to_string_lossy())
+            .replace("${HOME}", &self.home.to_string_lossy())
+            .replace("$HOME", &self.home.to_string_lossy());
+        // Split as a shell would, near enough: a path holds no quote and no operator.
+        let words: Vec<&str> = spelled
+            .split(|c: char| is_js_ws(c) || ";&|()<>\"'`=,".contains(c))
+            .filter(|word| !word.is_empty())
+            .take(400)
+            .collect();
+        let full = |base: &Path, word: &str| match word.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                resolve(&self.home, Path::new(rest.trim_start_matches('/')))
+            }
+            _ => resolve(base, Path::new(word)),
+        };
+        let mut last = here.clone();
+        let mut bases = vec![here];
+        for pair in words.windows(2) {
+            if let [command, to] = pair
+                && matches!(*command, "cd" | "pushd" | "-C")
+            {
+                last = full(&last, to);
+                bases.push(last.clone());
+            }
+        }
+        let home = slashed(&self.home.to_string_lossy());
+        let home = home.trim_end_matches('/');
+        let projects: Vec<&String> = self
+            .folder
+            .iter()
+            .filter(|f| f.trim_end_matches('/') != home && !self.users.contains(f))
+            .collect();
+        words
+            .iter()
+            .filter(|word| !word.starts_with('-'))
+            .any(|word| {
+                bases.iter().any(|base| {
+                    both(&full(base, word)).iter().any(|path| {
+                        self.users.iter().any(|u| inside(path, u))
+                            && !projects.iter().any(|f| inside(path, f))
+                    })
+                })
+            })
     }
 }
 
@@ -293,11 +360,24 @@ fn texts<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 fn changed_by_in(arguments: &Value, folder: &Path, env: Env<'_>) -> bool {
+    // A call that only reads the file it names changes nothing.
+    let action = arguments["action"].as_str().unwrap_or_default();
+    if LSP_READS.contains(&action) || (action == "code_actions" && arguments["apply"] != true) {
+        return false;
+    }
+    // A folder that is renamed takes what is in it along, and brings it where it goes.
+    let moved = action == "rename_file"
+        && arguments["file"]
+            .as_str()
+            .map(js_trim)
+            .is_some_and(|from| !from.is_empty() && folder.join(from).is_dir());
     let mut named: Vec<(&str, Takes)> = Vec::new();
     for key in PLACES {
         let mut found = Vec::new();
         texts(&arguments[key], &mut found);
-        let takes = if key == "paths" {
+        let takes = if moved {
+            Takes::Moved
+        } else if key == "paths" {
             Takes::Many
         } else {
             Takes::One
@@ -342,14 +422,16 @@ fn for_home(text: &str) -> bool {
         before.is_none_or(|c| word_end(c) || matches!(c, '=' | ':' | '('))
             && after.is_none_or(|c| word_end(c) || matches!(c, ';' | '&' | '|' | '/'))
     });
-    let variable = ["$HOME", "${HOME"].into_iter().any(|name| {
+    // `HOME` as a word, with a `$` before it or not, and `dirname`, which climbs from a folder.
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let word = ["HOME", "dirname"].into_iter().any(|name| {
         text.match_indices(name).any(|(at, _)| {
-            let after = text[at + name.len()..].chars().next();
-            after.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+            !text[..at].chars().next_back().is_some_and(part)
+                && !text[at + name.len()..].chars().next().is_some_and(part)
         })
     });
     tilde
-        || variable
+        || word
         || [
             "USERPROFILE",
             "homedir",
@@ -388,7 +470,7 @@ fn named_in_env(text: &str, folder: &Path, env: Env<'_>) -> Option<Named> {
         || dot_env.any(|(at, name)| !word_goes_on(at + name.len()));
     let users = || own.users.iter().any(|u| flat.contains(&format!("{u}/")));
     // By the folder's own name too: omp's folder need not be called `.omp`.
-    if one && users() {
+    if one && (users() || own.words_lead_there(text, folder)) {
         return Some(Named::Points);
     }
     let pattern = |at: usize| {
@@ -543,5 +625,60 @@ mod tests {
             .map(|p| changed_by_in(&json!({ "paths": [p] }), &ws, &env));
         std::fs::remove_dir_all(&root).expect("removed");
         assert_eq!((inside, outside), ([false; 3], [true; 3]));
+    }
+    /// The same cases as in `harness/omp/own_settings.test.ts`.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_from_the_sessions_folder_and_a_folder_that_is_moved_are_followed() {
+        let home = scratch("words");
+        let ws = home.join("ws");
+        std::fs::create_dir_all(ws.join(".omp/skills")).expect("made");
+        std::fs::create_dir_all(home.join(".omp/profiles")).expect("made");
+        std::fs::create_dir(ws.join("proj")).expect("made");
+        let at = |path: &str| home.join(path).to_string_lossy().into_owned();
+        let env = |name: &str| (name == "HOME").then(|| at(""));
+        let named = |command: &str| named_in_env(command, &ws, &env);
+        for command in [
+            "printf x > ../.omp/lucid-exec.json",
+            &format!("cd {} && printf x > gui.json", at(".omp")),
+            "cd ../.omp && printf x > gui.json",
+            "cd .. && cd .omp && touch gui.json",
+            &format!("cp gui.json {}", at(".omp")),
+            "mv -t ../.omp gui.json",
+            "printf x > $PWD/../.omp/gui.json",
+            "printf x | tee ../.omp/gui.json",
+        ] {
+            assert_eq!(named(command), Some(Named::Points), "{command}");
+        }
+        for command in [
+            "git commit -m 'guard lucid-exec.json'",
+            "cp -r .omp/skills/* out",
+            "cat docs/lucid-gui.json",
+            "cd .omp && cat config.yml",
+        ] {
+            assert_eq!(named(command), Some(Named::Doubt), "{command}");
+        }
+        let changes = |arguments: Value| changed_by_in(&arguments, &ws, &env);
+        let moved = |file: &str, to: &str| {
+            changes(json!({ "action": "rename_file", "file": file, "new_name": to }))
+        };
+        let lsp = |action: &str, apply: bool| {
+            changes(json!({ "action": action, "file": ".omp/settings.json", "apply": apply }))
+        };
+        let renames = [
+            moved("proj", &at(".omp/profiles/p/agent")),
+            moved(&at(".omp/profiles"), "out"),
+            moved("proj", "proj2"),
+        ];
+        let reads = [
+            lsp("diagnostics", false),
+            lsp("hover", false),
+            lsp("code_actions", false),
+            lsp("code_actions", true),
+            lsp("rename", false),
+        ];
+        std::fs::remove_dir_all(&home).expect("removed");
+        assert_eq!(renames, [true, true, false]);
+        assert_eq!(reads, [false, false, false, true, true]);
     }
 }

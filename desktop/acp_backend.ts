@@ -1080,6 +1080,8 @@ class Backend {
   }
   /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
   guestSpoke(): void {
+    // What a person allowed of a debugger for the turn does not carry to words a guest adds to it.
+    this.endDebuggerAllowance();
     if (loadSettings().guestFullAuto !== false) return;
     // A goal that started in full auto goes on by the dial's defaults (ADR-0866), under the organization's ceiling.
     if (this.fullAuto && this.goalActive && this.loopDial) this.loopDial = this.dialFrom({});
@@ -1116,6 +1118,9 @@ class Backend {
   /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
   private readonly extensionsLeftOut = new Set<string>();
   private execTurnAll = false;
+  private endDebuggerAllowance(): void {
+    for (const scope of this.execTurnPrograms) if (scope.startsWith(DEBUGGER_SCOPE)) this.execTurnPrograms.delete(scope);
+  }
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
   private loopDial: LoopDial | null = null;
@@ -1763,7 +1768,7 @@ class Backend {
                 emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } }; // blocked by the dial
               }
-              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown) ?? ""));
+              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown, params?.lucidAgent) ?? ""));
               // P-AUTO.FULL2 (ADR-0865): full auto is danger mode for as long as it is on. The organization's policy holds.
               const store = this.fullAuto && dangerModeAllowed("exec") ? { ...execStore(), dangerMode: true } : execStore();
               const verdict = execVerdict(store, cls, { unattended: !interactive, turnAllowed });
@@ -2216,7 +2221,7 @@ class Backend {
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
-  async approveCall(tool: string, input: unknown, mine: boolean): Promise<WebAnswer> {
+  async approveCall(tool: string, input: unknown, mine: boolean, agent?: string): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
     const row = dialRow(tool, "", input), settings = row !== "subagent" && changesSettings(input, currentWorkspace());
@@ -2225,7 +2230,7 @@ class Backend {
     }
     const ask = mine ? this.acp?.onRequest : undefined;
     const refused = mine ? this.precheckCall(tool, input).reason : "";
-    const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
+    const allow = !!ask && isAllowed(await ask("session/request_permission", { ...questionAbout(tool, input), ...(agent ? { lucidAgent: agent } : {}) }));
     return { allow, reason: allow ? "" : refused || `this ${tool} call was not allowed. Go on without it, or ask the user` };
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
@@ -2331,11 +2336,11 @@ class Backend {
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: refused ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : lost ?? choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         if (refused) { settle(block()); return; }
         // A new program under the debugger is a new session: what was allowed of the last one does not cover it.
-        if (cls.debug === "start") this.execTurnPrograms.delete(DEBUGGER_SCOPE);
+        if (cls.debug === "start") this.endDebuggerAllowance();
         if (choice === "allow-turn") { // in-memory only
-          const scope = turnScope(cls, command);
+          const scope = turnScope(cls, command, params?.lucidAgent);
           if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true;
-          if (cls.debug) this.execTurnPrograms.add(DEBUGGER_SCOPE);
+          if (cls.debug) this.execTurnPrograms.add(turnScope({ ...cls, debug: "session" }, command, params?.lucidAgent)!);
         }
         settle(approve());
       });

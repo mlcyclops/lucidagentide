@@ -90,7 +90,8 @@ const engine = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async
   const b = await req.json(), main = b.target === "master";
   const data = req.url.endsWith("/web-read")
     ? await (main ? backend.webRead(b.tool, parseWebTargets(b.targets), true) : fleet.webRead(b.target, b.tool, parseWebTargets(b.targets)))
-    : await (main ? backend.approveCall(b.tool, b.input, true) : fleet.approveCall(b.target, b.tool, b.input));
+    : b.precheck ? (main ? backend.precheckCall(b.tool, b.input) : fleet.precheckCall(b.target, b.tool, b.input))
+    : await (main ? backend.approveCall(b.tool, b.input, true, b.agent) : fleet.approveCall(b.target, b.tool, b.input));
   return Response.json({ ok: true, data });
 } });
 process.env.LUCID_WEB_READ_URL = "http://127.0.0.1:" + engine.port + "/web-read";
@@ -178,7 +179,8 @@ beforeAll(async () => {
   writeFileSync(join(home, ".omp", "lucid-whitelist.json"), JSON.stringify({ version: 1, entries: [], posture: { allowAll: false, allowWebSearch: false } }));
   const settings = join(home, ".omp", "lucid-gui.json");
   writeFileSync(settings, JSON.stringify({ workspace: WS, lastModel: "xai/grok-4.3" }));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)|_API_KEY$/i.test(k)));
+  // Not NODE_ENV: under `test` the user's folder is an empty one, not the HOME given here (start_folder.ts userHome).
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_ENV" && !/^(LUCID_|PI_|OMP_)|_API_KEY$/i.test(k)));
   const child = Bun.spawn([process.execPath, "-e", run()], {
     cwd: WS, stdin: "ignore", stdout: Bun.file(join(ROOT, "log")), stderr: Bun.file(join(ROOT, "err")), timeout: 400_000, killSignal: "SIGKILL",
     env: { ...env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"), LOCALAPPDATA: join(home, "Local"), XAI_API_KEY: "stand-in", LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: OMP, LUCID_LANE_HOLDERS: "0" },

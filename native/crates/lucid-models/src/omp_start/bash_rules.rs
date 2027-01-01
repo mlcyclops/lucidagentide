@@ -36,13 +36,16 @@ pub(super) fn of(
 ) -> Result<String, LaunchError> {
     let agent = base.environment.agent_dir()?;
     let project = workspace.join(".omp");
-    // The user's first, as in omp.
-    let files = [
-        agent.join("config.yml"),
-        agent.join("config.yaml"),
-        project.join("config.yml"),
-        project.join("settings.json"),
-    ];
+    // Lowest first, as omp 19.8.7 takes them: of the user's folder the first of `config.yml` and `config.yaml` that is
+    // there (config/settings.ts `#loadExistingMainYaml`, MAIN_CONFIG_FILENAMES); of the project `settings.json` and
+    // over it `config.yml` (discovery/builtin.ts `loadSettings`). `desktop/bash_rules.test.ts` asks omp itself.
+    let user = [agent.join("config.yml"), agent.join("config.yaml")]
+        .into_iter()
+        .find(|file| file.exists());
+    let files: Vec<_> = user
+        .into_iter()
+        .chain([project.join("settings.json"), project.join("config.yml")])
+        .collect();
     let mut theirs: Vec<(Value, Value)> = Vec::new();
     if files.iter().any(|file| file.exists()) {
         let failed = || LaunchError::Rules("the rules for shell commands could not be read".into());

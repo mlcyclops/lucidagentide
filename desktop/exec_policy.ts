@@ -1107,14 +1107,23 @@ export function execVerdict(
   return gate;
 }
 
-/** What allowing any call of the debugger for the turn adds: the rest of its session. */
+/** What allowing any call of the debugger for the turn adds: the rest of its session, for the agent that asked. */
 export const DEBUGGER_SCOPE = "debugger";
 
 /** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program
  *  stands for it. Null: a compound command, which covers the turn. An expression or a breakpoint in a debugger
  *  session is covered once the debugger was allowed for the turn. */
-export const turnScope = (cls: ExecClass, command: string): string | null =>
-  cls.debug === "session" ? DEBUGGER_SCOPE : cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
+export const turnScope = (cls: ExecClass, command: string, agent = "main"): string | null =>
+  cls.debug === "session" ? `${DEBUGGER_SCOPE} ${agent}` : cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
+
+/** Text a debugger runs as a program: its `shell`, `!`, `|`, `pipe`, `platform shell`, `python` and other commands that
+ *  run one or start the debuggee again, and a call that starts one from inside it. Over-asks for a variable so named. */
+const DEBUGGER_RUNS = /(?:^|[\s;(])(?:[!|](?!=)|(?:she\w*|pip\w*|py\w*|pi|make|guile|gu|platform|script|source|interpreter-exec|run|r|start\w*)(?![\w.\[\]]))|\b(?:system|popen|exec[lv]\w*|posix_spawn\w*|spawn\w*|subprocess|__import__|child_process)\b/i;
+/** Whether a call in a debugger's session may start a program: it is then asked about, whatever was allowed of the
+ *  session. A request of the adapter's own can do anything. */
+const debuggerStarts = (input: Record<string, unknown>): boolean =>
+  String(input.action).toLowerCase() === "custom_request"
+  || [input.expression, input.condition, input.hit_condition].some((v) => typeof v === "string" && DEBUGGER_RUNS.test(v));
 
 /** P-EXEC.1 (ADR-0066): the exec tools omp is told to PROMPT for, by name. A `command` string in the call's
  *  rawInput is the stronger signal (execCommand). */
@@ -1186,7 +1195,7 @@ function classifyStart(tool: string, input: Record<string, unknown>): { cls: Exe
       risk: "risky", tier: fatal ? "T4" : "T3", key: null, alwaysPrompt: fatal !== null,
       reason: fatal ?? (command === null ? `${tool} can start a program` : `${tool} starts a program`),
       programs: [...new Set([tool, ...(inner?.programs ?? []), STARTS[tool]!])],
-      ...(tool === "debug" ? { debug: /^(launch|attach)$/i.test(String(input.action)) ? "start" as const : "session" as const } : {}),
+      ...(tool !== "debug" ? {} : /^(launch|attach)$/i.test(String(input.action)) ? { debug: "start" as const } : debuggerStarts(input) ? {} : { debug: "session" as const }),
     },
     shown,
   };
