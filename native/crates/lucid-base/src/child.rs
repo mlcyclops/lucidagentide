@@ -190,7 +190,7 @@ pub(crate) fn run(mut command: Command, limits: Limits<'_>) -> io::Result<Finish
     if limits.group {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
     }
-    let mut child = command.spawn()?;
+    let mut child = crate::open_files::give_back(&mut command).spawn()?;
     let pipes = (child.stdout.take(), child.stderr.take());
     let result = watch(&mut child, pipes, deadline, limits);
     if result.is_err() {

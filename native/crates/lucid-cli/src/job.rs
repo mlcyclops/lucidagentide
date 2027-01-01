@@ -21,6 +21,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use lucid_base::open_files::give_back;
 use lucid_base::repo_root::join_path;
 use lucid_models::engine_discovery::{EngineDiscovery, discovery_dir, prepare_discovery_dir};
 use lucid_models::engine_launch::{EngineSpawn, EngineSpawnOpts, resolve_engine_spawn};
@@ -325,7 +326,7 @@ fn start_here(env: &Env, home: &str, repo: &str) -> Result<Option<WakeEngine<'st
             // The lanes stay with the engine that has the usual port, whatever it is.
             vars.insert("LUCID_LANE_HOLDERS".to_owned(), "0".to_owned());
         }
-        let Ok(mut child) = Command::new(&plan.spawn.cmd)
+        let Ok(mut child) = give_back(&mut Command::new(&plan.spawn.cmd))
             .args(&plan.spawn.args)
             .current_dir(&plan.cwd)
             .env_clear()

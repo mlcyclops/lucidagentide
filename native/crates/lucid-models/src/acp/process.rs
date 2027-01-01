@@ -53,7 +53,7 @@ impl Inner {
         );
         self.log(header.as_bytes());
         #[cfg(unix)]
-        let child = command.spawn()?;
+        let child = lucid_base::open_files::give_back(&mut command).spawn()?;
         #[cfg(windows)]
         let child = {
             use lucid_base::owned_child::{NO_WINDOW, spawn_in_job};

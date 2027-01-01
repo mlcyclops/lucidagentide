@@ -1053,7 +1053,7 @@ fn try_bounded(
     // CREATE_NO_WINDOW.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    let mut child = command.spawn()?;
+    let mut child = lucid_base::open_files::give_back(&mut command).spawn()?;
     let result = watch(&mut child, deadline, cap, stdin);
     if result.is_err() {
         // Fails only when the child is already gone.

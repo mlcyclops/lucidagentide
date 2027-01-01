@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flate2::read::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
+use lucid_base::open_files::give_back;
 use lucid_base::processes::pid_alive;
 use lucid_models::engine_discovery::{
     EngineDiscovery, EngineNonceRecord, discovery_path, list_discoveries, prepare_discovery_dir,
@@ -517,7 +518,7 @@ fn start_engine(
     dir: &str,
     within: Duration,
 ) -> Result<Attached, Stop> {
-    let mut child = Command::new(&plan.spawn.cmd)
+    let mut child = give_back(&mut Command::new(&plan.spawn.cmd))
         .args(&plan.spawn.args)
         .current_dir(&plan.cwd)
         .env_clear()

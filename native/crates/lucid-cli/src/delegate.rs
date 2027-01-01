@@ -14,6 +14,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::Command;
 
+use lucid_base::open_files::give_back;
 use lucid_base::repo_root::join_path;
 
 use crate::repo::{Env, is_rust_package, launcher_bun, process_env, repo_root};
@@ -80,6 +81,7 @@ pub fn run(argv: &[OsString], err: &mut dyn Write) -> i32 {
         Err(why) => return refuse(err, &format!("lucid: {why}.\n"), 1),
     };
     let mut cmd = Command::new(&head[0]);
+    give_back(&mut cmd);
     // Bun reads flags from BUN_OPTIONS as well: one from outside is not passed on (`startEnv` in
     // `desktop/start_folder.ts`).
     cmd.args(&head[1..]).args(argv).env_remove("BUN_OPTIONS");

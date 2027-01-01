@@ -36,7 +36,7 @@ impl Tool {
     /// None when it could not start.
     pub(crate) fn start(command: &mut Command, timeout: Duration) -> Option<Self> {
         let deadline = Instant::now() + timeout;
-        let mut child = command
+        let mut child = lucid_base::open_files::give_back(command)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

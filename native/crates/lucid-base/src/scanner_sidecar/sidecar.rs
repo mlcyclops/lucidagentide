@@ -74,7 +74,7 @@ impl Sidecar {
         // CREATE_NO_WINDOW.
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-        let mut child = command.spawn()?;
+        let mut child = crate::open_files::give_back(&mut command).spawn()?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             unreachable!("both pipes were asked for");
         };

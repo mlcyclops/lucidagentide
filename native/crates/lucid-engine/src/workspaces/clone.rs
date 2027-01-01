@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use lucid_base::common_lock::group_lock;
+use lucid_base::open_files::give_back;
 use lucid_workspace::agent_folder::real_path;
 use lucid_workspace::clone_token::{
     ClonePlan, Login, clone_command, clone_error_hint, git_saw_redirect, leftovers_note, redact,
@@ -64,6 +65,7 @@ impl Git<'_> {
         git.env_clear().envs(self.env).stdin(Stdio::null());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut git, 0x0800_0000);
+        give_back(&mut git);
         git
     }
 

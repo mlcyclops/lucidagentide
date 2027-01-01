@@ -471,7 +471,7 @@ impl PreviewFiles {
         // DETACHED_PROCESS and CREATE_NEW_PROCESS_GROUP.
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x8 | 0x200);
-        match command.spawn() {
+        match lucid_base::open_files::give_back(&mut command).spawn() {
             Ok(mut child) => {
                 // Only so that its end is collected.
                 std::thread::spawn(move || child.wait());

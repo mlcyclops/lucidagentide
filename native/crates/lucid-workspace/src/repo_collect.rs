@@ -326,7 +326,7 @@ fn succeeds(mut command: Command, timeout: Duration) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(mut child) = command.spawn() else {
+    let Ok(mut child) = lucid_base::open_files::give_back(&mut command).spawn() else {
         return false;
     };
     let deadline = Instant::now() + timeout;

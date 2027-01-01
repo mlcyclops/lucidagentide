@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use lucid_base::child::run_held;
+use lucid_base::open_files::give_back;
 use tokio::runtime::Runtime;
 
 use super::{Attachment, Engine, Host, Launch, SESSION, run_argv};
@@ -66,6 +67,7 @@ fn command(launch: &Launch) -> Command {
         .current_dir(&launch.cwd)
         .env_clear()
         .envs(&launch.env);
+    give_back(&mut cmd);
     cmd
 }
 

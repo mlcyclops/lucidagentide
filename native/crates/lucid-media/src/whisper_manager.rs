@@ -159,7 +159,7 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW (Node windowsHide)
     }
-    let mut child = match cmd.spawn() {
+    let mut child = match lucid_base::open_files::give_back(&mut cmd).spawn() {
         Ok(c) => c,
         Err(e) => {
             let reason = format!(

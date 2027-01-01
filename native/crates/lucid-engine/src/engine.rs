@@ -208,12 +208,13 @@ fn hand_over(
     } else if what.told.settings_token.is_some() {
         engine.env(ROLE_ENV, "owner");
     }
-    let mut child = engine
+    engine
         // It stands in the engine's answer to a health question, for everybody to read.
         .env("LUCID_ENGINE_NONCE", &what.nonce)
         .env(start_line::ANNOUNCED, "stdin")
-        .stdin(Stdio::piped())
-        .spawn()?;
+        .stdin(Stdio::piped());
+    lucid_base::open_files::give_back(engine.as_std_mut());
+    let mut child = engine.spawn()?;
     if let Some(mut input) = child.stdin.take() {
         // An engine that ends before it has read the line says why itself.
         tokio::spawn(async move { input.write_all(&line).await });

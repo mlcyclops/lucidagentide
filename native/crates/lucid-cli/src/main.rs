@@ -6,6 +6,8 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    lucid_base::open_files::raise();
     let argv: Vec<_> = std::env::args_os().skip(1).collect();
     let code = lucid_cli::cli::run(&argv, &mut std::io::stdout(), &mut std::io::stderr());
     // An exit code of Windows is 32 bits, `ExitCode` holds 8: `exit` takes all of omp's. Nothing is left to drop.

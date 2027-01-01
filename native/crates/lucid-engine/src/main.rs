@@ -222,24 +222,10 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
-/// The limits this process can keep, with its limit on open files raised to what they need.
+/// The limits this process can keep, with its limit on open files raised as far as it goes.
 #[cfg(unix)]
 fn limits() -> Limits {
-    use rustix::process::{Resource, getrlimit, setrlimit};
-
-    let need = Limits::default().files();
-    let mut files = getrlimit(Resource::Nofile);
-    // `None` is no limit.
-    if files.current.is_some_and(|n| n < need) {
-        let before = files.current;
-        files.current = Some(files.maximum.map_or(need, |most| most.min(need)));
-        if setrlimit(Resource::Nofile, files).is_err() {
-            files.current = before;
-        }
-    }
-    files
-        .current
-        .map_or_else(Limits::default, Limits::for_files)
+    lucid_base::open_files::raise().map_or_else(Limits::default, Limits::for_files)
 }
 
 /// The limits this process can keep. Windows sets none on open files.

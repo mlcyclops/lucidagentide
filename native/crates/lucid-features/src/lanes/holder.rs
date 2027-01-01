@@ -1218,7 +1218,9 @@ impl HolderPool {
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP.
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0208);
         let failed = |why: &str| format!("lane holder did not start: {}", clip(why.trim(), 300));
-        let mut child = command.spawn().map_err(|e| failed(&e.to_string()))?;
+        let mut child = lucid_base::open_files::give_back(&mut command)
+            .spawn()
+            .map_err(|e| failed(&e.to_string()))?;
         if let Some(mut stdin) = child.stdin.take() {
             // A holder that refused to start says why on stderr.
             let _ = stdin.write_all(format!("{token}\n").as_bytes());
