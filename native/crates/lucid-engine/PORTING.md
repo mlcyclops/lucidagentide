@@ -637,7 +637,11 @@ On purpose different:
 - On Windows the agent first answers `--version` inside its container, at each start; TypeScript keeps the answer. When
   it does not answer, nothing starts, as with `lucid` in a terminal; TypeScript may go on without the container. The
   TypeScript engine keeps the list of folders the user gave (`/internal/chat/folders`, `/internal/chat/folder-granted`).
-  So far this was compiled for Windows and not run there.
+  Run on Windows Server 2022 with the real omp in the real container: start, questions, stop, a rest, a folder given for
+  good, the end (`tests/real_chat_contained.ts`). First answer after about 18 to 24 s, TypeScript 18 to 21 s; after a
+  rest 12 to 13 s and 11 s. LUCID's check of the container is 2 to 2.5 s of it.
+- On Windows an agent counts as ended when `taskkill` ended its whole tree or nothing is left in its job. TypeScript
+  goes by the answer of `taskkill` alone, which reports a failure also when a process was gone before its turn.
 - The card of a tool without a card of its own names that tool and lists every argument. TypeScript names omp's kind of
   tool. No card offers what omp would keep by itself ("Always allow"), so every call comes back to the rules. A card for
   a command that asks every time has no `program`.
