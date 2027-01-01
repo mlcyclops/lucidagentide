@@ -24,6 +24,7 @@ pub mod console_host;
 pub mod eta_backtest;
 pub mod evals;
 pub mod fleet_goal;
+pub mod image_edit;
 mod js;
 pub mod lanes;
 pub mod remote_agents;
