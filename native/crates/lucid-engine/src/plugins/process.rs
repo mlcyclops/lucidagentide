@@ -8,8 +8,8 @@ use std::io;
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdout, Command, Stdio};
 
-#[cfg(unix)]
 use lucid_base::leftover_reaper::ProcRow;
+#[cfg(unix)]
 use lucid_base::owned_child::OwnedChild;
 
 /// What to start.
@@ -236,6 +236,10 @@ impl Tree {
 
     /// Whether nothing of the group but the plugin's own process is among `rows`, a listing just taken. Windows
     /// ends the whole job at once, so nothing is left to wait for there.
+    #[cfg_attr(
+        windows,
+        expect(clippy::unused_self, reason = "the job is ended whole")
+    )]
     pub(super) fn alone(&self, rows: &[ProcRow]) -> bool {
         #[cfg(unix)]
         {
