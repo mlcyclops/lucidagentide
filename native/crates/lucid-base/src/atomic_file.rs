@@ -8,7 +8,7 @@
 use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 /// errno name of a raw OS error, the way node sets `err.code`; None for errors without an OS code.
@@ -165,6 +165,95 @@ fn create_temp(tmp: &Path) -> io::Result<File> {
     opts.open(tmp)
 }
 
+/// The file a path leads to: a link stays a link, its target is what is replaced.
+fn link_target(path: &Path) -> PathBuf {
+    let mut target = path.to_owned();
+    for _ in 0..32 {
+        let Ok(next) = std::fs::read_link(&target) else {
+            break;
+        };
+        target = target
+            .parent()
+            .map_or_else(|| next.clone(), |parent| parent.join(&next));
+    }
+    target
+}
+
+/// Replaces the content of a user's file, or makes it. The new content is written beside the file and renamed onto it,
+/// so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
+/// `unchanged` is asked directly before the file changes; `false` writes nothing and gives `false`.
+///
+/// # Errors
+///
+/// As a plain write: no such right, a folder, no space.
+pub fn replace_file(
+    path: &Path,
+    data: &[u8],
+    unchanged: impl FnOnce() -> bool,
+) -> io::Result<bool> {
+    let target = link_target(path);
+    let old = match std::fs::metadata(&target) {
+        Ok(meta) => Some(meta),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    // A file the user may not write stays as it is: a rename would replace it all the same.
+    if old.is_some() {
+        OpenOptions::new().write(true).open(&target)?;
+    }
+    let name: String = target
+        .file_name()
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .to_string_lossy()
+        .chars()
+        .take(64)
+        .collect();
+    let suffix = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+        & u64::from(u32::MAX);
+    let tmp = target.with_file_name(format!(".{name}.{suffix:08x}.tmp"));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(
+        &mut options,
+        if old.is_some() { 0o600 } else { 0o666 },
+    );
+    let mut file = options.open(&tmp)?;
+    let result = (|| {
+        file.write_all(data)?;
+        let mut owned = true;
+        if let Some(old) = &old {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                let made = file.metadata()?;
+                if (made.uid(), made.gid()) != (old.uid(), old.gid()) {
+                    owned =
+                        std::os::unix::fs::fchown(&file, Some(old.uid()), Some(old.gid())).is_ok();
+                }
+            }
+            let _ = file.set_permissions(old.permissions()); // best effort
+        }
+        file.sync_all()?;
+        drop(file);
+        if !unchanged() {
+            return Ok(false);
+        }
+        // Another user's file that cannot be given back to them is written where it is, and stays theirs.
+        if owned {
+            with_retry(|| std::fs::rename(&tmp, &target))?;
+        } else {
+            std::fs::write(&target, data)?;
+        }
+        Ok(true)
+    })();
+    // Nothing is there after a rename.
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
 /// How many names the file at `path` has.
 ///
 /// # Errors
@@ -189,6 +278,21 @@ pub fn link_count(path: &std::path::Path) -> std::io::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_file_is_left_alone_when_it_changed_meanwhile() {
+        let dir = std::env::temp_dir().join(format!("lucid-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("a.txt");
+        assert!(replace_file(&file, b"one", || true).expect("made"));
+        assert!(!replace_file(&file, b"two", || false).expect("asked"));
+        assert_eq!(std::fs::read_to_string(&file).expect("kept"), "one");
+        assert!(replace_file(&file, b"three", || true).expect("replaced"));
+        assert_eq!(std::fs::read_to_string(&file).expect("new"), "three");
+        assert_eq!(std::fs::read_dir(&dir).expect("listed").count(), 1);
+        replace_file(&dir, b"x", || true).expect_err("a folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_temporary_file_is_always_a_new_one() {

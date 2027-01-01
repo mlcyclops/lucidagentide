@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use hyper::StatusCode;
+use lucid_base::atomic_file::replace_file;
 use lucid_base::path_guard::path_within;
 use lucid_base::scanner_sidecar::{GatePolicy, Limits, Scanner, scan_and_decide};
 use lucid_session::util::js_trim;
@@ -74,7 +75,12 @@ impl Editor {
                 });
             }
         };
-        let content = String::from_utf8_lossy(&bytes);
+        // Text read with stand-ins for its bytes would be saved with them.
+        let Ok(content) = String::from_utf8(bytes) else {
+            return refused(
+                "This file is not UTF-8 text, so the editor does not open it: saving it would damage it.",
+            );
+        };
         json!({
             "ok": true,
             "path": path.to_string_lossy(),
@@ -96,27 +102,11 @@ impl Editor {
         if std::fs::metadata(&path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
             return refused("That path is not a file.");
         }
-        // A file that changed since the editor opened it, or one it never opened, is not replaced without a yes. One
-        // that cannot be read is not checked.
-        if !truthy(body.get("overwrite")) {
-            let base = js_string(body.get("baseSha").filter(|v| !v.is_null()));
-            let why = if base.is_empty() {
-                "A file already exists there."
-            } else {
-                "This file changed on disk since you opened it."
-            };
-            match read_bytes(&path, COMPARED) {
-                Ok(on_disk) => {
-                    let current = sha256(&String::from_utf8_lossy(&on_disk));
-                    if base != current {
-                        return json!({ "ok": false, "conflict": true, "error": why, "currentSha": current });
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::FileTooLarge => {
-                    return json!({ "ok": false, "conflict": true, "error": why });
-                }
-                Err(_) => {}
-            }
+        let overwrite = truthy(body.get("overwrite"));
+        let base = js_string(body.get("baseSha").filter(|v| !v.is_null()));
+        let clash = || (!overwrite).then(|| conflict_of(&path, &base)).flatten();
+        if let Some(conflict) = clash() {
+            return conflict;
         }
         let decision = scan_and_decide(&self.scanner, &content, &GatePolicy::default());
         if decision.block() {
@@ -127,20 +117,50 @@ impl Editor {
             };
             return json!({ "ok": false, "blocked": true, "reason": reason });
         }
+        // Asked again directly before the file changes: the scan takes a moment, and others write too.
+        let mut since = None;
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, &content));
+            .and_then(|()| {
+                replace_file(&path, content.as_bytes(), || {
+                    since = clash();
+                    since.is_none()
+                })
+            });
         match written {
-            Ok(()) => json!({
-                "ok": true,
-                "path": path.to_string_lossy(),
-                "mtime": mtime(&path),
-                "sha256": sha256(&content),
+            Ok(written) => since.unwrap_or_else(|| {
+                json!({
+                    "ok": written,
+                    "path": path.to_string_lossy(),
+                    "mtime": mtime(&path),
+                    "sha256": sha256(&content),
+                })
             }),
             Err(e) => refused(&e.to_string()),
         }
     }
+}
+
+/// Why a save would replace something the user has not seen: the file on disk changed since the editor opened it, or a
+/// save would land on a file the editor never opened. A file that is not there, or cannot be read, is no conflict.
+fn conflict_of(path: &Path, base: &str) -> Option<Value> {
+    let why = if base.is_empty() {
+        "A file already exists there."
+    } else {
+        "This file changed on disk since you opened it."
+    };
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    // A file too large to compare is a conflict as it is.
+    if meta.len() > COMPARED {
+        return Some(json!({ "ok": false, "conflict": true, "error": why }));
+    }
+    let current = sha256(&String::from_utf8_lossy(&read_bytes(path, COMPARED).ok()?));
+    (base != current)
+        .then(|| json!({ "ok": false, "conflict": true, "error": why, "currentSha": current }))
 }
 
 fn refused(why: &str) -> Value {

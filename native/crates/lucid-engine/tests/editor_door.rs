@@ -147,6 +147,87 @@ async fn every_step_answers_and_writes_as_typescript_does() {
     assert!(!mine.0.join("work").join("other.txt").exists());
 }
 
+/// The answer to a save of `body`.
+async fn save(door: &Door, body: &Value) -> Value {
+    let (status, answer) = send(door, "/api/editor/save", TOKEN, &body.to_string()).await;
+    assert_eq!(status, 200, "a save of {body}");
+    serde_json::from_slice::<Value>(&answer).expect("JSON")["data"].take()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_save_puts_a_new_file_in_the_place_of_the_old_one_and_keeps_its_link_and_mode() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let home = Folder::new();
+    lay(&home.0);
+    let (file, link) = (home.0.join("work/a.txt"), home.0.join("work/link.txt"));
+    std::os::unix::fs::symlink("a.txt", &link).expect("linked");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).expect("set");
+    let before = std::fs::metadata(&file).expect("there").ino();
+    let door = front(&home.0, environment()).await;
+    let saved = save(
+        &door,
+        &json!({ "path": link, "content": "two\n", "overwrite": true }),
+    )
+    .await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    let now = std::fs::metadata(&file).expect("there");
+    // A write into the file would keep it, and an interrupted one would leave a part of the new text.
+    assert_ne!(now.ino(), before);
+    assert_eq!(now.permissions().mode() & 0o7777, 0o750);
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .expect("there")
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("text"), "two\n");
+    let mut names: Vec<_> = std::fs::read_dir(home.0.join("work"))
+        .expect("listed")
+        .map(|e| e.expect("an entry").file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a.txt", "big.txt", "bytes.bin", "link.txt"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_change_made_while_a_save_is_scanned_is_kept() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = Folder::new();
+    lay(&home.0);
+    let file = home.0.join("work/a.txt");
+    let python = std::process::Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .expect("python3");
+    let python = String::from_utf8(python.stdout).expect("a path");
+    // The scanner's Python, which first writes the file as another program would.
+    let slow = home.0.join("python");
+    std::fs::write(
+        &slow,
+        format!(
+            "#!/bin/sh\nprintf 'theirs\\n' > '{}'\nexec '{}' \"$@\"\n",
+            file.display(),
+            python.trim()
+        ),
+    )
+    .expect("written");
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).expect("set");
+    let mut env = environment();
+    env.insert("SCANNER_PYTHON".to_owned(), slow.display().to_string());
+    let door = front(&home.0, env).await;
+    let one = "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806";
+    let saved = save(
+        &door,
+        &json!({ "path": file, "content": "mine\n", "baseSha": one }),
+    )
+    .await;
+    assert_eq!(saved["conflict"], true, "{saved}");
+    assert_eq!(std::fs::read_to_string(&file).expect("text"), "theirs\n");
+}
+
 #[tokio::test]
 async fn a_save_without_a_scanner_is_refused() {
     let home = Folder::new();

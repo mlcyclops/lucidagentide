@@ -12,8 +12,9 @@
 // writeTextFile:false), so this gated endpoint — not a model tool call — is how the editor persists,
 // and it keeps the gate in the loop.
 
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { replaceFile } from "./atomic_file.ts";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { pathWithin } from "./path_guard.ts";
@@ -54,13 +55,32 @@ export function readEditorFile(pathArg: string): EditorReadResult {
     const buf = Buffer.allocUnsafe(st.size);
     let off = 0;
     while (off < st.size) { const n = readSync(fd, buf, off, st.size - off, off); if (n <= 0) break; off += n; }
-    const content = buf.subarray(0, off).toString("utf8");
+    let content: string;
+    // Text read with stand-ins for its bytes would be saved with them.
+    try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf.subarray(0, off)); } catch { return { ok: false, error: "This file is not UTF-8 text, so the editor does not open it: saving it would damage it." }; }
     return { ok: true, path: safe, content, mtime: st.mtimeMs, sha256: sha256(content) };
   } catch (e) {
     return { ok: false, error: (e as { code?: string })?.code === "ENOENT" ? "That file doesn't exist." : "Couldn't read that file." };
   } finally {
     if (fd !== undefined) try { closeSync(fd); } catch { /* already closed / never opened */ }
   }
+}
+
+/** Why a save would replace something the user has not seen: the file on disk changed since the editor opened it
+ *  (hash drift), or a Save-As would land on a file the editor never opened (no baseSha). Read DIRECTLY (no existsSync
+ *  check-then-read; js/file-system-race, ADR-0025): a file that is not there, or cannot be read, is no conflict. */
+function conflictOf(safe: string, baseSha: string | undefined): EditorSaveResult | null {
+  const why = baseSha ? "This file changed on disk since you opened it." : "A file already exists there.";
+  let onDisk: string;
+  try {
+    const st = statSync(safe);
+    if (!st.isFile()) return null;
+    // A file too large to compare is a conflict as it is.
+    if (st.size > MAX_COMPARED) return { ok: false, conflict: true, error: why };
+    onDisk = readFileSync(safe, "utf8");
+  } catch { return null; }
+  const currentSha = sha256(onDisk);
+  return currentSha === baseSha ? null : { ok: false, conflict: true, error: why, currentSha };
 }
 
 /**
@@ -77,25 +97,13 @@ export async function saveEditorFile(input: EditorSaveInput, deps: { scanner?: S
   const content = String(input.content ?? "");
   if (Buffer.byteLength(content, "utf8") > MAX_BYTES) return { ok: false, error: "That file is too large to save from the editor." };
 
-  // Conflict: the file changed on disk since the editor opened it (hash drift), or a Save-As would
-  // land on a file the editor never opened (no baseSha). Don't clobber without confirmation. Read
-  // DIRECTLY (no existsSync check-then-read; js/file-system-race, ADR-0025): ENOENT just means the
-  // file isn't there yet → no conflict; any other read error → skip the check and let the write try.
   // Writing to a pipe or a device would wait for its other end.
-  let held: { size: number; isFile(): boolean; isDirectory(): boolean } | undefined;
+  let held: { isFile(): boolean; isDirectory(): boolean } | undefined;
   try { held = statSync(safe, { throwIfNoEntry: false }); } catch { /* the read or the write says why */ }
   if (held && !held.isFile() && !held.isDirectory()) return { ok: false, error: "That path is not a file." };
-  if (!input.overwrite) {
-    // A file too large to compare is a conflict as it is.
-    if (held?.isFile() && held.size > MAX_COMPARED) return { ok: false, conflict: true, error: input.baseSha ? "This file changed on disk since you opened it." : "A file already exists there." };
-    let onDisk: string | undefined;
-    try { onDisk = readFileSync(safe, "utf8"); } catch { /* missing or unreadable → no conflict check */ }
-    if (onDisk !== undefined) {
-      const cur = sha256(onDisk);
-      if (!input.baseSha) return { ok: false, conflict: true, error: "A file already exists there.", currentSha: cur };
-      if (cur !== input.baseSha) return { ok: false, conflict: true, error: "This file changed on disk since you opened it.", currentSha: cur };
-    }
-  }
+  const clash = (): EditorSaveResult | null => (input.overwrite ? null : conflictOf(safe, input.baseSha));
+  const before = clash();
+  if (before) return before;
 
   // Gate: scan fail-closed. A >=high finding (zero-width / bidi / tag-block / PUA …) or a missing
   // scanner BLOCKS — the buffer never reaches disk unscanned.
@@ -106,7 +114,9 @@ export async function saveEditorFile(input: EditorSaveInput, deps: { scanner?: S
 
   try {
     mkdirSync(dirname(safe), { recursive: true });
-    writeFileSync(safe, content, "utf8");
+    // Asked again directly before the file changes: the scan takes a moment, and others write too.
+    let since: EditorSaveResult | null = null;
+    if (!replaceFile(safe, content, () => (since = clash()) === null)) return since!;
     return { ok: true, path: safe, mtime: statSync(safe).mtimeMs, sha256: sha256(content) };
   } catch (e) {
     return { ok: false, error: String((e as Error)?.message ?? e) };
