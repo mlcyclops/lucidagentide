@@ -974,6 +974,16 @@ fn start_facts(container: &str, argv: &[String], ctx: &SandboxCtx) -> Facts {
         })
         .collect();
     let start = ctx.start_folder.as_deref().unwrap_or_default();
+    // Bun is told the files LUCID wrote there.
+    let head: Vec<_> = (head.iter())
+        .map(|arg| {
+            if start.is_empty() {
+                arg.clone()
+            } else {
+                arg.replace(start, "START")
+            }
+        })
+        .collect();
     // In order: they come out of a map.
     let env: BTreeMap<_, _> = (ctx.windows.env.iter())
         .filter(|(name, value)| name != OPEN_WORK_SPAWN && value != start)
@@ -1120,8 +1130,15 @@ mod tests {
     fn a_start_is_like_the_last_one_only_with_the_same_programs_folders_and_variables() {
         let program = std::env::temp_dir().join(format!("lucid-facts-{}", std::process::id()));
         std::fs::write(&program, "one").expect("written");
-        let argv = [text(&program).expect("a name"), "acp".into()];
-        let facts = |ctx: &SandboxCtx| start_facts("/helper", &argv, ctx);
+        let (bun, omp) = (text(&program).expect("a name"), "/omp/cli.js");
+        let facts = |ctx: &SandboxCtx| {
+            let config = format!(
+                "--config={}/bunfig.toml",
+                ctx.start_folder.as_deref().expect("one")
+            );
+            let argv = [bun.clone(), config, omp.to_owned(), "acp".to_owned()];
+            start_facts("/helper", &argv, ctx)
+        };
         let first = facts(&ctx("/starts/1", "a"));
         let mut again = ctx("/starts/2", "b");
         again.windows.env.reverse();
