@@ -15,7 +15,7 @@
 // (`AnnouncedTools`). A call that is no step of the conversation comes with omp's prompt text, which names the tool on
 // its first line. A call without a name is one nobody may let through unread: it goes by the rules for a command.
 
-import { RULED_TOOLS } from "../harness/omp/web_targets.ts";
+import { isRuled, RULED_TOOLS } from "../harness/omp/web_targets.ts";
 import { elicitationOptions, type ElicitationAnswer } from "./exec_policy.ts";
 
 /** omp's arguments for its approval mode: it asks about every tool that can write or run something, by its own
@@ -95,7 +95,7 @@ export function cardApproval(params: unknown, announced: AnnouncedTools): ToolAp
   };
   const pick = (id: string | undefined): PermissionAnswer => ({ outcome: id === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId: id } });
   return {
-    tool, details: shownPart(text, DETAILS_MAX), cut: text.length > DETAILS_MAX || (tool === "browser" && CUT.test(text)), ruled: tool === UNNAMED || RULED_TOOLS.has(tool),
+    tool, details: shownPart(text, DETAILS_MAX), cut: text.length > DETAILS_MAX || (tool === "browser" && CUT.test(text)), ruled: tool === UNNAMED || isRuled(tool, args),
     request: { tool, detail: shownPart(text, DETAILS_MAX) || tool, toolCall: { kind: tool, rawInput: args }, options: ONCE },
     answer: (reply) => pick(once(isAllowed(reply) ? "allow_once" : "reject_once")),
   };
@@ -147,6 +147,12 @@ function inputOf(tool: string, details: string): Record<string, unknown> {
     case "browser": return browserArguments(details);
     case "web": case "fetch": case "browser_open": return pick(listedArguments(details), "url");
     case "sandbox_grant_dir": return pick(listedArguments(details), "path", "mode", "reason");
+    // omp names no more than these: a code action may be one that is applied, a breakpoint may have a condition.
+    case "debug": case "lsp": {
+      const [, action] = /^(?:Reason: [^\n]*\n)?Action: (\S+)(?:\n|$)/.exec(details) ?? [];
+      const program = /^(?:Reason: [^\n]*\n)?Action: \S+\nProgram: ([\s\S]+)$/.exec(details)?.[1]?.trim();
+      return { ...(action ? { action } : {}), ...(program ? { program } : {}), ...(tool === "lsp" ? { apply: true } : { [action?.includes("breakpoint") ? "condition" : "arguments"]: "not named by omp" }) };
+    }
     default: return {};
   }
 }
@@ -158,11 +164,12 @@ export function toolApproval(params: unknown): ToolApproval | null {
   const approve = elicitationOptions(params).find((o) => o === "Approve" || o === "Approve Once");
   if (!tool || !approve) return null;
   const details = rest ?? "";
+  const input = inputOf(tool, details);
   return {
-    tool, details, cut: CUT.test(details), ruled: RULED_TOOLS.has(tool),
+    tool, details, cut: CUT.test(details), ruled: isRuled(tool, input),
     request: {
       tool, detail: tool === "edit" ? `${details}\n${EDIT_NOTE}` : details || tool,
-      toolCall: { kind: tool, rawInput: inputOf(tool, details) },
+      toolCall: { kind: tool, rawInput: input },
       options: ONCE,
     },
     answer: (reply) => (isAllowed(reply) ? { action: "accept", content: { value: approve } } : { action: "decline" }),
@@ -207,9 +214,10 @@ export const ALLOWED_ONCE = { outcome: { outcome: "selected", optionId: ALLOW } 
  *  `input` is what the tool runs with, not omp's text of it. */
 export function questionAbout(tool: string, input: unknown): { tool: string; detail: string; toolCall: { kind: string; rawInput: object }; options: ToolApproval["request"]["options"] } {
   const args = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  const shown = [args.command, args.code, args.query, args.url].find((v): v is string => typeof v === "string" && v.trim() !== "");
+  // Of a tool that takes no command, a `command` is an argument as any other: the card shows them all.
+  const shown = RULED_TOOLS.has(tool) ? [args.command, args.code, args.query, args.url].find((v): v is string => typeof v === "string" && v.trim() !== "") : undefined;
   return {
-    tool, detail: shown ?? tool, toolCall: { kind: tool, rawInput: args },
+    tool, detail: shown ?? ([tool, ...Object.entries(args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)].join("\n")), toolCall: { kind: tool, rawInput: args },
     options: [{ optionId: ALLOW, kind: "allow_once", name: "Allow once" }, { optionId: REJECT, kind: "reject_once", name: "Reject" }],
   };
 }

@@ -742,8 +742,8 @@ Source: `desktop/version.ts` @ `6dbbcdd38bbde312b6217c15428e48184746f7be`
 
 **Behavior notes**
 
-- `build.rs` reads `APP_VERSION` from `desktop/version.ts`, so a release bumps one place. Nothing is compared differentially: the value is the source file's. When `desktop/` goes away, the constant moves here.
-- The release-notes comments of the TS file are not carried over.
+- `build.rs` reads `APP_VERSION` from `desktop/version.ts`, so a release bumps one place. Nothing is compared differentially: the value is the source file's. When `desktop/` goes away, the constant moves here. The chat names it in incidents and keeps its list of models by it.
+- The TS file is release-notes comments plus one export. It imports nothing at runtime (`omp-legacy-pi-modules` appears only inside a comment), so nothing is left unported. The comments are not carried over.
 
 ### addon_seam
 

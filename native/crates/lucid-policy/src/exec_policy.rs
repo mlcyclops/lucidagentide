@@ -16,7 +16,7 @@ use crate::fsread::{FileRead, read_bounded};
 use crate::json::Value;
 use crate::jsutil::{Json, js_trim, os_home_dir};
 use crate::managed_config::{
-    EVERY_PROGRAM, ManagedExecPolicy, PolicyList, RiskTier, managed_config,
+    EVERY_PROGRAM, ManagedExecPolicy, PolicyList, RiskTier, managed_policy_now,
 };
 use crate::network_whitelist::{Keep, StoreFile, read_store_file, write_store_file};
 use crate::store_lock;
@@ -36,12 +36,14 @@ mod classify;
 mod fatal;
 mod git;
 mod programs;
+mod starts;
 mod windows;
 
 pub use classify::{
     UNKNOWN_PROGRAM, classify_command, classify_command_in, classify_eval, is_destructive_program,
     is_rated_program,
 };
+pub use starts::starts_a_program;
 
 // ---- types --------------------------------------------------------------------------------------
 
@@ -495,6 +497,13 @@ impl fmt::Debug for ExecAsk {
 /// the stricter tier, and no standing allow covers the pair.
 pub fn classify_exec_ask(tool_call: &Value, tool_name: &str) -> Option<ExecAsk> {
     let input = ask_input(tool_call);
+    let started = ["kind", "name", "toolName"]
+        .into_iter()
+        .filter_map(|k| tool_call.get(k)?.as_str())
+        .find_map(|tool| starts::classify_start(tool, input));
+    if started.is_some() {
+        return started;
+    }
     let command = input.and_then(|i| texts_in(i, &["command", "cmd", "script"]));
     if re!("(?-u:\\b)eval(?-u:\\b)").is_match(tool_name) {
         let code = input.and_then(|i| texts_in(i, &["code", "source", "input"]));
@@ -758,7 +767,7 @@ fn live_store(path: Option<&Path>) -> ExecStore {
 
 /// The user's store clamped by the live policy (`execStore`).
 pub fn exec_store() -> ExecStore {
-    let managed = managed_config()
+    let managed = managed_policy_now()
         .policy
         .config()
         .and_then(crate::managed_config::ManagedConfig::exec_policy);

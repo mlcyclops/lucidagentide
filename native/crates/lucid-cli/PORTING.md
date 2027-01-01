@@ -103,8 +103,8 @@ The help text, and what `stats` prints for one session, are compared with files 
   new name, `LUCID_CLI_ENGINE` (ADR-R012 point 10).
 - `cli_master_session` gives the reason an extension is left out as a value (`Omitted`), not as a sentence: nothing
   prints it. The list `NEVER_IN_A_TERMINAL` is the keys of the TypeScript's table of exclusions.
-- `refusal.rs` has no `refusalIn`, `leftOutLine` and `extensionLeftOut`: they read what omp reports while it runs,
-  which the engine does and this program does not.
+- `refusal.rs` has `refusal_in` and `extension_left_out` for the engine, which reads what omp reports while it runs.
+  `leftOutLine` stays with the TypeScript extension that writes the line.
 - The policy texts are files (`policy/appended.txt`, `policy/master.txt`) that `export.ts` writes from the TypeScript
   constants. A test reads the template literals out of `harness/prompt/assembler.ts` and fails when a file differs.
 - The start of omp (`src/start_folder.rs`, `src/omp_launch.rs`) is called by `src/run.rs`: `lucid_start`, then

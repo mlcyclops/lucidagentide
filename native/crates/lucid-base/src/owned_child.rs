@@ -22,7 +22,7 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use crate::leftover_reaper::ProcRow;
 
 #[cfg(windows)]
-pub use windows::{KillJob, SUSPENDED, hold_until_closed};
+pub use windows::{Job, KillJob, NO_WINDOW, SUSPENDED, hold_until_closed, spawn_in_job};
 
 /// Whether what runs in a job that ends with this program may start a process outside it
 /// (`CREATE_BREAKAWAY_FROM_JOB`). Only Windows has such jobs.
@@ -61,7 +61,8 @@ impl OwnedChild {
         }
         #[cfg(windows)]
         {
-            windows::spawn(command).map(|(child, job)| Self { child, job })
+            windows::spawn_in_job(command, windows::NO_WINDOW)
+                .map(|(child, job)| Self { child, job })
         }
     }
 
@@ -208,7 +209,7 @@ mod windows {
 
     /// A job object that lets members leave on request and ends nobody when it is closed.
     #[derive(Debug)]
-    pub(super) struct Job(OwnedHandle);
+    pub struct Job(OwnedHandle);
 
     fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
@@ -246,7 +247,7 @@ mod windows {
         }
 
         /// The pids in the job, or `None` when the list is refused or longer than the room for it.
-        pub(super) fn pids(&self) -> Option<Vec<u32>> {
+        pub fn pids(&self) -> Option<Vec<u32>> {
             // JOBOBJECT_BASIC_PROCESS_ID_LIST: two u32 counts, then one usize per process.
             let head = 8 / size_of::<usize>();
             let mut buf = vec![0_usize; head + 4096];
@@ -324,8 +325,17 @@ mod windows {
         Ok(KillJob(job))
     }
 
-    pub(super) fn spawn(command: &mut Command) -> io::Result<(Child, Option<Job>)> {
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    /// The creation flag of a child without a console window.
+    pub const NO_WINDOW: u32 = CREATE_NO_WINDOW;
+
+    /// Starts `command` with the creation `flags` in a [`Job`], which knows what the child started also
+    /// when the processes in between are gone. Without one when the system refuses it.
+    ///
+    /// # Errors
+    ///
+    /// The program could not be started.
+    pub fn spawn_in_job(command: &mut Command, flags: u32) -> io::Result<(Child, Option<Job>)> {
+        command.creation_flags(flags | CREATE_SUSPENDED);
         let mut child = command.spawn()?;
         let job = Job::holding(child.as_handle(), JOB_OBJECT_LIMIT_BREAKAWAY_OK).ok();
         if let Err(e) = resume(child.id()) {

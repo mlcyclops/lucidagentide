@@ -16,7 +16,7 @@ use regex::Regex;
 
 use crate::json::Value;
 use crate::jsutil::{Json, js_trim, os_home_dir, stringify, utf16_head, utf16_len};
-use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
+use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_policy_now};
 pub use crate::network_whitelist::normalize_host as extract_host;
 use crate::network_whitelist::{
     EgressPosture, EntryKind, HostEntry, Keep, ManagedLists, NetZone, PartialEgressPosture,
@@ -164,6 +164,20 @@ fn unique<'a>(list: impl IntoIterator<Item = &'a String>) -> Vec<String> {
         .filter(|x| seen.insert(x.as_str()))
         .cloned()
         .collect()
+}
+
+/// In full auto every site is open but those the organization's policy closes (`fullAutoEgress`): a denied host, one
+/// outside its list, or all when it forbids "allow everything". The user's own pins do not count. `url` is `None` for a
+/// call that names no site (a search, a file on this machine).
+pub fn full_auto_egress(url: Option<&str>, managed: Option<&ManagedEgressPolicy>) -> bool {
+    let open = EgressStore {
+        danger_mode: true,
+        ..EgressStore::default()
+    };
+    let store = clamp_egress(&open, managed);
+    url.map_or(store.danger_mode, |url| {
+        egress_verdict(&store, url) == EgressVerdict::Allow
+    })
 }
 
 /// A new store with the user's choice for `url` folded in.
@@ -594,7 +608,7 @@ fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<(
 }
 
 fn live_managed() -> Option<ManagedEgressPolicy> {
-    managed_config().policy.config()?.egress_policy()
+    managed_policy_now().policy.config()?.egress_policy()
 }
 
 /// The whitelist at the default path. No path (no home folder) is a store that cannot be read.

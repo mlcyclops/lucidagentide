@@ -10,7 +10,7 @@
    "harness/runs/sandbox_exec.ts": "5a0f0dc5a5be004ff99d8d8ce0f29cbb8dcb0f09",
    "desktop/master_extensions.ts": "d7053df6b7c9569d2f6c793b3d3c5747819d970c",
    "desktop/omp_bin.ts": "09f8a7f6826243f23a5cbc89b5ea154406855727",
-   "desktop/start_folder.ts": "f3a02f946b84b9d13f4df4dee4c45fe1686dadc7"
+   "desktop/start_folder.ts": "9f7f1a8a5988f83384446cf7718055810c84da23"
   }
  },
  "mode": "refused_sandbox_required_acp",

@@ -15,7 +15,7 @@ with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with 
 | `desktop/settings_store.ts` (`settingsFile`) | `c4ed1314673dcfa6d0ba36cad736141d93b5bd7a` | `c7fbd4fe` |
 | `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `694478da8b353300d9d201061fa3f228c515138b` | `a5f9f4d6` |
 | `desktop/dev.ts` (the routes this program answers, those of their groups only; the rest is passed on) | `67c42ffd8e491aceccf65da40fe29ba0240f37cc` | checked against `e8f7b1684` |
-| `desktop/engine_recovery.ts` (the checks of the incident routes) | `781e1d37de8dbd352ff30c1abfdb04554dfb25ee` | `c7fbd4fe` |
+| `desktop/engine_recovery.ts` (the checks of the incident routes) | `291572b80aa4afb0ba4dd0a9bfcfb85fed51ed57` | `c7fbd4fe` |
 | `desktop/lean_start.ts` (`IdleStop`, `WhisperOnDemand`, the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
 | `desktop/attachments.ts` (staging, describing, removing, the retention sweep) | `12d96f5d8a2692ece9c7f2e74af3db07119de8b2` | `c99b27f15` with the change of this port |
 | `harness/agent/file_store.ts` | `b895a6a4670c1642d28e4141f4c4015fcf7f9dfb` | `35a74059e` |
@@ -732,3 +732,105 @@ Good to know:
   method there, and checks the token.
 - The journal of filled `.env` files belongs to all LUCIDs on the folder: one that starts or ends blanks the values another one filled in.
 - A keyring prompt that nobody answers for a minute can come up again at the next read.
+
+## The chat
+
+Not switched over yet: the owner table gives the chat to the TypeScript engine. The source is `desktop/acp_backend.ts`, read at blob `d916bf3fee894db9cd07153083dfeefa38129aa9`.
+
+`src/chat/launch.rs` makes a start of the main agent: what `start()` and `ompConfigs()` do up to the process. The start
+itself is `lucid_models::omp_start`, the sandbox that of `lucid_cli::run`. Before each start the TypeScript engine
+prepares it (`/internal/agent/prepare`): the skills of the workspace as omp's own SDK finds them, and the addresses for
+the extensions.
+
+`src/chat/host.rs` is what `prompt()` does around a turn: the rule for the model before every prompt, and three questions
+to the TypeScript engine (`/internal/chat/preamble`, `ended`, `usage-limit`), which still keeps the persona, the profile
+and the logs of turns.
+
+`src/chat/beside.rs` says what a turn makes besides its answer: the picture of how far it is (`turn_progress.ts`, sent
+after each call and every 5 s), previews, design documents, blocks of the gate and extensions left out (from the error
+output of omp), and why a provider refused. The agent's tools and extensions report to the TypeScript engine, which
+holds their tokens; it hands the reports on (`/internal/chat/events`, asked again and again while a turn runs) and
+checks the agents and slash commands a call drafts (`/internal/chat/handoff`).
+
+`src/chat/config.rs` keeps the models, modes and commands of omp and answers `/api/config`, `/api/config/refresh`,
+`/api/setConfig`, `/api/modes`, `/api/uimode` and `/api/commands`. It writes `omp-catalog.json` of
+`desktop/lean_start.ts` (blob `15221f0935bc4073c669c736baa454239096122f`), `lastModel`, `modelsSeen` and `mainFullAuto`.
+Which model a new session starts on depends on the connected accounts, so TypeScript is asked
+(`/internal/chat/startup-model`).
+
+`src/chat/routes.rs` answers `/api/chat`, `attach`, `cancel`, `permission` and `status` when the table gives the group
+`chat` to this program, `src/chat/stream.rs` is `ndjsonStream` of `desktop/chat_stream.ts`. What a message is for the
+model, the window and a running turn (`askOfChat` in `desktop/dev.ts`) is asked of the TypeScript engine
+(`/internal/chat/ask`). `bun tests/real_chat.ts` sends the same requests to both owners before the real engine and
+compares every answer, every card with each answer it offers, what is kept of an answer, and the audit.
+
+`src/chat/approve.rs` says what the agent may do: `Rules` of `lucid-session` over the user's files, the settings and the
+policy, read at every question, and the audit through `/internal/security/event`. Full auto is off while words of a guest
+are in the turn and the user said so (`guestSpoke`). A call omp does not ask about reaches the TypeScript engine, which
+holds the agent's token; it comes here as a `decide` among the events of the turn, and `/internal/chat/answer` takes the
+answer back. That is no when the turn ends, the agent gives the call up, or no turn asks for events any more.
+
+`src/chat/link.rs` keeps the two engines at one answer to "which session is open" (`desktop/outside_chat.ts`, blob
+`8b368aa2b5ede4e0c78e41d6a25744399db42471`, is the other end). The chat tells its session, its turn and its model over
+`/internal/chat/sync` and gets back what the TypeScript engine wants of it: a restart, a restart that keeps the
+session, a new session, no start while the folder changes, a note. So the settings, the skills and the history ask one
+owner, whoever it is. `/api/session/archive` refuses a session that the Rust chat has open.
+
+The agent's own tools have a token of this program, made anew at each start of the engine. With it they get the notes
+sent into a turn and say what omp still works on (`/api/agent/open-work`); their other calls go on to the TypeScript
+engine, marked as the chat's.
+
+`src/chat/idle.rs` ends an omp that nobody needed for 10 minutes (`ompWork` and `turnEnded` of `desktop/lean_start.ts`,
+blob `15221f0935bc4073c669c736baa454239096122f`) and looks at the processes of a call that says nothing. Whatever it
+cannot learn keeps omp. The TypeScript engine says what only it knows (`/internal/chat/needed`): a guest, a goal, an
+automation. The next message opens the same session again.
+
+`src/chat/recovery.rs` answers `/api/newSession`, `/api/session/load`, `/api/session/busy`, `/api/needed`,
+`/api/session-health`, `/api/recovery/*` and `/api/liveness/stop-call`, from `desktop/acp_backend.ts` at blob
+`cfa7588c4cbb513d3d0a79bca0bda38028877c45`, and writes the incidents. Whether an agent has a session open is asked of
+the TypeScript engine (`/internal/chat/held`).
+
+On purpose different:
+
+- The settings files for omp are written to `engine-chat` in the start folder's root, so the two engines never write
+  the same one.
+- A sandbox that is required and missing refuses the start. TypeScript starts and refuses the shell commands.
+- A policy that permits no known model refuses the start. TypeScript starts omp and refuses the turn.
+- "Refresh models" starts a new omp and goes on with the same conversation, model, mode and thinking. TypeScript opens
+  a new session.
+- When a new omp does not go back to Plan mode, no message goes to it until the user chooses the mode again.
+- What came in the 4 ms after a write goes to the window in one piece. TypeScript writes one for each event. An answer
+  of 100,000 pieces: some 240 reads for the window, and 12,000 with TypeScript.
+- A window that is 4,096 events behind is let go and attaches again. TypeScript keeps everything in memory.
+- A line omp writes to its error output counts also when it comes in two pieces. TypeScript misses it then.
+- How long earlier turns took is read from the end of `lucid-latency.jsonl` when the chat begins.
+- A `session/load` that omp refuses answers 422 with the reason. TypeScript answers that it went well, and the next
+  message starts a new session.
+- The incident of a restart says that the agent process had ended. TypeScript says that it exited, also when LUCID
+  ended it.
+- `/api/config/refresh` does not restart the helper omp of the TypeScript engine.
+- The lines `[ASKSAGE_DIAG]` are not kept for the error of a turn yet.
+- On Windows the agent first answers `--version` inside its container, at each start; TypeScript keeps the answer. When
+  it does not answer, nothing starts, as with `lucid` in a terminal; TypeScript may go on without the container. The
+  TypeScript engine keeps the list of folders the user gave (`/internal/chat/folders`, `/internal/chat/folder-granted`).
+  Run on Windows Server 2022 with the real omp in the real container: start, questions, stop, a rest, a folder given for
+  good, the end (`tests/real_chat_contained.ts`). First answer after about 18 to 24 s, TypeScript 18 to 21 s; after a
+  rest 12 to 13 s and 11 s. LUCID's check of the container is 2 to 2.5 s of it.
+- On Windows an agent counts as ended when `taskkill` ended its whole tree or nothing is left in its job. TypeScript
+  goes by the answer of `taskkill` alone, which reports a failure also when a process was gone before its turn.
+- The card of a tool without a card of its own names that tool and lists every argument. TypeScript names omp's kind of
+  tool. No card offers what omp would keep by itself ("Always allow"), so every call comes back to the rules. A card for
+  a command that asks every time has no `program`.
+- "Allow for the rest of this turn" covers what starts the same programs and reaches no further. In TypeScript the
+  answer to a command of several parts covers every later command of the turn.
+- A tool that omp asks about because of a folder the user set to ask every time asks. TypeScript lets it run by its mode.
+- The policy is read at every question, TypeScript reads it when it starts.
+- Goals, automations, sharing and the scheduler stay in the TypeScript engine, which asks for their turns at the front
+  door like the window. What a goal allows comes with its message (`goal` of `/internal/chat/ask`), and its dial is
+  applied here (`agent_turn/dial.rs`, from `goal_dial.ts` and `exec_policy.ts`). A sub-agent goes by the dial as well.
+- The chat changes its owner while LUCID runs: the one that loses it ends its turn and its omp, and the other opens the
+  same session at the next need, in the mode of the composer. A session without a prompt is not handed over, because omp
+  has not written it down. Notes that wait without a turn go along, each once, and a guest's stays a guest's. When the
+  engine before did not say what it had open, or a note is not taken, the next turn tells the user.
+- A goal's checker model is chosen in the TypeScript engine from the models the chat offers, whichever engine has it
+  (`listsThere` in `desktop/acp_backend.ts` asks `/api/config`), so the choice is the same.

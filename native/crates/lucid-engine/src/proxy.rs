@@ -34,6 +34,8 @@ use tokio::task::JoinHandle;
 use tokio::time::{Sleep, sleep, timeout};
 
 use crate::bundled::{self, Bundled};
+use crate::chat::routes::{self, ChatGroup};
+use crate::chat::stream::Lines;
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
 use crate::history::{self, History};
@@ -51,6 +53,10 @@ use crate::settings::{self, SettingsGroup};
 use crate::skills::{self, Skills};
 use crate::usage::{self, Asked, Plan, Read, Usage};
 use crate::voice::{self, Action, InUse, Prepare, Voice};
+
+/// Tells the TypeScript engine, beside the internal token, that the agent of the chat sent a request (`AGENT_HEADER` of
+/// `desktop/internal_routes.ts`).
+const AGENT: &str = "x-lucid-agent";
 
 /// How long a request whose client has left may still take to reach the engine whole. A client may send a request and
 /// leave without waiting for the answer.
@@ -167,6 +173,8 @@ pub struct FrontDoor {
     skills: Option<Arc<Skills>>,
     /// The group `history`, for when the table gives it to this program.
     history: Option<Arc<History>>,
+    /// The group `chat`, for when the table gives it to this program.
+    chat: Option<Arc<ChatGroup>>,
     /// The group `settings`, for when the table gives it to this program.
     settings: Option<Arc<SettingsGroup>>,
     /// The groups that answer on their own, for when the table gives them to this program.
@@ -203,6 +211,7 @@ impl FrontDoor {
             skills: None,
             history: None,
             settings: None,
+            chat: None,
             locals: Vec::new(),
             ui_token: String::new(),
             compare: None,
@@ -292,6 +301,14 @@ impl FrontDoor {
         self
     }
 
+    /// Answers the routes of the group `chat` with `chat` when the table gives the group to this program. Without it they
+    /// are answered with 501.
+    #[must_use]
+    pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
+        self.chat = Some(chat);
+        self
+    }
+
     /// Answers the routes of each of `groups` when the table gives that group to this program, to requests with
     /// `ui_token`.
     #[must_use]
@@ -331,6 +348,9 @@ impl FrontDoor {
         }
         for asker in door.locals.iter().filter_map(|local| local.asker()) {
             asker.fill(door.ask_engine(&door.ui_token));
+        }
+        if let Some(chat) = &door.chat {
+            chat.asker().fill(door.ask_engine(chat.ui_token()));
         }
         let slots = Arc::new(Semaphore::new(door.limits.connections));
         let spare = Arc::new(Semaphore::new(SPARE_CONNECTIONS));
@@ -376,7 +396,7 @@ impl FrontDoor {
 
     /// The way in which a group asks the engine: as the app does, with `token`, the UI token the group asks for,
     /// and marked as a request of this program, so that a route the table lends is answered. A route of the group
-    /// `settings` is answered here while that is this program's. That takes no [guard](Self::guard): the asker may
+    /// `settings` or `history` is answered here while that is this program's. That takes no [guard](Self::guard): the asker may
     /// hold one, and a second one behind a change of owner that waits for the first would wait for ever.
     fn ask_engine(&self, token: &str) -> reports::AskEngine {
         let way = self.way();
@@ -384,14 +404,29 @@ impl FrontDoor {
         let internal = self.internal.clone();
         let token: Arc<str> = token.into();
         let (settings, owners) = (self.settings.clone(), self.owners.clone());
+        let history = self.history.clone();
         Box::new(move |method, path, body| {
-            let here = {
+            let here = |group: &str| {
                 let owners = owners.borrow();
                 let asked = owners.group_of(method.as_str(), path);
-                asked.is_some_and(|g| g.name() == "settings" && g.owner() == Owner::Rust)
+                asked.is_some_and(|g| g.name() == group && g.owner() == Owner::Rust)
                     && !owners.is_lent(method.as_str(), path)
             };
-            if let Some(settings) = settings.clone().filter(|_| here) {
+            if let Some(history) = history.clone().filter(|_| here("history")) {
+                return Box::pin(async move {
+                    let plan = History::plan(method.as_str(), path, None);
+                    let plan = plan.ok_or(Refusal::NotServed)?;
+                    let answer =
+                        tokio::task::spawn_blocking(move || history.answer(plan, None, &body));
+                    match answer.await.map_err(|e| Refusal::Broken(e.to_string()))? {
+                        skills::Answer::Json(body) => Ok((StatusCode::OK, body.into())),
+                        skills::Answer::Status(status, body) => Ok((status, body.into())),
+                        skills::Answer::NotFound => Err(Refusal::NotServed),
+                        skills::Answer::Unasked(why) => Err(Refusal::Silent(why)),
+                    }
+                });
+            }
+            if let Some(settings) = settings.clone().filter(|_| here("settings")) {
                 return Box::pin(async move {
                     let answer = tokio::task::spawn_blocking(move || {
                         settings.answer_inside(method.as_str(), path, &body)
@@ -494,6 +529,7 @@ impl FrontDoor {
                 "skills",
                 "history",
                 "settings",
+                "chat",
             ]
             .into_iter()
             .chain(self.locals.iter().map(|l| l.group()))
@@ -504,14 +540,9 @@ impl FrontDoor {
         (owner, group.and_then(known), lent)
     }
 
-    /// Checks a request and sends it on its way.
-    fn start(
-        &self,
-        mut request: Request<Incoming>,
-        label: &Arc<str>,
-        talk: &Talk,
-    ) -> Result<Started, Refusal> {
-        if !is_allowed_request(&shape(&request), self.public_port) {
+    /// Whether any request of this kind goes further.
+    fn acceptable(&self, request: &Request<Incoming>) -> Result<(), Refusal> {
+        if !is_allowed_request(&shape(request), self.public_port) {
             return Err(Refusal::Forbidden);
         }
         // Only `/path?query`. A full URL would name a second host beside the one just checked, and CONNECT asks for
@@ -525,12 +556,34 @@ impl FrontDoor {
         if request.body().size_hint().lower() > self.limits.body {
             return Err(Refusal::TooLarge(self.limits.body));
         }
+        Ok(())
+    }
+
+    /// Checks a request and sends it on its way.
+    fn start(
+        &self,
+        mut request: Request<Incoming>,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Started, Refusal> {
+        self.acceptable(&request)?;
         let target = request.uri().path_and_query().map_or("/", |t| t.as_str());
         let path = engine_path(target).ok_or(Refusal::Target)?;
         // Between the two engines only, however many slashes are in front.
         let first = path.trim_start_matches('/').split('/').next();
         if first == Some("internal") {
             return self.start_change(request, &path);
+        }
+        // Only this program says who the agent is.
+        request.headers_mut().remove(AGENT);
+        if let Some(chat) = self.chat_of_agent(&request) {
+            if let Some(plan) = ChatGroup::plan_of_agent(request.method().as_str(), &path) {
+                return Ok(self.answer_chat(chat, plan, request));
+            }
+            let calls = self.internal.as_ref().ok_or(Refusal::NotServed)?;
+            let headers = request.headers_mut();
+            calls.mark(headers).map_err(|_| Refusal::NotServed)?;
+            headers.insert(AGENT, HeaderValue::from_static("chat"));
         }
         let (owner, name, lent) = self.owner_now(request.method().as_str(), &path);
         // The TypeScript engine answers it for this program only.
@@ -545,6 +598,7 @@ impl FrontDoor {
             }
             match name {
                 Some("incidents") => return self.start_incidents(request, &path),
+                Some("chat") => return self.start_chat(request, &path),
                 Some("skills") => return self.start_skills(request, &path),
                 Some("history") => return self.start_history(request, &path),
                 Some("settings") if lent && self.internal.is_some() => {
@@ -680,7 +734,7 @@ impl FrontDoor {
             if let Some(look) = look {
                 voice.follow_share(look);
             }
-            if let Either::Right(passed) = response.body_mut() {
+            if let Either::Right(Either::Left(passed)) = response.body_mut() {
                 passed.clip = clip;
             }
             Ok(response)
@@ -1011,6 +1065,53 @@ impl FrontDoor {
                 }
             },
         )))
+    }
+
+    /// A request of the group `chat`, which this program answers. A stream holds no guard once it runs.
+    fn start_chat(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        let asked = asked(&request, path);
+        let plan = ChatGroup::plan(asked.method, asked.path, asked.query);
+        let (Some(chat), Some(plan)) = (self.chat.as_ref(), plan) else {
+            return Err(Refusal::NotServed);
+        };
+        if !chat.opens(asked.token) {
+            return Err(Refusal::Unauthorized);
+        }
+        Ok(self.answer_chat(chat, plan, request))
+    }
+
+    /// The chat of this program, when its agent sent `request`.
+    fn chat_of_agent(&self, request: &Request<Incoming>) -> Option<&Arc<ChatGroup>> {
+        let chat = self.chat.as_ref()?;
+        (chat.is_agent(request.uri().query()) && self.owners.borrow().is_ours("chat"))
+            .then_some(chat)
+    }
+
+    fn answer_chat(
+        &self,
+        chat: &Arc<ChatGroup>,
+        plan: routes::Plan,
+        request: Request<Incoming>,
+    ) -> Started {
+        let chat = Arc::clone(chat);
+        Started::Own(self.answer_whole(
+            request,
+            "chat",
+            move |body| match chat.answer(plan, body) {
+                routes::Answer::Json(body) => data_reply(Bytes::from(body)),
+                // `Response.json` of the engine.
+                routes::Answer::Status(status, body) => {
+                    reply(status, "application/json;charset=utf-8", body)
+                }
+                routes::Answer::Stream(lines) => {
+                    let mut response = data_reply(Bytes::new());
+                    *response.body_mut() = Either::Right(Either::Right(lines));
+                    let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
+                    response.headers_mut().insert(header::CONTENT_TYPE, kind);
+                    response
+                }
+            },
+        ))
     }
 
     /// A request of the group `skills`, which this program answers.
@@ -1613,11 +1714,11 @@ impl Exchange {
         drop_connection_headers(&mut parts.headers);
         Ok(Response::from_parts(
             parts,
-            Either::Right(Passed {
+            Either::Right(Either::Left(Passed {
                 body,
                 line: Some(self.line),
                 clip: None,
-            }),
+            })),
         ))
     }
 }
@@ -2286,7 +2387,7 @@ impl Body for Upload {
 }
 
 /// The body of a reply: the front door's own, or the engine's.
-type Reply = Either<Full<Bytes>, Passed>;
+type Reply = Either<Full<Bytes>, Either<Passed, Lines>>;
 
 /// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]

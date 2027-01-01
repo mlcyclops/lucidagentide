@@ -9,7 +9,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lucid_base::port_guard::HealthVerdict;
@@ -31,7 +31,7 @@ use crate::old_engine::{InTheWay, OldEngine};
 use crate::owner_switch::{Hold, NextStart, OwnerSwitch};
 use crate::owners::{Group, Owner, OwnerTable};
 use crate::proof::Secret;
-use crate::start_line::{self, Told};
+use crate::start_line::{self, LeftChat, Told};
 
 /// Where the TypeScript engine is.
 #[derive(Debug, Clone)]
@@ -170,6 +170,8 @@ pub struct HandOver {
     pub told: Told,
     /// The token for [`InternalCalls`], which nobody else gets. Without it the engine takes none.
     pub internal_token: Option<String>,
+    /// What this program's chat left to the engine, empty while it has the chat itself.
+    pub chat: Arc<Mutex<Option<LeftChat>>>,
 }
 
 /// Nothing of it is ever printed.
@@ -526,6 +528,7 @@ async fn run(
                 return Ended::Stopped;
             }
             change = &mut due => {
+                last_words(old, lifeline.as_mut(), &mut child).await;
                 // Without one the engine cannot say whether it is busy: what waits for it ends with it.
                 *hold = hold.take().or(change);
                 state.send_replace(EngineState::Down(SWITCHING.to_owned()));
@@ -585,6 +588,25 @@ async fn run(
         drop(lifeline);
         end(child).await;
         return ended(reason, !proving);
+    }
+}
+
+/// What the program asks of an engine that is about to end for others. It is asked meanwhile whether it runs, as every
+/// request does.
+async fn last_words(old: &mut impl OldEngine, line: Option<&mut Lifeline>, child: &mut Child) {
+    // One that never came up knows nothing.
+    let Some(line) = line else {
+        return;
+    };
+    let ending = old.ending();
+    tokio::pin!(ending);
+    loop {
+        tokio::select! {
+            () = &mut ending => return,
+            Some(yes) = line.asked() => if runs(child) {
+                let _ = yes.send(());
+            },
+        }
     }
 }
 
@@ -723,6 +745,7 @@ mod tests {
             nonce: String::new(),
             told: Told::default(),
             internal_token: None,
+            chat: Arc::default(),
         };
         let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)), 1);
         let sockets = sockets.expect("a name");

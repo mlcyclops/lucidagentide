@@ -140,7 +140,7 @@ export function ompFolders(env: Env = process.env, home: string = userHome(env))
 const USERS_OWN = ["PI_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX", "PI_CONFIG_FILES"];
 
 /** The user's own values of these names: from the environment, else from his env files, as omp reads them. */
-function usersOwn(env: Env): Env {
+export function usersOwn(env: Env): Env {
   const { env: folders, agentDir } = ompFolders(env), home = userHome(env);
   const files = [agentDir, join(home, folders.PI_CONFIG_DIR), home].map((dir) => envFile(join(dir, ".env"), env));
   return Object.fromEntries(USERS_OWN.flatMap((name) => {

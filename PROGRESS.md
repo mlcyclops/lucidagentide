@@ -7364,6 +7364,9 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** the `history` and `settings` groups are merged on `feat/history-engine` and pass a full Windows run; on Windows a project outside home now gets the same session folder name as in TypeScript, and a held session file is named as in use.
 - **stubbed:** restoring an archived chat still reads every head under the sessions root first, because looking in the archive first would answer differently when both folders hold the id.
 - **next:** the head opens the pull request into `staging/rust-integration`.
+- **shipped:** on `fix/app-2701` the approval fixes (debugger and other program starters, the card's text, a guest's note, policy read at every question), the settings guard and the folder and file fixes are merged onto staging, with Rust twins where Rust already answers (`lucid-policy`, `lucid-session`, `lucid-features`, `lucid-models`, `lucid-webview`).
+- **stubbed:** the clone, export, trust-note, preview-start and import fixes have no Rust twin because staging's Rust does not answer them; `lucid acp`, `lucid tui` and built agents (`omp -p`) do not get the shell-rules overlay.
+- **next:** after `feat/center-engine` is in staging, merge staging into `fix/app-2701`, take staging's side in the six shared folder and file sources, and open the pull request.
 - **shipped:** on `feat/center-engine` the editor, network rules, workspace, preview files, sign-in (seven routes), attachments and Agent Builder file routes are answered by `lucid-engine-rs`, 44 routes out of `center`, each compared with TypeScript; a clone no longer removes a folder that holds something and is no repository, in either engine.
 - **stubbed:** the other sign-in routes, image edit, the browser relay, preview `serve`, the tool catalog, the n8n push and the fleet goal stay in TypeScript (they need omp, an HTTPS client, or state held in that engine); `real_engine`, `real_reports` and `real_voice` fail on the base branch too.
 - **next:** the head reviews the branch and opens the pull request into `staging/rust-integration`.
@@ -7373,6 +7376,9 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - [CenterEngine t-3] shipped: RevCenter2 fixes in both engines (links with .., second names, ACLs and attributes on save; clone login as typed; credential names kept from launched apps); Preview starts apps again.
 - [CenterEngine t-3] stubbed: macOS ACL check is compiled and linted only, not run.
 - [CenterEngine t-3] next: part 2 on feat/center-engine-2 (agent import history, lent route methods, knowledge, personal, assist and sharing routes).
+- [StagingFixes t-2] shipped: on `fix/app-2701`, feat/center-engine and staging merged; approval and settings fixes reach the routes Rust answers; a failed clone shows its whole message; RevApp's review findings fixed in both engines.
+- [StagingFixes t-2] stubbed: the Rust approval card does not say that a rule was set aside; a sub-agent is refused, not asked, where a user's or project's rule makes omp ask.
+- [StagingFixes t-2] next: the head opens the pull request into `staging/rust-integration`.
 - [CenterEngine t-3] shipped: an agent import keeps the user's earlier version; other methods of lent paths reach the engine; 13 read and Meeting Hub routes answered by the front door.
 - [CenterEngine t-3] stubbed: sign-in remainder, knowledge, personal, assist and sharing stay with TypeScript (state or model calls held by that engine).
 - [CenterEngine t-3] next: move them when the chat and the DuckDB stores are the Rust engine's.

@@ -153,7 +153,7 @@ pub(super) fn addresses(text: &str) -> Vec<Address> {
 }
 
 /// The file a line of patch text names, when it names one.
-fn patch_file(line: &str) -> Option<&str> {
+pub(super) fn patch_file(line: &str) -> Option<&str> {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let lead = line.find(word).unwrap_or(line.len());
     if line[..lead].chars().count() <= 16 {

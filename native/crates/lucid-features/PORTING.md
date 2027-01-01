@@ -201,7 +201,7 @@ Tests: 10 of the 15 in `attention_center.test.ts`; the other 5 test `attention_r
 ## call_pulse (`desktop/call_pulse.ts`)
 
 - A process table row (`ProcRow` of `leftover_reaper.ts`) reaches the module through the `PulseProc` trait, so it needs no reaper type.
-- `call_pulse_proc.ts` (`workerProcesses`, `stopCallProcesses`) is not ported.
+- `call_pulse_proc.ts` (blob `56a8eb7127ad448f971f7cc09db4cec25cd1ee76`; `workerProcesses`, `stopCallProcesses`) is `src/call_pulse_proc.rs`. On Linux a process has its exact start time, so one that began in the same second as the call is found. TypeScript sees whole seconds and can miss it.
 - `stopped_call_note` of a time that is not a number says "about 1 min" (TS "NaN").
 - `turn_pending.ts` was ported before, as `lucid-session/src/turn_pending.rs` with all its tests; `oldest_call_start` reads its `OpenCalls`.
 

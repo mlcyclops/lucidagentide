@@ -2471,7 +2471,11 @@ export const bridge: LucidBridge = {
   setCheckerModel: (value) => post("/api/checker-model", { value }),
   config: async () => (await getData("/api/config")) ?? FALLBACK_CONFIG,
   refreshConfig: async () => (await post("/api/config/refresh", {})) ?? FALLBACK_CONFIG,
-  setConfig: async (id, value) => (await post("/api/setConfig", { configId: id, value })) ?? FALLBACK_CONFIG,
+  setConfig: async (id, value) => {
+    const r = await postReply<ConfigOption[]>("/api/setConfig", { configId: id, value });
+    if (!r.ok) throw new Error(r.error); // the picker says so
+    return r.data;
+  },
   chosenModel: async () => (await getData("/api/model/chosen")) ?? "",
   setChosenModel: (value) => post("/api/model/chosen", { value }),
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2

@@ -32,6 +32,7 @@ export type Step =
   | { form: string; options: string[]; together?: true; session?: string }    // ask by a form with one choice, the other way omp asks
   | { stop: string }                       // end the turn for this reason
   | { exit: number }
+  | { warn: string; part?: true }          // this line on stderr; `part`: only its begin
   | { error: string }                      // refuse the prompt
   | { deaf: true }                         // from here on Stop is not heard: it only fires `until`
   | { hang: true };                        // never reply, unless canceled
@@ -40,8 +41,14 @@ export interface StepScript {
   /** The chat process follows the steps too, by the end of its prompt. */
   chat?: boolean;
   agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "as_id" | "error"; refuse?: string[]; settle_model?: "hang" };
-  /** What session/load sends before its answer; "error" refuses it. Unset: it answers {}. */
-  load?: Step[] | "error";
+  /** The models the chat offers, the first one set. It does not switch to those in `refuse`. */
+  models?: { offered: string[]; refuse?: string[] };
+  /** The modes and commands the chat has, as omp names them. It does not take the modes in `refuse`. */
+  modes?: { offered: string[]; refuse?: string[] };
+  commands?: Record<string, unknown>[];
+  /** What session/load sends before its answer; "error" refuses it, "gone" refuses session/resume too, as omp does for a
+   *  session it does not have. Unset: it answers {}. */
+  load?: Step[] | "error" | "gone";
   /** Steps by the user's part of the prompt (what follows the first blank line). */
   prompts: Record<string, Step[]>;
 }
@@ -76,6 +83,11 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
   const waiting: { event: string; go: () => void }[] = [];
   const said = new Set<string>();
   const running = new Map<string, { id: Message["id"]; canceled: boolean; deaf?: true }>();
+  let model = side ? undefined : script.models?.offered[0];
+  let mode = "default";
+  const config = (): object => (model === undefined ? {} : { configOptions: [{ id: "model", currentValue: model, options: script.models!.offered.map((value) => ({ value, name: value })) }] });
+  const modes = (): object => (side || !script.modes ? {} : { modes: { availableModes: script.modes.offered.map((id) => ({ id, name: id })), currentModeId: mode } });
+  const commands = (sessionId: string): void => { if (!side && script.commands) put(update(sessionId, { sessionUpdate: "available_commands_update", availableCommands: script.commands })); };
   let sessions = 0;
   let asks = 0;
   const next = (event: string): Promise<void> => { const { promise, resolve } = Promise.withResolvers<void>(); waiting.push({ event, go: resolve }); return promise; };
@@ -116,6 +128,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
     } else if ("deaf" in s) { const r = running.get(sid); if (r) r.deaf = true; }
     else if ("update" in s) put(update(sid, s.update));
     else if ("exit" in s) process.exit(s.exit);
+    else if ("warn" in s) process.stderr.write(s.part ? s.warn : s.warn + "\n");
     else if ("error" in s) { const r = running.get(sid); if (r && !r.canceled) put(line({ id: r.id, error: { code: -32603, message: s.error } })); return "end"; }
     else if ("hang" in s) { await next("never"); }
   }
@@ -137,17 +150,33 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         if (agent.new === "no_id") { ok({}); return; }
         sessions++;
         reportStarted(`s${sessions}`);
-        ok({ [agent.new === "as_id" ? "id" : "sessionId"]: `s${sessions}` });
+        mode = "default";
+        ok({ [agent.new === "as_id" ? "id" : "sessionId"]: `s${sessions}`, ...config(), ...modes() });
+        commands(`s${sessions}`);
+        return;
+      case "session/set_mode":
+        if (script.modes?.refuse?.includes(String(msg.params?.modeId))) { put(line({ id: msg.id, error: { code: -32603, message: "Unsupported ACP mode" } })); return; }
+        mode = String(msg.params?.modeId);
+        ok({});
         return;
       case "session/set_config_option":
         if (agent.settle_model === "hang") return;
-        if (agent.refuse?.includes(String(msg.params?.value))) { put(line({ id: msg.id, error: { code: -32603, message: "Unknown ACP model" } })); return; }
-        ok({});
+        if ((side ? agent.refuse : script.models?.refuse)?.includes(String(msg.params?.value))) { put(line({ id: msg.id, error: { code: -32603, message: "Unknown ACP model" } })); return; }
+        if (model !== undefined) model = String(msg.params?.value);
+        ok(config());
+        return;
+      case "session/resume":
+        if (script.load === "gone") { put(line({ id: msg.id, error: { code: -32603, message: `Session not found: ${sid}` } })); return; }
+        reportStarted(sid);
+        ok(script.modes ? { ...config(), ...modes() } : {});
         return;
       case "session/load":
+        if (script.load === "gone") { put(line({ id: msg.id, error: { code: -32603, message: `Session not found: ${sid}` } })); return; }
         if (script.load === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no such session" } })); return; }
+        reportStarted(sid);
         for (const s of script.load ?? []) await step(s, sid);
-        ok({});
+        ok(script.modes ? { ...config(), ...modes() } : {});
+        commands(sid);
         return;
       case "session/cancel": {
         const r = running.get(sid);
