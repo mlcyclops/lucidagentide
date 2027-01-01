@@ -32,6 +32,17 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 
 Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `harness/export/safe_export.ts` | `ecb9398635543e409e23bacf717831e33f5b33c5` | `205fee12fc` |
+| `harness/memory/promotion_gate.ts` | `e297696e1a6631f001d615977cf04829494bd3f5` | `205fee12fc` |
+| `harness/security/trust_propagation.ts` | `07868e8dc58a7e23d0ed6a81f2d5bb9b5322e326` | `205fee12fc` |
+
 ## Naming and types
 
 TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; string unions are enums with `as_str()` and `FromStr`. Inline unions got names: `AccountKind`, `IncidentProcessAction`, `IncidentLog`, `SwitchTarget`, `ActiveRow`, `KeepIdentity`, `MxcView`, `SkippedEntry`. TS `number` is `f64` except incident times and pids (`i64`) and the whitelist `version` (`u32`). Defaulted TS parameters (`Date.now`, `Math.random`, `homedir()`, env) are explicit, except `HomeArg` homes in incident_store (None means the OS home). `unknown` inputs become `&str`/`Option<&str>`, or `json::Value` for the sanitizers.
