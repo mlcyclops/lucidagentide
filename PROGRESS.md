@@ -7440,3 +7440,7 @@ next: the Windows run and pull request of the share groups; then the three route
 shipped: share-engine: a Rust share stays responsive under a loud relay, keeps guests over a reconnect, ends with a reason when its relay is gone, and the join panel says when it is dialing again.
 stubbed: no Windows or macOS run; no demo_*.mjs or box audit for the join panel notice; redial screenshots in the dark theme at one size only.
 next: pull request of the share groups with the UX review; then the three routes left in sharing.
+
+**P-FLEET-RS.12** Shipped: review fixes of the controller group in Rust (remote asks classified as sent, records and lanes kept over a change of owner, revoke and take-over races, limits, unwritable log), batch merged, live test reads the stored records.
+Stubbed: held lanes in the Rust fleet still run from the install folder and their records name no runtime copy; the group `controller` stays with TypeScript in the owner table.
+Next: full checks and `bun tools/live_tests.ts` at the branch head, then the round 10 report and RevControl's second look.
