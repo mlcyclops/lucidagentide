@@ -227,6 +227,13 @@ impl OwnerSwitch {
         (switch, served)
     }
 
+    /// The owners that count when none have worked: `table` and not the one this program was built with.
+    #[must_use]
+    pub fn falling_back_to(mut self, table: OwnerTable) -> Self {
+        self.builtin = table;
+        self
+    }
+
     /// The guards that the requests of this program's groups take, which this switch waits for.
     pub fn guards(&self) -> Guards {
         self.guards.clone()

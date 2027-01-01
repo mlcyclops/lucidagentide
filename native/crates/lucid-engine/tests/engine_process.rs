@@ -900,7 +900,41 @@ async fn an_app_is_told_when_the_first_start_fails() {
         log.contains("cannot start: it ended with") && log.contains('3'),
         "{log}"
     );
-    assert_eq!(log.matches("the TypeScript engine starts").count(), 1);
+    assert_eq!(
+        log.matches("the TypeScript engine starts").count(),
+        1,
+        "{log}"
+    );
+}
+
+/// The TypeScript engine has the chat where no agent would start, and keeps it when that engine fails.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_chat_that_would_not_start_here_does_not_come_back_with_a_failure() {
+    let data = Folder::new();
+    let bin = data.0.join("bin");
+    std::fs::create_dir_all(&bin).expect("a folder");
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let bun = std::env::split_paths(&path).map(|dir| dir.join("bun"));
+    let bun = bun.into_iter().find(|bun| bun.is_file()).expect("bun");
+    std::os::unix::fs::symlink(bun, bin.join("bun")).expect("a link");
+    // A sandbox program in the home folder, where anybody's program could have put it.
+    std::os::unix::fs::symlink("/bin/true", bin.join("bwrap")).expect("a link");
+    let (home, bin) = (data.0.to_str(), bin.to_str());
+    let env = [
+        ("TEST_FAIL", "1"),
+        ("HOME", home.expect("UTF-8")),
+        ("PATH", bin.expect("UTF-8")),
+    ];
+    let owners = data.0.join("owners.json");
+    std::fs::write(&owners, r#"{ "chat": "rust" }"#).expect("a file");
+    let args = ["--owners", owners.to_str().expect("UTF-8")];
+    let mut program = Program::start_told_with(&data.0, LINE, &env, &args);
+    let (code, log) = gives_up(&mut program).await;
+    assert_eq!(code, Some(1), "{log}");
+    let count = |line: &str| log.matches(line).count();
+    assert_eq!(count("the TypeScript engine keeps the chat"), 1, "{log}");
+    assert_eq!(count("the TypeScript engine starts"), 1, "{log}");
 }
 
 /// Two front doors on one data folder and two ports, as two LUCIDs are: each has an engine and files of its own, and

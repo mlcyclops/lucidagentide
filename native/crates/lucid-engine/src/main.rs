@@ -33,7 +33,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
@@ -164,18 +164,25 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
 /// `table`, in which the TypeScript engine keeps the chat when this program would start no agent on this computer: it
 /// runs no sandbox program that somebody else could have put there.
 fn with_a_chat_that_starts(table: OwnerTable) -> OwnerTable {
+    static REFUSED: OnceLock<bool> = OnceLock::new();
     if !table.is_ours("chat") {
         return table;
     }
     let home = std::env::home_dir().unwrap_or_default();
     let home = home.to_string_lossy();
     // The workspace is not known yet. A start looks again, with it.
-    let Err(why) = can_start(&home, &home) else {
+    let refused = REFUSED.get_or_init(|| {
+        let why = can_start(&home, &home).err();
+        if let Some(why) = &why {
+            log(format_args!(
+                "the TypeScript engine keeps the chat, which would not start here: {why}"
+            ));
+        }
+        why.is_some()
+    });
+    if !refused {
         return table;
-    };
-    log(format_args!(
-        "the TypeScript engine keeps the chat, which would not start here: {why}"
-    ));
+    }
     table
         .with_owners(r#"{ "chat": "typescript" }"#)
         .unwrap_or(table)
@@ -247,6 +254,8 @@ fn owner_switch(
     wanted: watch::Receiver<OwnerTable>,
 ) -> (OwnerSwitch, watch::Receiver<OwnerTable>) {
     let (switch, served) = OwnerSwitch::new(folder, wanted.clone());
+    // Without a chat that would not start here, which an engine that fails does not change.
+    let switch = switch.falling_back_to(with_a_chat_that_starts(OwnerTable::embedded()));
     match target {
         Target::Attach(_) => (switch, wanted),
         Target::Start(..) => (switch, served),
