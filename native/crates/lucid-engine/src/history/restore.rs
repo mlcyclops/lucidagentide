@@ -31,7 +31,7 @@ pub(super) enum Restored {
 /// Moves `from` to `to` without ever replacing a file at `to`. A rename would replace one that was made since we
 /// looked; a hard link does not, and where there are none an exclusive copy does not either. The old name goes only
 /// after the new one exists.
-fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     if let Err(e) = fs::hard_link(from, to) {
         if e.kind() == io::ErrorKind::AlreadyExists {
             return Err(e);
@@ -58,7 +58,7 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
         .inspect_err(|_| drop(fs::remove_file(to)))
 }
 
-fn refusal(e: &io::Error) -> String {
+pub(super) fn refusal(e: &io::Error) -> String {
     match e.kind() {
         io::ErrorKind::AlreadyExists => {
             "a session file with that name is already there; nothing was moved".to_owned()

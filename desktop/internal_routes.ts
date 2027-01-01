@@ -11,6 +11,7 @@ import { COMMAND_MODES, COMMAND_NAME_RE, type CommandMode } from "../harness/com
 import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts";
 import { slashCommandCreateDraft } from "../harness/commands/handoff.ts";
 import { ATTACH_LIMITS } from "./attach_kinds.ts";
+import type { PluginMcpServer } from "./plugins/mcp.ts";
 import type { PdfTextReply } from "./attachments.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
@@ -48,8 +49,11 @@ export const CHAT_FOLDER_GRANTED = "/internal/chat/folder-granted";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
+export const HISTORY_HELD = "/internal/history/held";
+export const PLUGIN_STATE = "/internal/plugins/state";
 export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
+export const LANE_CHANNEL = "/internal/lanes/channel";
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
@@ -76,6 +80,9 @@ export type ChatAsk = { refused: string } | { text: string; shown: string; note:
 export interface InternalCalls {
   token: string;
   restartAgent(): void;
+  /** A lane of the Rust engine: accept `key` for the calls it signs, or with `drop` refuse it again. False: the key
+   *  is not taken. */
+  laneChannel(laneId: string, key: string, drop: boolean): boolean;
   /** The Rust engine switched the workspace: restart the agent in it and tell the guests of a shared session. */
   workspaceChanged(): void;
   /** Read the stored keys again: new ones are set, ones that are gone are removed. */
@@ -123,6 +130,11 @@ export interface InternalCalls {
   isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
   liveSessions(): InternalLive;
+  /** Which sessions are held and by which agent `id` is. With `release`, the main chat, if it holds `id` and no
+   *  agent does, opens a new session first. */
+  heldSessions(id: string, release: boolean): Promise<InternalHeld>;
+  /** The MCP servers of the plugins the Rust engine runs. */
+  pluginState(state: PluginState): Promise<unknown>;
   /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
   sessionSteps(sessionId: string, userTotal: number): unknown[];
   /** The text of an attached PDF: there is no PDF reader outside this engine. */
@@ -131,6 +143,8 @@ export interface InternalCalls {
    *  `signal` aborts it: the caller closed the connection. */
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
 }
+export interface InternalHeld { holder: string | null; own: string[]; elsewhere: string[]; spokes: string[] }
+export interface PluginState { mcp: PluginMcpServer[] }
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
 const bad = (error: string): Response => Response.json({ ok: false, error }, { status: 400 });
@@ -272,6 +286,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;
     case CURRENT_SESSION: run = () => done(calls.currentSession()); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
+    case LANE_CHANNEL: run = ({ laneId, key, drop }) => typeof laneId === "string" && typeof key === "string" && typeof drop === "boolean"
+      ? calls.laneChannel(laneId, key, drop) ? done({}) : bad("not a lane key") : bad("not a lane key"); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
     case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
@@ -296,6 +312,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_FOLDER_GRANTED: run = (body) => folderGranted(calls, body); break;
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
+    case HISTORY_HELD: run = async ({ id, release }) => (typeof id === "string" ? done(await calls.heldSessions(id, release === true)) : bad("no session")); break;
+    case PLUGIN_STATE: run = async ({ mcp }) => (Array.isArray(mcp) ? done(await calls.pluginState({ mcp: mcp as PluginMcpServer[] })) : bad("no servers")); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;
   }
@@ -304,7 +322,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF ? TURN_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

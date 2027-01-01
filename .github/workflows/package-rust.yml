@@ -7,14 +7,16 @@ name: Package the Rust app
 # signed only from a branch package/sign-<name>, and only when the Azure secrets are there; else they are unsigned,
 # and the run says so.
 #
-# Each system builds twice: the preview (runs beside the released app) and the release (takes its place, with
-# latest*.yml for the updater). Nothing is published.
+# Each system builds the release (takes the released app's place, with latest*.yml for the updater). macOS and Linux
+# also build the preview (runs beside the released app) and start it; Windows, which all later jobs wait for, does so
+# only from package/sign*, package/release* or package/preview*. Nothing is published.
 #
 # All three are built on our own runners. Linux is built against Ubuntu 22.04's libraries, so the packages need
 # glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). macOS is built on our ARM runner; there is no Intel build. The Mac
 # and Windows machines stay between runs, so the last step deletes the build there. The installers are tried on our own
 # runners too: each Linux job has a fresh container (the rpm in an unpacked Fedora by chroot, as a runner can run no
-# container of its own); the Windows test installs for real, one at a time, and removes everything before and after.
+# container of its own); the Windows test installs for real, in two jobs on two machines (a runner is a machine of its
+# own and takes one job at a time), and removes everything before and after.
 
 on:
   push:
@@ -38,6 +40,7 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ (startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release')) && '1' || '16' }}
   # The last release of the Electron app, which the installers have to replace.
   ELECTRON_RELEASED: "2.8.4"
+  PREVIEW: ${{ startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release') || startsWith(github.ref_name, 'package/preview') }}
 
 jobs:
   package:
@@ -90,6 +93,7 @@ jobs:
       # Checks on the way that the package takes only the omp of the lock file that the gate probe has passed, that the
       # built app uses its own Bun, omp and Python, and that it refuses without one of them.
       - name: Build the preview
+        if: runner.os != 'Windows' || env.PREVIEW == 'true'
         shell: bash
         working-directory: native
         run: |
@@ -97,6 +101,7 @@ jobs:
           cargo xtask package ${{ matrix.system }} | tee package.log
           { echo "### ${{ matrix.system }}, preview"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Start it, wait for its engine, and run its lucid
+        if: runner.os != 'Windows' || env.PREVIEW == 'true'
         shell: bash
         # Windows: in the job's own temp folder. Our runners stay between jobs, and what one of them left on the
         # user's temp folder (a sandbox's right to change it) makes `lucid` refuse a package there.
@@ -104,6 +109,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then export TMPDIR; TMPDIR=$(cygpath -u "$RUNNER_TEMP"); fi
           tools/package_start.sh native/target/package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os != 'Windows' || env.PREVIEW == 'true'
         with:
           name: lucid-agent-rust-${{ matrix.system }}
           path: native/target/package/LucidAgent-rust-*
@@ -114,6 +120,9 @@ jobs:
       - name: Build the release
         shell: bash
         working-directory: native
+        # Windows: the installers made here are thrown away (the signing job packs the real ones), so pack them fast.
+        env:
+          LUCID_PACK_FAST: "1"
         run: |
           set -o pipefail
           cargo xtask package ${{ matrix.system }} --release | tee release.log
@@ -191,12 +200,15 @@ jobs:
     runs-on: [self-hosted, windows, r630-win]
     environment: signing
     timeout-minutes: 45
+    # A trial run's installers are only tried, never shipped: a fast compression. Release and signing runs keep the
+    # full one.
+    env:
+      PS: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+      LUCID_PACK_FAST: ${{ !(startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release')) && '1' || '' }}
     defaults:
       run:
         shell: bash
         working-directory: sign
-    env:
-      PS: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
     steps:
       - name: an empty folder for this run
         working-directory: .
@@ -279,16 +291,20 @@ jobs:
         run: rm -rf sign "$TOOLS"
 
   installers-windows:
-    name: try the Windows installers
+    name: try the Windows installers (${{ matrix.groups }})
     needs: [package, sign-windows]
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, windows, r630-win]
     # Each of its Setup runs unpacks the whole app; each case has a limit of its own.
-    timeout-minutes: 150
-    # It installs for real on a machine that stays: one such test at a time.
-    concurrency:
-      group: package-rust-windows-install
-      cancel-in-progress: false
+    timeout-minutes: 90
+    # It installs for real, on a runner that takes one job at a time. The two jobs together run every group of
+    # test_installers.ps1 (native/packaging/windows/groups.test.ts).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { groups: update, only: "update" }
+          - { groups: others, only: "picked,disk,back,over-msi,msi" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -302,7 +318,7 @@ jobs:
         run: ./native/packaging/windows/test_remove.ps1
       - name: Install, update, uninstall
         shell: powershell
-        run: ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED
+        run: ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED -Only ${{ matrix.only }}
       - name: Remove everything the test installed
         if: always()
         shell: powershell

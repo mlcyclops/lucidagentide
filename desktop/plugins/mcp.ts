@@ -25,6 +25,14 @@ export function setPluginMcp(id: string, server: PluginMcpServer): void { regist
 /** Remove one plugin's server. Returns whether anything was registered (so callers respawn only on change). */
 export function removePluginMcp(id: string): boolean { return registered.delete(id); }
 
+/** Take the whole set from the Rust engine, which runs the plugins then. Returns whether it changed. */
+export function replacePluginMcp(servers: readonly PluginMcpServer[]): boolean {
+  const before = JSON.stringify(pluginMcpServers());
+  registered.clear();
+  for (const s of servers) registered.set(s.name, s);
+  return before !== JSON.stringify(pluginMcpServers());
+}
+
 /** The entries for session/new.mcpServers, in a stable (id) order. */
 export function pluginMcpServers(): PluginMcpServer[] {
   return [...registered.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, s]) => s);

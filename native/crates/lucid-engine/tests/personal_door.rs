@@ -193,6 +193,20 @@ impl Front {
         });
         let guards = Guards::default();
         personal.start(served.clone(), guards.clone());
+        // The scanner may still be starting on a loaded host, and what it has not answered for counts as blocked.
+        let scanning = Arc::clone(&personal);
+        tokio::task::spawn_blocking(move || {
+            let until = std::time::Instant::now() + Duration::from_mins(2);
+            while !scanning.scanner_answers() {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "the scanner does not answer"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+        .await
+        .expect("the scanner answers");
         let door = FrontDoor::new(addr.port(), watched, served, Limits::default())
             .with_internal(calls)
             .with_locals(UI.to_owned(), vec![Arc::<Personal>::clone(&personal)])

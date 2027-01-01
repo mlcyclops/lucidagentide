@@ -24,9 +24,9 @@ export function withRetry<T>(op: () => T): T {
   }
 }
 
-/** Write `data` to `path` atomically (temp + fsync + rename). Returns the written file's stat. `rename`
- *  is injectable so the settings store's test seam can refuse it on cue. */
-export function writeAtomic(path: string, data: string | Uint8Array, rename: (from: string, to: string) => void = renameSync): { mtimeMs: number; size: number } {
+/** Write `data` to `path` atomically (temp + fsync + rename). Returns the written file's stat. `rename` and
+ *  `sync` are injectable for the settings store's test seam. */
+export function writeAtomic(path: string, data: string | Uint8Array, rename: (from: string, to: string) => void = renameSync, sync: (fd: number) => void = fsyncSync): { mtimeMs: number; size: number } {
   const tmp = `${path}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`;
   try {
     const fd = openSync(tmp, "w", 0o600);
@@ -34,7 +34,7 @@ export function writeAtomic(path: string, data: string | Uint8Array, rename: (fr
     try {
       writeFileSync(fd, data);
       try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }
-      fsyncSync(fd);
+      sync(fd);
       st = fstatSync(fd); // rename keeps mtime + size, so this keys a memo for the final file
     } finally { closeSync(fd); }
     withRetry(() => rename(tmp, path));

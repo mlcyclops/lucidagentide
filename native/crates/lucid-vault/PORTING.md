@@ -27,7 +27,6 @@ commit in the last column, the one that brought the port in.
 | `harness/personal/protectors.ts` | `5e8b3fb4ecaaf5e12ef9da118b7a7031e9a74261` | `205fee12fc` |
 | `harness/personal/recall.ts` | `52f4bdb52b37d850d4b1de29598d7c87c9b97625` | `205fee12fc` |
 | `harness/personal/store.ts` | `b4a94add4df69cc1e60a77c902f5ccb742a84561` | `b3ca8f3390` |
-| `harness/personal/unzip.ts` | `280f3133c58462a1ab8912c60bf99c9e94c7cea6` | `205fee12fc` |
 
 ## Dependencies
 
@@ -61,7 +60,7 @@ Port of the store core of `harness/personal/{store,protectors,crypto}.ts`: same 
 
 ## The personal import and export (`personal::{unzip,adapters,importer,export}`)
 
-Port of `harness/personal/{unzip,import_adapters,importer}.ts`, `harness/export/vault_export.ts`, the CUI archive and audit line of `desktop/personal.ts` and its import estimate: bytes or a graph in, a result out. Cases in `tests/personal_port.rs`, the same input through the TypeScript in `tests/personal_port_bun.rs`.
+Port of `harness/personal/{import_adapters,importer}.ts` (the unzip they read with is `lucid_base::unzip`), `harness/export/vault_export.ts`, the CUI archive and audit line of `desktop/personal.ts` and its import estimate: bytes or a graph in, a result out. Cases in `tests/personal_port.rs`, the same input through the TypeScript in `tests/personal_port_bun.rs`.
 
 - An import is two calls, `gather` (scanner and model, no lock) and `ImportRun::remember` (graph). The caller runs `ops::check_scope` before `gather`.
 - The routes keep what touches the user's folders: confinement to the home folder, writing the files, appending the audit line.

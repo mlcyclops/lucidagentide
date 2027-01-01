@@ -161,6 +161,30 @@ fn each_kind_of_session_names_its_parts_and_settings() {
     }
     assert!(asked(&launch).0.contains(",codegraph_extension,"));
 
+    // A lane has the chat's gates and rules, and the parts `LANE_SESSION` of the TypeScript launcher names.
+    launch.models = Models::Free;
+    launch.session = Session::Lane {
+        instructions: "--help is no option here".into(),
+        secrets: BTreeMap::new(),
+    };
+    let (parts, config, last) = asked(&launch);
+    assert_eq!(config, with(&rules, &["native_session.yml"]));
+    assert_eq!(last, "--append-system-prompt=--help is no option here");
+    let mut named: Vec<&str> = parts.split(',').map(|p| p.trim_end_matches('!')).collect();
+    named.sort_unstable();
+    let script = "import { LANE_SESSION as k } from './harness/launcher/omp_start.ts'; \
+                  console.log([...new Set(['security_extension', ...k.protects, ...k.convenience])].sort().join(','))";
+    let theirs = std::process::Command::new(omp::bun())
+        .args(["-e", script])
+        .current_dir(repo())
+        .output()
+        .expect("bun runs");
+    assert_eq!(
+        named.join(","),
+        String::from_utf8_lossy(&theirs.stdout).trim()
+    );
+
+    launch.models = managed();
     launch.session = Session::ShortAnswer;
     let (parts, config, last) = asked(&launch);
     assert_eq!(

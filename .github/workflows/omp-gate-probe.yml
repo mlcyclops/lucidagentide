@@ -19,9 +19,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  need:
+    name: needed?
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    outputs:
+      gate: ${{ steps.need.outputs.gate }}
+      omp_start: ${{ steps.need.outputs.omp_start }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          # What `cargo xtask needed` builds from: xtask, and the version lucid-base takes from desktop/.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /native/
+            /desktop/version.ts
+      - uses: ./.github/actions/needed
+        id: need
+
   probe:
     name: Gate sees every tool call (Linux)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: need
+    # Skipped, which counts as green, only if no changed file can change its result; if `need` failed, it runs.
+    if: ${{ !cancelled() && needs.need.result != 'skipped' && needs.need.outputs.gate != 'false' }}
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 15
     steps:
@@ -39,7 +63,9 @@ jobs:
 
   start:
     name: The Rust engine starts omp (Linux)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: need
+    # Skipped, which counts as green, only if no changed file can change its result; if `need` failed, it runs.
+    if: ${{ !cancelled() && needs.need.result != 'skipped' && needs.need.outputs.omp_start != 'false' }}
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 40
     steps:

@@ -153,6 +153,17 @@ describe("the engine side", () => {
     expect(channels.knows("lane-c", key)).toBe(false);
   });
 
+  test("the Rust engine's key for a lane is taken, and taken back only while it is still the lane's", () => {
+    const channels = new LaneChannels(), first = mintChannelKey(), second = mintChannelKey();
+    expect(channels.mirrored("lane-a", "not a key", false)).toBe(false);
+    expect(channels.mirrored("lane-a", first, false)).toBe(true);
+    expect(channels.mirrored("lane-a", second, false)).toBe(true);
+    expect(channels.mirrored("lane-a", first, true)).toBe(true); // late: the lane has a newer key
+    expect(channels.knows("lane-a", second)).toBe(true);
+    expect(channels.mirrored("lane-a", second, true)).toBe(true);
+    expect(channels.knows("lane-a", second)).toBe(false);
+  });
+
   test("only a reply to an authenticated channel request is signed; the UI's replies pass through untouched", async () => {
     const channels = new LaneChannels();
     channels.register("lane-a", mintChannelKey());

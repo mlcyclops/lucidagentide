@@ -54,7 +54,9 @@ pub use question::{Argument, Choice, Command, Folder, Meaning, Question, Site};
 pub use rule::{CONFINED, NOBODY, Network, Policy, Rules, WebRule, WebTarget};
 pub use text::Text;
 
-use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
+use crate::turn_pending::{
+    OpenCalls, PendingView, pending_snapshot, settle_tool_call, track_tool_call,
+};
 use crate::util::{js_string, slice_utf16};
 use asked::{Announced, Asked};
 use inbox::{Inbox, Item};
@@ -1217,17 +1219,19 @@ impl Turns {
     }
 
     fn slow(&self, waited: Duration) -> TurnEvent {
-        let live = locked(&self.inner.live);
-        let pending = live.as_ref().map(|live| {
-            pending_snapshot(&live.calls, live.now(), PENDING_SHOWN)
-                .into_iter()
-                .map(|p| p.label)
-                .collect()
-        });
         TurnEvent::Slow {
             waited,
-            pending: pending.unwrap_or_default(),
+            pending: self.open_calls().into_iter().map(|p| p.label).collect(),
         }
+    }
+
+    /// The calls the turn waits for, the longest running first.
+    #[must_use]
+    pub fn open_calls(&self) -> Vec<PendingView> {
+        let live = locked(&self.inner.live);
+        live.as_ref()
+            .map(|live| pending_snapshot(&live.calls, live.now(), PENDING_SHOWN))
+            .unwrap_or_default()
     }
 
     /// The questions that wait, for a window that comes later or wants the rest of a text that is

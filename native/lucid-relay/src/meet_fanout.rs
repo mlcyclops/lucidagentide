@@ -1050,9 +1050,12 @@ mod tests {
         let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
         let sa = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
         let after = h.st.lock().seq_now(&sa);
+        // Far longer than the burst takes on a busy machine: a poll that gives up by itself answers with no ring.
+        const WAIT: f64 = 600.0;
+        let began = pj::mono();
         let poll = {
             let (h, ann, sa) = (h.clone(), ann.clone(), sa.clone());
-            std::thread::spawn(move || h.inbox(&sa, &ann, after, 20.0).unwrap())
+            std::thread::spawn(move || h.inbox(&sa, &ann, after, WAIT).unwrap())
         };
         parked(&h, &sa);
         let start = h.st.lock().plog.end();
@@ -1067,16 +1070,19 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(100));
         assert!(!poll.is_finished(), "no sign-in woke the poll");
-        h.st.lock().presence_ring(pj::mono());
+        let rung = pj::mono();
+        h.st.lock().presence_ring(rung);
         let got = poll.join().unwrap();
+        assert!(pj::mono() - began < WAIT, "the ring woke it, not the end of its wait");
         let events = got["events"].as_array().unwrap();
         assert_eq!(events.len(), 200);
         for (i, e) in events.iter().enumerate() {
             assert_eq!((&e["type"], &e["principal"], &e["seq"]), (&json!("presence"), &json!(format!("p{i:04}@x")), &json!(after + 1 + i as i64)));
         }
-        // its next presence answer is not due yet: a ring now leaves the next poll waiting
+        // its next presence answer is due a whole wait after this one, not at once: until then a ring leaves the next
+        // poll waiting (compared with the ring, as a busy machine can be past that moment by now)
         let st = h.st.lock();
-        assert!(st.sessions[&sa].probe().presence_due > pj::mono());
+        assert!(st.sessions[&sa].probe().presence_due >= rung + PRESENCE_EVERY_MIN);
         assert!(st.mailboxes.presence_every() >= PRESENCE_EVERY_MIN);
     }
 

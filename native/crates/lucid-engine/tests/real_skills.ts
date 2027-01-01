@@ -132,7 +132,7 @@ await L.run(async () => {
   const held = security.data.live.quarantined.map((b) => b.tool);
   check("the Security panel has the front door's refusals", security.by === "typescript" && held.includes("skill_import") && held.includes("skill_registry_install"), held);
   const activated = await reply<{ recorded: boolean }>("/api/skill/activated", "POST", { command: "/seed", name: "seed", source: "project" });
-  check("an activation is recorded by the engine", activated.by === "typescript" && readFileSync(events, "utf8").includes("skill_activated"), activated);
+  check("an activation is recorded", activated.by === "rust" && readFileSync(events, "utf8").includes("skill_activated"), activated);
   const leftOut = await reply<unknown>("/api/left-out");
   check("/api/left-out answers", leftOut.by === "typescript", leftOut);
   const written = state();

@@ -447,6 +447,16 @@ pub(crate) enum EndNow {
     NoAnswer,
 }
 
+/// The key a lane signs its calls with.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LaneKey<'a> {
+    pub(crate) lane_id: &'a str,
+    pub(crate) key: &'a str,
+    /// Refuse it again. A key the lane got since stays.
+    pub(crate) drop: bool,
+}
+
 /// The way to the engine's internal calls.
 #[derive(Clone)]
 pub struct InternalCalls {
@@ -1175,6 +1185,43 @@ impl InternalCalls {
         live.ok_or_else(no_data)
     }
 
+    /// Which sessions are held, and by which agent `id` is. With `release`, the main chat, if it holds `id` and no
+    /// agent does, opens a new session first, which can take as long as starting an agent.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn held_sessions(&self, id: &str, release: Release) -> Result<Held, CallError> {
+        let asked = AskHeld {
+            id,
+            release: release == Release::Main,
+        };
+        let answer = self.ask(
+            "/internal/history/held",
+            &asked,
+            Some(FILES_WAIT),
+            SKILLS_MAX,
+        );
+        taken(answer.await?)?.ok_or_else(no_data)
+    }
+
+    /// Tells the engine what of the running plugins it needs: their MCP servers, and where the remote-agents hub
+    /// takes its calls. With `panel`, the answer is where that hub's panel opens.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn plugin_state(
+        &self,
+        state: &serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, CallError> {
+        let answer = self.ask(
+            "/internal/plugins/state",
+            state,
+            Some(FILES_WAIT),
+            ANSWER_MAX,
+        );
+        taken(answer.await?)
+    }
+
     /// The activity recorded beside a session, after the recorder of the chat counts on from `user_total`, the user
     /// messages of its transcript.
     ///
@@ -1299,6 +1346,21 @@ impl InternalCalls {
                 error.unwrap_or_else(|| "no reason given".to_owned()),
             )),
         }
+    }
+
+    /// Has the engine accept, or refuse again, the calls that a lane of this program signs.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub(crate) async fn lane_channel(&self, key: &LaneKey<'_>) -> Result<(), CallError> {
+        self.done("/internal/lanes/channel", key).await
+    }
+
+    /// Changes each time the engine goes or comes back.
+    pub(crate) fn engine_starts(&self) -> watch::Receiver<EngineState> {
+        let mut starts = self.engine.clone();
+        starts.mark_unchanged();
+        starts
     }
 
     /// Marks a request that is passed on to the engine as one of this program, whatever it carried before. The engine
@@ -1542,6 +1604,36 @@ fn no_data() -> CallError {
 fn encoded(body: &impl Serialize) -> Result<Bytes, CallError> {
     let body = serde_json::to_vec(body).map_err(|e| CallError::NotSent(e.to_string()))?;
     Ok(body.into())
+}
+
+/// What the main chat lets go of before it says which sessions are held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "one of two")]
+pub enum Release {
+    /// Nothing.
+    Nothing,
+    /// The named session, if it is the one it has open, by opening a new one.
+    Main,
+}
+
+#[derive(Serialize)]
+struct AskHeld<'a> {
+    id: &'a str,
+    release: bool,
+}
+
+/// The sessions that must stay where they are.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Held {
+    /// The name of the agent that runs the session asked about.
+    pub holder: Option<String>,
+    /// What this app's main chat and agents hold.
+    pub own: Vec<String>,
+    /// What other LUCID windows hold.
+    pub elsewhere: Vec<String>,
+    /// Every session an agent ran.
+    pub spokes: Vec<String>,
 }
 
 /// The data of an answer that says yes.

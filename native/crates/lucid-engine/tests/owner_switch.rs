@@ -167,13 +167,15 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 #[cfg(unix)]
 const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
     r#"{ "incidents": "rust", "usage": "rust", "knowledge": "rust" }"#;
 const ROUNDS: usize = 15;
+/// What the log says of a change that is put off while a request, or work of the front door itself, is not over.
+const AT_WORK: &str = "a request to LUCID is still at work";
 
 async fn write(addr: SocketAddr, id: usize) -> (u16, String) {
     let id = format!("\"{id}\"");
@@ -483,7 +485,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -1534,17 +1536,69 @@ async fn the_deletion_of_old_incidents_ends_before_the_group_goes() {
         RECORD_WITHOUT_THE_GROUP,
         &json!({ "dir": dir, "count": count }),
     );
-    assert_eq!(list_incidents(Some(&dir)).len(), count);
-    // The deletion waits for it, for 2 s.
+    let recorded = list_incidents(Some(&dir));
+    assert_eq!(recorded.len(), count);
+    // The deletion reads them all first: one that is a pipe holds it for as long as this test likes.
+    #[cfg(unix)]
+    let (record, text) = {
+        let record = dir.join(format!("{}.json", recorded[0].id));
+        let text = std::fs::read(&record).expect("there");
+        std::fs::remove_file(&record).expect("it is ours");
+        let made = std::process::Command::new("mkfifo").arg(&record).status();
+        assert!(made.expect("mkfifo runs").success());
+        (record, text)
+    };
+    // Windows has none: there the deletion is held at the lock of the folder, for which it waits 2 s.
+    #[cfg(windows)]
     let writing = held(&dir, "incidents-write");
     let owners = r#"{ "incidents": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
-    front.up(1).await;
+    // The pipe opens for writing once the deletion reads it. A thread of its own, which nothing waits for.
+    #[cfg(unix)]
+    let writer = {
+        let (opened, writer) = oneshot::channel();
+        let pipe = record.clone();
+        std::thread::spawn(move || opened.send(std::fs::File::options().write(true).open(pipe)));
+        let writer = soon("the deletion", writer).await.expect("opened");
+        front.up(1).await;
+        writer.expect("a writer")
+    };
+    // The 2 s run from the start of the deletion, so the engine is not waited for.
+    #[cfg(windows)]
+    front
+        .until("the groups", |log| {
+            log.contains("the TypeScript engine starts")
+        })
+        .await;
     front.give("a", INCIDENTS_BACK).await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    front
+        .until("the change to wait", |log| log.contains(AT_WORK))
+        .await;
     assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        // A file again before the deletion goes on, for whoever reads it next.
+        std::fs::remove_file(&record).expect("it is ours");
+        std::fs::write(&record, &text).expect("written");
+        let mut writer = writer;
+        writer.write_all(&text).expect("read");
+    }
+    #[cfg(windows)]
     drop(writing);
-    front.up(2).await;
+    // A report deletes nothing, so what is gone now was deleted by the front door when it got the group.
+    soon("the group to go", async {
+        loop {
+            let request = read(&front, "/api/incidents/report?id=none");
+            let (_, _, body) = connect_when_up(front.addr).await.ask(request).await;
+            let body: Value = serde_json::from_slice(&body).expect("JSON");
+            if body["by"] == "typescript" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
     assert_eq!(list_incidents(Some(&dir)).len(), INCIDENT_KEEP);
     front.stop().await;
 }
@@ -1759,6 +1813,23 @@ const COUNT: &str = "/api/code-activity?count=1";
 /// Gives the folder of that `git`.
 #[cfg(unix)]
 fn slow_git(data: &Path, seconds: u32) -> PathBuf {
+    git_that(data, &format!("sleep {seconds}"))
+}
+
+/// [`slow_git`] that goes on while the file `git-hold` of `data` is there, and makes `git-ran` once it is asked.
+#[cfg(unix)]
+fn held_git(data: &Path) -> PathBuf {
+    let (ran, hold) = (data.join("git-ran"), data.join("git-hold"));
+    std::fs::write(&hold, "").expect("written");
+    let (ran, hold) = (ran.display(), hold.display());
+    git_that(
+        data,
+        &format!(": > '{ran}'\nwhile [ -e '{hold}' ]; do sleep 0.05; done"),
+    )
+}
+
+#[cfg(unix)]
+fn git_that(data: &Path, does: &str) -> PathBuf {
     // Only a repository under the home folder is counted.
     let (repo, bin) = (data.join("home/repo"), data.join("bin"));
     let sessions = data.join("home/.omp/agent/sessions/w");
@@ -1768,7 +1839,7 @@ fn slow_git(data: &Path, seconds: u32) -> PathBuf {
     let session = json!({ "type": "session", "cwd": repo });
     std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
     let git = bin.join("git");
-    exec_file::executable(&git, format!("#!/bin/sh\nsleep {seconds}\nexit 1\n"));
+    exec_file::executable(&git, format!("#!/bin/sh\n{does}\nexit 1\n"));
     bin
 }
 
@@ -1922,7 +1993,8 @@ async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
 #[tokio::test]
 async fn an_engine_that_dies_while_a_change_waits_is_up_again_before_the_change() {
     let data = Folder::new();
-    let git = slow_git(&data.0, 8);
+    // A count that goes on until this test lets it end.
+    let git = held_git(&data.0);
     let mut front = Front::start_with(&data.0, "a", free_port(), USAGE_IN_RUST, Some(&git)).await;
     front.up(1).await;
     let mut client = connect_when_up(front.addr).await;
@@ -1932,18 +2004,21 @@ async fn an_engine_that_dies_while_a_change_waits_is_up_again_before_the_change(
             front.addr
         ))
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    soon("the count", async {
+        while !data.0.join("git-ran").exists() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
     front.give("a", USAGE_BACK).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let began = std::time::Instant::now();
+    front
+        .until("the change to wait", |log| log.contains(AT_WORK))
+        .await;
     std::fs::write(data.0.join("die"), "").expect("written");
+    // The count is not over, so the engine does not wait for it to come up again.
     front.up(2).await;
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
     assert!(!free(&data.0, "usage"), "with the owners it had");
+    std::fs::remove_file(data.0.join("git-hold")).expect("removed");
     let head = soon("the count", client.head()).await.expect("answered");
     assert_eq!(common::status(&head), 200, "{head}");
     front.up(3).await;

@@ -46,12 +46,15 @@ use lucid_engine::bundled::Bundled;
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{self, Launcher};
 use lucid_engine::chat::routes::ChatGroup;
+use lucid_engine::chat_files::ChatFiles;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
 use lucid_engine::creator_reads::CreatorReads;
 use lucid_engine::design_doc::DesignDoc;
 use lucid_engine::editor::Editor;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::fleet::goal::FleetGoalGroup;
+use lucid_engine::fleet::{self, FleetGroup};
 use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
 use lucid_engine::goals::GoalReads;
@@ -71,6 +74,7 @@ use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::personal::{self, Personal};
+use lucid_engine::plugins::{self, Plugins};
 use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
@@ -284,6 +288,10 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let mut whisper = None;
     // And so does the agent of the chat.
     let mut agent = None;
+    // And so do the running plugins.
+    let mut running = None;
+    // The lanes are let go of with it.
+    let mut _lanes = None;
     let mut settings = None;
     // An import stops and the keys of the personal store are wiped, whichever way `serve` returns.
     let mut personal = None;
@@ -343,7 +351,24 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
             agent = Some(StopChat(Arc::clone(&chat)));
-            let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
+            let plugins = Arc::new(Plugins::new(
+                plugins::Config {
+                    home: group.home.clone(),
+                    folder: command.folder.clone(),
+                    env: group.env.clone(),
+                    port,
+                },
+                calls.clone(),
+            ));
+            running = Some(StopPlugins(Arc::clone(&plugins)));
+            let history = history_group(
+                &group,
+                &command.folder,
+                &told.main_token,
+                calls.clone(),
+                link.clone(),
+            );
+            let launcher = chat.launcher();
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
@@ -359,6 +384,18 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 &own,
                 attachments,
             );
+            let fleet = fleet_group(
+                &group,
+                &command.folder,
+                &told,
+                launcher,
+                Arc::clone(&history),
+                Arc::clone(&workspaces),
+            );
+            _lanes = Some(StopFleet(Arc::clone(&fleet)));
+            let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
+            locals.push(Arc::new(goal));
+            locals.push(fleet);
             locals.push(workspaces);
             locals.push(sign_in);
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
@@ -371,7 +408,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_history(history)
                 .with_reports(reports)
                 .with_personal(store)
-                .with_locals(told.main_token.clone(), locals);
+                .with_locals(told.main_token.clone(), locals)
+                .with_plugins(plugins);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -400,6 +438,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             if let Some(settings) = &settings {
                 old = old.with_settings(Arc::clone(settings));
             }
+            if let Some(StopPlugins(plugins)) = &running {
+                old = old.with_plugins(Arc::clone(plugins));
+            }
             let what = HandOver {
                 public_port: port,
                 nonce,
@@ -423,6 +464,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             // The server and the downloads end while `old` and `switch` still hold their locks.
             if let Some(StopWhisper(voice)) = &whisper {
                 let _ = tokio::time::timeout(LAST_VOICE, voice.release()).await;
+            }
+            if let Some(StopPlugins(plugins)) = &running {
+                let _ = tokio::time::timeout(LAST_PLUGINS, plugins.runtime().stop_all()).await;
             }
             // Secrets that lie in plain text for a while do not outlast this program.
             if let Some(settings) = settings {
@@ -565,7 +609,7 @@ fn workspace_group(
     link: SettingsLink,
     calls: InternalCalls,
     own: &SettingsGroup,
-) -> Arc<dyn Local> {
+) -> Arc<Workspaces> {
     let mut env = group.env.clone();
     env.extend(told.credentials.clone());
     let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
@@ -604,6 +648,7 @@ fn local_groups(
         .map_or("", String::as_str);
     vec![
         Arc::new(FleetBoards::new(&group.home, folder, data_root)),
+        Arc::new(ChatFiles::new(&group.home, folder, settings.clone())),
         Arc::new(Folders::new(
             group.home.clone(),
             folder,
@@ -751,6 +796,15 @@ impl Drop for StopWhisper {
     }
 }
 
+/// Ends the process trees of the plugins when dropped, waiting for nothing.
+struct StopPlugins(Arc<Plugins>);
+
+impl Drop for StopPlugins {
+    fn drop(&mut self) {
+        self.0.runtime().end_all_now();
+    }
+}
+
 /// Ends the agent of the group `chat` when dropped.
 struct StopChat(Arc<ChatGroup>);
 
@@ -758,6 +812,34 @@ impl Drop for StopChat {
     fn drop(&mut self) {
         self.0.shut_down();
     }
+}
+
+/// Lets go of the lanes when the program ends.
+struct StopFleet(Arc<FleetGroup>);
+
+impl Drop for StopFleet {
+    fn drop(&mut self) {
+        self.0.shut_down();
+    }
+}
+
+/// The group `fleet`, for the engine installed in `folder`. Its lanes start as the chat does.
+fn fleet_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    launcher: Arc<Launcher>,
+    history: Arc<History>,
+    workspaces: Arc<Workspaces>,
+) -> Arc<FleetGroup> {
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let config = fleet::Config {
+        home: group.home.clone(),
+        folder: folder.to_path_buf(),
+        env,
+    };
+    Arc::new(FleetGroup::new(config, launcher, history, workspaces))
 }
 
 /// The group `chat` of the engine on `port`. Its settings are those of `settings`, which has looked where LUCID's files
@@ -810,6 +892,7 @@ fn history_group(
     folder: &Path,
     ui_token: &str,
     calls: InternalCalls,
+    link: SettingsLink,
 ) -> Arc<History> {
     let config = history::Config {
         env: group.env.clone(),
@@ -818,7 +901,7 @@ fn history_group(
         settings: settings_file(&group.home, folder, |name| std::env::var_os(name)),
         ui_token: ui_token.to_owned(),
     };
-    Arc::new(History::new(config, calls))
+    Arc::new(History::new(config, calls).with_settings(link))
 }
 
 /// The group `skills`, for the engine installed in `folder`.
@@ -848,6 +931,9 @@ fn environment() -> HashMap<String, String> {
 
 /// How long the end of this program waits for the server and the downloads of the group `voice` to end.
 const LAST_VOICE: Duration = Duration::from_secs(5);
+
+/// How long the end of this program waits for the plugins to end.
+const LAST_PLUGINS: Duration = Duration::from_secs(5);
 
 /// How long the end of this program waits for its secrets to be taken out of the user's files.
 const LAST_CLEANUP: Duration = Duration::from_secs(5);
