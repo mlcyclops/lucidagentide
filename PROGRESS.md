@@ -7353,3 +7353,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** the `history` and `settings` groups are merged on `feat/history-engine` and pass a full Windows run; on Windows a project outside home now gets the same session folder name as in TypeScript, and a held session file is named as in use.
 - **stubbed:** restoring an archived chat still reads every head under the sessions root first, because looking in the archive first would answer differently when both folders hold the id.
 - **next:** the head opens the pull request into `staging/rust-integration`.
+- **shipped:** on `fix/app-2701` the approval fixes (debugger and other program starters, the card's text, a guest's note, policy read at every question), the settings guard and the folder and file fixes are merged onto staging, with Rust twins where Rust already answers (`lucid-policy`, `lucid-session`, `lucid-features`, `lucid-models`, `lucid-webview`).
+- **stubbed:** the clone, export, trust-note, preview-start and import fixes have no Rust twin because staging's Rust does not answer them; `lucid acp`, `lucid tui` and built agents (`omp -p`) do not get the shell-rules overlay.
+- **next:** after `feat/center-engine` is in staging, merge staging into `fix/app-2701`, take staging's side in the six shared folder and file sources, and open the pull request.
