@@ -91,6 +91,17 @@ async fn the_reading_has_the_shape_and_the_fixed_values_of_typescript() {
     // A second request within five seconds gets the same reading.
     let (_, again) = get(&door, "/api/system", TOKEN).await;
     assert_eq!(again, body);
+
+    // The knowledge world's verdict is a part of that reading, also when it asks for a fresh one.
+    let (status, verdict) = get(&door, "/api/kgw/system?fresh=1", TOKEN).await;
+    let verdict: Value = serde_json::from_slice(&verdict).expect("JSON");
+    let snap = &ours["data"]["snap"];
+    let want = json!({ "ok": true, "data": {
+        "level": ours["data"]["verdict"]["level"],
+        "cpuBusyPct": snap["cpuBusyPct"],
+        "memFreeMB": snap["memFreeMB"],
+    } });
+    assert_eq!((status, verdict), (200, want));
 }
 
 #[tokio::test]

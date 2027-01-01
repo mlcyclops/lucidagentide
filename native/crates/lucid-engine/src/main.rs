@@ -44,6 +44,8 @@ use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
+use lucid_engine::creator_reads::CreatorReads;
+use lucid_engine::design_doc::DesignDoc;
 use lucid_engine::editor::Editor;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::folders::Folders;
@@ -52,10 +54,12 @@ use lucid_engine::goals::GoalReads;
 use lucid_engine::history::{self, History};
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
+use lucid_engine::kgw_reads::KgwReads;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
 use lucid_engine::market::Market;
+use lucid_engine::meetings::Meetings;
 use lucid_engine::network_rules::NetworkRules;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
@@ -76,6 +80,7 @@ use lucid_engine::workspace::{Workspace, settings_file};
 use lucid_engine::workspaces::Workspaces;
 use lucid_policy::managed_config::PolicySources;
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
+use lucid_vault::meetings_hub::MEETING_HUB_TOKEN_ENV;
 use lucid_workspace::report_copy::CLEAN_BUSY;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::TcpListener;
@@ -323,8 +328,14 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             _unsent = Some(ReportUnsent(calls.clone()));
             let workspaces =
                 workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
-            let mut locals =
-                local_groups(&group, &command.folder, calls.clone(), &own, attachments);
+            let mut locals = local_groups(
+                &group,
+                &command.folder,
+                &told,
+                calls.clone(),
+                &own,
+                attachments,
+            );
             locals.push(workspaces);
             locals.push(sign_in);
             door = door
@@ -509,6 +520,7 @@ fn workspace_group(
 fn local_groups(
     group: &Config,
     folder: &Path,
+    told: &Told,
     calls: InternalCalls,
     own: &SettingsGroup,
     attachments: Arc<Attachments>,
@@ -520,6 +532,12 @@ fn local_groups(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let settings = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    // The Meeting Hub bearer the app kept, which the engine takes out of its start line or its environment.
+    let hub_token = told
+        .credentials
+        .get(MEETING_HUB_TOKEN_ENV)
+        .or_else(|| group.env.get(MEETING_HUB_TOKEN_ENV))
+        .map_or("", String::as_str);
     vec![
         Arc::new(FleetBoards::new(&group.home, folder, data_root)),
         Arc::new(Folders::new(
@@ -554,6 +572,10 @@ fn local_groups(
             settings.clone(),
             env.clone(),
         )),
+        Arc::new(DesignDoc::new(&group.home, folder, settings.clone())),
+        Arc::new(KgwReads::new(&group.home)),
+        Arc::new(CreatorReads::new(&group.home, folder, &env)),
+        Arc::new(Meetings::new(own.vault(), &group.home, &env, hub_token)),
         Arc::new(PreviewFiles::new(&group.home, folder, settings, env, calls)),
         Arc::new(Editor::new(
             &group.home,
