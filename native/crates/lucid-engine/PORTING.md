@@ -640,6 +640,11 @@ TypeScript replace the DuckDB module with an empty one. The ignored tests start 
 `tests/voice_live.rs` runs a clip through it, `tests/skills_live.rs` compares the group `skills` with `desktop/dev.ts`;
 the head of each says how to run it.
 
+The live tests, `tests/real_*.ts`, run the front door with the real engine. One command builds `lucid-engine-rs` and runs
+all of them, each without a network: `bun tools/live_tests.ts`, from the root (Linux; with the packages of both
+`bun install`, `python3`, `git` and `openssl`; `LUCID_TEST_BUN` picks the bun they run with). It prints a line for each,
+the output of the ones that fail, and exits 1 when one does. A new `real_*.ts` is run without being listed.
+
 ## The group `history`
 
 `src/history/` answers the routes that read, search, restore, tidy, export and import saved sessions, as
