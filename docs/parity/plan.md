@@ -70,6 +70,27 @@ The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_b
    extension list and `MASTER_ENGINE_ENV`, every URL pointing at the public port.
 5. UI waves U2, U3 and U4.
 
+### What moves with the chat step
+
+Two things of `center` need the Main chat and are not groups of their own.
+
+Automations (`/api/automations*`, `desktop/automations.ts`). A run is a goal loop on the Main chat or a built agent
+run through `startAgentRun`, so the Rust chat needs, at that step:
+
+- a goal loop and an agent run that `runAutomation`'s callers can ask for, with its refusals (a run, goal or
+  question already on; another run of the folder; the spec's trust and approval checkpoints; the model lock);
+- the full-auto digest of a schedule and the unattended rules of a run nobody watches;
+- the schedule itself: `lucid_jobs::run` has a store and timer, but asks for `budgetUsd`, which
+  `POST /api/automations` does not take, and never runs an agent schedule. It has to take what TypeScript takes.
+
+Checkout and check-in (`/api/checkout/*`, `/api/checkin*`). They read and change what the Main chat and the lanes
+hold in memory, so one program has to own `chat`, `fleet` and these routes:
+
+- one set of write claims for Main and every lane (`writeClaims`), freed at each turn's end;
+- the queue of peer notes and replies, delivered into a Main or lane turn;
+- the wait notice on Main's status and on a lane's card;
+- the registry of who writes in which checkout (`checkout_registry.ts`, `checkout_owners.ts`).
+
 ### The lucid CLI (ADR-R012)
 
 `lucid` in a terminal is the program of `native/crates/lucid-cli/`. It runs beside the engine waves, not after
