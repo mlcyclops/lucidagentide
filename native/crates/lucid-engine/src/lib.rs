@@ -71,6 +71,7 @@ pub mod preview_files;
 pub mod proof;
 pub mod proxy;
 pub mod reports;
+pub mod security_review;
 pub mod settings;
 pub mod settings_link;
 pub mod skills;

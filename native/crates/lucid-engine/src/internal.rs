@@ -33,6 +33,7 @@ use crate::engine::{Engine, EngineState, Identity, NOT_IT};
 use crate::health;
 use crate::link::{self, Stream};
 use crate::log::log;
+use crate::security_review::Reviewed;
 use crate::settings::{SignInPlan, SignInSeen};
 
 const HEADER: &str = "x-lucid-internal";
@@ -806,6 +807,12 @@ impl InternalCalls {
         });
         let what = "an app launch".into();
         self.record("/internal/security/event", what, &body).await
+    }
+
+    /// Puts what the user did with a row of the Security panel into the audit. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn record_review(&self, act: &Reviewed) -> Result<(), CallError> {
+        let what = "a review of the Security panel".into();
+        self.record("/internal/security/event", what, act).await
     }
 
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].

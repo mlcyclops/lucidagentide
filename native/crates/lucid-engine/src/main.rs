@@ -75,6 +75,7 @@ use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
+use lucid_engine::security_review::SecurityReview;
 use lucid_engine::settings::{self, ProviderSignIns, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
@@ -370,6 +371,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(workspaces);
             locals.push(sign_in);
             locals.push(provider_sign_ins);
+            locals.push(Arc::new(SecurityReview::new(&group.home, calls.clone())));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door

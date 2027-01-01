@@ -464,6 +464,20 @@ holds its pipes open is waited for 500 ms. Of each stream the last 256 KiB are k
 all. A logout whose omp cannot be started still removes the credential, in both. `GET /api/auth` looks once for the
 sign-ins when asked; the look at the start of the program stays with the TypeScript engine, which makes it too.
 
+## The group `security-review`
+
+The built-in table gives it to this program (`src/security_review.rs`): `/api/security/approve`, `dismiss`,
+`dismiss-all` and `ack`, what the user does with a row of the Security panel. The block ledger
+(`~/.omp/lucid-blocks.jsonl`) and the ledger of reviewed rows (`lucid-sec-acks.jsonl`) are only ever added to, by both
+programs: the TypeScript engine writes each block and reads a ledger again when its size changed. The audit is that
+engine's, so each act is told to it through `/internal/security/event`, which takes the kind of the act, the tool, the
+severity and the session, and derives the decision itself. `ack` with `findings: true` needs the provenance database and
+goes to the TypeScript engine as a whole (it is lent).
+
+Differences: both ledgers are read anew for each request. A last line that was cut off is closed before a mark is added,
+so the mark is not lost with it. In both engines a line of the block ledger that cannot be read is now passed over;
+before, everything after it was hidden.
+
 ## The group `workspace`
 
 The built-in table gives it to this program (`src/workspaces.rs`): the current workspace and its recents

@@ -680,6 +680,14 @@
       "files": []
     },
     {
+      "name": "security-review",
+      "step": 4,
+      "owner": "rust",
+      "routes": ["POST /api/security/ack", "POST /api/security/approve", "POST /api/security/dismiss", "POST /api/security/dismiss-all"],
+      "lent": ["POST /api/security/ack"],
+      "files": []
+    },
+    {
       "name": "agent-builder",
       "step": 4,
       "owner": "rust",
@@ -875,10 +883,6 @@
         "ANY /api/secret/submit",
         "ANY /api/secret/submit-file",
         "ANY /api/security",
-        "POST /api/security/ack",
-        "POST /api/security/approve",
-        "POST /api/security/dismiss",
-        "POST /api/security/dismiss-all",
         "POST /api/security/mxc/prepare",
         "POST /api/security/sandbox-grant/add",
         "POST /api/security/sandbox-grant/revoke",

@@ -207,6 +207,18 @@ function attachBlockOf(b: Record<string, unknown>, sessionId: string | null): Se
   return { category: "scanner", type, decision: "block", severity: "high", tool, reason, sessionId: sessionId ?? undefined };
 }
 
+/** What the user did with a row of the Security panel in the Rust engine. What was decided and by whom follows from the
+ *  kind, so nothing else can be claimed. */
+function reviewOf(b: Record<string, unknown>): SecurityEventInput | null {
+  const { type, tool, severity, sessionId } = b;
+  if (type !== "block_approved" && type !== "block_dismissed" && type !== "artifact_reviewed") return null;
+  if (severity !== "critical" && severity !== "high" && severity !== "medium" && severity !== "low" && severity !== "info") return null;
+  if ((tool !== undefined && typeof tool !== "string") || (sessionId !== undefined && typeof sessionId !== "string")) return null;
+  const release = type === "block_approved";
+  const reason = release ? "override by user" : "acknowledged by user";
+  return { category: "approval", type, decision: release ? "allow" : "block", severity, tool, reason, sessionId, ...(type === "artifact_reviewed" ? {} : { identity: "user" }) };
+}
+
 /** Only the fields that are metadata of a command, never its text. A rejected draft may have no name. */
 /** ADR-0783: the commit panel of the Rust engine decided whether a commit may run the repository's hooks. */
 function commitOf(b: Record<string, unknown>): SecurityEventInput | null {
@@ -291,7 +303,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CURRENT_SESSION: run = () => done(calls.currentSession()); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId) ?? reviewOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
