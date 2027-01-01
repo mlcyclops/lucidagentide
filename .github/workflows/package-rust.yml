@@ -69,6 +69,18 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
+      # whisper.cpp is built from source there. One of our Macs is somebody's own: nothing is installed on it.
+      - name: CMake for the speech-to-text build (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v cmake >/dev/null && exit 0
+          archive="$RUNNER_TEMP/cmake.tar.gz"
+          curl -fsSL -o "$archive" https://github.com/Kitware/CMake/releases/download/v3.31.9/cmake-3.31.9-macos-universal.tar.gz
+          echo "eb9d0b2b6a5b900e2f5811326a86ea393a146e4cb2384d15512c226e9c98f8bf  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cmake-3.31.9-macos-universal/CMake.app/Contents/bin" >> "$GITHUB_PATH"
       - name: WebKitGTK, ALSA headers, and a screen to start the app on (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy file binutils
@@ -86,7 +98,11 @@ jobs:
           { echo "### ${{ matrix.system }}, preview"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Start it, wait for its engine, and run its lucid
         shell: bash
-        run: tools/package_start.sh native/target/package
+        # Windows: in the job's own temp folder. Our runners stay between jobs, and what one of them left on the
+        # user's temp folder (a sandbox's right to change it) makes `lucid` refuse a package there.
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then export TMPDIR; TMPDIR=$(cygpath -u "$RUNNER_TEMP"); fi
+          tools/package_start.sh native/target/package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lucid-agent-rust-${{ matrix.system }}

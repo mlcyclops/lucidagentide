@@ -73,6 +73,7 @@
     "a package has these in resources/, beside repo/": ["desktop/addons", "desktop/mxc", "desktop/runtimes", "desktop/whistle"],
     "the old window's sources, read only when its bundle is missing": ["desktop/renderer/app.ts", "desktop/renderer/design_worker.ts"],
     "Electron's files": ["resources/app", "resources/app.asar"],
+    "scripts that only the Rust engine's tests start": ["desktop/scripts/settings_no_key_store.ts"],
     "Windows only; `needs` holds it there": ["resources/mxc"]
   },
   "needs": {
