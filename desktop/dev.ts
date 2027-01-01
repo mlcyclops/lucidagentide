@@ -2189,7 +2189,9 @@ const holdersOff = !owns("fleet") ? "the lanes are the Rust engine's" : CLI_SPAW
 const laneHolders = holdersOff ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : `[fleet] lane holders off (${holdersOff ?? "no holder binary or no data folder"}): lanes end with this engine`);
 // Holders off: a lane whose agent another engine's holder still runs is left to it, not started or resumed again.
-const heldElsewhere = laneHolders || !process.env.LUCID_DATA_ROOT ? undefined : (id: string) => heldLaneAlive(join(process.env.LUCID_DATA_ROOT!, "lane-holders"), id);
+// A lane the Rust engine lists is its own, although this program runs no holder for it.
+const heldElsewhere = laneHolders || !process.env.LUCID_DATA_ROOT ? undefined
+  : (id: string) => !rustLanes?.laneViews().some((l) => l.id === id) && heldLaneAlive(join(process.env.LUCID_DATA_ROOT!, "lane-holders"), id);
 const leftOutMemory = new LeftOutMemory();
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
