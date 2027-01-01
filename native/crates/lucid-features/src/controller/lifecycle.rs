@@ -140,6 +140,25 @@ impl Controller {
         self.open();
     }
 
+    /// Whether a turn of a controller's lane is under way, one with an open question included: a change of the group's
+    /// owner waits for it.
+    pub fn busy(&self) -> bool {
+        // Without the lock none of the lanes is this program's, and none is opened to ask.
+        if self.gate().lock.is_none() {
+            return false;
+        }
+        let starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        if !starting.is_empty() {
+            return true;
+        }
+        drop(starting);
+        let lanes = self.host.lanes();
+        lanes.lane_views().iter().any(|view| {
+            let supervised = lanes.lane_policy(&view.id).is_some_and(|(is, _)| is);
+            supervised && lanes.lane_running(&view.id) == Some(true)
+        })
+    }
+
     /// The group left this program: the lanes are let go of, and with them the lock.
     pub fn release(&self) {
         let mut gate = self.gate();

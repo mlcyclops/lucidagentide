@@ -146,6 +146,11 @@ impl ControllerGroup {
         }
     }
 
+    /// Whether a change of owner has to wait for a turn of a controller's lane.
+    pub fn busy(&self) -> bool {
+        self.controller.busy()
+    }
+
     /// The group left this program.
     pub fn release(&self) {
         self.controller.release();

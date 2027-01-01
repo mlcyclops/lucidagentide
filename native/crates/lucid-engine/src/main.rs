@@ -452,6 +452,12 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let left = Arc::clone(&controller);
             switch.on_leave("controller", move || left.release());
             controller.start(served.clone());
+            let working = Arc::clone(&controller);
+            switch.guards().also_busy(move || {
+                working
+                    .busy()
+                    .then(|| "a paired controller's agent is working".to_owned())
+            });
             let jobs_config = jobs_config(&group, &command, &told);
             let jobs = JobsGroup::new(
                 jobs_config,

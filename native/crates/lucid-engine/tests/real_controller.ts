@@ -180,7 +180,8 @@ async function run(by: Owner): Promise<Seen[]> {
 }
 
 /** A question of a remote lane through TypeScript, this program and TypeScript again: while it waits the owner does not
- *  change, and after an end of the whole app in the middle of one, the other program has the lane and the question. */
+ *  change, either way, and after an end of the whole app in the middle of one, the other program has the lane and the
+ *  question. */
 async function change(): Promise<void> {
   const L = await engine();
   // Both programs run agents under the holder, as an installed LUCID does, so an agent lives through the change.
@@ -216,18 +217,11 @@ async function change(): Promise<void> {
 
     for (const to of ["rust", "typescript"] as const) {
       await ask(`a turn that asks before ${to}`, "POST", "prompt", token, { laneId: lane, text: "server" });
-      let waiting = await parked(lane, token);
+      const waiting = await parked(lane, token);
       await L.give(door, groups(to));
       await Bun.sleep(3000);
-      // The change may wait for the question, or be made over it; either way the question is not lost.
-      const now = await until(`an owner after asking for ${to}`, owner);
-      console.log(`  asked for ${to} over a waiting question: ${now === by ? "the change waits" : "made at once"}`);
-      if (now !== by) {
-        by = to;
-        await there(`over a question at ${to}`);
-        waiting = await until(`the question at ${to}`, async () => (await look(`ask?laneId=${lane}`, token)).data?.ask);
-      }
-      await allow(`over the change to ${to}`, waiting);
+      check(`no change to ${to} while a question waits`, (await owner()) === by, by);
+      await allow(`before the change to ${to}`, waiting);
       await until(`the group at ${to}`, async () => (await owner()) === to);
       by = to;
       await there(`at ${to}`);
