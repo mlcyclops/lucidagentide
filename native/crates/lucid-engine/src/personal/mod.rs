@@ -17,6 +17,7 @@ pub use door::{DOOR_PATH, DOOR_REQUEST_MAX, DoorReply};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -164,6 +165,8 @@ pub struct Personal {
     keys: Mutex<Keys>,
     /// Held while a key is derived from a passphrase, so that guesses wait for each other. Lock does not take it.
     deriving: Mutex<()>,
+    /// Derivations under way, and the most there were at one time.
+    under_way: (AtomicUsize, AtomicUsize),
     channel: LaneChannels,
     job: Mutex<Option<import::Job>>,
     at_work: OnceLock<AtWork>,
@@ -320,6 +323,7 @@ impl Personal {
             complete,
             keys: Mutex::default(),
             deriving: Mutex::default(),
+            under_way: Default::default(),
             channel,
             job: Mutex::default(),
             at_work: OnceLock::new(),
@@ -361,8 +365,19 @@ impl Personal {
         self.keys.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn deriving(&self) -> MutexGuard<'_, ()> {
-        self.deriving.lock().unwrap_or_else(PoisonError::into_inner)
+    /// One derivation of a key from a passphrase: they run one after another.
+    fn derive<T>(&self, derivation: impl FnOnce() -> T) -> T {
+        let _one_at_a_time = self.deriving.lock().unwrap_or_else(PoisonError::into_inner);
+        let (now, most) = &self.under_way;
+        most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        let out = derivation();
+        now.fetch_sub(1, Ordering::SeqCst);
+        out
+    }
+
+    /// The most key derivations that ran at one time. Guesses of a passphrase wait for each other.
+    pub fn most_derivations_at_once(&self) -> usize {
+        self.under_way.1.load(Ordering::SeqCst)
     }
 
     /// Zeroes the key of the CUI store, after it has counted its facts for the hint.
@@ -503,8 +518,7 @@ impl Personal {
             return no("Enable personalization first.");
         }
         let seen = self.keys().locks(which);
-        let _one_at_a_time = self.deriving();
-        match self.store.setup(which, passphrase) {
+        match self.derive(|| self.store.setup(which, passphrase)) {
             Ok(key) => self.hold(which, seen, key),
             Err(Error::ShortPassphrase) => no("Passphrase must be at least 8 characters."),
             Err(Error::Exists) => no(match which {
@@ -523,8 +537,7 @@ impl Personal {
             });
         }
         let seen = self.keys().locks(which);
-        let _one_at_a_time = self.deriving();
-        match self.store.unlock(which, passphrase) {
+        match self.derive(|| self.store.unlock(which, passphrase)) {
             Ok(key) => self.hold(which, seen, key),
             Err(e @ Error::Unreachable) => no(e.to_string()),
             Err(_) if which == Which::Cui => {

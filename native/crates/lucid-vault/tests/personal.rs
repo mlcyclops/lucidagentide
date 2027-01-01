@@ -218,18 +218,43 @@ fn a_link_to_a_file_that_is_not_there_is_not_written_over() {
 #[cfg(unix)]
 #[test]
 fn a_destroyed_linked_store_takes_the_file_it_leads_to_with_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
     let s = Scratch::new("personal-linked-destroy");
     let store = Store::with_crypto(s.0.join("home"), crypto());
-    store
-        .setup(Which::Cui, &Secret::from("made-up passphrase"))
-        .unwrap();
-    let (file, away) = (store.path(Which::Cui), s.0.join("away.enc"));
+    let old = Secret::from("made-up passphrase");
+    let key = store.setup(Which::Cui, &old).unwrap();
+    let drive = s.0.join("drive");
+    fs::create_dir_all(&drive).unwrap();
+    let (file, away) = (store.path(Which::Cui), drive.join("away.enc"));
     fs::rename(&file, &away).unwrap();
     std::os::unix::fs::symlink(&away, &file).unwrap();
-    let [left, _] = leave_beside(&away);
+    let both = || {
+        [
+            leave_beside(&away)[0].clone(),
+            leave_beside(&file)[0].clone(),
+        ]
+    };
+
+    let left = both();
+    store
+        .change_passphrase(Which::Cui, &key, &old, &Secret::from("another made-up one"))
+        .unwrap();
+    assert_eq!(left.map(|l| l.exists()), [false, false]);
+    assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
+
+    // The file cannot be removed: the link stays, and the caller is told.
+    let mode = |m| fs::set_permissions(&drive, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let refused = store.destroy_cui();
+    mode(0o700);
+    refused.unwrap_err();
+    assert!(away.exists() && fs::symlink_metadata(&file).unwrap().is_symlink());
+
+    let left = both();
     assert!(store.destroy_cui().unwrap());
     assert!(!away.exists(), "the encrypted file stayed");
-    assert!(!left.exists());
+    assert_eq!(left.map(|l| l.exists()), [false, false]);
     assert!(fs::symlink_metadata(&file).is_err(), "the link stayed");
 }
 

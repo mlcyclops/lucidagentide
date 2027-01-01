@@ -933,6 +933,28 @@ impl Front {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn passphrase_guesses_wait_for_each_other() {
+    let home = Folder::new();
+    let front = Front::start(&home.0).await;
+    let made = front
+        .ask(
+            "POST",
+            "/api/personal/setup",
+            &json!({ "passphrase": PASS }),
+        )
+        .await;
+    assert_eq!(made["data"]["ok"], true, "{made}");
+    front.ask("POST", "/api/personal/lock", &json!({})).await;
+    let guess = json!({ "passphrase": "made-up wrong passphrase" });
+    let ask = || front.ask("POST", "/api/personal/unlock", &guess);
+    let (a, b, c) = tokio::join!(ask(), ask(), ask());
+    for answer in [a, b, c] {
+        assert_eq!(answer["data"]["ok"], false, "{answer}");
+    }
+    assert_eq!(front.personal.most_derivations_at_once(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_is_learned_into_a_store_locked_while_the_model_answered() {
     let home = Folder::new();
     let front = with_a_late_model(&home.0).await;

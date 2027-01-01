@@ -180,7 +180,8 @@ async function shared(said: Record<string, unknown>): Promise<void> {
 
   await data("POST", "/api/collab/stop", {});
   await until("the guests to be told", async () => ann.ended.length && phone.ended.length);
-  said["the end"] = [ann.ended, phone.ended];
+  // Why is not compared: the word of the host and the closing of its room race to each guest.
+  said["the end"] = [ann.ended.length, phone.ended.length];
   await data("POST", "/api/collab/relay/serve", { enabled: false });
 }
 

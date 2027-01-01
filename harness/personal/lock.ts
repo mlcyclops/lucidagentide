@@ -30,7 +30,18 @@ export function withPersonalLock<T>(path: string, write: () => T, waitMs = WAIT_
 /** Removes what writes that never finished left beside `path`: files named as writeAtomic names its temporary file,
  *  and no others. Call it under the lock: then no writer is at one of them. THROWS when one cannot be removed. */
 export function removeLeftovers(path: string): void {
-  const target = linkedFile(path);
+  try {
+    // Where the store file is a link, writes go beside the file it leads to, and one from before that file was moved
+    // may still lie beside the link.
+    const target = linkedFile(path);
+    removeBeside(target);
+    if (target !== path) removeBeside(path);
+  } catch (e) {
+    throw new Error(`an unfinished copy of the store could not be removed, so nothing was done: ${String((e as Error)?.message ?? e)}`);
+  }
+}
+
+function removeBeside(target: string): void {
   const folder = dirname(target);
   const head = `${basename(target)}.`;
   let names: string[];

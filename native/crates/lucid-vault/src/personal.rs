@@ -212,7 +212,17 @@ fn dangling(path: &Path) -> bool {
 /// Removes what writes that never finished left beside `path`: files named as [`write_atomic`] names its temporary
 /// file, and no others. The caller holds the lock, so no writer is at one of them.
 fn remove_leftovers(path: &Path) -> io::Result<()> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    // Where the store file is a link, writes go beside the file it leads to, and one from before
+    // that file was moved may still lie beside the link.
+    if path.is_symlink()
+        && let Ok(target) = std::fs::canonicalize(path)
+    {
+        remove_beside(&target)?;
+    }
+    remove_beside(path)
+}
+
+fn remove_beside(target: &Path) -> io::Result<()> {
     let (Some(folder), Some(file)) = (
         target.parent(),
         target.file_name().and_then(|name| name.to_str()),

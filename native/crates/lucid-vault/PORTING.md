@@ -23,7 +23,7 @@ commit in the last column, the one that brought the port in.
 | `harness/personal/distiller.ts` | `1b5db002947febafb9ccaa36c6e9836435f7cf52` | `205fee12fc` |
 | `harness/personal/import_adapters.ts` | `f0cc4f107f437d3a80c0a09e4ab40f49696aa4c8` | `205fee12fc` |
 | `harness/personal/importer.ts` | `0865a8079a1b415cd8edde6d32e5147e29311450` | `205fee12fc` |
-| `harness/personal/lock.ts` | `79e81ec358001af45abe67cc07e778fb59bb5d84` | `b3ca8f3390` |
+| `harness/personal/lock.ts` | `79e81ec358001af45abe67cc07e778fb59bb5d84` | `f9ae65931f` |
 | `harness/personal/protectors.ts` | `5e8b3fb4ecaaf5e12ef9da118b7a7031e9a74261` | `205fee12fc` |
 | `harness/personal/recall.ts` | `52f4bdb52b37d850d4b1de29598d7c87c9b97625` | `205fee12fc` |
 | `harness/personal/store.ts` | `b4a94add4df69cc1e60a77c902f5ccb742a84561` | `b3ca8f3390` |

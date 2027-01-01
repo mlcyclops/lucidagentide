@@ -116,6 +116,12 @@ fn resolve(folder: &Path, path: &Path) -> PathBuf {
     out
 }
 
+/// Whether the error says that there is nothing at the path. Windows says so of a name it cannot hold too.
+fn absent(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+        || (cfg!(windows) && error.raw_os_error() == Some(123))
+}
+
 /// The file a path leads to, links followed, also to one that is not there yet.
 fn real(path: &Path) -> PathBuf {
     let mut rest: VecDeque<PathBuf> = path.components().map(|c| c.as_os_str().into()).collect();
@@ -133,7 +139,7 @@ fn real(path: &Path) -> PathBuf {
                 }
             }
             // Nothing below what is not there is a link.
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Err(e) if absent(&e) => {
                 done = next;
                 done.extend(rest.drain(..));
             }
@@ -426,8 +432,10 @@ impl Walk<'_> {
 
     /// Whether `base` holds a link by one of the `names` that counts as the user's own.
     fn link_leads(&mut self, base: &Path, names: &HashSet<String>) -> bool {
-        let Ok(entries) = std::fs::read_dir(base) else {
-            return false; // not there
+        let entries = match std::fs::read_dir(base) {
+            Ok(entries) => entries,
+            // Not there. Any other failure: it is there, and its links cannot be read.
+            Err(e) => return !absent(&e),
         };
         let mut read = 0_usize;
         for entry in entries.flatten() {
@@ -979,5 +987,30 @@ mod tests {
             .map(|(what, _, named)| (*what, *named, true))
             .collect();
         assert_eq!(found, expected);
+    }
+    /// What cannot be looked into is not what is not there. Root sees it all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_counts_as_one_that_points_there() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let home = scratch("unlisted");
+        let closed = home.join("ws/d");
+        std::fs::create_dir_all(&closed).expect("made");
+        std::fs::create_dir(home.join(".omp")).expect("made");
+        symlink(
+            home.join(".omp/lucid-exec.json"),
+            closed.join("lucid-exec.json"),
+        )
+        .expect("a link");
+        let mode = |bits| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(bits));
+        mode(0o311).expect("closed");
+        let listed = std::fs::read_dir(&closed).is_ok();
+        let at = home.to_string_lossy().into_owned();
+        let env = |name: &str| (name == "HOME").then(|| at.clone());
+        let named = named_in_env("cd d && printf x > lucid-exec.json", &home.join("ws"), &env);
+        mode(0o755).expect("opened");
+        std::fs::remove_dir_all(&home).expect("removed");
+        assert!(listed || named == Some(Named::Points), "{named:?}");
     }
 }
