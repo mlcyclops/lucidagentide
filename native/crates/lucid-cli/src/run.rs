@@ -48,7 +48,7 @@ mod live;
 #[cfg(test)]
 mod refusals;
 
-pub use live::start_here;
+pub use live::{boots_here, start_here};
 
 /// What the user reads when there is no omp, without the program's prefix.
 pub const NO_OMP: &str = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
@@ -203,7 +203,7 @@ pub enum Isolate {
 /// session. One that is not absolute, that is not there, or that is the home folder or holds it, is left out.
 /// "Inside" and "holds" are by the system's own path parts, not `path_covered`, which takes `\` for `/`: a
 /// mount added here shows a folder, and on Linux and macOS `/home/u\x` is a neighbour of `/home/u`.
-fn trusted_folders(
+pub fn trusted_folders(
     programs: &[&str],
     sidecar: Option<&str>,
     home: &str,
@@ -338,7 +338,7 @@ fn starts_inside(
     plan: &SandboxPlan,
     decide: &dyn Fn(&[String]) -> SandboxDecision,
     launch: &dyn Fn(SandboxPlan) -> Launch,
-    host: &Host<'_>,
+    boots: &dyn Fn(&Launch) -> Result<(), String>,
 ) -> Result<(), String> {
     if let Some(why) = too_long(&plan.cmd, &plan.args) {
         return Err(why);
@@ -348,7 +348,7 @@ fn starts_inside(
     match decide(&asked) {
         SandboxDecision::Spawn { plan, .. } => {
             let launch = launch(plan);
-            let answer = (host.boots)(&launch);
+            let answer = boots(&launch);
             mxc::release(&launch.args);
             answer
         }
@@ -359,12 +359,13 @@ fn starts_inside(
 /// The sandbox's decision on `argv`. A container of Windows can work here for `cmd.exe` and not for the agent, which
 /// reads far more, so there the agent is tried first (`wrapAgentLaunch` of `desktop/acp_backend.ts`). When it does not
 /// start, nothing does: a session could spoil the next one's start, so only the user turns the sandbox off.
-fn decide(
+/// `boots` is [`Host::boots`].
+pub fn decide(
     argv: &[String],
     ctx: &SandboxCtx,
     resolution: &mut BackendResolution,
     launch: &dyn Fn(SandboxPlan) -> Launch,
-    host: &Host<'_>,
+    boots: &dyn Fn(&Launch) -> Result<(), String>,
 ) -> SandboxDecision {
     let by = |resolution: &BackendResolution, argv: &[String]| {
         wrap_for_profile(argv, ProfileCaps::TRUSTED_LOCAL, ctx, resolution)
@@ -378,7 +379,7 @@ fn decide(
         Backend::AppContainer(_) => "AppContainer",
         _ => return decision,
     };
-    let Err(why) = starts_inside(argv, plan, &|asked| by(resolution, asked), launch, host) else {
+    let Err(why) = starts_inside(argv, plan, &|asked| by(resolution, asked), launch, boots) else {
         return decision;
     };
     mxc::release(&plan.args);
@@ -471,7 +472,7 @@ fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Lau
         Breakaway::Allowed
     };
     let launch = |plan| launch_of(plan, &start.cwd, &start.env, breakaway);
-    let decision = decide(&argv, &ctx, &mut resolution, &launch, host);
+    let decision = decide(&argv, &ctx, &mut resolution, &launch, host.boots);
     let not_contained = |reason: &str| {
         // The policy line is for a resolution that is itself a refusal; any other reason speaks for itself.
         let policy = if resolution.is_err() {

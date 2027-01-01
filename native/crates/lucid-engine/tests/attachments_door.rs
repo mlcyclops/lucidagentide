@@ -42,7 +42,7 @@ const { handleInternal } = await import("./desktop/internal_routes.ts");
 const { pdfTextReply } = await import("./desktop/attachments.ts");
 const { path, token, body } = await Bun.stdin.json();
 const events = [];
-const calls = { token, pdfText: pdfTextReply, securityEvent: (e) => events.push(e), currentSession: () => "sess-1" };
+const calls = { token, pdfText: pdfTextReply, securityEvent: (e) => events.push(e), currentSession: () => ({ sessionId: "sess-1", stored: true, ui: "agent", notes: [] }) };
 const r = await handleInternal(new Request("http://127.0.0.1" + path, { method: "POST", headers: { "x-lucid-internal": token }, body }), path, calls);
 const out = JSON.stringify({ status: r.status, answer: await r.text(), events });
 await new Promise((done) => process.stdout.write(out, done));

@@ -751,6 +751,11 @@ impl ChatArea {
                 }
             }
             ChatEvent::Note(text) if !text.is_empty() => self.add_note(text.clone()),
+            ChatEvent::Returned(text) => {
+                let unsent = self.take_unsent();
+                self.put_back(unsent);
+                self.add_note(text.clone());
+            }
             ChatEvent::NoResponse { .. } => self.on_no_response(e, ctx, now),
             ChatEvent::Token(_) => {
                 if let Some(v) = self.live_view() {

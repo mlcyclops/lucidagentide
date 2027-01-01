@@ -85,6 +85,9 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 // P-ACCT.2 (ADR-0831): omp's own usage-limit matcher (the one its account rotation uses). Static on purpose: a
 // rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
+import type { EndedTurn } from "./internal_routes.ts";
+import type { GoalBlock, GoalThere, OutsideChat } from "./outside_chat.ts";
+import { OutsideTurn } from "./outside_turn.ts";
 import { turnError } from "./provider_error.ts";
 import { sessionFilePath } from "./sessions.ts";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
@@ -120,7 +123,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { DEBUGGER_SCOPE, type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, allowedForTurn, allowForTurn, debuggerEnds } from "./exec_policy.ts";
 import { TOOL_APPROVAL_ENV } from "../harness/omp/call_gate.ts";
 import { CHANGES_SETTINGS, changesSettings, settingsCall } from "../harness/omp/own_settings.ts";
 import { isRuled, type WebTarget } from "../harness/omp/web_targets.ts";
@@ -201,7 +204,7 @@ const BROWSER_APPROVAL = repoAsset("harness", "omp", "browser_approval.yml");
 const ACP_DESKTOP = repoAsset("harness", "omp", "acp_desktop.yml");
 /** P-AUTO.FULL2 (ADR-0865): the settings the main session and lanes get on top of ompConfigs. omp's own questions about
  *  commands go off for sub-agents only where the security gate can ask the engine instead (call_gate.ts). */
-const desktopConfigs = (): string[] => (process.env[TOOL_APPROVAL_ENV] && existsSync(ACP_DESKTOP) ? [ACP_DESKTOP] : []);
+const desktopConfigs = (workspace: string = currentWorkspace()): string[] => (process.env[TOOL_APPROVAL_ENV] && existsSync(ACP_DESKTOP) ? [ACP_DESKTOP, writeBashRulesOverlay(workspace)] : []);
 
 /** The settings overlays EVERY ACP omp child gets (master, util, fleet lane), in order: the static overlay
  *  (present-only, fail-open on a non-security knob: the gate still scans every call) and then the LUCID
@@ -574,7 +577,7 @@ async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
  *  FleetLaneManager.spawn turns this into a named refusal on the lane card. */
 export async function fleetLaneArgv(workspace: string = currentWorkspace(), running = false): Promise<{ cmd: string; args: string[] }> {
   if (!running) await savedKeysReady(); // an agent that already runs has its keys; a slow keyring must not end it
-  const session = sessionArgs({ ...LANE_SESSION, repo: resolvedRepo().root, configs: [...(await ompConfigs(workspace)), ...desktopConfigs()] });
+  const session = sessionArgs({ ...LANE_SESSION, repo: resolvedRepo().root, configs: [...(await ompConfigs(workspace)), ...desktopConfigs(workspace)] });
   const [cmd, ...head] = ompSessionLaunch(ompBin(), workspace);
   return { cmd: cmd!, args: [...head, "acp", ...session, ...ASK_ALL_ARGS, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`] };
 }
@@ -632,6 +635,11 @@ function errText(e: unknown): string {
   if (e instanceof Error) return e.message.slice(0, 200);
   if (e && typeof e === "object" && "message" in e && typeof e.message === "string") return e.message.slice(0, 200);
   return String(e).slice(0, 200);
+}
+
+/** omp refused a change the user made. The message is for the user. */
+export class NotTaken extends Error {
+  constructor(why: unknown) { super(`The agent did not take the change: ${errText(why)}`); }
 }
 
 /** P-ASKLUCID.SPEED1: where a side completion is, for a caller that shows it: behind another one, opening its
@@ -759,7 +767,7 @@ export type ChatEvent =
   // docs/parity/lean-start.md: one line the transcript keeps as a small note (the agent process was replaced, or the
   // conversation could not be opened again). The Rust app shows it (lucid-ui, ChatEvent::Note); the Electron renderer
   // has no case for it.
-  | { type: "note"; text: string }
+  | { type: "note"; text: string; returned?: boolean }
   | { type: "extension-left-out"; name: string } // P-GATE.2 (ADR-0853): a tool or meter of LUCID did not load; the session goes on
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean; providerStatus?: number }; // providerStatus = the provider refused the request; text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
@@ -835,6 +843,7 @@ class Backend {
   // guidance) — never the frozen prefix (invariant #5/#6). Distinct from the P9.2 recall above.
   private memoryRecall: string | null = null;
   private memoryRecallDelivered = false;
+  private preambleSession = ""; // the session of the Rust engine that preambleFor() spoke to last
   // P-OWN.1: the checkout ownership seams dev.ts wires. `onAuthoredPath` is told every path the master's
   // write/edit tool calls name (path only); `checkoutBriefing` yields the standing "who else writes
   // here" block for each prompt ("" when alone). `lastTask` is what the registry reports as this
@@ -868,7 +877,7 @@ class Backend {
   private openWorkHeard: (() => void) | null = null;
   /** The process and session the last prompt went to: a later prompt in the same session on another process tells the
    *  agent that what the old one held is gone. */
-  private promptedIn: { acp: ACPClient; session: string } | null = null;
+  private promptedIn: { acp: ACPClient | null; session: string } | null = null;
   private restartWhy = "";
   /** The conversation could not be opened again; the next prompt's stream says so once. */
   private lostNote = "";
@@ -910,6 +919,24 @@ class Backend {
   /** omp is about to be used: have it ready, with the session open. */
   async needed(): Promise<void> { if (this.idle) await this.ensureSession(); }
 
+  /** omp's mode for the next new session: it stands in for one that had it. */
+  private modeNext = "";
+  private async applyModeNext(): Promise<void> {
+    const mode = this.modeNext, sessionId = this.sessionId;
+    this.modeNext = "";
+    if (!mode || mode === this.currentModeId) return;
+    try {
+      await this.acp!.request("session/set_mode", { sessionId, modeId: mode }, { timeoutMs: SESSION_MS });
+      this.currentModeId = mode;
+    } catch (e) {
+      this.permissionMode = "ask"; // never wider than it was
+      this.tellNext(`The mode ${mode} could not be set again (${errText(e)}). The agent asks before each tool: choose the mode again.`);
+    }
+  }
+
+  /** Shows `text` with the next turn, once. */
+  tellNext(text: string): void { this.lostNote ||= text; }
+
   /** Not to be stopped yet; one that sleeps is left asleep. */
   keepAwake(): void { this.idle?.used(); }
 
@@ -950,6 +977,9 @@ class Backend {
     for (const said of this.openWork.values()) if (said.openAt >= asked - wait) return said.open;
     return null;
   }
+
+  /** Whether the open session had a prompt in this run, so that omp wrote it down. */
+  hadPrompt(): boolean { return !!this.sessionId && this.promptedIn?.session === this.sessionId; }
 
   /** The line for the agent, when the process that got the last prompt of this session is not the one that runs. */
   private restartedLine(): string {
@@ -1023,6 +1053,7 @@ class Backend {
       if (this.asleep !== was) return;
       this.asleep = null;
       this.sessionId = null;
+      this.modeNext = this.currentModeId = was.mode;
       this.memoryRecallDelivered = false;
       this.lostNote = "The earlier conversation could not be opened again after an idle time. This message starts a new chat session; the agent does not know what was said before.";
       this.recordRecovery("session-unrecoverable", "not-recovered",
@@ -1039,6 +1070,15 @@ class Backend {
     writeCatalog(this.catalogFile, currentWorkspace(), APP_VERSION, { configOptions: this.shownOptions(), modes: this.availableModes, commands: this.commands });
   }
 
+  /** The Rust engine runs the chat: the models to choose from are those of its agent, and not what this engine's own
+   *  omp said last, which may never have run. */
+  async listsThere(): Promise<void> {
+    const options = await this.elsewhere?.options().catch((e: unknown) => { console.error(`[chat] the models of the chat are not known: ${e instanceof Error ? e.message : String(e)}`); return []; });
+    if (!options?.length) return;
+    this.configOptions = options;
+    this.catalogStale = false;
+  }
+
   /** Whether the lists omp gave last can be shown without asking it. */
   private catalogKnown(): boolean { return !!this.idle && !this.catalogStale && this.configOptions.length > 0; }
   private readonly aiLoc = new AiLocCaptureTracker();
@@ -1048,7 +1088,7 @@ class Backend {
   carriedNotes: (() => string) | null = null;
   private lastTask = "";
   /** P-OWN.1: what this session is working on, for the other writers' briefing. */
-  currentTask(): string { return this.lastTask; }
+  currentTask(): string { return this.elsewhere ? this.elsewhere.state.task : this.lastTask; }
   // P-IDE.2 (ADR-0029): an active BUNDLED skill's trusted guidance. STANDING guidance: re-delivered
   // every turn (never the frozen prefix, never --append-system-prompt) so the skill keeps guiding the
   // agent until cleared (issue #54). Already wrapped (`<active-skill name="…">…</active-skill>`).
@@ -1076,7 +1116,8 @@ class Backend {
    *  (Share, `guestFullAuto`): the turn asks as Agent does. */
   private guestSpeaks = false;
   get fullAuto(): boolean {
-    return (this.autoOwnsMain ? this.scheduleFullAuto : this.fullAutoOn) && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan";
+    const chosen = this.elsewhere ? this.elsewhere.state.fullAuto : this.fullAutoOn;
+    return (this.autoOwnsMain ? this.scheduleFullAuto : chosen) && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan";
   }
   /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
   guestSpoke(): void {
@@ -1091,6 +1132,21 @@ class Backend {
     const max = managedPolicyNow().config?.security?.loop?.maxAutoTier;
     return Object.fromEntries(DIAL_TYPES.map((row) => [row, clampDialRow(set[row] ?? DIAL_DEFAULT[row], max)]));
   }
+  /** The round of a goal that the Rust chat runs now, by its request id. */
+  private goalRound: string | null = null;
+  /** Names the running goal, so that the Rust chat counts its calls over all rounds. */
+  private goalId = "";
+  /** What the turn of a running goal goes by while the Rust engine has the chat, or null. */
+  goalThere(requestId: unknown): GoalThere | null {
+    if (!this.goalActive || !this.loopDial) return null;
+    return { id: this.goalId, own: requestId !== undefined && requestId === this.goalRound, unattended: this.unattended, fullAuto: this.fullAuto, dial: this.loopDial, guestDial: loadSettings().guestFullAuto === false && this.fullAuto ? this.dialFrom({}) : this.loopDial };
+  }
+  /** The Rust chat kept a goal's call from running. */
+  goalBlocked({ why, ...event }: GoalBlock): void {
+    if (this.goalActive) this.loopBlocks.push({ iter: this.loopIter, tool: event.tool.slice(0, 40), tier: event.tier, reason: why });
+    if (why !== "call-budget") emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", ...event });
+  }
+
   /** dev.ts: the choice of the last run. */
   restoreFullAuto(on: boolean): void { this.fullAutoOn = on; }
   // CREATOR-0: true only after setUiMode("creator") in a Creator build. It selects the Creator workspace
@@ -1112,15 +1168,12 @@ class Backend {
   private static readonly AUTO_TICK_MS = 30_000;
   private askActive = false;            // true only during a chat turn (never the util `complete()`)
   // P-EXEC.1 (ADR-0066): the in-memory allow-turn scope — risky programs the user OK'd for the rest of
-  // THIS interactive turn only (as turnScope names them: a program, or one command that has no program key).
-  // NEVER persisted; cleared at every turn boundary. `execTurnAll` is the compound-command equivalent.
-  private execTurnPrograms = new Set<string>();
+  // THIS interactive turn only (allowForTurn: a program, one command or every command, each in its folder).
+  // NEVER persisted; cleared at every turn boundary.
+  private execTurn = new Set<string>();
   /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
   private readonly extensionsLeftOut = new Set<string>();
-  private execTurnAll = false;
-  private endDebuggerAllowance(): void {
-    for (const scope of this.execTurnPrograms) if (scope.startsWith(DEBUGGER_SCOPE)) this.execTurnPrograms.delete(scope);
-  }
+  private endDebuggerAllowance(): void { debuggerEnds(this.execTurn); }
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
   private loopDial: LoopDial | null = null;
@@ -1131,6 +1184,8 @@ class Backend {
   private loopHostCalls = new Map<string, number>();
   private permSeq = 0;
   private permPending = new Map<string, (optionId: string | null) => void>();
+  /** The answers each of those was shown with. */
+  private permOffered = new Map<string, ReadonlySet<string>>();
   private pendingPerms = 0;             // while > 0 the turn's slow-notice clock is paused
   // P-STALL.2 (ADR-0263): the OPEN tool calls of the current turn (spawned subagent tasks included),
   // keyed by toolCallId - snapshot rides on every { type:"slow" } notice so the user can SEE what a
@@ -1160,7 +1215,9 @@ class Backend {
    *  to the window directly, never through the sink, so a wait never counts as activity. A bounded wait
    *  (under omp's 30 s hook limit), far below the health watch's quiet threshold, so it needs no flag. */
   noteWriteWait(w: WaitView | null): void {
-    if (w) { try { this.recoveryTurn?.emit({ type: "waiting", wait: w }); } catch { /* stream gone */ } }
+    if (!w) return;
+    if (!this.listener && this.outside.push({ type: "waiting", wait: w })) return;
+    try { this.recoveryTurn?.emit({ type: "waiting", wait: w }); } catch { /* stream gone */ }
   }
 
   /** P-PROGRESS.1: where the master turn stands right now: elapsed, last sign of life, steps, the liveness
@@ -1229,7 +1286,24 @@ class Backend {
   // P-RESUME.1 (ADR-0171): every event funnels through here, so this is the ONE tee that records
   // thinking/tool/failure steps into the per-session sidecar (survives session switches). Cheap for
   // hot token chunks (noteStepEvent returns immediately on any other type) and never throws.
-  private emit(e: ChatEvent): void { if (this.replaying) return; noteStepEvent(this.sessionId, e); this.listener?.(e); }
+  private emit(e: ChatEvent): void {
+    if (this.replaying) return;
+    if (e.type === "permission") {
+      for (const id of this.permOffered.keys()) if (!this.permPending.has(id)) this.permOffered.delete(id);
+      this.permOffered.set(e.id, new Set(e.options.map((o) => o.optionId)));
+    }
+    noteStepEvent(this.sessionId, e);
+    this.listener?.(e);
+  }
+
+  /** The turn of the chat while the Rust engine runs it. */
+  readonly outside = new OutsideTurn<ChatEvent>();
+  /** The chat the Rust engine runs, set by dev.ts when it does. This class then has the goals and automations only, in a
+   *  session of its own, and says of Main what that chat says. */
+  elsewhere: OutsideChat | null = null;
+  private get outsideRuns(): boolean { return !this.listener && this.outside.running !== null; }
+  /** Show what the agent's tools and extensions told this engine, in the turn that runs, here or there. */
+  private show(e: ChatEvent): void { if (this.listener) this.emit(e); else this.outside.push(e); }
 
   /** P-PREVIEW.11 (ADR-0308): open the Preview panel on `path`, driven by the `preview_open` tool's OWN
    *  HTTP call (dev.ts /api/preview/open) instead of pattern-matching omp's ACP call title.
@@ -1246,8 +1320,8 @@ class Backend {
   openPreview(path: string): boolean {
     const p = normalizePreviewPath(path ?? "");
     if (!p) return false;
-    this.emit({ type: "preview-available", path: absWorkspacePath(p) });
-    this.emit({ type: "preview-activity", label: PREVIEW_ACTIVITY.open });
+    this.show({ type: "preview-available", path: absWorkspacePath(p) });
+    this.show({ type: "preview-activity", label: PREVIEW_ACTIVITY.open });
     return true;
   }
 
@@ -1256,7 +1330,7 @@ class Backend {
    *  model's intent prose once intent tracing is on. Visual only - never a gate - so it stays a
    *  fire-and-forget emit with no return value to check. */
   notePreviewActivity(kind: PreviewActivityKind): void {
-    this.emit({ type: "preview-activity", label: PREVIEW_ACTIVITY[kind] });
+    this.show({ type: "preview-activity", label: PREVIEW_ACTIVITY[kind] });
   }
 
   /** P-SECRET-INTAKE.1 (ADR-0476): show the secret dialog for a parked `request_secret` call (dev.ts
@@ -1264,7 +1338,7 @@ class Backend {
    *  the view names what is asked and why, never a value. A renderer that missed it re-syncs from
    *  /api/secret/pending. */
   requestSecretDialog(request: SecretRequestView): void {
-    this.emit({ type: "secret-request", request });
+    this.show({ type: "secret-request", request });
   }
 
   /** P-EVAL.4 (ADR-0318): relay a self-reported tool name (and, on the result report, its pass/fail) into
@@ -1285,7 +1359,7 @@ class Backend {
     const id = (report.id ?? "").trim(), name = (report.name ?? "").trim();
     if (!id || !name) return false;
     this.toolNames.set(id, name); // P-PROGRESS.1: the settle report and the estimate key on the real name
-    this.emit({ type: "tool-meta", id, name, ...(report.ok === undefined ? {} : { ok: report.ok }) });
+    this.show({ type: "tool-meta", id, name, ...(report.ok === undefined ? {} : { ok: report.ok }) });
     return true;
   }
 
@@ -1293,6 +1367,7 @@ class Backend {
    *  `sessionId`. Credited only to THIS session's running turn (a lane's beat must never hide a master
    *  stall), through the same `arm` every ACP update uses, so the slow notice and the watchdog agree. */
   noteStreaming(sessionId: string): boolean {
+    if (sessionId && !this.listener && sessionId === this.outside.running) return this.outside.push({ type: "beat" });
     if (!sessionId || sessionId !== this.sessionId || !this.streamArm) return false;
     this.streamArm();
     return true;
@@ -1303,8 +1378,8 @@ class Backend {
    *  dropped here rather than drawn under the wrong reply. Returns false when it was not delivered so the
    *  route can say so; nothing acts on it, a dropped trace costs one table row and nothing else. */
   noteJudgment(report: JudgmentReport): boolean {
-    if (report.target !== "master" || !this.listener) return false;
-    this.emit({ type: "judgment", report });
+    if (report.target !== "master" || (!this.listener && !this.outsideRuns)) return false;
+    this.show({ type: "judgment", report });
     return true;
   }
 
@@ -1364,6 +1439,7 @@ class Backend {
   /** Why a change of the settings is refused without a question, or null when a person can be asked. */
   private settingsRefusal(): string | null {
     if (this.fullAuto) return `${CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it`;
+    if (this.elsewhere) return null; // the Rust engine knows who is there
     return this.askActive && this.listener && !this.goalActive && !this.autoRunning ? null : `${CHANGES_SETTINGS}, and nobody is here to answer. Ask the user to do it`;
   }
 
@@ -1390,7 +1466,7 @@ class Backend {
     const tier = ROW_TIER[row];
     if (loopVerdict(this.loopDial[row], tier) === "auto") return false;
     this.loopBlocks.push({ iter: this.loopIter, tool: tool.slice(0, 40), tier, reason: "risk-dial" });
-    emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: tier === "T3" ? "high" : "medium", tool: tool.slice(0, 40), tier, reason: `the /goal dial for ${row} is at ${this.loopDial[row] ?? "T0"}`, sessionId: this.sessionId ?? undefined });
+    emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: tier === "T3" ? "high" : "medium", tool: tool.slice(0, 40), tier, reason: `the /goal dial for ${row} is at ${this.loopDial[row] ?? "T0"}`, sessionId: this.currentSessionId() ?? undefined });
     return true;
   }
 
@@ -1769,7 +1845,7 @@ class Backend {
                 emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } }; // blocked by the dial
               }
-              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown, params?.lucidAgent) ?? ""));
+              const turnAllowed = interactive && allowedForTurn(this.execTurn, tc, cls, exec.shown, params?.lucidAgent);
               // P-AUTO.FULL2 (ADR-0865): full auto is danger mode for as long as it is on. The organization's policy holds.
               const store = this.fullAuto && dangerModeAllowed("exec") ? { ...execStore(), dangerMode: true } : execStore();
               const verdict = execVerdict(store, cls, { unattended: !interactive, turnAllowed });
@@ -1952,6 +2028,8 @@ class Backend {
         this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
         if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
+        await this.applyModeNext();
+        current();
         if (!this.idle) await sleep(350); // let available_commands_update arrive
         current();
         this.syncModelEnv();
@@ -2004,8 +2082,13 @@ class Backend {
     return (r.ok && r.model) || "";
   }
 
-  private startupPick(remembered: string): StartupModelPick | null {
-    const current = this.activeModel();
+  /** The model a fresh chat of the Rust engine opens on ("": omp's own stands). `configOptions` is what its omp offers. */
+  startupModelFor(configOptions: unknown[], remembered: string): string {
+    return this.startupPick(remembered, configOptions)?.value ?? "";
+  }
+
+  private startupPick(remembered: string, configOptions: any[] = this.configOptions): StartupModelPick | null {
+    const current = this.activeModel(configOptions);
     const auth = providerAuth();
     // providerConfigured's exact test (renderer/provider_hub.ts), inlined: importing provider_hub would
     // pull the DOM-typed bridge.ts into the server program.
@@ -2018,7 +2101,7 @@ class Backend {
       isLocal: (value) => isLocalModel(value, localPx),
       lastUsed: remembered,
       current,
-      options: this.accessibleModels(),
+      options: this.accessibleModels(false, configOptions),
       // Gov-routed ids belong to the AskSage GATEWAY credential - providerForModel deliberately maps them
       // to the underlying family provider (right for the budget pill, wrong here). Unknown providers
       // (user-added local ones) count as configured: they are only listed because the user added them.
@@ -2031,8 +2114,8 @@ class Backend {
   }
 
   /** P-LOC.1: the omp-reported active model id (from the `model` config option), or "" if unknown. */
-  private activeModel(): string {
-    const opt = this.configOptions.find((c) => c?.id === "model");
+  private activeModel(configOptions: any[] = this.configOptions): string {
+    const opt = configOptions.find((c) => c?.id === "model");
     const v = opt?.currentValue ?? opt?.value;
     return typeof v === "string" ? v : "";
   }
@@ -2100,9 +2183,10 @@ class Backend {
   }
   /** Switch the ACP session mode via session/set_mode (canonical; emits current_mode_update). */
   async setMode(modeId: string): Promise<{ available: any[]; current: string }> {
+    this.modeNext = "";
     await this.ensureSession();
-    await this.acp!.request("session/set_mode", { sessionId: this.sessionId, modeId }).catch(() => {});
-    this.currentModeId = modeId; // optimistic; current_mode_update will confirm/correct
+    await this.acp!.request("session/set_mode", { sessionId: this.sessionId, modeId }).catch((e: unknown) => { throw new NotTaken(e); });
+    this.currentModeId = modeId;
     return { available: this.availableModes, current: this.currentModeId };
   }
   /** P-ACP.3: set the composer's Plan/Ask/Agent. Plan→omp `plan`; Agent/Ask→omp `default`, with
@@ -2195,8 +2279,10 @@ class Backend {
   private readonly webReads = new WebReads();
   /** P-EGRESS.3 (ADR-0864): the omp process of the main session, or one of its sub-agents, wants to open web addresses
    *  with `tool`. The browser's rules and the browser's card decide. `mine` is false for an omp without a chat of its
-   *  own: nobody can be asked for it, and lockdown counts it as a CUI session. */
-  webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
+   *  own: nobody can be asked for it, and lockdown counts it as a CUI session. `fromChat`: the agent of the Rust engine's
+   *  chat asks, and that engine decides. */
+  webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal, fromChat = false): Promise<WebAnswer> {
+    if (fromChat) return this.outside.decide({ tool, targets }, signal);
     const audit = (reason: string, severity: "high" | "medium") => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity, tool: "web-read", reason: reason.slice(0, 200), sessionId: this.sessionId ?? undefined });
     const diag = (t: WebTarget, decision: string) => this.recordGateDiag({ kind: "egress", tool: tool.slice(0, 40), target: t.url.slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision });
     const rule = (t: WebTarget): WebRule => {
@@ -2222,13 +2308,14 @@ class Backend {
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
-  async approveCall(tool: string, input: unknown, mine: boolean, agent?: string): Promise<WebAnswer> {
+  async approveCall(tool: string, input: unknown, mine: boolean, agent?: string, signal?: AbortSignal, fromChat = false): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
     const row = dialRow(tool, "", input), settings = row !== "subagent" && changesSettings(tool, input, currentWorkspace());
     if (mine && !settings && !isRuled(tool, input) && (row === "edit" || row === "delete" || row === "subagent")) {
       return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
+    if (fromChat) return this.outside.decide({ tool, input, ...(agent ? { agent } : {}) }, signal);
     const ask = mine ? this.acp?.onRequest : undefined;
     const refused = mine ? this.precheckCall(tool, input).reason : "";
     const allow = !!ask && isAllowed(await ask("session/request_permission", { ...questionAbout(tool, input), ...(agent ? { lucidAgent: agent } : {}) }));
@@ -2338,11 +2425,7 @@ class Backend {
         if (refused) { settle(block()); return; }
         // A new program under the debugger is a new session: what was allowed of the last one does not cover it.
         if (cls.debug === "start") this.endDebuggerAllowance();
-        if (choice === "allow-turn") { // in-memory only
-          const scope = turnScope(cls, command, params?.lucidAgent);
-          if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true;
-          if (cls.debug) this.execTurnPrograms.add(turnScope({ ...cls, debug: "session" }, command, params?.lucidAgent)!);
-        }
+        if (choice === "allow-turn") allowForTurn(this.execTurn, params?.toolCall ?? params?.tool_call, cls, command, params?.lucidAgent); // in-memory only
         settle(approve());
       });
       // Shown last, so an answer given while the listener runs finds the ask it answers.
@@ -2368,24 +2451,36 @@ class Backend {
   resolvePermission(id: string, optionId: string | null): boolean {
     const fn = this.permPending.get(id);
     if (!fn) return false;
-    fn(optionId && optionId.length ? optionId : null);
+    // An answer nobody was offered is a no.
+    fn(optionId && this.permOffered.get(id)?.has(optionId) ? optionId : null);
+    this.permOffered.delete(id);
     return true;
   }
   async getCommands(): Promise<any[]> { if (!this.catalogKnown()) await this.ensureSession(); return this.commands.map((c) => ({ name: c.name, description: c.description, hint: c.input?.hint })); }
   async setConfig(configId: string, value: string): Promise<any[]> {
     await this.ensureSession();
     const sid = this.sessionId;
-    const r: any = await this.acp!.request("session/set_config_option", { sessionId: sid, configId, value }).catch(() => null);
+    let refused: NotTaken | null = null;
+    const r: any = await this.acp!.request("session/set_config_option", { sessionId: sid, configId, value }).catch((e: unknown) => { refused = new NotTaken(e); return null; });
     // A late answer for a session that is no longer the open one says nothing about the open one.
     if (this.sessionId !== sid) return this.configOptions;
     if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
     if (r) this.unset = null; // the user chose since
     if (configId === "model") { if (r) this.modelNext = ""; this.syncModelEnv(); } // persist the new authoring model for AI-LOC (ADR-0031)
+    if (refused) throw refused;
     return this.configOptions;
   }
   /** The live ACP session id (matches the omp on-disk session id), or null when fresh.
    *  Used by the delete route to close the session before removing its file (#53). */
-  currentSessionId(): string | null { return this.sessionId; }
+  currentSessionId(): string | null { return this.elsewhere ? this.elsewhere.state.sessionId : this.sessionId; }
+  /** The session that is open in the omp of this engine. */
+  heldSession(): string | null { return this.sessionId; }
+
+  /** What works in Main's session beyond a single turn, or null. */
+  loopRuns(): string | null {
+    if (this.goalActive) return "a goal loop is running";
+    return this.autoRunning && this.autoOwnsMain ? "an automation is running" : null;
+  }
 
   /** P-SWITCH.1 (ADR-0403): why loading another session into Main, or starting a new one, would stop
    *  work right now, or null when nothing would be lost. loadSession/newSession run clearTurnRecovery,
@@ -2394,9 +2489,9 @@ class Backend {
    *  because it is the bigger thing the user would lose. Only an automation that OWNS Main blocks: an
    *  agent-kind run lives in startAgentRun's own child, so a switch stops nothing of it (#460 case 2). */
   switchBlocker(): string | null {
-    if (this.goalActive) return "a goal loop is running";
-    if (this.autoRunning && this.autoOwnsMain) return "an automation is running";
-    if (this.askActive || this.recoveryTurn?.running) return "a turn is running";
+    const loop = this.loopRuns();
+    if (loop) return loop;
+    if (this.askActive || this.recoveryTurn?.running || this.elsewhere?.state.startedAt != null) return "a turn is running";
     return null;
   }
 
@@ -2404,6 +2499,8 @@ class Backend {
    *  Feeds the /api/processes "Master chat turn" entry; a util completion riding the chat connection
    *  counts as busy too (it occupies the session either way). */
   midTurn(): { busy: boolean; startedAt: number | null } {
+    const there = this.elsewhere?.state.startedAt;
+    if (there != null) return { busy: true, startedAt: there };
     return this.listener !== null ? { busy: true, startedAt: this.turnStartedAtMs } : { busy: false, startedAt: null };
   }
 
@@ -2427,17 +2524,21 @@ class Backend {
     try {
       await this.starting?.catch(() => {}); // an omp that is starting works in the folder too, and only a started one can be stopped
       const util = this.utilAcp;
-      this.restart();
+      this.endOwn();
       const main = this.retired;
       const [mainEnded, utilEnded] = await Promise.all([main ? main.stop() : true, util ? util.stop() : true]);
       if (mainEnded && this.retired === main) this.retired = null;
-      if (!mainEnded || !utilEnded) throw new Error("Main's agent could not be confirmed stopped, so its folder may still be open. Nothing changed. Try again in a moment.");
+      const chatEnded = !this.elsewhere || await this.elsewhere.want({ kind: "hold" });
+      if (!mainEnded || !utilEnded || !chatEnded) throw new Error("Main's agent could not be confirmed stopped, so its folder may still be open. Nothing changed. Try again in a moment.");
       return await work();
     } finally {
+      void this.elsewhere?.want({ kind: "free" });
       this.folderHold = null;
       resolve();
     }
   }
+  /** Throws while an agent of the Rust engine may not start, for the same reason. */
+  mayStart(): void { if (this.folderHold) throw new Error("the folder of the chat is being changed"); }
 
   private recoveryTurn: LiveTurn<ChatEvent> | null = null;
 
@@ -2479,7 +2580,9 @@ class Backend {
   }
 
   /** P-COLLAB.3: the model Main is on (for the shared-session welcome header, and a new Fleet agent's default). */
-  activeModelName(): string { return this.modelNext || this.activeModel(); }
+  activeModelName(): string {
+    return this.elsewhere ? this.elsewhere.state.model : this.modelNext || this.activeModel();
+  }
 
   /** Resume a past session so the next prompt continues it. */
   async loadSession(id: string): Promise<void> {
@@ -2490,7 +2593,7 @@ class Backend {
     await this.stopGoalForSwitch();
     this.clearTurnRecovery();
     this.leftByRestart = false;
-    this.lostNote = ""; // it was about the session that is left
+    this.lostNote = this.modeNext = ""; // it was about the session that is left
     const { asleep, restarts } = this;
     this.asleep = null; // omp need not open the session that is left
     try { await this.start(); }
@@ -2512,10 +2615,11 @@ class Backend {
   }
 
   async newSession(): Promise<void> {
+    if (this.elsewhere) { await this.elsewhere.want({ kind: "new" }); return; }
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
     this.leftByRestart = false;
-    this.lostNote = "";
+    this.lostNote = this.modeNext = "";
     const { asleep, restarts } = this;
     this.asleep = null;
     try { await this.start(); }
@@ -2530,6 +2634,12 @@ class Backend {
    *  key changes - the new env is picked up on the fresh spawn). P-RECOVER.1: the next spawn waits until
    *  the old child's whole process tree is confirmed ended (see `retired`). */
   restart(options?: { preserveTurn?: boolean }): void {
+    if (!options?.preserveTurn) void this.elsewhere?.want({ kind: "restart" });
+    this.endOwn(options);
+  }
+
+  /** The same for the processes of this engine alone. */
+  private endOwn(options?: { preserveTurn?: boolean }): void {
     if (!options?.preserveTurn) this.clearTurnRecovery();
     // Detach before stopping so the exit handler knows this death was deliberate (no "[recover]" line).
     const old = this.acp;
@@ -2552,6 +2662,20 @@ class Backend {
     this.aiLoc.clear(); // P-STALL.2: a respawn orphans any tracked calls
   }
 
+  /** dev.ts, at the start: the Rust engine had the chat and ended its agent. The session it had opens here at the next
+   *  need, as after an idle stop, in the mode the composer shows; without one the next new session gets the mode. Full auto is restored from the settings. */
+  takeOver(id: string | null, uiMode: UiMode): void {
+    const mode = normalizeUiMode(uiMode, BUILD_INFO.creatorBuild), posture = uiModePosture(mode);
+    this.creatorModeActive = mode === "creator";
+    this.permissionMode = posture.permissionMode;
+    this.sessionId = id;
+    this.currentModeId = posture.ompMode;
+    if (!id) { this.modeNext = posture.ompMode; return; }
+    this.asleep = { id, mode: posture.ompMode, selected: {} };
+    this.promptedIn = { acp: null, session: id };
+    this.restartWhy = "because another part of LUCID runs the chat now";
+  }
+
   /** Restart for a change the conversation outlives (another account's key): the next process opens the same
    *  session again, as after an idle stop, so the agent keeps what was said. While that session is not open again
    *  yet, `asleep` is what it had; the fields here are of no session then. A copy: a wake() that still runs ends with
@@ -2559,7 +2683,8 @@ class Backend {
   restartKeepingSession(): void {
     const id = this.sessionId ?? this.reviveId; // the second: omp died and was not started again yet
     const kept = this.asleep ? { ...this.asleep } : id ? { id, mode: this.currentModeId, selected: selected(this.shownOptions()) } : null;
-    this.restart();
+    void this.elsewhere?.want({ kind: "keep" });
+    this.endOwn();
     if (!kept) return;
     this.sessionId = kept.id; // as after an idle stop: the chat stays the one that is open
     this.currentModeId = kept.mode; // the window goes on showing it
@@ -2579,12 +2704,59 @@ class Backend {
   // frozen pane. Cleared by any real activity; paused while a permission is awaiting the user.
   private static readonly SLOW_NOTICE_MS = 120_000;
 
+  /** What stands before the text of a turn. */
+  private async turnPreamble(creator: boolean): Promise<string> {
+    const built = buildUserTurnPreamble({
+      persona: this.persona,
+      skill: this.skill,
+      profile: recallPreamble(), // P9.2: re-read each turn so newly-learned facts show up
+      designInvariants: readDesignInvariants(currentWorkspace()), // P-DESIGN.1: honor DESIGN.md every turn
+      spokenReply: spokenReplyForTurn(), // P-VOICE.5: hands-free? then answer for the EAR, not the screen
+      // CREATOR-0 (ADR-0284): Creator workspace rules, standing while the mode is on and gone the turn
+      // after it is switched off. Agent security semantics are restated inside the block, not relaxed.
+      creatorMode: creatorModePreamble({ creatorBuild: BUILD_INFO.creatorBuild, active: creator }),
+      memoryRecall: this.memoryRecall,
+      memoryRecallDelivered: this.memoryRecallDelivered,
+    });
+    this.memoryRecallDelivered = built.memoryRecallDelivered;
+    // P-OWN.1: standing, rebuilt every turn from the live registry (a spoke may have started since).
+    // Harness-origin like the rest of the preamble; "" when nobody else writes in this checkout.
+    let checkoutBlock = "";
+    if (this.checkoutBriefing) { try { checkoutBlock = await this.checkoutBriefing(); } catch { checkoutBlock = ""; } }
+    return built.preamble + (checkoutBlock ? `${checkoutBlock}\n\n` : "");
+  }
+
+  /** The same for a turn that the Rust engine runs in `session`. A session gets the recall once. */
+  async preambleFor(session: string, creator: boolean): Promise<string> {
+    if (this.preambleSession !== session) { this.preambleSession = session; this.memoryRecallDelivered = false; }
+    return this.turnPreamble(creator);
+  }
+
+  /** What follows a turn that the Rust engine ran, as at the end of prompt(). */
+  turnEnded(t: EndedTurn): void {
+    void learnFromTurn(t.asked, t.answer, (sys, usr) => this.complete(sys, usr)); // best-effort
+    recordTurns({ sessionId: t.session, userText: t.asked, assistantText: t.answer });
+    if (!t.ran) return;
+    const { startedAt, tookMs, firstMs, ok, tokensIn, costUsd } = t.ran;
+    if (ok) this.durations.addTurn(t.model, tookMs, t.session);
+    recordLatency({ model: t.model, sessionId: t.session || undefined, tSent: startedAt, tFirstToken: firstMs === undefined ? null : startedAt + firstMs, tEnd: startedAt + tookMs, ok, tokensIn, costUsd });
+  }
+
+  /** One round of a goal in the chat of the Rust engine, as one more message there. */
+  private async promptThere(chat: OutsideChat, text: string, onEvent: (e: ChatEvent) => void): Promise<void> {
+    if (await chat.running()) throw new Error(TURN_ALREADY_RUNNING);
+    const round = crypto.randomUUID();
+    this.goalRound = round;
+    try { await chat.prompt(text, round, (e) => onEvent(e as ChatEvent)); } finally { this.goalRound = null; }
+  }
+
   /** Run one turn, streaming events to onEvent; resolves after `done`. Captures the
    *  assistant reply so the personalization distiller can learn from the turn (P9.2).
    *  P-STALL.2 (ADR-0263): the turn waits as long as the work takes - no time cutoff. Stop ends it, and
    *  a dead omp child rejects the in-flight request (ACPClient drains pending on exit). */
   async prompt(text: string, onEventRaw: (e: ChatEvent) => void, images?: { data: string; mimeType: string }[], options?: { signal?: AbortSignal; prompt?: string; requestId?: string; guest?: boolean }): Promise<void> {
     if (this.recoveryTurn?.running || this.listener) throw new Error(TURN_ALREADY_RUNNING);
+    if (this.elsewhere) return await this.promptThere(this.elsewhere, text, onEventRaw); // the round of a goal
     if (options?.guest) this.guestSpoke();
     const startedAt = Date.now();
     const turn = new LiveTurn<ChatEvent>(options?.prompt ?? text, this.sessionId, () => pendingSnapshot(this.openCalls, Date.now()), options?.requestId);
@@ -2655,7 +2827,7 @@ class Backend {
     this.pulse.reset(); // P-LIVENESS.1: a new turn never inherits the last one's evidence
     this.recoverMark.clear(); // P-HEALTH.2: a new run never inherits a previous run's recovery marker
     this.askActive = true; // permission requests in THIS turn may be forwarded to the UI (Ask mode)
-    this.execTurnPrograms.clear(); this.execTurnAll = false; // P-EXEC.1: allow-turn scope is per-turn
+    this.execTurn.clear(); // P-EXEC.1: allow-turn scope is per-turn
     this.webReads.clear(); // P-EGRESS.3: "Allow once" lasts for the turn it was given in
     this.chatGate.begin(); // P-KG-INGEST.3: a chat turn is live → background extraction should yield to it
     this.turnDiag(`prompt.start session=${this.sessionId}`);
@@ -2678,25 +2850,8 @@ class Backend {
       // Assemble the user-turn preamble (never the frozen prefix; invariant #5/#6). Issue #54:
       // persona + skill + the live <user-profile> profile are STANDING guidance re-delivered every
       // turn; the cross-session <recalled-memory> is a one-time session-start recall. See preamble.ts.
-      const built = buildUserTurnPreamble({
-        persona: this.persona,
-        skill: this.skill,
-        profile: recallPreamble(), // P9.2: re-read each turn so newly-learned facts show up
-        designInvariants: readDesignInvariants(currentWorkspace()), // P-DESIGN.1: honor DESIGN.md every turn
-        spokenReply: spokenReplyForTurn(), // P-VOICE.5: hands-free? then answer for the EAR, not the screen
-        // CREATOR-0 (ADR-0284): Creator workspace rules, standing while the mode is on and gone the turn
-        // after it is switched off. Agent security semantics are restated inside the block, not relaxed.
-        creatorMode: creatorModePreamble({ creatorBuild: BUILD_INFO.creatorBuild, active: this.uiMode() === "creator" }),
-        memoryRecall: this.memoryRecall,
-        memoryRecallDelivered: this.memoryRecallDelivered,
-      });
-      this.memoryRecallDelivered = built.memoryRecallDelivered;
-      // P-OWN.1: standing, rebuilt every turn from the live registry (a spoke may have started since).
-      // Harness-origin like the rest of the preamble; "" when nobody else writes in this checkout.
-      let checkoutBlock = "";
-      if (this.checkoutBriefing) { try { checkoutBlock = await this.checkoutBriefing(); } catch { checkoutBlock = ""; } }
+      const head = await this.turnPreamble(this.uiMode() === "creator");
       this.lastTask = text.replace(/\s+/g, " ").trim().slice(0, 200);
-      const head = built.preamble + (checkoutBlock ? `${checkoutBlock}\n\n` : "");
       const body = head + text;
       // P-VISION.1 (ADR-0136): user-attached images ride as ACP image content blocks after the text. omp's
       // session/prompt accepts `(text|image)[]` (same shape the preview_screenshot tool returns). Only
@@ -2893,11 +3048,13 @@ class Backend {
     const prevMode = this.permissionMode;
     this.permissionMode = "auto"; // unattended: auto-approve tool calls (the gate still scans every one)
     this.goalActive = true; this.goalCancelled = false;
+    this.goalId = crypto.randomUUID();
     let settleGoal: () => void = () => {};
     this.goalSettled = new Promise<void>((r) => { settleGoal = r; });
     // P-GOAL.13 (ADR-0067): the loop's exec policy is the per-command-type DIAL, clamped by the managed
     // loop ceiling (ADR-0068, tighten-only). A row the user did not set stands at DIAL_DEFAULT (goal_dial.ts).
     // P-AUTO.FULL2 (ADR-0865): a goal started in full auto runs in full auto; the organization's ceiling still caps it.
+    try { await this.elsewhere?.askFullAuto(); } catch (e) { console.warn(`[goal] the chat did not say its mode: ${errText(e)}`); }
     this.loopDial = this.dialFrom(this.fullAuto ? Object.fromEntries(DIAL_TYPES.map((row) => [row, "T4"])) : opts.dial ?? {});
     this.loopBlocks = []; this.loopIter = 0; this.loopHostCalls.clear();
     // P-GOAL.3/4: durable on-disk memory (best-effort). `resume` continues an existing loop-memory file
@@ -2962,7 +3119,7 @@ class Backend {
             turnPeakCost = Math.max(turnPeakCost, e.cost);
             turnPeakCtx = Math.max(turnPeakCtx, e.used);
             // P-GOAL.11 kill switch: abort THIS turn the instant running spend crosses the cap.
-            if (!budgetHit && overBudget(spend.usd + turnPeakCost, budgetUsd)) { budgetHit = true; this.cancel(); }
+            if (!budgetHit && overBudget(spend.usd + turnPeakCost, budgetUsd)) { budgetHit = true; this.cancel({ overBudget: true }); }
           }
           onEvent(e);
         };
@@ -3126,7 +3283,8 @@ class Backend {
     let matured: PreflightSpec = spec;
     let maturedGoal = "";
     try {
-      const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModel() }).value;
+      await this.listsThere();
+      const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModelName() }).value;
       const out = await this.complete(preflightSystemPrompt(), preflightUserPrompt(spec, summarizePriorRuns(relevant)), { idleMs: 90_000, model });
       const fields = parsePreflightJson(out);
       matured = mergeMatured(spec, fields);
@@ -3151,7 +3309,7 @@ class Backend {
 
   /** One scheduler tick: never overlap a live chat turn or another loop; run at most one due automation. */
   private async tickAutomations(): Promise<void> {
-    if (this.askActive || this.goalActive || this.autoRunning || this.pendingPerms > 0) return; // never preempt the user
+    if (this.askActive || this.goalActive || this.autoRunning || this.pendingPerms > 0 || this.elsewhere?.state.startedAt != null) return; // never preempt the user
     const due = nextDueAutomation(currentWorkspace(), Date.now());
     if (!due) return;
     await this.runAutomation(due.id).catch(() => {}); // a background run must never crash the timer
@@ -3161,7 +3319,7 @@ class Backend {
    *  the store so the UI can show last-run status. Background runs stream nowhere — the durable goal
    *  memory file (written by runGoal) is the audit trail. */
   async runAutomation(id: string, onEvent?: (e: ChatEvent) => void): Promise<{ ran: boolean; result?: string }> {
-    if (this.autoRunning || this.goalActive || this.askActive) return { ran: false };
+    if (this.autoRunning || this.goalActive || this.askActive || await this.elsewhere?.running()) return { ran: false };
     const ws = currentWorkspace();
     const a: Automation | undefined = listAutomations(ws).find((x) => x.id === id);
     if (!a) return { ran: false };
@@ -3282,8 +3440,8 @@ class Backend {
 
   // P-GOAL.6 (ADR-0048): the user's accessible models, as the model config reports them (provider-
   // prefixed value + display name). Empty until omp has reported a config.
-  private accessibleModels(withSeen = false): ModelOption[] {
-    const opt = this.configOptions.find((c) => c?.id === "model");
+  private accessibleModels(withSeen = false, configOptions: any[] = this.configOptions): ModelOption[] {
+    const opt = configOptions.find((c) => c?.id === "model");
     const list = Array.isArray(opt?.options) ? opt!.options : [];
     let models = list.filter((o: any) => o?.value).map((o: any) => ({ value: String(o.value), name: o.name, description: o.description }));
     this.noteSeen(models.map((m: ModelOption) => m.value));
@@ -3350,7 +3508,8 @@ class Backend {
    *  P-GOAL.6: runs on the resolved CHECKER model (the user's choice, else a cheap/capable recommendation,
    *  else the maker's model) — a distinct, cheaper judge that costs less to run every iteration. */
   private async checkGoal(a: { goal: string; condition: string; command: string; lastWork: string; criteria?: string }): Promise<{ done: boolean; reason: string }> {
-    const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModel() }).value;
+    await this.listsThere();
+    const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModelName() }).value;
     // P-GOAL.12 (ADR-0057): give the small checker the matured SUCCESS CRITERIA from the Pre-Flight design,
     // and have it report back against EACH — appropriate context for a deterministic grade, not a bare check.
     const criteriaBlock = a.criteria ? `\n\nGrade against these success criteria (report which are met / unmet):\n${a.criteria.slice(0, 1500)}` : "";
@@ -3373,13 +3532,15 @@ class Backend {
   /** P-ACP.4: interrupt the in-flight turn. Sends the ACP `session/cancel` notification — omp aborts
    *  the streaming reply AND in-flight tool calls and returns the pending `session/prompt` with a
    *  cancelled stopReason, so the turn's `done` fires normally and the UI settles. No-op when idle. */
-  cancel(opts?: { forRecover?: boolean }): void {
+  cancel(opts?: { forRecover?: boolean; overBudget?: boolean }): void {
     // P-HEALTH.2: a USER Stop is never auto-resumed - stopping means stop. Only the recovery path keeps the
     // marker, and it passes `forRecover` because it cancels the wedged turn through this same method.
     if (!opts?.forRecover) this.recoverMark.clear();
     // A user Stop that reaches a running /goal loop through the plain chat cancel (the composer's turn view
     // routes Stop there) must end the LOOP, not just this iteration, or the next iteration starts at once.
-    if (!opts?.forRecover && this.goalActive) this.goalCancelled = true;
+    // The budget of a goal stops its turn too; the loop ends by itself then and says why.
+    if (!opts?.forRecover && !opts?.overBudget && this.goalActive) this.goalCancelled = true;
+    if (this.goalRound) void this.elsewhere?.cancel(this.goalRound).catch(() => {}); // a front door that is gone took the turn along
     if (this.unsent) this.unsent.stopped = true;
     try { if (this.acp && this.sessionId) this.acp.notify("session/cancel", { sessionId: this.sessionId }); } catch { /* best-effort */ }
   }

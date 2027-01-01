@@ -36,11 +36,6 @@ impl Inner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        if spawn.windows_hide {
-            use std::os::windows::process::CommandExt as _;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
         let mut slot = locked(&self.child);
         {
             // A child started now would answer nobody, or orphan the agent that runs.
@@ -57,7 +52,17 @@ impl Inner {
             spawn.cwd.display()
         );
         self.log(header.as_bytes());
-        take_pipes(slot.insert(command.spawn()?)).map(Some)
+        #[cfg(unix)]
+        let child = command.spawn()?;
+        #[cfg(windows)]
+        let child = {
+            use lucid_base::owned_child::{NO_WINDOW, spawn_in_job};
+            let flags = if spawn.windows_hide { NO_WINDOW } else { 0 };
+            let (child, job) = spawn_in_job(&mut command, flags)?;
+            *locked(&self.job) = job;
+            child
+        };
+        take_pipes(slot.insert(child)).map(Some)
     }
 }
 
@@ -375,8 +380,9 @@ impl Inner {
     }
 
     /// On Windows `omp.exe` is a shim over a `bun.exe` grandchild with the agent's tools under it,
-    /// so the whole tree goes (ADR-0385). Confirmed means `taskkill` ended every process and the
-    /// child's exit was seen. `taskkill` is named by its System32 path. `ended` is told once it
+    /// so the whole tree goes (ADR-0385). Confirmed means the child's exit was seen, and `taskkill`
+    /// ended every process or none is left in the job: it reports a failure also when a process was
+    /// gone before its turn came, as the agent is that its container's helper takes along. `taskkill` is named by its System32 path. `ended` is told once it
     /// runs, so no replacement starts before it.
     #[cfg(windows)]
     pub(super) fn kill_child(&self, ended: Option<Ended>) -> bool {
@@ -386,7 +392,9 @@ impl Inner {
             .and_then(|c| (!matches!(c.try_wait(), Ok(Some(_)))).then(|| c.id()));
         let Some(pid) = pid else {
             self.tell(ended, None);
-            // Once the shim is gone nothing can walk its tree again: the last answer stands.
+            if self.tree_left.load(Ordering::SeqCst) && self.job_empty_within(STOP_EXIT) {
+                self.tree_left.store(false, Ordering::SeqCst);
+            }
             return !self.tree_left.load(Ordering::SeqCst);
         };
         let env: std::collections::HashMap<String, String> = std::env::vars_os()
@@ -399,15 +407,39 @@ impl Inner {
         self.tree_left.store(true, Ordering::SeqCst);
         let taskkill = crate::proc::Tool::start(&mut taskkill, TASKKILL);
         self.tell(ended, None);
-        let tree_ended = taskkill
+        let mut tree_ended = taskkill
             .and_then(crate::proc::Tool::finish)
             .is_some_and(|c| c.success);
-        if tree_ended {
-            self.tree_left.store(false, Ordering::SeqCst);
-        } else if let Some(child) = locked(&self.child).as_mut() {
-            let _ = child.kill();
+        if !tree_ended {
+            if let Some(child) = locked(&self.child).as_mut() {
+                let _ = child.kill();
+            }
+            tree_ended = self.job_empty_within(STOP_EXIT);
         }
+        self.tree_left.store(!tree_ended, Ordering::SeqCst);
         let exited = self.gone_within(STOP_EXIT);
         tree_ended && exited
+    }
+
+    /// Whether nothing of the child's tree is left, seen in its job. False when there is none to ask.
+    #[cfg(windows)]
+    fn job_empty_within(&self, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = locked(&self.job)
+                .as_ref()
+                .and_then(lucid_base::owned_child::Job::pids);
+            if left.as_ref().is_some_and(Vec::is_empty) {
+                return true;
+            }
+            if left.is_none() || Instant::now() >= deadline {
+                self.log(
+                    format!("\n[acp stop: what the agent started is not seen to end: {left:?}]\n")
+                        .as_bytes(),
+                );
+                return false;
+            }
+            thread::sleep(EXIT_POLL);
+        }
     }
 }

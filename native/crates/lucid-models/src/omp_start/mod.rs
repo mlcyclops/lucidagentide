@@ -136,7 +136,7 @@ type Part = (&'static str, bool);
 
 /// The order matters: the gate is first, notes of the user come after the gates, and the redaction
 /// is last, so that it sees what the others leave of a tool result.
-const CHAT: [Part; 26] = [
+const CHAT: [Part; 27] = [
     ("security_extension", true),
     ("mcp_result_gate", true),
     ("asksage_extension", false),
@@ -162,9 +162,12 @@ const CHAT: [Part; 26] = [
     ("judgment_extension", false),
     ("stream_beat_extension", false),
     ("usage_capture_extension", false),
+    ("open_work_extension", false),
     ("vault_redact_extension", true),
 ];
 const CODE_GRAPH: &str = "codegraph_extension";
+/// LUCID's settings files that are the same for every session, in the order of `ompConfigs()`.
+const STATIC: [&str; 3] = ["acp_config.yml", "cache_config.yml", "browser_approval.yml"];
 const SHORT_ANSWER: [Part; 5] = [
     ("security_extension", true),
     ("refuse_tools_extension", true),
@@ -506,6 +509,8 @@ impl Launch {
         match &self.session {
             // One argument each: no text becomes an option of its own.
             Session::Chat { instructions, .. } => {
+                // omp's own default runs every tool unasked (`ASK_ALL_ARGS` of `desktop/tool_approval.ts`).
+                args.extend(["--approval-mode".into(), "always-ask".into()]);
                 args.push(format!("--append-system-prompt={instructions}"));
             }
             Session::ShortAnswer => args.push("--tools=".into()),
@@ -559,8 +564,13 @@ impl Launch {
             &o.skills,
         ];
         self.base.outside_omp(written.map(PathBuf::as_path))?;
-        let mut files = vec![parts.join("acp_config.yml")];
+        let mut files = STATIC.map(|name| parts.join(name)).to_vec();
         files.extend(written.map(Clone::clone));
+        // omp asks by its mode only where LUCID decides about the calls of sub-agents (`desktopConfigs()`).
+        let decides = self.base.environment.lucid.get("LUCID_TOOL_APPROVAL_URL");
+        if decides.is_some_and(|url| !url.is_empty()) {
+            files.push(parts.join("acp_desktop.yml"));
+        }
         if let Models::Managed(_) = self.models {
             files.push(parts.join("native_managed_models.yml"));
         }

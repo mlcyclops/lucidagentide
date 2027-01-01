@@ -1107,15 +1107,29 @@ export function execVerdict(
   return gate;
 }
 
-/** What allowing any call of the debugger for the turn adds: the rest of its session, for the agent that asked. */
-export const DEBUGGER_SCOPE = "debugger";
-
-/** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program
- *  stands for it. Null: a compound command, which covers the turn. An expression or a breakpoint in a debugger
- *  session is covered once the debugger was allowed for the turn. */
-export const turnScope = (cls: ExecClass, command: string, agent = "main"): string | null =>
-  cls.debug === "session" ? `${DEBUGGER_SCOPE} ${agent}` : cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
-
+/** What allowing any call of the debugger for the turn adds: the rest of its session, in any folder, for the agent that asked. */
+const DEBUGGER_SCOPE = "debugger";
+const debugScope = (agent = "main"): string => `${DEBUGGER_SCOPE} ${agent}`;
+/** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program stands
+ *  for it, or every command (`EVERY_COMMAND`) for a compound one. */
+const EVERY_COMMAND = "every command";
+const turnScope = (cls: ExecClass, command: string): string =>
+  cls.key ? `program ${cls.key}` : cls.compound ? EVERY_COMMAND : `command ${command}`;
+/** The folder a call names to run in. The same command does something else in another folder, so an answer for the
+ *  turn holds in its own only. */
+const folderOf = (toolCall: unknown): string => {
+  const { cwd } = record(record(toolCall).rawInput ?? record(toolCall).input);
+  return JSON.stringify(cwd ?? null);
+};
+/** The answers "allow for the rest of this turn" of one turn, each `<folder> <scope>`. */
+export const allowForTurn = (turn: Set<string>, toolCall: unknown, cls: ExecClass, command: string, agent?: string): void => {
+  if (cls.debug !== "session") turn.add(`${folderOf(toolCall)} ${turnScope(cls, command)}`);
+  if (cls.debug) turn.add(debugScope(agent));
+};
+export const allowedForTurn = (turn: ReadonlySet<string>, toolCall: unknown, cls: ExecClass, command: string, agent?: string): boolean =>
+  (cls.debug === "session" && turn.has(debugScope(agent))) || [EVERY_COMMAND, turnScope(cls, command)].some((scope) => turn.has(`${folderOf(toolCall)} ${scope}`));
+/** What was allowed of the debugger's session ends, for every agent. */
+export const debuggerEnds = (turn: Set<string>): void => { for (const scope of turn) if (scope.startsWith(DEBUGGER_SCOPE)) turn.delete(scope); };
 /** Text a debugger runs as a program: its `shell`, `!`, `|`, `pipe`, `platform shell`, `python` and other commands that
  *  run one or start the debuggee again, and a call that starts one from inside it. Over-asks for a variable so named. */
 const DEBUGGER_RUNS = /(?:^|[\s;(])(?:[!|](?!=)|(?:she\w*|pip\w*|py\w*|pi|make|guile|gu|platform|script|source|eval|interpreter-exec|run|r|start\w*)(?![\w.\[\]]))|\$_\w*shell\w*|\b(?:system|popen|exec[lv]\w*|posix_spawn\w*|spawn\w*|subprocess|__import__|child_process)\b/i;
@@ -1281,8 +1295,14 @@ export function clampExec(store: ExecStore, managed?: ManagedExecPolicy): ExecSt
 }
 
 // ── thin persistence (machine-level, like settings + egress) ─────────────────────────────────────────
+/** The store as it is meant: a list that is none (`"touch"` holds "touch" for `includes`) allows nothing. */
+function readExec(raw: unknown): ExecStore {
+  const { dangerMode, allowPrograms = [], denyPrograms = [] } = record(raw);
+  const names = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === "string");
+  return names(allowPrograms) && names(denyPrograms) ? { dangerMode: dangerMode === true, allowPrograms, denyPrograms } : {};
+}
 export function loadExec(): ExecStore {
-  try { return existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {}; } catch { return {}; }
+  try { return existsSync(FILE) ? readExec(JSON.parse(readFileSync(FILE, "utf8"))) : {}; } catch { return {}; }
 }
 
 /** Read-side: the live (managed-clamped) exec store. */

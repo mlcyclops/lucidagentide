@@ -17,7 +17,7 @@ use lucid_base::health_watch::{HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, HealthConfig}
 use lucid_models::acp::AcpClient;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
 use lucid_session::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Request, TurnEvent, Verdict,
+    Decision, Judge, Limits, Meaning, Question, Request, TurnEvent, Verdict,
 };
 use lucid_session::turn_life::*;
 use lucid_session::turn_recovery::{TurnEvent as Seen, TurnSnapshot};
@@ -45,7 +45,9 @@ impl Judge for AskAll {
     fn judge(&self, _: Request<'_>) -> Verdict {
         Verdict::Ask
     }
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _: &Decision) {}
 }
 
@@ -55,6 +57,8 @@ struct Told {
     recoveries: Vec<Recovery>,
     /// The answer and the error of each turn.
     ended: Vec<(String, Option<String>)>,
+    /// How often a guest's words went to omp.
+    guests: usize,
 }
 
 struct Around {
@@ -65,6 +69,7 @@ struct Around {
     refuse: Arc<Mutex<Option<String>>>,
     /// Runs before the next prompt.
     before: Arc<Mutex<Option<Hook>>>,
+    say: Arc<Mutex<Option<Say>>>,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -86,7 +91,7 @@ impl App for Around {
         };
         start.contain(answer).map_err(|e| e.to_string())
     }
-    fn session_opened(&self, client: &AcpClient, _: &str, _: &Value) {
+    fn session_opened(&self, client: &AcpClient, _: &str, _: &Value, _: Opened) {
         self.clients.lock().expect("clients").push(client.clone());
     }
     fn folder(&self) -> PathBuf {
@@ -104,6 +109,25 @@ impl App for Around {
             preamble: "<rules/>\n\n".into(),
             model: "p/chat".into(),
         })
+    }
+    fn guest_spoke(&self) {
+        self.told.lock().expect("told").guests += 1;
+    }
+    fn began(&self, _: &str, say: Say) {
+        *self.say.lock().expect("say") = Some(say);
+    }
+    fn beside(&self, call: &Value) -> Vec<Value> {
+        if !self.root.join("views").exists() {
+            return Vec::new();
+        }
+        vec![json!({ "type": "beside", "of": call["toolCallId"] })]
+    }
+    fn progress(&self, at: &Standing<'_>) -> Option<Value> {
+        if !self.root.join("views").exists() {
+            return None;
+        }
+        let open: Vec<_> = at.open.iter().map(|(_, own)| own.clone()).collect();
+        Some(json!({ "done": at.steps_done, "open": open, "model": at.model }))
     }
     fn is_usage_limit(&self, error: &str) -> bool {
         error.contains("429")
@@ -125,6 +149,7 @@ struct Bench {
     told: Arc<Mutex<Told>>,
     refuse: Arc<Mutex<Option<String>>>,
     before: Arc<Mutex<Option<Hook>>>,
+    say: Arc<Mutex<Option<Say>>>,
 }
 
 fn files(root: &Path) -> Files {
@@ -162,12 +187,14 @@ impl Bench {
         let told = Arc::default();
         let refuse = Arc::default();
         let before = Arc::default();
+        let say = Arc::default();
         let app = Around {
             root: root.clone(),
             clients: Arc::clone(&clients),
             told: Arc::clone(&told),
             refuse: Arc::clone(&refuse),
             before: Arc::clone(&before),
+            say: Arc::clone(&say),
         };
         let chat = Chat::new(Box::new(app), judge, clocks, files(&root));
         Self {
@@ -177,6 +204,7 @@ impl Bench {
             told,
             refuse,
             before,
+            say,
         }
     }
 
@@ -475,9 +503,9 @@ fn a_text_sent_into_a_running_turn_is_a_note_and_never_lost() {
     };
     assert_eq!(bench.chat.note("and this"), Ok(2));
     // omp's extension fetches them after a tool.
-    assert_eq!(bench.chat.notes().drain(MASTER), ["also this", "and this"]);
+    assert_eq!(bench.chat.hand_over_notes(), ["also this", "and this"]);
     for i in 0..8 {
-        assert_eq!(bench.chat.note(&format!("note {i}")), Ok(i + 1));
+        assert_eq!(bench.chat.note(format!("note {i}")), Ok(i + 1));
     }
     let Sent::NotAdded(_, why) = bench.chat.send(Ask::new("one too many")) else {
         panic!("eight wait")
@@ -535,9 +563,10 @@ fn a_turn_whose_omp_died_ends_and_the_next_one_goes_on_in_the_same_session() {
     assert_eq!(bench.prompts().len(), 2, "nothing was sent again");
     let told = &bench.prompts()[1];
     assert!(
-        told.starts_with(&format!("<rules/>\n\n{CARRIED_MARKER}\n")),
+        told.starts_with(&format!("<rules/>\n\n{RESTART_MARKER}. What it held")),
         "{told}"
     );
+    assert!(told.contains(&format!("\n\n{CARRIED_MARKER}\n")), "{told}");
     assert!(told.ends_with("\n\non"), "{told}");
     assert!(
         told.contains("Tool call, result unknown: make all\n"),
@@ -554,6 +583,38 @@ fn a_turn_whose_omp_died_ends_and_the_next_one_goes_on_in_the_same_session() {
 
     bench.say("more");
     assert_eq!(bench.prompts()[2], "<rules/>\n\nmore", "told once");
+}
+
+#[test]
+fn a_guest_speaks_in_the_turn_that_gets_the_words() {
+    let bench = Bench::plain(&json!({
+        "go": [{ "chunk": "working" }, { "file": "on" }], "next": [{ "chunk": "a" }], "last": [{ "chunk": "b" }],
+    }));
+    let guests = || bench.told.lock().expect("told").guests;
+    let guest = |text: &str| Ask {
+        guest: true,
+        ..Ask::new(text)
+    };
+    let window = bench.start("go");
+    read_to(&window, is_text("working"));
+    let Sent::Added(_) = bench.chat.send(guest("one")) else {
+        panic!("the turn runs")
+    };
+    assert_eq!(guests(), 0, "omp does not have it yet");
+    assert_eq!(bench.chat.hand_over_notes(), ["one"]);
+    assert_eq!(guests(), 1);
+    let Sent::Added(_) = bench.chat.send(guest("two")) else {
+        panic!("the turn runs")
+    };
+    bench.signal("on");
+    rest(&window);
+    assert_eq!(guests(), 1);
+    // The next turn is the user's and carries what the guest wrote.
+    bench.say("next");
+    assert!(bench.prompts()[1].contains("two"), "{:?}", bench.prompts());
+    assert_eq!(guests(), 2);
+    bench.say("last");
+    assert_eq!(guests(), 2);
 }
 
 #[test]
@@ -595,6 +656,7 @@ fn hasty() -> Clocks {
             ..Limits::default()
         },
         slow: Duration::from_millis(150),
+        progress: Duration::from_secs(5),
         health: HealthConfig {
             quiet_ms: 60.0,
             probe_ms: 100.0,
@@ -629,7 +691,7 @@ fn a_silent_turn_is_asked_first() {
     };
     read_to(&window, asked);
     until("the note", || bench.chat.notes().count(MASTER) == 1);
-    assert_eq!(bench.chat.notes().drain(MASTER), [HEALTH_PROBE_NOTE]);
+    assert_eq!(bench.chat.hand_over_notes(), [HEALTH_PROBE_NOTE]);
     // Asked a moment ago, so nothing more for now, however long it stays silent.
     let slow = |e: &ChatEvent| matches!(e, ChatEvent::Turn(TurnEvent::Slow { .. }));
     for _ in 0..4 {
@@ -909,6 +971,74 @@ fn a_person_can_have_omp_started_again() {
     assert_eq!(bench.chat.session().as_deref(), Some("s1"));
 }
 
+#[test]
+fn an_omp_nobody_uses_is_ended_and_the_conversation_goes_on_in_the_next() {
+    let bench = Bench::plain(&json!({ "one": [{ "chunk": "a" }], "two": [{ "chunk": "b" }] }));
+    assert!(bench.chat.resting().is_none(), "nothing runs yet");
+    bench.say("one");
+    until("the turn is let go", || {
+        bench.chat.resting().is_some_and(|r| !r.busy)
+    });
+    let at = bench.chat.resting().expect("it runs");
+    assert!(at.pid.is_some() && at.first_prompt.is_some());
+    bench.chat.used();
+    assert!(!bench.chat.rest(at.uses), "it was used since");
+    let before = bench.omp();
+    assert!(bench.chat.rest(bench.chat.resting().expect("it runs").uses));
+    assert!(before.is_dead() && bench.chat.resting().is_none());
+    assert_eq!(bench.chat.session().as_deref(), Some("s1"));
+    let events = bench.say("two");
+    assert_eq!(done(&events), "b");
+    let told = &bench.prompts()[1];
+    let line = format!("<rules/>\n\n{RESTART_MARKER} after an idle time. What it held");
+    assert!(
+        told.starts_with(&line) && told.ends_with("\n\ntwo"),
+        "{told}"
+    );
+    bench.say("one");
+    assert!(
+        !bench.prompts()[2].contains(RESTART_MARKER),
+        "it is said once"
+    );
+}
+
+#[test]
+fn a_change_that_ends_the_conversation_is_told_and_one_that_keeps_it_goes_on() {
+    let bench = Bench::plain(&json!({ "one": [{ "chunk": "a" }], "two": [{ "hang": true }] }));
+    let notes = |events: &[Seen<ChatEvent>]| {
+        let notes = events.iter().filter_map(|e| match e {
+            Seen::Live(ChatEvent::App(note)) => note["text"].as_str().map(str::to_owned),
+            _ => None,
+        });
+        notes.collect::<Vec<_>>()
+    };
+    bench.say("one");
+    assert!(bench.chat.let_go(Keep::Session));
+    assert_eq!(bench.chat.session().as_deref(), Some("s1"));
+    let said = notes(&bench.say("one"));
+    assert!(
+        said[0].contains("because the account in use changed"),
+        "{said:?}"
+    );
+    // It ends a turn that runs, too.
+    let window = bench.start("two");
+    until("omp has it", || bench.prompts().len() == 3);
+    assert!(bench.chat.let_go(Keep::Nothing));
+    rest(&window);
+    assert_eq!(bench.chat.session(), None);
+    bench.chat.hold(Held::Yes);
+    let events = bench.say("one");
+    let held = |e: &Seen<ChatEvent>| matches!(e, Seen::Live(ChatEvent::Nothing { reason: Some(why), .. }) if why.contains("is being changed"));
+    assert!(events.iter().any(held), "{events:?}");
+    bench.chat.hold(Held::No);
+    let said = notes(&bench.say("one"));
+    assert!(
+        said.len() == 1 && said[0].contains("starts a new chat session"),
+        "{said:?}"
+    );
+    assert_eq!(notes(&bench.say("one")), [""; 0]);
+}
+
 /// An engine that ended without a word leaves its files as they are.
 fn crashed(bench: &Bench) -> PathBuf {
     let next = PathBuf::from(format!("{}-next", bench.root.display()));
@@ -1132,7 +1262,9 @@ impl Judge for AllowAll {
             reason: "recorded".into(),
         }
     }
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _: &Decision) {}
 }
 
@@ -1265,7 +1397,17 @@ fn a_note_taken_for_a_prompt_that_stop_kept_back_waits_again() {
     assert_eq!(done(&bench.say("go")), "");
     assert_eq!(bench.prompts().len(), 0);
     until("the end", || bench.turns_ended() == 1);
-    assert_eq!(bench.chat.notes().drain(MASTER), ["remember"]);
+    assert_eq!(bench.chat.hand_over_notes(), ["remember"]);
+}
+
+#[test]
+fn news_for_the_user_come_with_the_next_turn_and_once() {
+    let bench = Bench::plain(&json!({ "go": [{ "chunk": "a" }] }));
+    bench.chat.tell_next("a note is lost");
+    let told = || format!("{:?}", bench.say("go")).contains("a note is lost");
+    assert!(told(), "with the next turn");
+    assert!(!told(), "and not again");
+    assert!(bench.prompts().iter().all(|p| !p.contains("is lost")));
 }
 
 #[test]
@@ -1281,4 +1423,67 @@ fn another_session_leaves_the_last_turn_behind() {
     bench.chat.new_session();
     assert!(bench.chat.status(None, None).is_none());
     assert!(bench.chat.attach(None, None).is_none());
+}
+
+#[test]
+fn a_window_sees_what_a_call_makes_and_what_the_app_says_of_it() {
+    let start = |id: &str, input: Value| json!({ "update": { "sessionUpdate": "tool_call", "toolCallId": id, "title": "Works", "kind": "other", "rawInput": input } });
+    let end = |id: &str, more: Value| {
+        let mut update =
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed" });
+        let more = more.as_object().expect("fields").clone();
+        update.as_object_mut().expect("fields").extend(more);
+        json!({ "update": update })
+    };
+    let picture = json!({ "type": "content", "content": { "type": "image", "mimeType": "image/jpg", "data": "aGk=" } });
+    let page = json!({ "type": "image", "mimeType": "text/html", "data": "aGk=" });
+    let cut =
+        json!({ "details": { "meta": { "truncation": { "totalBytes": 9, "outputBytes": 3 } } } });
+    let bench = Bench::new(
+        json!({ "prompts": { "go": [
+            start("c1", json!({ "q": 1 })), { "file": "told" },
+            end("c1", json!({ "rawOutput": cut, "content": [picture, page] })), { "file": "read" },
+            start("c2", json!({ "tasks": [{ "agent": "scout", "name": "One", "task": "## Goal\n\nRead  a" }] })), { "chunk": "done" },
+        ] } }),
+        Clocks {
+            progress: Duration::from_millis(40),
+            ..Clocks::default()
+        },
+    );
+    fs::write(bench.root.join("views"), "").expect("the app shows more");
+    let window = bench.start("go");
+    let seen = |event: Value| move |e: &ChatEvent| to_json(&Seen::Live(e.clone())) == event;
+    let progress = |done: u32, open: Value| {
+        let view = json!({ "done": done, "open": open, "model": "p/chat" });
+        seen(json!({ "type": "progress", "progress": view }))
+    };
+    read_to(&window, seen(json!({ "type": "beside", "of": "c1" })));
+    // It comes by the clock, and with the name the app has for the tool.
+    read_to(&window, progress(0, json!([null])));
+    let say = bench.say.lock().expect("say").clone().expect("a turn");
+    assert!(say.event(json!({ "type": "tool-meta", "id": "c1", "name": "own" })));
+    assert!(say.beat());
+    read_to(&window, progress(0, json!(["own"])));
+    bench.signal("told");
+    let events = read_to(&window, |e| {
+        matches!(e, ChatEvent::Turn(TurnEvent::Images { .. }))
+    });
+    let mut events: Vec<_> = events.iter().map(to_json).collect();
+    events.retain(|e| e["type"] != "progress");
+    events[0]["elapsedMs"].take();
+    assert_eq!(
+        events,
+        [
+            json!({ "type": "tool-meta", "id": "c1", "name": "own", "ok": true, "elapsedMs": null, "window": { "storedBytes": 9.0, "shownBytes": 3.0 } }),
+            json!({ "type": "tool-image", "tool": "tool", "images": [{ "dataUrl": "data:image/jpeg;base64,aGk=", "mimeType": "image/jpeg" }] }),
+        ]
+    );
+    read_to(&window, progress(1, json!([])));
+    bench.signal("read");
+    let last: Vec<_> = rest(&window).iter().map(to_json).collect();
+    let card = json!({ "type": "subagent", "id": "c2", "agent": "scout", "title": "Works", "assignments": ["Goal Read a"], "names": ["One"] });
+    assert!(last.contains(&card), "{last:?}");
+    assert!(!last.iter().any(|e| e["type"] == "beside"), "{last:?}");
+    assert!(!say.event(json!({ "type": "note" })), "no turn runs");
+    assert!(!say.beat());
 }

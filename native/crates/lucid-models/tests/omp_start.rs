@@ -126,13 +126,13 @@ fn each_kind_of_session_names_its_parts_and_settings() {
          checkin_extension!,commit_gate_extension!,browser_extension,secret_intake_extension,\
          design_extension,drift_extension,openfilm_extension,img2threejs_extension,\
          tool_meta_extension,judgment_extension,stream_beat_extension,usage_capture_extension,\
-         vault_redact_extension!"
+         open_work_extension,vault_redact_extension!"
     );
     // The rules of a chat stand over the user's own files and under LUCID's.
     let with = |first: &[&str], more: &[&str]| -> Vec<String> {
         let names = first
             .iter()
-            .chain(&["acp_config.yml"])
+            .chain(&["acp_config.yml", "cache_config.yml", "browser_approval.yml"])
             .chain(&OVERLAYS)
             .chain(more);
         names.map(ToString::to_string).collect()
@@ -140,6 +140,14 @@ fn each_kind_of_session_names_its_parts_and_settings() {
     let rules = ["bash-rules.json"];
     assert_eq!(config, with(&rules, &["native_session.yml"]));
     assert_eq!(last, "--append-system-prompt=--help is no option here");
+    let args = launch.check().expect("complete").spawn().args.clone();
+    let asks = args
+        .windows(2)
+        .any(|a| a == ["--approval-mode", "always-ask"]);
+    assert!(asks, "every tool that writes or runs asks: {args:?}");
+    // Without a way to ask LUCID, a sub-agent's commands stay refused.
+    let desktop = |args: &[String]| args.iter().any(|a| a.ends_with("acp_desktop.yml"));
+    assert!(!desktop(&args), "{args:?}");
 
     launch.models = managed();
     let last_ones = [
@@ -186,6 +194,8 @@ fn a_chat_starts_only_with_every_part_it_needs() {
         "native_session.yml",
         "native_managed_models.yml",
         "acp_config.yml",
+        "cache_config.yml",
+        "browser_approval.yml",
         "start_preload.ts",
         "dotenv_read.ts",
         "env_names.json",

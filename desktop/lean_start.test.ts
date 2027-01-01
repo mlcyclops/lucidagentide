@@ -405,15 +405,13 @@ describe.if(ALONE)("omp", () => {
   test("asking for every tool stays on, and what was allowed for one turn is gone", async () => {
     const backend = engine(100);
     await backend.setUiMode("ask");
-    const inside = backend as unknown as { execTurnAll: boolean; execTurnPrograms: Set<string> };
+    const inside = backend as unknown as { execTurn: Set<string> };
     await ask(backend, "one");
-    inside.execTurnAll = true;
-    inside.execTurnPrograms.add("rm");
+    inside.execTurn.add("rm");
     await asleep(1);
     await ask(backend, "two");
     expect(backend.permissionMode).toBe("ask");
-    expect(inside.execTurnAll).toBe(false);
-    expect(inside.execTurnPrograms.size).toBe(0);
+    expect(inside.execTurn.size).toBe(0);
   }, 30_000);
 
   test("it stays during a tool, for a guest who may drive, for a program a tool left and for a turn of its own", async () => {
@@ -591,6 +589,17 @@ describe.if(ALONE)("omp", () => {
     expect(await ask(backend, "c")).toBe("fake/one low default: 2 prompts");
   }, 30_000);
 
+  test("a model or a mode omp refuses is an error, and what held before still holds", async () => {
+    process.env.FAKE_REFUSES = "fake/two";
+    const backend = engine(5_000);
+    await expect(backend.setConfig("model", "fake/two")).rejects.toThrow("The agent did not take the change: unknown model: fake/two");
+    expect(backend.activeModelName()).toBe("fake/one");
+    process.env.FAKE_REFUSES = "plan";
+    backend.restart(); // the next omp has the new variable
+    await expect(backend.setUiMode("plan")).rejects.toThrow("The agent did not take the change");
+    expect((await backend.getModes()).ui).toBe("agent");
+  }, 30_000);
+
   test("a model the new process does not take is told once, with the one the chat goes on with", async () => {
     process.env.FAKE_FORGETS = "1";
     const backend = engine(5_000);
@@ -610,6 +619,7 @@ describe.if(ALONE)("omp", () => {
     const backend = engine(5_000);
     for (const next of [() => backend.newSession(), () => backend.setConfig("model", "fake/one")]) {
       delete process.env.FAKE_REFUSES;
+      backend.restart(); // an omp that takes the model again
       await backend.newSession();
       await ask(backend, "one");
       await backend.setConfig("model", "fake/two");

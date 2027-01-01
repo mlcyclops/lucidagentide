@@ -35,6 +35,15 @@ const fromGuest = new Set<string>();
 /** Why a note was not queued. The renderer maps each to what happened to the user's text. */
 export type InterjectRefusal = "no-target" | "empty" | "too-long" | "cap" | "unknown-target" | "idle";
 
+/** What the person is told whose message a running turn did not take; null for one it took, or an empty one. */
+export function notAddedText(r: ReturnType<typeof addInterject>): string | null {
+  return r.ok || r.code === "empty" ? null : `Your message was not added to the running turn: ${r.reason}.`;
+}
+
+/** What the person is told whose message has images while a turn runs. omp takes them only with a new prompt, so
+ *  nothing of the message is added and the window puts it back into the message box (`returned` on the `note`). */
+export const IMAGES_NOT_ADDED = "Your message was not added to the running turn: it takes text only. The message is back in the box with its images; send it when the turn is over.";
+
 /** Queue one operator note for `target` ("master" or a laneId). Trims; refuses empty, over-long,
  *  and cap-exceeding notes with a typed code and a human-readable reason.
  *  `state` (ADR-0414) is the caller's view of the target: `running: null` means no such session (always
@@ -76,6 +85,12 @@ export const RESTART_MARKER = "[LUCID] The agent process was restarted";
 /** That line; one line, so it ends at the first blank line. */
 export function restartLine(why: string): string {
   return `${RESTART_MARKER}${why ? ` ${why}` : ""}. What it held in memory is gone: shell variables, functions and activated environments, variables of eval cells, background jobs. MCP servers were connected again. Set up again what you need before you rely on it.`;
+}
+
+/** The notes that wait for `target`, for another engine to take over. They stay here. */
+export function waitingNotes(target: string): { text: string; guest: boolean }[] {
+  const guest = guestNoteWaits(target);
+  return (queues.get(target) ?? []).map((text) => ({ text, guest }));
 }
 
 /** ADR-0414: drain every note still waiting for `target` into the block that opens its next prompt

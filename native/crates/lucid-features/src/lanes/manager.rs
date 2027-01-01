@@ -423,12 +423,15 @@ impl Judge for LaneJudge {
             switched && danger_mode_allowed(DangerKind::Exec, managed_policy_now().policy.config());
         let (always, settings) = match &verdict {
             Verdict::Allow { .. } | Verdict::Refuse { .. } => return verdict,
-            Verdict::Ask => (false, false),
+            // A plan starts when a person says so.
+            Verdict::Ask => (request.plan, false),
             Verdict::AskCommand(command) => (
                 // A command that only names a settings file is not held up in auto mode.
                 command.always_ask && !(auto && command.reason == MAY_CHANGE_SETTINGS),
                 command.reason == CHANGES_SETTINGS,
             ),
+            Verdict::AskSite { confirm, .. } => (*confirm, false),
+            Verdict::AskFolder(_) => (true, false),
         };
         if self.flags.remote.load(Ordering::SeqCst) {
             return Verdict::Refuse {
@@ -469,8 +472,8 @@ impl Judge for LaneJudge {
         self.inner.denied_now(command)
     }
 
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        self.inner.remember(command, meaning);
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        self.inner.remember(question, meaning)
     }
 
     fn record(&self, decision: &Decision) {
@@ -1530,6 +1533,7 @@ impl Inner {
                 code,
                 input,
                 intent,
+                ..
             } => {
                 let mut state = lane.state();
                 state.last_activity_at = now;
@@ -1573,6 +1577,7 @@ impl Inner {
                 name,
                 ok,
                 elapsed,
+                ..
             } => {
                 let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
                 let (detail, wrote) = {

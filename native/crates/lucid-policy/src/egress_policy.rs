@@ -166,6 +166,20 @@ fn unique<'a>(list: impl IntoIterator<Item = &'a String>) -> Vec<String> {
         .collect()
 }
 
+/// In full auto every site is open but those the organization's policy closes (`fullAutoEgress`): a denied host, one
+/// outside its list, or all when it forbids "allow everything". The user's own pins do not count. `url` is `None` for a
+/// call that names no site (a search, a file on this machine).
+pub fn full_auto_egress(url: Option<&str>, managed: Option<&ManagedEgressPolicy>) -> bool {
+    let open = EgressStore {
+        danger_mode: true,
+        ..EgressStore::default()
+    };
+    let store = clamp_egress(&open, managed);
+    url.map_or(store.danger_mode, |url| {
+        egress_verdict(&store, url) == EgressVerdict::Allow
+    })
+}
+
 /// A new store with the user's choice for `url` folded in.
 pub fn apply_egress_choice(store: &EgressStore, url: &str, choice: EgressChoice) -> EgressStore {
     let mut next = EgressStore {

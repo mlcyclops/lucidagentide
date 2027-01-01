@@ -175,6 +175,7 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 
 ## Where the Rust code differs
 
-- A sub-agent's shell command. The TypeScript engine's security gate sends it to the engine, which asks the user. A
-  session Rust starts has no such route yet, and omp, which can ask nobody in a sub-agent, refuses the command. What
+- A sub-agent's shell command. The TypeScript engine's security gate sends it to the engine, which asks the user. The
+  chat of the Rust engine has the same route. An agent card (lane) that Rust starts has none yet, and omp, which can ask
+  nobody in a sub-agent, refuses the command. What
   the user's or a project's rules deny is refused by the gate in both.

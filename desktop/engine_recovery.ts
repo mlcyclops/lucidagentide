@@ -24,7 +24,9 @@ import { flavorInfo, resolveBuildFlavor } from "./build_flavor.ts";
 
 // ---- 1. the last-session file ---------------------------------------------------------------------
 
-export interface LastSession { sessionId: string; cwd: string; at: number }
+/** `handedOver`: the engine that had the chat ended its agent so that the other engine goes on with the session, in this
+ *  mode of the composer. */
+export interface LastSession { sessionId: string; cwd: string; at: number; handedOver?: string }
 
 /** An ACP session id as the window may name it: no path separators, no whitespace, bounded. omp mints
  *  hex/uuid-like ids; anything else is refused before it can reach session/load. */
@@ -43,9 +45,9 @@ export function readLastSession(path: string): LastSession | null {
   try {
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!raw || typeof raw !== "object") return null;
-    const { sessionId, cwd, at } = raw as Record<string, unknown>;
+    const { sessionId, cwd, at, handedOver } = raw as Record<string, unknown>;
     if (!isSessionId(sessionId) || typeof cwd !== "string" || cwd.length > 4096 || typeof at !== "number" || !Number.isFinite(at)) return null;
-    return { sessionId, cwd, at };
+    return { sessionId, cwd, at, ...(typeof handedOver === "string" ? { handedOver } : {}) };
   } catch {
     return null;
   }
@@ -58,7 +60,7 @@ export function writeLastSession(path: string, s: LastSession): boolean {
   try {
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ sessionId: s.sessionId, cwd: s.cwd, at: s.at }), "utf8");
+    writeFileSync(tmp, JSON.stringify({ sessionId: s.sessionId, cwd: s.cwd, at: s.at, handedOver: s.handedOver }), "utf8");
     renameSync(tmp, path);
     return true;
   } catch {

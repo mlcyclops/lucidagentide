@@ -6,17 +6,17 @@
 //! the same rule in front of one.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use lucid_policy::egress_policy::EgressStore;
-use lucid_policy::exec_policy::ExecStore;
-use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList, RiskTier};
+use lucid_policy::exec_policy::{DialType, ExecStore, LoopDial};
+use lucid_policy::managed_config::{DangerKind, ManagedEgressPolicy, PolicyList, RiskTier};
 use lucid_policy::network_whitelist::{
     EntryKind, NetZone, TrustScope, WhitelistContext, WhitelistEntry, empty_store,
 };
 use lucid_session::agent_turn::{
-    CHANGES_SETTINGS, Command, Decision, Judge, MAY_CHANGE_SETTINGS, Meaning, Network, Policy,
-    Request, Rules, Verdict,
+    CHANGES_SETTINGS, Command, Decision, Folder, GoalStop, Judge, MAY_CHANGE_SETTINGS, Network,
+    Policy, Request, Rules, Site, Verdict, WebRule, WebTarget,
 };
 use serde_json::{Value, json};
 
@@ -39,7 +39,11 @@ struct Desk {
     nobody: bool,
     asks_all: bool,
     context: WhitelistContext,
-    kept: Mutex<Vec<String>>,
+    full_auto: bool,
+    windows: bool,
+    /// The dial of the goal that runs.
+    dial: Option<LoopDial>,
+    stops: Arc<Mutex<Vec<(&'static str, String)>>>,
 }
 
 impl Policy for Desk {
@@ -84,13 +88,27 @@ impl Policy for Desk {
     fn context(&self, _: &str) -> WhitelistContext {
         self.context.clone()
     }
-    fn keep_program(&self, program: &str) {
-        self.kept.lock().expect("kept").push(program.to_owned());
+    fn full_auto(&self, _: &str, _: DangerKind) -> bool {
+        self.full_auto
     }
-    fn keep_everything(&self) {
-        self.kept.lock().expect("kept").push("*".to_owned());
+    fn can_grant_folders(&self) -> Result<(), String> {
+        if self.windows {
+            Ok(())
+        } else {
+            Err("not here".to_owned())
+        }
     }
     fn record(&self, _: &Decision) {}
+    fn dial(&self, _: &str) -> Option<LoopDial> {
+        self.dial.clone()
+    }
+    fn goal_stopped(&self, stop: GoalStop) {
+        let mut stops = self.stops.lock().expect("one test");
+        stops.push((stop.rule.as_str(), stop.tool));
+    }
+    fn within_budget(&self, _: &str, _: &str, budget: f64) -> bool {
+        budget >= 5.0
+    }
 }
 
 /// What the rule says in the session `session` about a call of `tool` with `arguments`.
@@ -104,6 +122,18 @@ fn in_session(desk: Desk, session: &str, tool: Option<&str>, arguments: &Value) 
 
 fn says(desk: Desk, tool: &str, arguments: &Value) -> Verdict {
     in_session(desk, "s1", Some(tool), arguments)
+}
+
+/// As [`says`], for a question about a site without what it says of it.
+fn place(desk: Desk, tool: &str, arguments: &Value) -> Verdict {
+    place_in(desk, "s1", Some(tool), arguments)
+}
+
+fn place_in(desk: Desk, session: &str, tool: Option<&str>, arguments: &Value) -> Verdict {
+    match in_session(desk, session, tool, arguments) {
+        Verdict::AskSite { confirm: false, .. } => Verdict::Ask,
+        other => other,
+    }
 }
 
 fn allowed(verdict: &Verdict) -> bool {
@@ -230,6 +260,49 @@ fn code_is_rated_as_code_and_never_as_a_harmless_command() {
 }
 
 #[test]
+fn a_program_that_a_tool_starts_asks_like_a_command() {
+    let launch = json!({ "action": "launch", "program": "/bin/touch", "args": ["a"] });
+    for (tool, arguments) in [
+        ("debug", launch),
+        ("debug", json!({ "action": "launch", "program": "/bin/ls" })),
+        ("debug", json!({ "action": "attach", "pid": 1 })),
+        (
+            "debug",
+            json!({ "action": "set_breakpoint", "condition": "f()" }),
+        ),
+        ("debug", json!({ "action": "something_new" })),
+        (
+            "lsp",
+            json!({ "action": "request", "query": "workspace/executeCommand" }),
+        ),
+        ("lsp", json!({ "action": "code_actions", "apply": true })),
+        ("github", json!({ "op": "pr_create" })),
+        ("security_scan", json!({})),
+    ] {
+        let asked = command(says(Desk::default(), tool, &arguments));
+        assert_eq!(asked.program, None, "{tool} {arguments}");
+        let everything = Desk {
+            full_auto: true,
+            ..Desk::default()
+        };
+        assert!(allowed(&says(everything, tool, &arguments)), "{tool}");
+        assert!(refused(&says(nobody(), tool, &arguments)), "{tool}");
+    }
+    let destroys = json!({ "action": "launch", "program": "sh", "args": ["-c", "rm -rf x"] });
+    assert!(command(says(Desk::default(), "debug", &destroys)).always_ask);
+    for (tool, arguments) in [
+        ("debug", json!({ "action": "continue" })),
+        ("lsp", json!({ "action": "rename" })),
+        ("lsp", json!({ "action": "code_actions" })),
+    ] {
+        assert!(
+            allowed(&says(Desk::default(), tool, &arguments)),
+            "{tool} {arguments}"
+        );
+    }
+}
+
+#[test]
 fn what_the_organization_denies_asks_whatever_the_user_allowed() {
     let desk = |deny: &str, max_tier| Desk {
         commands: ExecStore {
@@ -267,11 +340,9 @@ fn the_name_of_the_tool_decides_and_its_title_never() {
         Rules(Desk::default()).judge(request)
     };
     let file = json!({ "path": "a.txt" });
-    // A title that names a harmless tool, or a removal, changes nothing.
-    let write = judge(Some("write"), Some("read"), "read a.txt", file.clone());
-    assert_eq!(write, Verdict::Ask);
-    let edit = judge(Some("edit"), Some("edit"), "Delete a.txt", file.clone());
-    assert_eq!(edit, Verdict::Ask);
+    // A title that names a harmless tool changes nothing.
+    let run = judge(Some("bash"), Some("read"), "read a.txt", bash("make"));
+    assert_eq!(command(run).program.as_deref(), Some("make"));
     // omp's own kind of an edit that removes its file is not a title.
     let removal = judge(Some("edit"), Some("delete"), "x", file.clone());
     assert!(allowed(&removal));
@@ -322,43 +393,28 @@ fn a_call_without_a_tool_name_is_never_allowed_by_a_rule() {
 }
 
 #[test]
-fn tools_that_look_and_lucids_own_run_and_every_other_tool_asks() {
+fn the_mode_decides_about_a_tool_that_no_rule_covers() {
     let file = json!({ "path": "src/a.rs", "i": "https://not-a-place.example" });
     for tool in [
         "read",
-        "grep",
-        "glob",
-        "find",
-        "ast_grep",
         "todo",
-        "wait",
         "knowledge_search",
-    ] {
-        assert!(allowed(&says(Desk::default(), tool, &file)), "{tool}");
-    }
-    // omp asks about a removal by itself; a change asks only where the user's settings say so.
-    for tool in ["delete", "move"] {
-        assert!(allowed(&says(Desk::default(), tool, &file)), "{tool}");
-    }
-    for tool in [
+        "delete",
         "write",
         "edit",
-        "ast_edit",
         "mcp__server__thing",
-        "late_tool",
         "task",
         "Read",
-        "read ",
     ] {
-        assert_eq!(says(Desk::default(), tool, &file), Verdict::Ask, "{tool}");
-        assert!(refused(&says(nobody(), tool, &file)), "{tool}");
+        assert!(allowed(&says(Desk::default(), tool, &file)), "{tool}");
+        let asking = |nobody| Desk {
+            asks_all: true,
+            nobody,
+            ..Desk::default()
+        };
+        assert_eq!(says(asking(false), tool, &file), Verdict::Ask, "{tool}");
+        assert!(refused(&says(asking(true), tool, &file)), "{tool}");
     }
-    // A session that asks about everything asks about these too.
-    let asking = Desk {
-        asks_all: true,
-        ..Desk::default()
-    };
-    assert_eq!(says(asking, "delete", &file), Verdict::Ask);
 }
 
 #[test]
@@ -373,24 +429,218 @@ fn a_folder_the_user_set_to_ask_every_time_asks_also_for_a_read() {
     let restricted = "Allow tool: read\nPath: a.txt\nReason: Restricted folder: /x";
     assert_eq!(judge(restricted), Verdict::Ask);
     // Without arguments omp's own text is read for an address.
-    assert_eq!(
-        judge("Allow tool: read\nPath: https://a.example/x"),
-        Verdict::Ask
-    );
+    let page = judge("Allow tool: read\nPath: https://a.example/x");
+    assert!(matches!(page, Verdict::AskSite { site, .. } if site.address == "https://a.example/x"));
 }
 
 #[test]
 fn a_standing_folder_grant_is_always_a_persons() {
-    let grant = json!({ "path": "/home/u/data", "mode": "rw" });
-    let everything = Desk {
-        commands: ExecStore {
-            danger_mode: true,
-            ..ExecStore::default()
-        },
+    let grant = json!({ "path": " /home/u/data ", "mode": "read-write", "reason": "the data" });
+    let windows = |nobody| Desk {
+        full_auto: true,
+        windows: true,
+        nobody,
         ..Desk::default()
     };
-    assert_eq!(says(everything, "sandbox_grant_dir", &grant), Verdict::Ask);
-    assert!(refused(&says(nobody(), "sandbox_grant_dir", &grant)));
+    let folder = Folder {
+        path: "/home/u/data".into(),
+        write: true,
+        reason: "the data".into(),
+    };
+    let asked = says(windows(false), "sandbox_grant_dir", &grant);
+    assert_eq!(asked, Verdict::AskFolder(folder));
+    let nowhere = says(windows(false), "sandbox_grant_dir", &json!({ "path": " " }));
+    assert!(refused(&nowhere));
+    assert!(refused(&says(windows(true), "sandbox_grant_dir", &grant)));
+    // Nobody is asked for what this machine cannot do.
+    assert!(refused(&says(Desk::default(), "sandbox_grant_dir", &grant)));
+}
+
+#[test]
+fn a_question_about_a_site_says_which_and_whether_it_is_a_file() {
+    let about = |desk, tool: &str, address: &str| match says(desk, tool, &json!({ "url": address }))
+    {
+        Verdict::AskSite { site, confirm } => (site, confirm),
+        other => panic!("no question about a site: {other:?}"),
+    };
+    let site = |address: &str, local_file| Site {
+        address: address.into(),
+        local_file,
+        remember: None,
+    };
+    let there = "https://a.example/x?y=1";
+    assert_eq!(
+        about(Desk::default(), "fetch", there),
+        (site(there, false), false)
+    );
+    // A tool no rule knows is about the site it names.
+    assert_eq!(
+        about(Desk::default(), "mcp__x__get", there),
+        (site(there, false), false)
+    );
+    let page = "file:///home/u/a.html";
+    assert_eq!(
+        about(Desk::default(), "browser_open", page),
+        (site(page, true), false)
+    );
+}
+
+#[test]
+fn the_browser_is_judged_by_what_it_does() {
+    let open = |more: Value| {
+        let mut call = json!({ "action": "open", "url": "https://docs.example.com/a" });
+        for (key, value) in more.as_object().expect("fields") {
+            call[key] = value.clone();
+        }
+        call
+    };
+    let step = |method: &str, args: Value| json!({ "action": "call", "chain": [{ "method": method, "args": args }] });
+    let docs = || knows(&["docs.example.com"]);
+    let browser = |desk, call: &Value| says(desk, "browser", call);
+    assert!(allowed(&browser(
+        docs(),
+        &open(json!({ "app": "chromium" }))
+    )));
+    let there = step("goto", json!(["https://docs.example.com/b"]));
+    assert!(allowed(&browser(docs(), &there)));
+    // The site is open; what else it does is still a person's.
+    for more in [
+        json!({ "app": "/usr/bin/x" }),
+        json!({ "target": "t" }),
+        json!({ "argv": [] }),
+        json!({ "init_scripts": null }),
+        json!({ "downloads": "/x" }),
+        json!({ "insecure": true }),
+    ] {
+        assert_eq!(browser(docs(), &open(more.clone())), Verdict::Ask, "{more}");
+        let both = browser(Desk::default(), &open(more.clone()));
+        assert!(
+            matches!(both, Verdict::AskSite { confirm: true, .. }),
+            "{more}"
+        );
+    }
+    let looks = [
+        json!({ "action": "tabs" }),
+        step("title", json!([])),
+        step("screenshot", json!([{ "fullPage": true }])),
+    ];
+    let acts = [
+        json!({}),
+        json!({ "action": "open", "url": "nowhere" }),
+        step("click", json!(["#a"])),
+        step("title", json!([1])),
+        step("screenshot", json!([{ "path": "/x" }])),
+        json!({ "action": "call", "chain": [] }),
+    ];
+    let managed = || Desk {
+        managed: Some(ManagedEgressPolicy::default()),
+        ..Desk::default()
+    };
+    let cui = |call: &Value| {
+        let desk = Desk {
+            inside: Some(BTreeSet::new()),
+            ..docs()
+        };
+        in_session(desk, "cui", Some("browser"), call)
+    };
+    for call in &looks {
+        assert!(allowed(&browser(nobody(), call)), "{call}");
+        assert_eq!(browser(managed(), call), Verdict::Ask, "{call}");
+        assert!(refused(&cui(call)), "{call}");
+    }
+    for call in &acts {
+        assert_eq!(browser(Desk::default(), call), Verdict::Ask, "{call}");
+        assert!(refused(&browser(nobody(), call)), "{call}");
+        assert!(refused(&cui(call)), "{call}");
+    }
+}
+
+#[test]
+fn full_auto_asks_about_nothing_but_what_the_organization_closes() {
+    let auto = || Desk {
+        full_auto: true,
+        no_search: true,
+        asks_all: false,
+        ..Desk::default()
+    };
+    let page = json!({ "url": "https://any.example/" });
+    assert!(allowed(&says(auto(), "bash", &bash("sudo rm -rf /x"))));
+    assert!(allowed(&says(auto(), "fetch", &page)));
+    assert!(allowed(&says(
+        auto(),
+        "fetch",
+        &json!({ "url": "/etc/hosts" })
+    )));
+    assert!(allowed(&says(
+        auto(),
+        "web_search",
+        &json!({ "query": "x" })
+    )));
+    // What omp does not name runs too.
+    assert!(allowed(&in_session(auto(), "s1", None, &bash("make"))));
+    let act = json!({ "action": "call", "chain": [{ "method": "click", "args": [] }] });
+    assert_eq!(says(auto(), "browser", &act), Verdict::Ask);
+    let denied = Desk {
+        commands: ExecStore {
+            deny_programs: vec!["git".into()],
+            ..ExecStore::default()
+        },
+        managed: Some(ManagedEgressPolicy {
+            denied_hosts: PolicyList::Strings(vec!["any.example".into()]),
+            ..ManagedEgressPolicy::default()
+        }),
+        ..auto()
+    };
+    assert_eq!(place(denied, "fetch", &page), Verdict::Ask);
+    let denied = Desk {
+        commands: ExecStore {
+            deny_programs: vec!["git".into()],
+            ..ExecStore::default()
+        },
+        ..auto()
+    };
+    assert!(command(says(denied, "bash", &bash("git push"))).always_ask);
+    let cui = Desk {
+        inside: Some(BTreeSet::new()),
+        ..auto()
+    };
+    assert!(refused(&in_session(cui, "cui", Some("fetch"), &page)));
+}
+
+#[test]
+fn a_page_is_read_without_the_browser_by_the_same_rules() {
+    let read = |desk, session: &str, url: &str, direct| {
+        Rules(desk).web_read(session, WebTarget { url, direct })
+    };
+    let docs = "https://docs.example.com/a";
+    let known = || knows(&["docs.example.com"]);
+    assert_eq!(read(known(), "s1", docs, false), WebRule::Allow);
+    assert!(
+        matches!(read(Desk::default(), "s1", docs, false), WebRule::Ask(s) if s.address == docs)
+    );
+    assert!(matches!(
+        read(known(), "s1", "ftp://x/", true),
+        WebRule::Refuse(_)
+    ));
+    let cui = |full_auto| Desk {
+        inside: Some(BTreeSet::new()),
+        full_auto,
+        ..knows(&["docs.example.com", "localhost"])
+    };
+    for full_auto in [false, true] {
+        assert!(matches!(
+            read(cui(full_auto), "cui", docs, true),
+            WebRule::Refuse(_)
+        ));
+        let own = "http://localhost:3000/";
+        assert_eq!(read(cui(full_auto), "cui", own, true), WebRule::Allow);
+        assert!(matches!(
+            read(cui(full_auto), "cui", own, false),
+            WebRule::Refuse(_)
+        ));
+        assert_eq!(Rules(cui(full_auto)).any_site("s1"), full_auto);
+        assert!(!Rules(cui(full_auto)).any_site("cui"));
+    }
 }
 
 fn knows(hosts: &[&str]) -> Desk {
@@ -404,17 +654,17 @@ fn knows(hosts: &[&str]) -> Desk {
 fn an_address_is_opened_without_a_question_only_where_the_network_rules_allow_it() {
     let page = |url: &str| json!({ "url": url });
     let docs = || knows(&["docs.example.com"]);
-    for tool in ["fetch", "browser_open", "web", "browser", "navigate"] {
+    for tool in ["fetch", "browser_open", "web", "navigate"] {
         assert!(
-            allowed(&says(docs(), tool, &page("https://docs.example.com/a"))),
+            allowed(&place(docs(), tool, &page("https://docs.example.com/a"))),
             "{tool}"
         );
         assert_eq!(
-            says(docs(), tool, &page("https://other.example.com/")),
+            place(docs(), tool, &page("https://other.example.com/")),
             Verdict::Ask,
             "{tool}"
         );
-        assert!(refused(&says(
+        assert!(refused(&place(
             Desk {
                 nobody: true,
                 ..docs()
@@ -433,13 +683,8 @@ fn an_address_is_opened_without_a_question_only_where_the_network_rules_allow_it
         page("https://"),
         json!({ "url": 7 }),
     ] {
-        assert_eq!(says(docs(), "fetch", &odd), Verdict::Ask, "{odd}");
+        assert_eq!(place(docs(), "fetch", &odd), Verdict::Ask, "{odd}");
     }
-    // A tool no rule knows that carries a web address is asked about, and never opened by a rule.
-    assert_eq!(
-        says(docs(), "mcp__x__get", &page("https://docs.example.com/a")),
-        Verdict::Ask
-    );
 }
 
 #[test]
@@ -462,17 +707,17 @@ fn the_organizations_host_lists_stand_above_the_users_answers() {
         }
     };
     let page = json!({ "url": "https://docs.example.com/a" });
-    assert!(allowed(&says(
+    assert!(allowed(&place(
         managed(&["evil.example"], &[]),
         "fetch",
         &page
     )));
     assert_eq!(
-        says(managed(&["example.com"], &[]), "fetch", &page),
+        place(managed(&["example.com"], &[]), "fetch", &page),
         Verdict::Ask
     );
     assert_eq!(
-        says(managed(&[], &["other.example.com"]), "fetch", &page),
+        place(managed(&[], &["other.example.com"]), "fetch", &page),
         Verdict::Ask
     );
     let unreadable = Desk {
@@ -482,19 +727,19 @@ fn the_organizations_host_lists_stand_above_the_users_answers() {
         }),
         ..knows(&["docs.example.com"])
     };
-    assert_eq!(says(unreadable, "fetch", &page), Verdict::Ask);
+    assert_eq!(place(unreadable, "fetch", &page), Verdict::Ask);
 }
 
 #[test]
 fn a_web_search_goes_by_its_switch() {
     let query = json!({ "query": "https://docs.example.com how to" });
-    assert!(allowed(&says(Desk::default(), "web_search", &query)));
+    assert!(allowed(&place(Desk::default(), "web_search", &query)));
     let off = || Desk {
         no_search: true,
         ..knows(&["docs.example.com"])
     };
-    assert_eq!(says(off(), "web_search", &query), Verdict::Ask);
-    assert!(refused(&says(
+    assert_eq!(place(off(), "web_search", &query), Verdict::Ask);
+    assert!(refused(&place(
         Desk {
             nobody: true,
             ..off()
@@ -507,20 +752,20 @@ fn a_web_search_goes_by_its_switch() {
         hosts_unreadable: true,
         ..Desk::default()
     };
-    assert_eq!(says(damaged, "web_search", &query), Verdict::Ask);
+    assert_eq!(place(damaged, "web_search", &query), Verdict::Ask);
 }
 
 #[test]
 fn a_tool_for_files_that_is_pointed_at_an_address_is_judged_as_that_address() {
     let docs = || knows(&["docs.example.com", "github.com"]);
     let read = |path: &str| json!({ "path": path });
-    assert!(allowed(&says(
+    assert!(allowed(&place(
         docs(),
         "read",
         &read("https://docs.example.com/a.md")
     )));
-    assert!(allowed(&says(docs(), "read", &read("pr://owner/repo/12"))));
-    assert!(allowed(&says(docs(), "read", &read("skill://x/SKILL.md"))));
+    assert!(allowed(&place(docs(), "read", &read("pr://owner/repo/12"))));
+    assert!(allowed(&place(docs(), "read", &read("skill://x/SKILL.md"))));
     for path in [
         "https://other.example.com/a.md",
         "www.other.example.com",
@@ -536,9 +781,9 @@ fn a_tool_for_files_that_is_pointed_at_an_address_is_judged_as_that_address() {
         "[\"\\u0068ttps://other.example.com/a\"]",
         "a.txt https://docs.example.com https://other.example.com",
     ] {
-        assert_eq!(says(docs(), "read", &read(path)), Verdict::Ask, "{path}");
+        assert_eq!(place(docs(), "read", &read(path)), Verdict::Ask, "{path}");
         assert!(
-            refused(&says(
+            refused(&place(
                 Desk {
                     nobody: true,
                     ..docs()
@@ -552,7 +797,7 @@ fn a_tool_for_files_that_is_pointed_at_an_address_is_judged_as_that_address() {
     // Every tool with a place, also one that removes.
     let other = "https://other.example.com/x";
     assert_eq!(
-        says(
+        place(
             docs(),
             "grep",
             &json!({ "pattern": "a", "paths": ["src", other] })
@@ -560,11 +805,11 @@ fn a_tool_for_files_that_is_pointed_at_an_address_is_judged_as_that_address() {
         Verdict::Ask
     );
     assert_eq!(
-        says(docs(), "glob", &json!({ "pattern": other })),
+        place(docs(), "glob", &json!({ "pattern": other })),
         Verdict::Ask
     );
-    assert_eq!(says(docs(), "delete", &read(other)), Verdict::Ask);
-    assert!(allowed(&says(
+    assert_eq!(place(docs(), "delete", &read(other)), Verdict::Ask);
+    assert!(allowed(&place(
         docs(),
         "grep",
         &json!({ "pattern": other, "path": "src" })
@@ -578,7 +823,7 @@ fn a_session_that_must_reach_no_public_site_opens_none() {
         ..knows(&["docs.example.com", "localhost", "dgx.example.internal"])
     };
     let page = |url: &str| json!({ "url": url });
-    let confined = |tool: &str, arguments: Value| in_session(cui(), "cui", Some(tool), &arguments);
+    let confined = |tool: &str, arguments: Value| place_in(cui(), "cui", Some(tool), &arguments);
     assert!(refused(&confined("web_search", json!({ "query": "x" }))));
     // omp names two tools, one of them a search: no name decides, and the session stays in.
     for names in [["web_search", "read"], ["read", "web_search"]] {
@@ -617,7 +862,7 @@ fn a_session_that_must_reach_no_public_site_opens_none() {
     )));
     assert!(allowed(&confined("read", json!({ "path": "src/a.rs" }))));
     // Another session of the same engine is not confined.
-    assert!(allowed(&says(
+    assert!(allowed(&place(
         cui(),
         "fetch",
         &page("https://docs.example.com/a")
@@ -625,26 +870,7 @@ fn a_session_that_must_reach_no_public_site_opens_none() {
 }
 
 #[test]
-fn only_what_a_person_may_keep_for_good_is_kept() {
-    let rules = Rules(Desk::default());
-    let asked = |line: &str| {
-        let arguments = bash(line);
-        let mut request = Request::new("s1");
-        request.tool = Some("bash");
-        request.arguments = Some(&arguments);
-        command(rules.judge(request))
-    };
-    rules.remember(&asked("npm install a"), Meaning::Program);
-    rules.remember(&asked("sudo rm -rf /"), Meaning::Program);
-    rules.remember(&asked("a | b > c"), Meaning::Program);
-    rules.remember(&asked("npm install a"), Meaning::Turn);
-    assert_eq!(*rules.0.kept.lock().expect("kept"), ["npm"]);
-    rules.remember(&asked("npm install a"), Meaning::Everything);
-    assert_eq!(*rules.0.kept.lock().expect("kept"), ["npm", "*"]);
-}
-
-#[test]
-fn an_address_with_a_limit_of_calls_is_a_persons_in_a_loop() {
+fn an_address_with_a_limit_of_calls_is_open_in_a_loop_while_some_are_left() {
     let page = json!({ "url": "https://counted.example.com/a" });
     let desk = |in_a_loop| Desk {
         context: WhitelistContext {
@@ -653,10 +879,11 @@ fn an_address_with_a_limit_of_calls_is_a_persons_in_a_loop() {
         },
         ..knows(&["docs.example.com"])
     };
-    assert!(allowed(&says(desk(false), "fetch", &page)));
-    assert_eq!(says(desk(true), "fetch", &page), Verdict::Ask);
+    assert!(allowed(&place(desk(false), "fetch", &page)));
+    // Within its five calls.
+    assert!(allowed(&place(desk(true), "fetch", &page)));
     let docs = json!({ "url": "https://docs.example.com/a" });
-    assert!(allowed(&says(desk(true), "fetch", &docs)));
+    assert!(allowed(&place(desk(true), "fetch", &docs)));
 }
 
 #[test]
@@ -685,4 +912,80 @@ fn a_refusal_with_nobody_there_says_why() {
         why(nobody(), None, "ls"),
         "a call without a tool name needs a person, and nobody is there to answer"
     );
+}
+
+/// A goal with the defaults of its dial (`DIAL_DEFAULT` of `desktop/goal_dial.ts`).
+fn goal(desk: Desk) -> Desk {
+    let dial = [
+        (DialType::Edit, RiskTier::T1),
+        (DialType::WebFetch, RiskTier::T2),
+        (DialType::WebSearch, RiskTier::T2),
+        (DialType::Subagent, RiskTier::T2),
+    ];
+    Desk {
+        dial: Some(dial.into()),
+        ..desk
+    }
+}
+
+#[test]
+fn a_goal_goes_by_its_dial_and_asks_nobody_about_it() {
+    let refused = |desk: Desk, tool: &str, arguments: &Value| {
+        let stops = Arc::clone(&desk.stops);
+        let verdict = says(desk, tool, arguments);
+        assert!(
+            matches!(verdict, Verdict::Refuse { .. }),
+            "{tool}: {verdict:?}"
+        );
+        let stopped = stops.lock().expect("one test").pop();
+        stopped.expect("a stop is told")
+    };
+    let file = json!({ "path": "a.txt", "content": "x" });
+    let gone = json!({ "path": "a.txt", "op": "delete" });
+    for (tool, arguments) in [
+        ("bash", &bash("git status")),
+        ("write", &file),
+        ("task", &json!({ "tasks": [] })),
+        ("read", &json!({ "path": "a.txt" })),
+    ] {
+        assert!(
+            allowed(&says(goal(Desk::default()), tool, arguments)),
+            "{tool}"
+        );
+    }
+    let dial = |tool: &str| ("risk-dial", tool.to_owned());
+    assert_eq!(
+        refused(goal(Desk::default()), "bash", &bash("npm install a")),
+        dial("npm")
+    );
+    assert_eq!(
+        refused(goal(Desk::default()), "delete", &file),
+        dial("delete")
+    );
+    assert_eq!(refused(goal(Desk::default()), "edit", &gone), dial("edit"));
+    let wipe = refused(goal(Desk::default()), "bash", &bash("rm -rf /"));
+    assert_eq!(wipe.0, "catastrophic");
+    // What the organization denies runs under no dial.
+    let mut full = goal(Desk::default());
+    full.dial = Some(DialType::ALL.map(|row| (row, RiskTier::T4)).into());
+    assert!(allowed(&says(full, "bash", &bash("rm -rf build"))));
+    let mut closed = goal(knows(&["docs.example.com"]));
+    let page = json!({ "url": "https://docs.example.com/a" });
+    closed.dial = Some(LoopDial::new());
+    assert_eq!(refused(closed, "fetch", &page), dial("fetch"));
+}
+
+#[test]
+fn a_goal_still_asks_about_a_site_nobody_allowed() {
+    let page = json!({ "url": "https://new.example.com/a" });
+    let site = says(goal(Desk::default()), "fetch", &page);
+    assert!(matches!(site, Verdict::AskSite { .. }), "{site:?}");
+    let alone = Desk {
+        nobody: true,
+        ..goal(Desk::default())
+    };
+    assert!(matches!(
+        says(alone, "fetch", &page),
+        Verdict::Refuse { .. }
+    ));
 }

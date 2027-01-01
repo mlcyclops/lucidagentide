@@ -6,7 +6,8 @@
 use std::collections::BTreeSet;
 
 use lucid_policy::lockdown_route::{
-    EnclaveProviderRef, LOCKDOWN_NO_ROUTE_ERROR, enclave_provider_set, is_lockdown_routable,
+    EnclaveProviderRef, LOCKDOWN_NO_ROUTE_ERROR, LOCKDOWN_SWITCH_FAILED_ERROR,
+    enclave_provider_set, is_lockdown_routable,
 };
 use serde_json::{Map, Value};
 
@@ -182,6 +183,24 @@ impl ModelRule {
             && (!self.locked || is_lockdown_routable(model, &self.enclave))
             && !within(&self.denied)
             && (self.allowed.is_empty() || within(&self.allowed))
+    }
+
+    /// The model the chat's next turn has to run on: its own when permitted, else the first
+    /// permitted one that omp offers. Ok(None): it may stay on any.
+    ///
+    /// # Errors
+    /// None is permitted, for this reason: the turn must not run.
+    pub fn for_turn(&self) -> Result<Option<String>, &'static str> {
+        self.choose(None).map_err(|NoneAllowed(why)| why)
+    }
+
+    /// Why a turn does not run when omp did not switch to the model of [`for_turn`](Self::for_turn).
+    pub fn not_switched(&self) -> &'static str {
+        if self.locked {
+            LOCKDOWN_SWITCH_FAILED_ERROR
+        } else {
+            "Could not switch to a model permitted by your organization's policy."
+        }
     }
 
     /// The model to ask for: the one asked for, or the chat's, when permitted, else the first

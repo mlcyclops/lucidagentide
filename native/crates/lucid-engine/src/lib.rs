@@ -34,6 +34,7 @@ pub mod agents;
 pub mod attachments;
 pub mod boards;
 pub mod bundled;
+pub mod chat;
 pub mod codegraph;
 pub mod compare;
 pub mod creator_reads;

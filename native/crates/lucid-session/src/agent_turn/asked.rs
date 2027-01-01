@@ -10,8 +10,10 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use super::question::{Argument, Choice, Command, Meaning, Question};
+use super::Verdict;
+use super::question::{Argument, Choice, Command, Meaning, Question, Site};
 use super::text::{Text, is_blank, visible_line};
+use crate::util::js_trim;
 
 /// How omp begins its description of a call, before the tool's name.
 const HEADER: &str = "Allow tool: ";
@@ -91,7 +93,13 @@ enum Shape {
     Permission(Vec<Offered>),
     /// `elicitation/create` with one choice, by the labels that answer for this call only.
     Form(Vec<String>),
+    /// `elicitation/create` that asks whether a plan may start.
+    Plan,
 }
+
+/// omp's words for it.
+const PLAN: &str = "Approve plan ";
+const PLAN_STARTS: &str = "Approve and execute";
 
 /// What omp sent, and so what it has to be told.
 #[derive(Debug, Clone)]
@@ -108,6 +116,8 @@ pub(super) struct Asked {
     omps_title: bool,
     pub(super) arguments: Option<Value>,
     pub(super) description: Option<String>,
+    /// The sub-agent whose call it is, by its name.
+    pub(super) agent: Option<String>,
 }
 
 /// omp's labels that approve. Whole words, as in `elicitationApproval`; a label that also refuses
@@ -140,7 +150,7 @@ fn repeats<T: PartialEq>(list: &[T]) -> bool {
 /// The tool omp's description names.
 fn described_tool(text: &str) -> Option<String> {
     let name = text.lines().next()?.strip_prefix(HEADER)?;
-    (!is_blank(name)).then(|| name.trim().to_owned())
+    (!is_blank(name)).then(|| js_trim(name).to_owned())
 }
 
 /// Whether omp left something out of its description: `[…120ch elided…]`.
@@ -300,6 +310,7 @@ impl Asked {
             title: title.or_else(|| known?.title.clone()),
             arguments,
             description,
+            agent: params["lucidAgent"].as_str().map(str::to_owned),
         })
     }
 
@@ -310,6 +321,21 @@ impl Asked {
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect();
+        let message = params["message"].as_str().unwrap_or_default();
+        if message.starts_with(PLAN) && labels.iter().any(|l| l == PLAN_STARTS) {
+            return Ok(Self {
+                shape: Shape::Plan,
+                tool: Some("plan".to_owned()),
+                names: Vec::new(),
+                kind: None,
+                announced: false,
+                title: None,
+                omps_title: false,
+                arguments: None,
+                description: Some(message.to_owned()),
+                agent: None,
+            });
+        }
         // Any other form is a question of its own, not an approval.
         if !labels.iter().any(|l| approves(l)) {
             return Err("a form that is no approval".into());
@@ -345,7 +371,13 @@ impl Asked {
             omps_title: false,
             arguments: call.map(|c| c.arguments.clone()).filter(|a| !a.is_null()),
             description,
+            agent: None,
         })
+    }
+
+    /// Whether it asks for the start of a plan.
+    pub(super) fn is_plan(&self) -> bool {
+        matches!(self.shape, Shape::Plan)
     }
 
     /// What can be answered: this call, yes or no. omp is answered one call at a time.
@@ -366,14 +398,40 @@ impl Asked {
                     Choice::new(label, label, kind, meaning)
                 })
                 .collect(),
+            Shape::Plan => vec![
+                Choice::new("allow", "Approve and start", "allow_once", Meaning::Once),
+                Choice::new("reject", "Keep planning", "reject_once", Meaning::Refuse),
+            ],
         }
     }
 
-    /// The question, without an id yet.
-    pub(super) fn question(&self, command: Option<Command>) -> Question {
-        let choices = command
-            .as_ref()
-            .map_or_else(|| self.omps_choices(), command_choices);
+    /// The question `verdict` puts, without an id yet.
+    pub(super) fn question(&self, verdict: &Verdict) -> Question {
+        let choices = match verdict {
+            Verdict::AskCommand(command) => command_choices(command),
+            Verdict::AskSite { site, .. } => site_choices(site),
+            Verdict::AskFolder(_) => {
+                let words = "Grant until revoked";
+                vec![
+                    Choice::new("grant:allow", words, "allow", Meaning::Folder),
+                    Choice::new("grant:deny", "Deny", "reject", Meaning::Refuse),
+                ]
+            }
+            Verdict::Ask | Verdict::Allow { .. } | Verdict::Refuse { .. } => self.omps_choices(),
+        };
+        let text = if matches!(verdict, Verdict::AskCommand(_)) {
+            Text::of_command
+        } else {
+            Text::new
+        };
+        let argument = |name: &str, value: &Value| Argument {
+            name: visible_line(name),
+            value: match value {
+                Value::String(value) => text(value),
+                // A value in memory can always be written.
+                other => text(&serde_json::to_string_pretty(other).unwrap_or_default()),
+            },
+        };
         let mut said: Vec<&str> = Vec::new();
         let (mut folder, mut environment) = (None, Vec::new());
         let arguments = self.arguments.as_ref().map(|arguments| {
@@ -383,7 +441,7 @@ impl Asked {
             let mut list = Vec::with_capacity(fields.len());
             for (name, value) in fields {
                 match (name.as_str(), value) {
-                    ("cwd", Value::String(path)) => folder = Some(Text::new(path)),
+                    ("cwd", Value::String(path)) => folder = Some(text(path)),
                     ("env", Value::Object(set)) => {
                         environment = set.iter().map(|(k, v)| argument(k, v)).collect();
                     }
@@ -402,8 +460,7 @@ impl Asked {
             said.insert(0, title);
         }
         let line = |text: &Option<String>| text.as_deref().map(visible_line);
-        Question {
-            id: String::new(),
+        let mut question = Question {
             tool: line(&self.tool),
             kind: line(&self.kind),
             said: said.into_iter().map(Text::new).collect(),
@@ -415,9 +472,13 @@ impl Asked {
                 .as_deref()
                 .filter(|d| !self.repeats_an_argument(d))
                 .map(Text::new),
-            command,
             choices,
+            ..Question::about(verdict)
+        };
+        if question.hides_a_part_of_a_command() {
+            question.choices.retain(|c| c.meaning == Meaning::Refuse);
         }
+        question
     }
 
     /// Whether `text` is only the beginning of the command or the code, which are shown in full.
@@ -445,12 +506,13 @@ impl Asked {
                 .iter()
                 .find(|l| approves_once(l))
                 .map(|l| accepted(l)),
+            Shape::Plan => Some(accepted(PLAN_STARTS)),
         }
     }
 
     /// The reply for the choice a person made.
     pub(super) fn reply(&self, question: &Question, choice: &Choice) -> Value {
-        if question.command.is_some() {
+        if question.has_own_choices() || self.is_plan() {
             // Those options are ours; omp hears about this call only.
             return (choice.meaning != Meaning::Refuse)
                 .then(|| self.allow_once())
@@ -459,32 +521,21 @@ impl Asked {
         }
         match (&self.shape, choice.meaning) {
             (Shape::Permission(_), _) => selected(&choice.id),
-            (Shape::Form(_), Meaning::Refuse) => declined(),
-            (Shape::Form(_), _) => accepted(&choice.id),
+            (Shape::Form(_), Meaning::Once) => accepted(&choice.id),
+            (Shape::Form(_) | Shape::Plan, _) => declined(),
         }
     }
 
     /// The reply when nobody allowed it.
     pub(super) fn refuse(&self, question: &Question) -> Value {
         match &self.shape {
-            Shape::Permission(options) if question.command.is_some() => options
+            Shape::Permission(options) if question.has_own_choices() => options
                 .iter()
                 .find(|o| o.kind == "reject_once")
                 .map_or_else(cancelled, |o| selected(&o.id)),
             Shape::Permission(_) => cancelled(),
-            Shape::Form(_) => declined(),
+            Shape::Form(_) | Shape::Plan => declined(),
         }
-    }
-}
-
-fn argument(name: &str, value: &Value) -> Argument {
-    Argument {
-        name: visible_line(name),
-        value: match value {
-            Value::String(text) => Text::new(text),
-            // A value in memory can always be written.
-            other => Text::new(&serde_json::to_string_pretty(other).unwrap_or_default()),
-        },
     }
 }
 
@@ -518,6 +569,23 @@ fn command_choices(command: &Command) -> Vec<Choice> {
     }
     choices.push(Choice::new("exec:deny", "Block", "reject", Meaning::Refuse));
     choices
+}
+
+/// `EGRESS_OPTIONS` and `EGRESS_LOCAL_OPTIONS`.
+fn site_choices(site: &Site) -> Vec<Choice> {
+    let deny = Choice::new("egress:deny", "Block", "reject", Meaning::Refuse);
+    let once = |name| Choice::new("egress:allow-once", name, "allow", Meaning::Once);
+    if site.local_file {
+        return vec![once("Open once"), deny];
+    }
+    let always = "Always allow this site";
+    let every = "Always allow every site";
+    vec![
+        once("Allow once"),
+        Choice::new("egress:allow-site", always, "allow", Meaning::Site),
+        Choice::new("egress:danger", every, "danger", Meaning::EverySite),
+        deny,
+    ]
 }
 
 fn selected(option: &str) -> Value {
