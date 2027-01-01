@@ -156,7 +156,7 @@ fn settings_here(owners: &watch::Receiver<OwnerTable>) -> bool {
 }
 
 /// `oauthMemory()`.
-fn remembered(values: &serde_json::Map<String, Value>) -> OauthMemory {
+pub(super) fn remembered(values: &serde_json::Map<String, Value>) -> OauthMemory {
     let memory = values.get("oauthMemory");
     let seen = memory.and_then(|m| m.get("seen")).and_then(Value::as_array);
     let displaced = memory
@@ -177,7 +177,7 @@ fn remembered(values: &serde_json::Map<String, Value>) -> OauthMemory {
     }
 }
 
-fn remember(group: &SettingsGroup, memory: &OauthMemory) -> Result<(), Stop> {
+pub(super) fn remember(group: &SettingsGroup, memory: &OauthMemory) -> Result<(), Stop> {
     let value = json!({ "seen": memory.seen, "displaced": memory.displaced });
     group.update(|values| {
         values.insert("oauthMemory".to_owned(), value);

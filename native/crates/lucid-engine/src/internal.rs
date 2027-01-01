@@ -781,6 +781,15 @@ impl InternalCalls {
         self.done("/internal/agent/restart", &Nothing {}).await
     }
 
+    /// The same without ending the open chat, as after a change of the account in use.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn restart_agent_keeping(&self) -> Result<(), CallError> {
+        let keep = serde_json::json!({ "keep": true });
+        self.done("/internal/agent/restart", &keep).await
+    }
+
     /// The workspace was changed here: restarts the agent in it and tells the guests of a shared session.
     ///
     /// # Errors

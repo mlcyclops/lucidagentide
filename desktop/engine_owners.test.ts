@@ -553,11 +553,13 @@ describe("internal calls", () => {
     expect((await call(AGENT_RESTART)).json).toEqual({ ok: true, data: null });
     const wanted = (await open).json.data;
     expect(wanted).toEqual({ from: expect.any(String), wants: [{ n: 1, kind: "restart" }] });
+    expect((await call(AGENT_RESTART, { keep: true })).json).toEqual({ ok: true, data: null }); // the account in use changed
+    expect((await call(CHAT_SYNC, { state, done: [{ n: 1, ok: true }] })).json.data.wants).toEqual([{ n: 2, kind: "keep" }]);
     // A file that turn edits is free for the others once it is over, also while the next one runs.
     const lane = (await ui(e, "POST", "/api/fleet/spawn", { cwd: h.ws, name: "beside" })).json.data.lane.id as string;
     const edits = async (target: string): Promise<boolean> => (await ui(e, "GET", `/api/checkout/write?target=${target}&cwd=${encodeURIComponent(h.ws)}&path=a.txt`)).json.data.block;
     expect([await edits("master"), await edits(lane)]).toEqual([false, true]);
-    void call(CHAT_SYNC, { state: { ...state, startedAt: 9 }, done: [{ n: 1, ok: true }] }).catch(() => {});
+    void call(CHAT_SYNC, { state: { ...state, startedAt: 9 }, done: [{ n: 2, ok: true }] }).catch(() => {});
     await Bun.sleep(100);
     expect(await edits(lane)).toBe(false);
     void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [] }).catch(() => {});

@@ -3,12 +3,18 @@
 
 //! The group `sign-in` step by step beside `desktop/dev.ts` run by bun. Every key here is made up.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use hyper::StatusCode;
+use hyper::body::Bytes;
 use serde_json::{Value, json};
 
+use super::super::Answer;
 use super::super::differential::{Asked, Begin, Lucid, get, post, same};
-use super::keys_ready;
+use super::{SignIn, keys_ready};
+use crate::local::{self, Local as _, Outcome};
+use crate::owners::OwnerTable;
 
 /// One active identity per provider, so that the engine parks nothing at its start.
 const SIGN_INS: &[(&str, &str, Option<&str>)] = &[
@@ -113,6 +119,149 @@ fn keys_and_sign_outs_answer_as_typescript_does() {
     same(&signed_in(), &requests);
 }
 
+const STORED: &str = "key:11111111-1111-4111-8111-111111111111";
+
+/// `signed_in` with a second key of anthropic kept as an account.
+fn with_a_stored_key() -> Begin {
+    let mut begin = signed_in();
+    begin.settings["accounts"] = json!({ "anthropic": [
+        { "id": STORED, "name": "Stored", "kind": "key", "key": "sk-made-up-stored", "createdAt": 1 },
+    ] });
+    begin
+}
+
+fn switch(provider: &str, account: &str) -> Asked {
+    let body = json!({ "providerId": provider, "accountId": account });
+    post("/api/accounts/switch", &body)
+}
+
+fn remove(provider: &str, account: &str) -> Asked {
+    let body = json!({ "providerId": provider, "accountId": account });
+    post("/api/accounts/remove", &body)
+}
+
+#[test]
+fn accounts_are_switched_and_removed_as_typescript_does() {
+    let requests = [
+        // A first write, after which neither side has the stored key in the settings file.
+        key("GROQ_API_KEY", "sk-made-up-first"),
+        switch("no-such", STORED),
+        switch("anthropic", "key:nothing"),
+        switch("anthropic", "oauth:email:b@example.test"),
+        accounts(),
+        key("ANTHROPIC_API_KEY", "sk-made-up-in-the-field"),
+        // The key in the field is kept as an account of its own before the stored one takes its place.
+        switch("anthropic", STORED),
+        accounts(),
+        switch("anthropic", "oauth:email:a@example.test"),
+        switch("anthropic", "key:legacy"),
+        accounts(),
+        // Its key sits in the field, which goes with it.
+        remove("anthropic", STORED),
+        accounts(),
+        remove("anthropic", "key:legacy"),
+        remove("anthropic", "oauth:email:b@example.test"),
+        remove("anthropic", "oauth:email:a@example.test"),
+        remove("openai-codex", "oauth:account:123"),
+        remove("anthropic", "key:nothing"),
+        remove("no-such", STORED),
+        accounts(),
+        post("/api/accounts/switch", &json!(7)),
+        ("POST", "/api/accounts/remove", Some("no json".to_owned())),
+    ];
+    same(&with_a_stored_key(), &requests);
+}
+
+/// Unlike `desktop/dev.ts`, which has set the sign-ins aside before it finds that the key cannot be stored.
+#[test]
+fn a_vault_that_refuses_switches_nothing() {
+    let begin = Begin {
+        refuses: true,
+        ..with_a_stored_key()
+    };
+    let lucid = Lucid::new(&begin);
+    let (group, asked) = lucid.group(&begin);
+    let route =
+        super::super::SettingsGroup::route("POST", "/api/accounts/switch").expect("a route");
+    let body = json!({ "providerId": "anthropic", "accountId": STORED }).to_string();
+    let answer = group.answer(
+        route,
+        &super::super::Asked {
+            method: "POST",
+            path: "/api/accounts/switch",
+            vault_nonce: None,
+            vault_auth: None,
+            body: body.as_bytes(),
+        },
+    );
+    let Answer::Json(said) = answer else {
+        panic!("an answer of the route");
+    };
+    let said: Value = serde_json::from_slice(&said).expect("JSON");
+    assert_eq!(said["ok"], false);
+    let awake = rusqlite::Connection::open(lucid.home().join(".omp/agent/agent.db"))
+        .expect("there")
+        .query_row(
+            "select count(*) from auth_credentials where disabled_cause is null",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .expect("counted");
+    assert_eq!(awake, 2, "the sign-ins are as they were");
+    assert_eq!(asked.keeps.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+/// A switch or a removal asks first whether something runs, and then changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_account_changes_while_something_runs() {
+    let begin = with_a_stored_key();
+    let lucid = Lucid::new(&begin);
+    let (group, asked) = lucid.group(&begin);
+    let (_owners, served) = tokio::sync::watch::channel(OwnerTable::embedded());
+    let sign_in = SignIn::new(Arc::new(group), served);
+    sign_in.asker.fill(Box::new(|_, path, _| {
+        assert_eq!(path, "/api/session/busy");
+        Box::pin(async {
+            let body = br#"{"ok":true,"data":{"busy":"a turn is running","sessionId":"s"}}"#;
+            Ok((StatusCode::OK, Bytes::from_static(body)))
+        })
+    }));
+    let before = std::fs::read(lucid.settings()).expect("written");
+    let answers = tokio::task::spawn_blocking(move || {
+        [switch("anthropic", STORED), remove("anthropic", STORED)].map(|(method, path, body)| {
+            let asked = local::Asked::new(method, path, None);
+            sign_in.answer(&asked, body.unwrap_or_default().as_bytes())
+        })
+    })
+    .await
+    .expect("answered");
+    let refused = Outcome::json(&json!({
+        "ok": false,
+        "error": "Wait for it to finish, or stop it: a turn is running.",
+    }));
+    for answer in &answers {
+        assert_eq!(*answer, refused);
+    }
+    assert_eq!(std::fs::read(lucid.settings()).expect("there"), before);
+    let restarts = asked.keeps.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(restarts, 0);
+}
+
+/// Only the TypeScript engine can take a variable it was started with out of itself.
+#[tokio::test]
+async fn removing_the_key_of_a_started_variable_is_left_to_typescript() {
+    let begin = signed_in();
+    let lucid = Lucid::new(&begin);
+    let (group, asked) = lucid.group(&begin);
+    let (_owners, served) = tokio::sync::watch::channel(OwnerTable::embedded());
+    let sign_in = SignIn::new(Arc::new(group), served);
+    let (method, path, body) = remove("openrouter", "key:legacy");
+    let asked_for = local::Asked::new(method, path, None);
+    let answer = sign_in.answer(&asked_for, body.expect("a body").as_bytes());
+    assert_eq!(answer, Outcome::Pass);
+    assert_eq!(asked.keeps.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
 #[test]
 fn an_empty_start_and_bodies_that_cannot_be_read_answer_as_typescript_does() {
     let raw = |path, body: &str| -> Asked { ("POST", path, Some(body.to_owned())) };
@@ -179,14 +328,22 @@ fn the_agent_gets_a_new_key_and_nothing_else_restarts_it() {
     };
     let counts = || {
         use std::sync::atomic::Ordering::Relaxed;
-        (asked.reloads.load(Relaxed), asked.restarts.load(Relaxed))
+        (
+            asked.reloads.load(Relaxed),
+            asked.restarts.load(Relaxed),
+            asked.keeps.load(Relaxed),
+        )
     };
     ask(add("anthropic", "x", "sk-made-up-7777"));
     ask(rename("oauth:email:a@example.test", "y"));
     ask(post("/api/auth/logout-all", &json!({})));
-    assert_eq!(counts(), (0, 0));
+    assert_eq!(counts(), (0, 0, 0));
     ask(key("ANTHROPIC_API_KEY", "sk-made-up-8888"));
-    assert_eq!(counts(), (1, 1));
+    assert_eq!(counts(), (1, 1, 0));
+    // A change of the account in use restarts the agent without ending the open chat.
+    ask(switch("anthropic", "key:legacy"));
+    ask(remove("anthropic", "key:legacy"));
+    assert_eq!(counts(), (3, 1, 2));
 }
 
 #[test]

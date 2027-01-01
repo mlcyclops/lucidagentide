@@ -487,17 +487,24 @@ the TypeScript engine. The vault is that of the group `settings`, opened once fo
 
 ## The group `sign-in`
 
-The built-in table gives it to this program (`src/settings/sign_in.rs`). It answers `/api/accounts`, its `add`, `rename`
-and `after-limit`, and `/api/auth/key`, `/api/auth/logout-all` and `/api/auth/relogin-restored`, as `desktop/dev.ts`.
+The built-in table gives it to this program (`src/settings/sign_in.rs`). It answers `/api/accounts`, its `add`, `rename`,
+`switch`, `remove` and `after-limit`, and `/api/auth/key`, `/api/auth/logout-all` and `/api/auth/relogin-restored`, as `desktop/dev.ts`.
 It writes the settings through this program's `settings` group, so all its routes are lent: while the TypeScript engine
 has `settings`, each request goes to it unread. A stored key reaches the engine and the agent by
 `/internal/credentials/reload` and then `/internal/agent/restart`. omp's `agent.db` is written by both engines; SQLite's
 own lock holds them apart, and both wait 2 s for it. `src/settings/sign_in_providers.json` is the provider table of
 `auth_status.ts`; the differential tests compare every row.
 
-Staying with the TypeScript engine (group `center`): `/api/accounts/remove` and `switch`, which must ask the running
-agent whether it is busy and change the credential in the same step, then restart it in its session;
-`/api/auth/login-warning`, whose words come from omp's modules.
+`switch` and `remove` are refused while something runs, which `GET /api/session/busy` says whoever has the chat. After
+the change the agent restarts without ending the open chat: `/internal/agent/restart` with `{"keep": true}`. Removing
+the account whose key sits in a variable the engine was started with is passed to the engine. Live test:
+`tests/real_accounts.ts`.
+
+Staying with the TypeScript engine (group `center`): `/api/auth/login-warning`, whose words come from omp's modules.
+
+Differences of `switch` and `remove`: the question whether something runs comes first, so a request that names no
+account gets that refusal while something runs; a turn that begins between the question and the restart is ended by
+it; when the key cannot be stored, no sign-in is set aside (the TypeScript engine has done that by then).
 
 Differences: clearing a key whose variable the engine was started with is passed to the engine, which also removes the
 variable from itself; a later answer of this program still shows that variable until the next start. A new key under a
@@ -1109,3 +1116,12 @@ Differences in what guests see:
 - The window of a joined session says when it is being dialed again, and nothing is reported as sent meanwhile.
 
 Live test: `tests/real_share.ts`.
+
+## The group `subagents`
+
+`GET /api/subagents` (`?laneId=`), what the delegation card reads of the subtasks of Main's session or an agent's:
+`lucid_session::subagent_activity` over omp's folder, in `src/subagents.rs`. It has no state and writes nothing. The
+session is the one `/api/session/busy` or `/api/fleet/status` names, asked through the front door, so it holds
+whichever program has the chat and the lanes. A session nobody names has no runs.
+
+Live test: `tests/real_subagents.ts`.

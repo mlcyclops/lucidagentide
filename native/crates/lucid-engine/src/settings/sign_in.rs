@@ -7,7 +7,9 @@
 //! tests hold against `desktop/auth_status.ts`.
 //!
 //! Signing in and out at a provider and `GET /api/auth` are the group `provider-sign-in` ([`ProviderSignIns`]).
-//! Removing and switching an account stay with the TypeScript engine: they need the running agent.
+//!
+//! Removing and switching an account change the credential the agent works with: they are refused while something runs,
+//! which whoever has the chat says, and restart the agent without ending the open chat.
 
 mod broker;
 mod provider;
@@ -23,25 +25,30 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
 use lucid_policy::account_policy::{
-    AccountKind, AccountView, DeriveArgs, StoredAccount, derive_accounts, switch_offer,
-    valid_account_name,
+    AccountKind, AccountView, DeriveArgs, LEGACY_KEY_ACCOUNT_ID, StoredAccount, derive_accounts,
+    switch_offer, valid_account_name,
 };
 use lucid_session::util::js_trim;
 use lucid_settings::change::Object;
 use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
 use lucid_vault::auth_vault::{
-    AuthStore as _, OauthDelete, StoreError, list_oauth_rows, vault_path,
+    AuthStore as _, OauthDelete, StoreError, activate_oauth_identity, disconnect_oauth_identity,
+    list_oauth_rows, park_all_oauth, vault_path,
 };
+use lucid_vault::oauth_relogin::forget_oauth;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{Answer, Asked, Routed, SettingsGroup, Stop, done, json_answer, refused};
-use crate::local::{self, Local, Outcome, js_string};
+use crate::local::{self, Asker, Local, Outcome, js_string};
 use crate::log::log;
 use crate::owners::{Owner, OwnerTable};
 
 /// What a user is told when the keyring does not answer; the TypeScript engine says no more either.
 const NO_KEYS: &str = "the saved keys could not be read";
+const NOT_SAID: &str = "LUCID could not tell whether something is running. Try again.";
+const SWITCH_NOT_STORED: &str =
+    "the key in use could not be stored first - the account was not switched";
 const KEY_NOT_STORED: &str = "the key could not be stored in the OS vault - nothing was saved";
 /// How long the keyring is waited for, as `savedKeysReady` does.
 const KEYRING_WAIT: Duration = Duration::from_secs(30);
@@ -61,6 +68,7 @@ static PROVIDERS: LazyLock<Vec<(String, Vec<Object>)>> = LazyLock::new(|| {
 pub struct SignIn {
     settings: Arc<SettingsGroup>,
     owners: watch::Receiver<OwnerTable>,
+    asker: Asker,
 }
 
 impl fmt::Debug for SignIn {
@@ -73,20 +81,61 @@ impl SignIn {
     /// The group over the settings that `settings` writes. `owners` says who has the group `settings`.
     #[must_use]
     pub fn new(settings: Arc<SettingsGroup>, owners: watch::Receiver<OwnerTable>) -> Self {
-        Self { settings, owners }
+        Self {
+            settings,
+            owners,
+            asker: Asker::default(),
+        }
+    }
+
+    /// Why the account in use must not change now, as `backend.switchBlocker()` says it; `None` when nothing runs.
+    fn blocker(&self) -> Result<Option<String>, ()> {
+        let (status, body) = self.asker.get("/api/session/busy").ok_or(())?;
+        if status != StatusCode::OK {
+            return Err(());
+        }
+        let answer: Value = serde_json::from_slice(&body).map_err(|_| ())?;
+        let busy = answer
+            .get("data")
+            .and_then(|data| data.get("busy"))
+            .ok_or(())?;
+        Ok(busy
+            .as_str()
+            .filter(|why| !why.is_empty())
+            .map(str::to_owned))
+    }
+
+    /// Whether removing this account takes away the key of a variable the TypeScript engine was started with.
+    fn removes_a_variable(&self, body: &Object) -> bool {
+        let account = js_string(body.get("accountId"));
+        let Some(found) = provider(&js_string(body.get("providerId"))) else {
+            return false;
+        };
+        let env = member(found, "env");
+        if account.starts_with("oauth:") || self.settings.env(env).is_none() {
+            return false;
+        }
+        account == LEGACY_KEY_ACCOUNT_ID
+            || self.settings.values().is_ok_and(|values| {
+                let key = account_key(&values, member(found, "id"), &account);
+                key.is_some() && key == slot_key(&values, env)
+            })
     }
 
     /// Whether the request takes away a key whose variable the TypeScript engine was started with. That engine also
     /// removes the variable from itself, which nobody else can do.
     fn clears_a_variable(&self, path: &str, body: &[u8]) -> bool {
-        if path != "/api/auth/key" {
-            return false;
-        }
         let Ok(Value::Object(body)) = serde_json::from_slice(body) else {
             return false;
         };
-        js_string(body.get("key")).is_empty()
-            && self.settings.env(&string(body.get("env"))).is_some()
+        match path {
+            "/api/auth/key" => {
+                js_string(body.get("key")).is_empty()
+                    && self.settings.env(&string(body.get("env"))).is_some()
+            }
+            "/api/accounts/remove" => self.removes_a_variable(&body),
+            _ => false,
+        }
     }
 }
 
@@ -99,6 +148,10 @@ impl Local for SignIn {
         Some("settings")
     }
 
+    fn asker(&self) -> Option<&Asker> {
+        Some(&self.asker)
+    }
+
     fn takes(&self, _: &local::Asked<'_>) -> bool {
         let owners = self.owners.borrow();
         owners
@@ -109,6 +162,19 @@ impl Local for SignIn {
     fn answer(&self, asked: &local::Asked<'_>, body: &[u8]) -> Outcome {
         if self.clears_a_variable(asked.path, body) {
             return Outcome::Pass;
+        }
+        if matches!(asked.path, "/api/accounts/remove" | "/api/accounts/switch") {
+            match self.blocker() {
+                Ok(None) => {}
+                Ok(Some(busy)) => {
+                    return Outcome::json(
+                        &json!({ "ok": false, "error": format!("Wait for it to finish, or stop it: {busy}.") }),
+                    );
+                }
+                Err(()) => {
+                    return Outcome::json(&json!({ "ok": false, "error": NOT_SAID }));
+                }
+            }
         }
         let Some(route) = SettingsGroup::route(asked.method, asked.path) else {
             return Outcome::error(StatusCode::NOT_FOUND, "not found");
@@ -339,6 +405,82 @@ fn append(values: &mut Object, provider: &str, account: Value) {
     }
 }
 
+/// The key in the field of `env`.
+fn slot_key(values: &Object, env: &str) -> Option<String> {
+    let key = values.get("keys")?.get(env)?.as_str()?;
+    (!env.is_empty() && !key.is_empty()).then(|| key.to_owned())
+}
+
+/// The key of the stored account `id` of `provider`.
+fn account_key(values: &Object, provider: &str, id: &str) -> Option<String> {
+    let list = values.get("accounts")?.get(provider)?.as_array()?;
+    let key = list.iter().find(|a| a["id"] == id)?.get("key")?.as_str()?;
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
+/// `keepSlotKey`: before `next` is written into the field of `env`, the key that is there is kept as an account, unless
+/// one holds it already.
+fn keep_slot_key(values: &mut Object, provider: &str, env: &str, next: &str) {
+    let Some(slot) = slot_key(values, env) else {
+        return;
+    };
+    let slot = js_trim(&slot).to_owned();
+    let held = values
+        .get("accounts")
+        .and_then(|all| all.get(provider))
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|a| a["key"] == slot.as_str()));
+    if !slot.is_empty() && slot != js_trim(next) && !held {
+        append(values, provider, key_account("API key", &slot));
+    }
+}
+
+fn key_account(name: &str, key: &str) -> Value {
+    json!({
+        "id": format!("key:{}", uuid::Uuid::new_v4()),
+        "name": name,
+        "kind": "key",
+        "key": key,
+        "createdAt": now(),
+    })
+}
+
+/// `setActiveAccount`.
+fn set_active(values: &mut Object, provider: &str, id: &str) {
+    object_in(values, "activeAccount").insert(provider.to_owned(), id.into());
+}
+
+/// `removeAccount`.
+fn forget_account(values: &mut Object, provider: &str, id: &str) {
+    let list = values
+        .get_mut("accounts")
+        .and_then(|all| all.get_mut(provider))
+        .and_then(Value::as_array_mut);
+    if let Some(list) = list {
+        list.retain(|a| a["id"] != id);
+    }
+    if let Some(active) = values
+        .get_mut("activeAccount")
+        .and_then(Value::as_object_mut)
+        && active.get(provider).is_some_and(|a| a == id)
+    {
+        active.shift_remove(provider);
+    }
+}
+
+/// The identity of an `oauth:` account, `None` for the sign-in without one.
+fn identity(account: &str) -> Option<&str> {
+    let named = account.strip_prefix("oauth:").unwrap_or(account);
+    (named != "unknown").then_some(named)
+}
+
+/// The credential the agent works with has changed: the TypeScript engine reads the keys again and restarts the agent
+/// without ending the open chat.
+fn credential_changed(group: &SettingsGroup) {
+    group.agent.reload_credentials();
+    group.agent.restart_keeping();
+}
+
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -384,13 +526,7 @@ pub(super) fn add(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let (Some(name), false) = (name, key.is_empty()) else {
         return Ok(refused("invalid name or empty key"));
     };
-    let account = json!({
-        "id": format!("key:{}", uuid::Uuid::new_v4()),
-        "name": name,
-        "kind": "key",
-        "key": key,
-        "createdAt": now(),
-    });
+    let account = key_account(&name, key);
     group.listen();
     group.update(|values| append(values, &id, account))?;
     Ok(done(snapshot(group)?))
@@ -422,6 +558,101 @@ pub(super) fn rename(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
             }
         })?;
     }
+    Ok(done(snapshot(group)?))
+}
+
+pub(super) fn switch(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
+    let body = asked.members()?;
+    let Some(found) = provider(&js_string(body.get("providerId"))) else {
+        return Ok(refused("unknown provider"));
+    };
+    let (id, env) = (member(found, "id"), member(found, "env"));
+    let oauth_id = member(found, "oauthId");
+    let account = js_string(body.get("accountId"));
+    if !keys_ready(group, KEYRING_WAIT) {
+        return Ok(refused(NO_KEYS));
+    }
+    let store = credentials(group);
+    let known = views(&group.values()?, &store, found);
+    let Some(view) = known.into_iter().find(|a| a.id == account) else {
+        return Ok(refused("unknown account"));
+    };
+    if view.kind == AccountKind::Oauth {
+        // A stored sign-in outranks a key in omp, so waking it is enough.
+        let done = activate_oauth_identity(oauth_id, identity(&account), &store);
+        if let Some(why) = done.reason {
+            log(format_args!("the sign-in could not be switched: {why}"));
+        }
+        group.update(|values| set_active(values, id, &account))?;
+    } else {
+        group.listen();
+        let saved = group.update(|values| {
+            if let Some(key) = account_key(values, id, &account) {
+                keep_slot_key(values, id, env, &key);
+                object_in(values, "keys").insert(env.to_owned(), key.into());
+            }
+            set_active(values, id, &account);
+        });
+        if let Err(stop) = saved {
+            // Logs why.
+            stop.text();
+            return Ok(refused(SWITCH_NOT_STORED));
+        }
+        // A key counts only once no sign-in is awake.
+        // Without omp's vault there is no sign-in to set aside.
+        let parked = park_all_oauth(oauth_id, &store);
+        if let Some(why) = parked
+            .reason
+            .filter(|_| vault_path(None, &group.home).exists())
+        {
+            log(format_args!("the sign-ins could not be set aside: {why}"));
+        }
+    }
+    credential_changed(group);
+    Ok(done(snapshot(group)?))
+}
+
+pub(super) fn remove(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
+    let body = asked.members()?;
+    let Some(found) = provider(&js_string(body.get("providerId"))) else {
+        return Ok(refused("unknown provider"));
+    };
+    let (id, env) = (member(found, "id"), member(found, "env"));
+    let oauth_id = member(found, "oauthId");
+    let account = js_string(body.get("accountId"));
+    if !keys_ready(group, KEYRING_WAIT) {
+        return Ok(refused(NO_KEYS));
+    }
+    if account.starts_with("oauth:") {
+        let _memory = group.oauth_memory();
+        let store = credentials(group);
+        let gone = disconnect_oauth_identity(oauth_id, identity(&account), &store);
+        if let Some(why) = gone.reason {
+            log(format_args!("the sign-in could not be removed: {why}"));
+        }
+        // Removing the last sign-in is a sign-out on purpose, not a lost one.
+        let rows = store.rows(oauth_id).unwrap_or_default();
+        let signed_in = rows.iter().any(|r| {
+            r.credential_type == "oauth" && r.disabled_cause.as_deref().is_none_or(str::is_empty)
+        });
+        if !signed_in
+            && let Some(next) = forget_oauth(&provider::remembered(&group.values()?), &[oauth_id])
+        {
+            provider::remember(group, &next)?;
+        }
+        group.update(|values| forget_account(values, id, &account))?;
+    } else {
+        group.update(|values| {
+            let in_slot = account == LEGACY_KEY_ACCOUNT_ID
+                || account_key(values, id, &account)
+                    .is_some_and(|key| slot_key(values, env) == Some(key));
+            if in_slot && let Some(keys) = values.get_mut("keys").and_then(Value::as_object_mut) {
+                keys.shift_remove(env);
+            }
+            forget_account(values, id, &account);
+        })?;
+    }
+    credential_changed(group);
     Ok(done(snapshot(group)?))
 }
 

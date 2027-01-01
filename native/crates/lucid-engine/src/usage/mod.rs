@@ -23,8 +23,8 @@ pub(crate) mod js;
 mod ledger;
 mod memory;
 mod meter;
-mod session;
-mod sessions;
+pub(crate) mod session;
+pub(crate) mod sessions;
 mod store;
 #[cfg(test)]
 mod testing;
