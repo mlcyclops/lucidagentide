@@ -15,7 +15,7 @@ export const EVENTS_WAIT_MS = 20_000;
 const NOBODY: WebAnswer = { allow: false, reason: "the turn that could answer is over. Go on without it, or ask the user" };
 
 /** A call omp does not ask about itself: web addresses the agent opens without its browser, or a call of a sub-agent. */
-export type OutsideCall = { tool: string } & ({ targets: readonly WebTarget[] } | { input: unknown });
+export type OutsideCall = { tool: string } & ({ targets: readonly WebTarget[] } | { input: unknown; agent?: string }); // `agent`: the sub-agent that asks
 /** The Rust engine decides about one, and answers with CHAT_ANSWER; or its agent gave it up. */
 type Decide = ({ type: "decide"; id: string } & OutsideCall) | { type: "decide-gone"; id: string };
 
