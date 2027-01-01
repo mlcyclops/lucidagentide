@@ -3,17 +3,20 @@
 
 // desktop/scripts/demo_p_keep_1.mjs
 //
-// P-KEEP.1: real-browser regression for opening a file that is not UTF-8 from a chat link. The editor used to open
-// it with the unreadable bytes replaced, and a save wrote that text back. This script starts this checkout's engine
-// against a stand-in model, clicks the link with real mouse input and proves, narrow and wide, dark and light:
+// P-KEEP.1: real-browser regression for two refusals that keep the user's files. This script starts this checkout's
+// engine against a stand-in model and uses real mouse and key input.
+// Opening a file that is not UTF-8 from a chat link, narrow and wide, dark and light:
 //   1. the editor stays shut;
 //   2. a toast says why, is the topmost element at its own center and passes auditBoxes;
 //   3. the file's bytes are unchanged.
+// Cloning into a folder that holds the user's own file, at 940x600:
+//   4. the message is shown whole, to its last words, inside the window and topmost;
+//   5. the file is still there.
 //
 // Run: LUCID_DEMO_CHROME=<a Chromium or chrome-headless-shell program> bun desktop/scripts/demo_p_keep_1.mjs
 // It uses its own HOME and browser profile under the temp folder and removes both.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
@@ -31,10 +34,32 @@ const file = join(ws, "menu.py");
 const latin1 = Buffer.from("Caf\xe9 orders\ncr\xe8me br\xfbl\xe9e  3\n", "latin1");
 writeFileSync(file, latin1);
 
+// A git remote over plain files, and the user's own file where its clone would go.
+const source = join(root, "source");
+const git = (...args) => {
+  const run = Bun.spawnSync(["git", "-c", "user.name=demo", "-c", "user.email=demo@example.invalid", ...args], { env: { ...process.env, HOME: home } });
+  assert(run.exitCode === 0, run.stderr.toString());
+};
+const assert = (condition, message) => { if (!condition) throw new Error(message); };
+git("init", "-q", "-b", "main", source);
+writeFileSync(join(source, "README.md"), "recipes\n");
+git("-C", source, "add", "-A");
+git("-C", source, "commit", "-qm", "first");
+git("clone", "-q", "--bare", source, join(root, "remote", "recipes.git"));
+git("-C", join(root, "remote", "recipes.git"), "update-server-info");
+const mine = join(home, ".omp", "lucid-workspaces", "recipes", "my-notes.txt");
+mkdirSync(join(mine, ".."), { recursive: true });
+writeFileSync(mine, "not in any repository\n");
+
 const model = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
-  fetch(req) {
+  async fetch(req) {
+    const path = new URL(req.url).pathname;
+    if (path.startsWith("/remote/")) {
+      const served = Bun.file(join(root, path));
+      return (await served.exists()) ? new Response(served) : new Response("", { status: 404 });
+    }
     if (req.method === "GET") return Response.json({ object: "list", data: [{ id: "grok-4.3", object: "model" }] });
     const chunk = (delta, finish) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "grok-4.3", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     const body = chunk({ role: "assistant", content: "Your notes are in [menu.py](menu.py)." }, null) + chunk({}, "stop") + "data: [DONE]\n\n";
@@ -60,7 +85,6 @@ const engine = Bun.spawn([process.execPath, join(checkout, "desktop/dev.ts")], {
   env: { ...env, PORT: String(port), HOME: home, XAI_API_KEY: "stand-in", LUCID_GUI_SETTINGS_FILE: settings, LUCID_NET_PROBE_URL: `${base}/`, LUCID_LANE_HOLDERS: "0" },
 });
 
-const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const pause = (ms) => Bun.sleep(ms);
 let browser;
 try {
@@ -114,6 +138,42 @@ try {
     }
   }
   assert(readFileSync(file).equals(latin1), "the file changed on disk");
+
+  await page.setViewport({ width: 940, height: 600 });
+  await pause(500);
+  const press = async (selector) => {
+    for (const element of await page.$$(selector)) if (await element.isVisible()) return element.click();
+    throw new Error(`nothing visible to press: ${selector}`);
+  };
+  await press('[data-rail="settings"]');
+  await pause(1500);
+  const section = await page.evaluateHandle(() => [...document.querySelectorAll("button, [role=tab]")].find((n) => /^Workspace/.test(n.textContent.trim()) && n.getBoundingClientRect().height > 0));
+  await section.asElement()?.click();
+  await pause(1200);
+  await press('#setBody [data-sec="workspace"] .set-lbl');
+  await page.waitForSelector("#wsCloneUrl", { visible: true, timeout: 20000 });
+  await page.type("#wsCloneUrl", `${base}/remote/recipes.git`);
+  await press("#wsClone");
+  const refused = await page.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].find((n) => n.textContent.includes("Clone failed")), { timeout: 30000 }).catch(() => null);
+  assert(refused, "clone: no message");
+  await pause(900);
+  const seen = await refused.evaluate((n) => {
+    n.id = "cloneToast";
+    const text = n.querySelector(".d");
+    const r = n.getBoundingClientRect();
+    return {
+      whole: text.textContent.trim().endsWith("then clone again.") && text.scrollHeight <= text.clientHeight + 1,
+      inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      topmost: n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+      words: text.textContent.trim(),
+    };
+  });
+  assert(seen.whole, `clone: the message is cut: ${seen.words}`);
+  assert(seen.inside && seen.topmost, `clone: the message is off the window or covered ${JSON.stringify(seen)}`);
+  const clipped = await page.evaluate(auditBoxes, "#cloneToast", MIN_GAP);
+  assert(clipped.length === 0, `clone: ${clipped.join("; ")}`);
+  assert(existsSync(mine), "clone: the user's file is gone");
+  console.log("ok 940x600 clone refusal, whole");
   console.log("PASS P-KEEP.1");
 } finally {
   await browser?.close();
