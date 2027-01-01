@@ -7398,3 +7398,6 @@ next: pull request of personal; release note: quit the old version before starti
 shipped: share-engine: the route groups share-guest and share-host in the Rust engine (19 of the 22 /api/collab routes), with TypeScript and Rust guests proven against both hosts over a local relay.
 stubbed: guest-auto, relay/serve and relay/status stay TypeScript (group sharing); no Windows or macOS run; a Rust-hosted share keeping the voice server up has no test.
 next: the Windows run and pull request of the share groups; then the three routes left in sharing.
+shipped: share-engine: a Rust share stays responsive under a loud relay, keeps guests over a reconnect, ends with a reason when its relay is gone, and the join panel says when it is dialing again.
+stubbed: no Windows or macOS run; no demo_*.mjs or box audit for the join panel notice; redial screenshots in the dark theme at one size only.
+next: pull request of the share groups with the UX review; then the three routes left in sharing.
