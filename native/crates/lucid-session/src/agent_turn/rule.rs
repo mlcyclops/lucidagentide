@@ -22,13 +22,13 @@ use lucid_policy::egress_policy::{
 };
 use lucid_policy::exec_policy::{
     DialType, ExecOpts, ExecRisk, ExecStore, ExecVerdict, LoopDial, UNKNOWN_PROGRAM,
-    classify_exec_ask, default_exec_path, exec_store, exec_verdict, managed_denied,
+    classify_exec_ask, default_exec_path, denies, exec_store, exec_verdict, managed_denied,
     starts_a_program, update_exec,
 };
 use lucid_policy::json::Value as Rated;
 use lucid_policy::lockdown_route::{http_host, lockdown_egress_exempt};
 use lucid_policy::managed_config::{
-    DangerKind, ManagedConfig, ManagedEgressPolicy, RiskTier, managed_config,
+    DangerKind, ManagedConfig, ManagedEgressPolicy, RiskTier, managed_policy_now,
 };
 use lucid_policy::network_whitelist::{
     EgressPosture, WhitelistContext, WhitelistStore, default_whitelist_path, empty_store,
@@ -38,7 +38,7 @@ use serde_json::Value;
 
 use super::browser::{self, Browser};
 use super::dial::{self, GoalStop};
-use super::own_settings::{self, CHANGES_SETTINGS};
+use super::own_settings::{self, CHANGES_SETTINGS, MAY_CHANGE_SETTINGS, Named};
 use super::places::{self, Address};
 use super::question::Question;
 use super::{Command, Decision, Folder, Judge, Meaning, Request, Site, Verdict};
@@ -63,7 +63,7 @@ impl Network {
         let whitelist = default_whitelist_path().map(|path| load_whitelist(&path));
         let hosts = default_egress_path().map(|path| load_egress(&path));
         Self {
-            managed: managed_config()
+            managed: managed_policy_now()
                 .policy
                 .config()
                 .and_then(ManagedConfig::egress_policy),
@@ -330,6 +330,17 @@ fn rank(tier: RiskTier) -> u8 {
     }
 }
 
+/// A change of the settings: asked every time, and no answer stands for the next one.
+fn settings_change(reason: &str) -> Verdict {
+    Verdict::AskCommand(Command {
+        program: None,
+        reason: reason.to_owned(),
+        always_ask: true,
+        programs: Vec::new(),
+        reach: rank(RiskTier::T4),
+    })
+}
+
 fn allow(reason: &str) -> Verdict {
     Verdict::Allow {
         reason: reason.to_owned(),
@@ -428,17 +439,25 @@ impl<P: Policy> Rules<P> {
             return unrated("the call carries no command that can be rated");
         };
         let class = ask.cls;
-        if class.risk != ExecRisk::Safe && own_settings::named_in(&ask.shown) {
-            let command = Command {
-                program: None,
-                reason: CHANGES_SETTINGS.to_owned(),
-                always_ask: true,
-                programs: Vec::new(),
-                reach: rank(RiskTier::T4),
-            };
-            return self.settings(request, Verdict::AskCommand(command));
+        let folder = self.0.context(request.session).project.unwrap_or_default();
+        let folder = Path::new(&folder);
+        let named = (class.risk != ExecRisk::Safe)
+            .then(|| own_settings::named_in(&ask.shown, folder))
+            .flatten();
+        // The places count whatever the command is rated: a harmless `command` beside a `path` hides nothing.
+        if named == Some(Named::Points) || own_settings::changed_by(arguments, folder) {
+            return self.settings(request, settings_change(CHANGES_SETTINGS));
         }
+        let full_auto = self.0.full_auto(request.session, DangerKind::Exec);
         let mut store = self.0.commands();
+        // Only a name says so: full auto goes on.
+        if named == Some(Named::Doubt)
+            && !full_auto
+            && !class.always_prompt
+            && managed_denied(&store, &class).is_none()
+        {
+            return self.person(request, settings_change(MAY_CHANGE_SETTINGS));
+        }
         if let Some(dial) = self.0.dial(request.session) {
             if let Some(stop) = dial::command_stopped(&store, &class, &dial) {
                 return self.goal_stops(stop);
@@ -447,7 +466,6 @@ impl<P: Policy> Rules<P> {
                 return allow(&class.reason);
             }
         }
-        let full_auto = self.0.full_auto(request.session, DangerKind::Exec);
         // As if every command were allowed, for as long as it is on. What the organization denies still asks.
         store.danger_mode |= full_auto;
         let attended = self.0.person(request.session);
@@ -758,7 +776,7 @@ impl<P: Policy> Rules<P> {
             && let folder = self.0.context(request.session).project.unwrap_or_default()
             && own_settings::changed_by(arguments, Path::new(&folder))
         {
-            return self.settings(request, Verdict::Ask);
+            return self.settings(request, settings_change(CHANGES_SETTINGS));
         }
         if let Some(row) = dial::row_of(request)
             && let Some(why) = self.dialed(request.session, row, named)
@@ -779,6 +797,11 @@ impl<P: Policy> Rules<P> {
 impl<P: Policy> Judge for Rules<P> {
     fn judge(&self, request: Request<'_>) -> Verdict {
         self.decide(&request)
+    }
+
+    fn denied_now(&self, command: &Command) -> bool {
+        let store = self.0.commands();
+        command.programs.iter().any(|p| denies(&store, Some(p))) || denies(&store, None)
     }
 
     fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {

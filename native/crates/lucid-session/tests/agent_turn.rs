@@ -753,6 +753,39 @@ fn allowing_the_turn_for_a_compound_command_covers_its_programs_and_reach_and_no
 }
 
 #[test]
+fn a_debugger_allowed_for_the_turn_is_asked_about_again_once_it_starts_another_program() {
+    let debug = |id: &str, line: &str, action: &str| {
+        json!({ "permission": { "toolCallId": id, "title": "debug", "kind": "execute", "toolName": "debug",
+            "rawInput": { "command": line, "action": action } } })
+    };
+    let steps = [
+        debug("c1", "start a", "launch"),
+        debug("c2", "evaluate a", "evaluate"),
+        debug("c3", "break a", "set_breakpoint"),
+        debug("c4", "start b", "launch"),
+        debug("c5", "evaluate b", "evaluate"),
+    ];
+    let rule = Rule {
+        judged: json!({}),
+        ..Rule::default()
+    };
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            lines.push(line(question).to_owned());
+            let choice = if lines.len() == 1 {
+                "exec:allow-turn"
+            } else {
+                "exec:allow-once"
+            };
+            assert!(bench.turns.answer(&question.id, Some(choice)));
+        }
+    });
+    assert_eq!(lines, ["start a", "start b", "evaluate b"]);
+}
+
+#[test]
 fn a_question_omp_takes_back_is_gone() {
     let back = json!({ "jsonrpc": "2.0", "method": "$/cancel_request", "params": { "requestId": "ask-1" } });
     let bench = Bench::plain(&json!({ "Q": [

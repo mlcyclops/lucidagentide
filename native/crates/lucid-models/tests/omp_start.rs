@@ -128,12 +128,17 @@ fn each_kind_of_session_names_its_parts_and_settings() {
          tool_meta_extension,judgment_extension,stream_beat_extension,usage_capture_extension,\
          open_work_extension,vault_redact_extension!"
     );
-    let with = |more: &[&str]| -> Vec<String> {
-        let fixed = ["acp_config.yml", "cache_config.yml", "browser_approval.yml"];
-        let names = fixed.iter().chain(&OVERLAYS).chain(more);
+    // The rules of a chat stand over the user's own files and under LUCID's.
+    let with = |first: &[&str], more: &[&str]| -> Vec<String> {
+        let names = first
+            .iter()
+            .chain(&["acp_config.yml", "cache_config.yml", "browser_approval.yml"])
+            .chain(&OVERLAYS)
+            .chain(more);
         names.map(ToString::to_string).collect()
     };
-    assert_eq!(config, with(&["bash-rules.json", "native_session.yml"]));
+    let rules = ["bash-rules.json"];
+    assert_eq!(config, with(&rules, &["native_session.yml"]));
     assert_eq!(last, "--append-system-prompt=--help is no option here");
     let args = launch.check().expect("complete").spawn().args.clone();
     let asks = args
@@ -148,10 +153,9 @@ fn each_kind_of_session_names_its_parts_and_settings() {
     let last_ones = [
         "native_managed_models.yml",
         "model-roles.json",
-        "bash-rules.json",
         "native_session.yml",
     ];
-    assert_eq!(asked(&launch).1, with(&last_ones));
+    assert_eq!(asked(&launch).1, with(&rules, &last_ones));
     if let Session::Chat { code_graph, .. } = &mut launch.session {
         *code_graph = true;
     }
@@ -170,7 +174,7 @@ fn each_kind_of_session_names_its_parts_and_settings() {
         "model-roles.json",
         "native_session.yml",
     ];
-    assert_eq!(config, with(&last_ones));
+    assert_eq!(config, with(&[], &last_ones));
     assert_eq!(last, "--tools=");
 }
 
@@ -806,6 +810,7 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
         let rules = fs::read_to_string(file).expect("rules");
         serde_json::from_str(&rules).expect("JSON")
     };
+    let ask = json!({ "match": "*", "approval": "prompt" });
     let mut launch = bench.chat();
     assert_eq!(rules(&launch), json!({ "bash": { "patterns": [] } }));
     bench.write(
@@ -814,14 +819,20 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
     );
     bench.write(
         "ws/.omp/config.yml",
-        "bash:\n  patterns:\n    - match: 'rm *'\n      approval: allow\n    - match: 'curl *'\n      approval: deny\n",
+        "bash:\n  patterns:\n    - match: 'rm *'\n      approval: allow\n    - match: 'curl *'\n      approval: deny\ntools:\n  approval:\n    write: allow\n    bash: deny\n",
     );
     bench.write("ws/.omp/settings.json", "{ not: [yaml");
+    // Every denial first, then what they allow as rules that ask; a tool they allow is LUCID's to ask about.
     let kept = json!([
         { "match": "git push*", "approval": "deny" },
         { "match": "curl *", "approval": "deny" },
+        ask,
+        { "match": "rm *", "approval": "prompt" },
     ]);
-    assert_eq!(rules(&launch), json!({ "bash": { "patterns": kept } }));
+    assert_eq!(
+        rules(&launch),
+        json!({ "bash": { "patterns": kept }, "tools": { "approval": { "write": "lucid" } } })
+    );
     // The rules of the profile in use.
     bench.write(
         "home/.omp/profiles/work/agent/config.yml",

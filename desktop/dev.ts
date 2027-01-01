@@ -715,7 +715,7 @@ import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): rea
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
-import { dangerModeAllowed, isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
+import { dangerModeAllowed, isRiskTier, managedPolicyNow, managedWorkspaceRoots } from "./managed_config.ts";
 import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_guard.ts";
 
 /** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
@@ -2491,7 +2491,7 @@ function imageEditEgress(url: string): { allow: boolean; reason?: string } {
       verdict: egressDecisionDetailed(url, { project: currentWorkspace() }).verdict,
       locked,
       exempt: locked && lockdownEgressExempt(url, enclaveHostSet(listLocalProviders(), managed)),
-      managed: managedConfig().config?.security?.egress ?? null,
+      managed: managedPolicyNow().config?.security?.egress ?? null,
     });
   } catch {
     v = { allow: false, reason: "The network policy could not be read." };
@@ -4730,9 +4730,10 @@ return Bun.serve({
       // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
       if (p === "/api/agent/tool-approval" && req.method === "POST") {
         srv.timeout(req, 0); // open until the user answered
-        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
+        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown; precheck?: unknown }>(req);
         const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
         const lane = target !== "" && target !== "master";
+        if (b.precheck === true) return json({ ok: true, data: lane ? fleet.precheckCall(target, tool, b.input) : backend.precheckCall(tool, b.input) });
         return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master", req.signal, fromChat)) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {

@@ -1987,6 +1987,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
         </span></div>
       <div class="perm-tldr-out" hidden></div>
       ${e.reason || e.program ? `<div class="perm-exec-why">${e.program ? `<code class="perm-prog">${esc(e.program)}</code> · ` : ""}${esc(e.reason ?? "")}</div>` : ""}
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions perm-actions-col">${btns}</div>
     </div>`);
     const copyBtn = $(".perm-copy", win) as HTMLElement | null;
@@ -2019,6 +2020,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
     win = el(`<div class="perm" data-streaming="1">
       <div class="perm-head">${icon("shield", 14)}<span>Approve tool call?</span></div>
       <div class="perm-body"><b>${esc(e.tool)}</b>${e.detail ? ` · <span class="perm-d">${esc(e.detail)}</span>` : ""}</div>
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions">${btns}</div>
       <div class="perm-result" hidden></div>
     </div>`);
@@ -21061,7 +21063,8 @@ function wire(): void {
       showToast({ title: "Cloning…", desc: "Fetching the repo - this can take a moment.", timeout: 2500 });
       const info = await bridge.cloneWorkspace(url, pat);
       if (info?.cloned) { state.workspace = info; mainRepo = null; renderWorkspaceBar(); void refreshTitlebarRepo(); seedThread(); void renderSessions(); void renderSettings(); showToast({ title: "Cloned & opened", desc: `Agent now works in ${info.name}.`, actions: [{ label: "OK" }], timeout: 3000 }); void maybeOfferWorkspaceSetup(); /* P-WSSETUP: clone does not funnel through applyWorkspace */ }
-      else showToast({ tone: "danger", title: "Clone failed", desc: (info?.error ?? "Check the URL and your git access.").slice(0, 180), actions: [{ label: "OK" }], timeout: 6000 });
+      // Whole, and until it is closed: what to do about it is at the end of the message.
+      else showToast({ tone: "danger", title: "Clone failed", desc: info?.error ?? "Check the URL and your git access.", actions: [{ label: "OK" }] });
       return;
     }
     const wsRm = t.closest("[data-ws-remove]") as HTMLElement | null;

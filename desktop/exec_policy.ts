@@ -59,6 +59,8 @@ export interface ExecClass {
   programs: string[];
   /** True when the text holds more than one command or redirects one, so no single program stands for it. */
   compound?: true;
+  /** A call of the debugger: it starts a program under it, or acts in the session that has one. */
+  debug?: "start" | "session";
 }
 
 // ── the classifier (the over-tested keystone, like the scanner) ──────────────────────────────────────
@@ -1105,6 +1107,8 @@ export function execVerdict(
   return gate;
 }
 
+/** What allowing any call of the debugger for the turn adds: the rest of its session, in any folder. */
+const DEBUGGER_SCOPE = "debugger";
 /** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program stands
  *  for it, or every command (`EVERY_COMMAND`) for a compound one. */
 const EVERY_COMMAND = "every command";
@@ -1119,9 +1123,12 @@ const folderOf = (toolCall: unknown): string => {
 /** The answers "allow for the rest of this turn" of one turn, each `<folder> <scope>`. */
 export const allowForTurn = (turn: Set<string>, toolCall: unknown, cls: ExecClass, command: string): void => {
   turn.add(`${folderOf(toolCall)} ${turnScope(cls, command)}`);
+  if (cls.debug) turn.add(DEBUGGER_SCOPE);
 };
 export const allowedForTurn = (turn: ReadonlySet<string>, toolCall: unknown, cls: ExecClass, command: string): boolean =>
-  [EVERY_COMMAND, turnScope(cls, command)].some((scope) => turn.has(`${folderOf(toolCall)} ${scope}`));
+  (cls.debug === "session" && turn.has(DEBUGGER_SCOPE)) || [EVERY_COMMAND, turnScope(cls, command)].some((scope) => turn.has(`${folderOf(toolCall)} ${scope}`));
+/** A new program under the debugger is a new session: what was allowed of the last one does not cover it. */
+export const debuggerStarts = (turn: Set<string>, cls: ExecClass): void => { if (cls.debug === "start") turn.delete(DEBUGGER_SCOPE); };
 
 /** P-EXEC.1 (ADR-0066): the exec tools omp is told to PROMPT for, by name. A `command` string in the call's
  *  rawInput is the stronger signal (execCommand). */
@@ -1193,6 +1200,7 @@ function classifyStart(tool: string, input: Record<string, unknown>): { cls: Exe
       risk: "risky", tier: fatal ? "T4" : "T3", key: null, alwaysPrompt: fatal !== null,
       reason: fatal ?? (command === null ? `${tool} can start a program` : `${tool} starts a program`),
       programs: [...new Set([tool, ...(inner?.programs ?? []), STARTS[tool]!])],
+      ...(tool === "debug" ? { debug: /^(launch|attach)$/i.test(String(input.action)) ? "start" as const : "session" as const } : {}),
     },
     shown,
   };

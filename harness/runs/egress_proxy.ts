@@ -48,7 +48,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deniedAddresses, egressDecisionDetailed, extractHost, type EgressContext } from "../../desktop/egress_policy.ts";
-import { managedConfig, type ManagedEgressPolicy } from "../../desktop/managed_config.ts";
+import { managedPolicyNow, type ManagedEgressPolicy } from "../../desktop/managed_config.ts";
 import { MAX_AUTHORITY } from "../../desktop/network_whitelist.ts";
 
 export type EgressAction = "allow" | "deny";
@@ -95,7 +95,7 @@ export function holdDenied(d: BrainDecision, managed: ManagedEgressPolicy | unde
 export const defaultDecide: DecideFn = (host, ctx) => {
   const url = host.includes(":") && !host.startsWith("[") ? `https://[${host}]/` : `https://${host}/`;
   const d = egressDecisionDetailed(url, ctx);
-  return holdDenied({ verdict: d.verdict, via: d.via }, managedConfig().config?.security?.egress);
+  return holdDenied({ verdict: d.verdict, via: d.via }, managedPolicyNow().config?.security?.egress);
 };
 
 /** The longest DNS name, without its trailing dot. */

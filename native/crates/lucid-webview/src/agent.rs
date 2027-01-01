@@ -11,10 +11,9 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::LazyLock;
 
 use lucid_policy::egress_policy::is_private_or_lan_host;
-use lucid_policy::managed_config::{ManagedEgressPolicy, managed_config};
+use lucid_policy::managed_config::{ManagedConfig, managed_policy_now};
 use lucid_policy::network_whitelist::{
     embedded_ipv4, is_metadata_host, managed_host_problem, normalize_host,
 };
@@ -301,9 +300,11 @@ fn is_near(host: &str) -> bool {
 }
 
 fn managed(url: &str) -> bool {
-    static LISTS: LazyLock<Option<ManagedEgressPolicy>> =
-        LazyLock::new(|| managed_config().policy.config()?.egress_policy());
-    managed_host_problem(LISTS.as_ref(), url).is_some()
+    let lists = managed_policy_now()
+        .policy
+        .config()
+        .and_then(ManagedConfig::egress_policy);
+    managed_host_problem(lists.as_ref(), url).is_some()
 }
 
 impl Gate {

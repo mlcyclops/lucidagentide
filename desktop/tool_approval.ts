@@ -15,7 +15,7 @@
 // (`AnnouncedTools`). A call that is no step of the conversation comes with omp's prompt text, which names the tool on
 // its first line. A call without a name is one nobody may let through unread: it goes by the rules for a command.
 
-import { isRuled } from "../harness/omp/web_targets.ts";
+import { isRuled, RULED_TOOLS } from "../harness/omp/web_targets.ts";
 import { elicitationOptions, type ElicitationAnswer } from "./exec_policy.ts";
 
 /** omp's arguments for its approval mode: it asks about every tool that can write or run something, by its own
@@ -214,7 +214,8 @@ export const ALLOWED_ONCE = { outcome: { outcome: "selected", optionId: ALLOW } 
  *  `input` is what the tool runs with, not omp's text of it. */
 export function questionAbout(tool: string, input: unknown): { tool: string; detail: string; toolCall: { kind: string; rawInput: object }; options: ToolApproval["request"]["options"] } {
   const args = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  const shown = [args.command, args.code, args.query, args.url].find((v): v is string => typeof v === "string" && v.trim() !== "");
+  // Of a tool that takes no command, a `command` is an argument as any other: the card shows them all.
+  const shown = RULED_TOOLS.has(tool) ? [args.command, args.code, args.query, args.url].find((v): v is string => typeof v === "string" && v.trim() !== "") : undefined;
   return {
     tool, detail: shown ?? ([tool, ...Object.entries(args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)].join("\n")), toolCall: { kind: tool, rawInput: args },
     options: [{ optionId: ALLOW, kind: "allow_once", name: "Allow once" }, { optionId: REJECT, kind: "reject_once", name: "Reject" }],

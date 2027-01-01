@@ -16,7 +16,7 @@ use regex::Regex;
 
 use crate::json::Value;
 use crate::jsutil::{Json, js_trim, os_home_dir, stringify, utf16_head, utf16_len};
-use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
+use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_policy_now};
 pub use crate::network_whitelist::normalize_host as extract_host;
 use crate::network_whitelist::{
     EgressPosture, EntryKind, HostEntry, Keep, ManagedLists, NetZone, PartialEgressPosture,
@@ -608,7 +608,7 @@ fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<(
 }
 
 fn live_managed() -> Option<ManagedEgressPolicy> {
-    managed_config().policy.config()?.egress_policy()
+    managed_policy_now().policy.config()?.egress_policy()
 }
 
 /// The whitelist at the default path. No path (no home folder) is a store that cannot be read.

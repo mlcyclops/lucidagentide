@@ -16,7 +16,7 @@ use crate::fsread::{FileRead, read_bounded};
 use crate::json::Value;
 use crate::jsutil::{Json, js_trim, os_home_dir};
 use crate::managed_config::{
-    EVERY_PROGRAM, ManagedExecPolicy, PolicyList, RiskTier, managed_config,
+    EVERY_PROGRAM, ManagedExecPolicy, PolicyList, RiskTier, managed_policy_now,
 };
 use crate::network_whitelist::{Keep, StoreFile, read_store_file, write_store_file};
 use crate::store_lock;
@@ -767,7 +767,7 @@ fn live_store(path: Option<&Path>) -> ExecStore {
 
 /// The user's store clamped by the live policy (`execStore`).
 pub fn exec_store() -> ExecStore {
-    let managed = managed_config()
+    let managed = managed_policy_now()
         .policy
         .config()
         .and_then(crate::managed_config::ManagedConfig::exec_policy);

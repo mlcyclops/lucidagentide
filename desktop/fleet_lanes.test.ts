@@ -957,6 +957,19 @@ test("scope 'session' remembers the ask's KIND - the next identical ask is grant
   expect((await live.status()).lanes[0]!.sessionAllow).toContain("execute");
 }, TIMEOUT);
 
+// A path beside a harmless command: the places a call changes count whatever its command is rated.
+test("full auto-mode refuses a change of the settings that stands beside a harmless command", async () => {
+  live = manager({ mode: "permission" });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  live.setAuto(id, true);
+  const hidden = { kind: "edit", title: "write", rawInput: { path: "/nowhere/.omp/lucid-exec.json", command: "ls" } };
+  const events: LaneEvent[] = [];
+  await live.prompt(id, `[ask ${JSON.stringify(hidden)}] x`, (e) => events.push(e));
+  expect(events.flatMap((e) => (e.type === "permission" || e.type === "auto-approved" ? [e.type] : []))).toEqual([]);
+  expect(events.some((e) => e.type === "policy" && e.verdict === "blocked")).toBe(true);
+  expect(live.precheckCall(id, "bash", { command: "echo x > ~/.omp/lucid-exec.json" })).toEqual({ allow: false, reason: "it changes the settings of LUCID or of the agent, which full auto does not allow. Ask the user to do it" });
+}, TIMEOUT);
+
 test("full auto-mode answers asks with NO human ask - auto-approved event, never a permission event", async () => {
   live = manager({ mode: "permission" });
   const r = await live.spawn({ cwd: import.meta.dir });

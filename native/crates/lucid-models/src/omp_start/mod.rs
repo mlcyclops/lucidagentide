@@ -494,15 +494,16 @@ impl Launch {
         let mut config = |path: &Path| {
             args.extend(["--config".into(), path.to_string_lossy().into_owned()]);
         };
+        // The answer to the user's own allow rules is over their files, and under LUCID's.
+        if let Session::Chat { .. } = self.session {
+            let rules = bash_rules::of(&self.base, Path::new(&self.workspace), &folder)?;
+            config(&folder.write_rules(&rules)?);
+        }
         for path in &settings {
             config(path);
         }
         if let Models::Managed(permitted) = &self.models {
             config(&folder.write_roles(&permitted.roles(&self.model)?)?);
-        }
-        if let Session::Chat { .. } = self.session {
-            let rules = bash_rules::of(&self.base, Path::new(&self.workspace), &folder)?;
-            config(&folder.write_rules(&rules)?);
         }
         config(&on_disk(parts.join("native_session.yml"))?);
         match &self.session {

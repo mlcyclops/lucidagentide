@@ -9,7 +9,7 @@
 // sub-agent. A web search is only reading to omp, so it is asked about here for every agent.
 
 import { askEngine, type Block, engineRoute, type Env } from "./engine_answer.ts";
-import { changesSettings } from "./own_settings.ts";
+import { CHANGES_SETTINGS, changesSettings, namesSettings } from "./own_settings.ts";
 import { isRuled } from "./web_targets.ts";
 
 /** P-GOAL.DIAL2 (ADR-0866): what else a /goal's dial decides about. omp lets a sub-agent do these unasked. Only the main
@@ -23,11 +23,20 @@ export async function callGate(tool: string, input: unknown, ctx?: { agent?: { k
   const url = engineRoute(TOOL_APPROVAL_ENV, env);
   // A folder grant is for the main agent only: acp_desktop.yml leaves omp's question on, so omp refuses a sub-agent.
   const dialed = DIALED.has(tool) && env.LUCID_INTERJECT_TARGET?.trim() === "master";
-  const settings = (DIALED.has(tool) || tool.startsWith("mcp__")) && changesSettings(input, process.cwd());
-  if (!url || !(dialed || settings || isRuled(tool, input)) || tool === "sandbox_grant_dir") return undefined;
-  if (tool !== "web_search" && ctx?.agent?.kind === "main") return undefined; // omp asks
+  const settings = (DIALED.has(tool) || tool.startsWith("mcp__")) && changesSettings(input, process.cwd(), env);
+  if (tool === "sandbox_grant_dir") return undefined;
+  // A built agent, `lucid acp`, `lucid tui`: there is no engine that could show the question.
+  if (!url) return settings ? { block: true, reason: `Blocked by LUCID: ${CHANGES_SETTINGS}, and this session has nobody to ask. Change it yourself: in LUCID's Settings, or in the file.` } : undefined;
+  // omp asks about the main agent's calls, and its question takes no reason back. So a change of the settings that
+  // would be refused unasked is refused here, where the agent learns why.
+  const precheck = tool !== "web_search" && ctx?.agent?.kind === "main";
+  if (precheck) {
+    const { command, code } = (input ?? {}) as { command?: unknown; code?: unknown };
+    const text = tool === "bash" ? command : tool === "eval" ? code : undefined;
+    if (!settings && !(typeof text === "string" && namesSettings(text, process.cwd(), env) === "points")) return undefined;
+  } else if (!(dialed || settings || isRuled(tool, input))) return undefined;
   try {
-    const answer = await askEngine(url, { tool, input }, env);
+    const answer = await askEngine(url, { tool, input, ...(precheck ? { precheck } : {}) }, env);
     return answer.allow ? undefined : { block: true, reason: `Blocked by LUCID: ${answer.reason || "not allowed"}.` };
   } catch (e) {
     return { block: true, reason: `Blocked by LUCID: its rules could not be asked (${e instanceof Error ? e.message : String(e)}).` };
