@@ -7,10 +7,11 @@
 //! Rust `str` nor `serde_json` can. [`Text`] keeps it, so a store that was read and written again is unchanged.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-/// Containers may not nest deeper than this.
-const DEPTH_MAX: usize = 128;
+/// Containers may not nest deeper than this. An export of a long conversation tree goes deep.
+const DEPTH_MAX: usize = 1000;
 
 /// A JavaScript string: UTF-16 code units, held as WTF-8 (UTF-8 that may also hold an unpaired surrogate). Equal
 /// code units give equal bytes.
@@ -27,6 +28,16 @@ impl Text {
             text.push_code_point(c.map_or_else(|e| u32::from(e.unpaired_surrogate()), u32::from));
         }
         text
+    }
+
+    /// [`Text::to_string_lossy`] without a copy of a well formed text, for one that holds a secret.
+    pub fn into_string(self) -> String {
+        String::from_utf8(self.0).unwrap_or_else(|e| {
+            let mut bytes = e.into_bytes();
+            let text = Text(bytes.clone()).to_string_lossy().into_owned();
+            crate::fips_crypto::wipe(&mut bytes);
+            text
+        })
     }
 
     /// The text, unless it holds an unpaired surrogate.
@@ -536,9 +547,20 @@ impl Reader<'_> {
 
 /// A repeated name keeps its first place and takes the last value, as `JSON.parse` does.
 fn without_repeats(members: Vec<(Text, Value)>) -> Object {
-    let mut object = Object(Vec::with_capacity(members.len()));
-    for (key, value) in members {
-        object.set(key, value);
+    let mut seen = HashSet::with_capacity(members.len());
+    if members.iter().all(|(key, _)| seen.insert(key)) {
+        return Object(members);
     }
-    object
+    // One pass, however many names: an export holds objects with very many.
+    let mut places: HashMap<Text, usize> = HashMap::new();
+    let mut out: Vec<(Text, Value)> = Vec::new();
+    for (key, value) in members {
+        if let Some(member) = places.get(&key).and_then(|&at| out.get_mut(at)) {
+            member.1 = value;
+        } else {
+            places.insert(key.clone(), out.len());
+            out.push((key, value));
+        }
+    }
+    Object(out)
 }

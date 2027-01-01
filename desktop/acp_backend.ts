@@ -2621,13 +2621,15 @@ class Backend {
       if (this.recoveryTurn !== turn) return;
       if (!lock.ok) { lockBlocked = true; throw new Error(lock.error ?? "The managed model policy could not be satisfied."); }
       beginStepTurn(this.sessionId); // P-RESUME.1: anchor this turn's recorded steps to the new user message
+      const profile = await recallPreamble(); // P9.2: re-read each turn so newly-learned facts show up
+      if (this.recoveryTurn !== turn) return;
       // Assemble the user-turn preamble (never the frozen prefix; invariant #5/#6). Issue #54:
       // persona + skill + the live <user-profile> profile are STANDING guidance re-delivered every
       // turn; the cross-session <recalled-memory> is a one-time session-start recall. See preamble.ts.
       const built = buildUserTurnPreamble({
         persona: this.persona,
         skill: this.skill,
-        profile: recallPreamble(), // P9.2: re-read each turn so newly-learned facts show up
+        profile,
         designInvariants: readDesignInvariants(currentWorkspace()), // P-DESIGN.1: honor DESIGN.md every turn
         spokenReply: spokenReplyForTurn(), // P-VOICE.5: hands-free? then answer for the EAR, not the screen
         // CREATOR-0 (ADR-0284): Creator workspace rules, standing while the mode is on and gone the turn

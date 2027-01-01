@@ -18,7 +18,8 @@ const MESSAGE_MAX: usize = 32_000;
 /// The items looked at to recognize a vendor.
 const SNIFFED: usize = 25;
 
-const UNRECOGNIZED: &str = "Unrecognized export - point to the conversations.json (ChatGPT / Claude), MyActivity.json \
+/// For an export of no known shape.
+pub const UNRECOGNIZED: &str = "Unrecognized export - point to the conversations.json (ChatGPT / Claude), MyActivity.json \
 (Gemini Takeout) or prod-grok-backend.json (Grok) from a data export.";
 
 /// Whose export.

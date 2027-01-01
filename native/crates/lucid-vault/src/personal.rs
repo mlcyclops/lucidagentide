@@ -13,17 +13,17 @@
 //! written.
 
 pub mod adapters;
-pub mod export;
-pub mod importer;
-pub mod unzip;
 pub mod agent_kg;
 pub mod distiller;
-pub mod ops;
-pub mod recall;
 mod envelope;
+pub mod export;
 pub mod graph;
+pub mod importer;
 pub mod json;
+pub mod ops;
 pub mod protectors;
+pub mod recall;
+pub mod unzip;
 
 use std::fmt;
 use std::io;

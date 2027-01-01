@@ -35,6 +35,9 @@ fn json_reads_and_writes_as_javascript_does() {
     let value = parse(br#" { "a" : 1 , "b" : 2 , "a" : "\/" } "#).unwrap();
     assert_eq!(written(&value), r#"{"a":"/","b":2}"#);
     assert_eq!(written(&parse(b"1e999").unwrap()), "null");
+    // An export of a long conversation tree goes deep.
+    let tree = format!("{}{}", "[".repeat(500), "]".repeat(500));
+    assert_eq!(written(&parse(tree.as_bytes()).unwrap()), tree);
     let deep = "[".repeat(100_000);
     for bad in [
         "",

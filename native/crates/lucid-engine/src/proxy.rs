@@ -26,6 +26,10 @@ use hyper::{Method, Request, Response, StatusCode, Version, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lucid_base::origin_guard::{ReqShape, is_allowed_request, token_valid};
 use lucid_base::port_guard::HealthVerdict;
+use lucid_features::lanes::channel::{
+    CHANNEL_MAC_HEADER, CHANNEL_NONCE_HEADER, CHANNEL_PROOF_HEADER, CHANNEL_TIME_HEADER,
+    ChannelHeaders,
+};
 use lucid_settings::owner::{self, MAX_BODY, ROUTE, TOKEN_HEADER};
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
@@ -45,6 +49,7 @@ use crate::local::{self, Local, Outcome};
 use crate::log;
 use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
+use crate::personal::{DOOR_PATH, DOOR_REQUEST_MAX, Personal};
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
 use crate::settings::{self, SettingsGroup};
@@ -171,6 +176,8 @@ pub struct FrontDoor {
     settings: Option<Arc<SettingsGroup>>,
     /// The groups that answer on their own, for when the table gives them to this program.
     locals: Vec<Arc<dyn Local>>,
+    /// The group `personal`, whose door the TypeScript engine comes in by.
+    personal: Option<Arc<Personal>>,
     /// Opens the routes of `locals`.
     ui_token: String,
     compare: Option<Arc<Compare>>,
@@ -204,6 +211,7 @@ impl FrontDoor {
             history: None,
             settings: None,
             locals: Vec::new(),
+            personal: None,
             ui_token: String::new(),
             compare: None,
             bundled: None,
@@ -298,6 +306,14 @@ impl FrontDoor {
     pub fn with_locals(mut self, ui_token: String, groups: Vec<Arc<dyn Local>>) -> Self {
         self.ui_token = ui_token;
         self.locals = groups;
+        self
+    }
+
+    /// Opens the door of `personal` to the TypeScript engine while the table gives the group to this program. Its
+    /// routes are answered as those of any group of [`Self::with_locals`].
+    #[must_use]
+    pub fn with_personal(mut self, personal: Arc<Personal>) -> Self {
+        self.personal = Some(personal);
         self
     }
 
@@ -894,10 +910,13 @@ impl FrontDoor {
         label: &Arc<str>,
         talk: &Talk,
     ) -> Result<Started, Refusal> {
+        let asked = local::Asked::new(request.method().as_str(), &path, request.uri().query());
+        if group.engine_token(&asked) {
+            return self.pass_on(request, &path, label, talk);
+        }
         if !token_valid(ui_token(request.headers()), &self.ui_token) {
             return Err(Refusal::Unauthorized);
         }
-        let asked = local::Asked::new(request.method().as_str(), &path, request.uri().query());
         if group.takes(&asked) {
             self.start_local(group, request, path, label)
                 .map(Started::Own)
@@ -1108,6 +1127,9 @@ impl FrontDoor {
     /// that while it starts or ends for a change of owners, so this waits for no guard: an engine that would own the
     /// settings next starts only after it has ended. No other path under `/internal/` opens here.
     fn start_change(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        if path.starts_with(DOOR_PATH) {
+            return self.start_door(request, path);
+        }
         if path != ROUTE || !self.owners.borrow().is_ours("settings") {
             return Err(Refusal::Forbidden);
         }
@@ -1142,6 +1164,55 @@ impl FrontDoor {
             let status =
                 StatusCode::from_u16(answer.status).map_err(|e| Refusal::Broken(e.to_string()))?;
             Ok(reply(status, "application/json", answer.body))
+        })))
+    }
+
+    /// The TypeScript engine at the door of the group `personal`. Whether it is that engine, its signature says; a
+    /// request without one learns nothing.
+    fn start_door(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {
+        let personal = self
+            .personal
+            .as_ref()
+            .filter(|_| self.owners.borrow().is_ours("personal"))
+            .ok_or(Refusal::Forbidden)?;
+        if request.method() != Method::POST || request.uri().query().is_some() {
+            return Err(Refusal::Forbidden);
+        }
+        let personal = Arc::clone(personal);
+        let header = |name| joined(request.headers(), name);
+        let nonce = header(CHANNEL_NONCE_HEADER);
+        let time = header(CHANNEL_TIME_HEADER);
+        let mac = header(CHANNEL_MAC_HEADER);
+        let guard = self.guard("personal");
+        let wait = self.limits.body_wait;
+        let path = path.to_owned();
+        let body = request.into_body();
+        let upload = Upload {
+            sent: Arc::new(Sent::new(&body)),
+            body: Limited::new(body, DOOR_REQUEST_MAX),
+            wait,
+            pause: None,
+        };
+        Ok(Started::Own(tokio::spawn(async move {
+            let limit = u64::try_from(DOOR_REQUEST_MAX).unwrap_or(u64::MAX);
+            let body = upload.collect().await;
+            let body = body.map_err(|e| upload_refusal(&*e, limit))?.to_bytes();
+            let _at_work = guard.await?;
+            let answer = tokio::task::spawn_blocking(move || {
+                let headers = ChannelHeaders {
+                    nonce: nonce.as_deref(),
+                    time: time.as_deref(),
+                    mac: mac.as_deref(),
+                };
+                personal.door(headers, &path, &body)
+            });
+            let answer = answer.await.map_err(|e| Refusal::Broken(e.to_string()))?;
+            let answer = answer.ok_or(Refusal::Forbidden)?;
+            let proof =
+                HeaderValue::from_str(&answer.proof).map_err(|e| Refusal::Broken(e.to_string()))?;
+            let mut response = reply(answer.status, "application/json", answer.body);
+            response.headers_mut().insert(CHANNEL_PROOF_HEADER, proof);
+            Ok(response)
         })))
     }
 

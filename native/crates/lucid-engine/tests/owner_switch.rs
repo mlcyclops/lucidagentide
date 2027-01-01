@@ -158,7 +158,7 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 #[cfg(unix)]
@@ -474,7 +474,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -2054,6 +2054,7 @@ impl Running {
                 ..Told::default()
             },
             internal_token: Some(TOKEN.to_owned()),
+            personal_key: None,
         };
         let command = EngineCommand {
             program: "bun".into(),
@@ -2173,6 +2174,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         "/internal/workspace/clone",
         "/internal/security/event",
         "/internal/command/event",
+        "/internal/complete",
         "/internal/skills/discover",
         "/internal/history/live",
         "/internal/history/steps",

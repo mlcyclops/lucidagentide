@@ -122,6 +122,7 @@ export class PersonalStore {
   /** Open + unlock a passphrase-sealed store. THROWS on a wrong passphrase, tampering, or a
    *  format-variant mismatch (a CUI file can't be opened as a main store, or vice versa). */
   static openWithPassphrase(path: string, passphrase: string, opts: { telemetry?: Telemetry; version?: StoreVersion } = {}): PersonalStore {
+    mustOwn("personal"); // the open store and its key live in one engine only
     const version = opts.version ?? STORE_VERSION;
     const env = readEnvelope(path, version);
     const dek = dekFromEnvelope(env, passphrase);
@@ -133,6 +134,7 @@ export class PersonalStore {
   /** The DEK from a passphrase-sealed file's own envelope, without opening the graph. The protector-file
    *  migration (ADR-0454) uses it to adopt the existing DEK as the VMK. THROWS like openWithPassphrase. */
   static unwrapPassphraseDek(path: string, passphrase: string, opts: { version?: StoreVersion } = {}): Buffer {
+    mustOwn("personal");
     return dekFromEnvelope(readEnvelope(path, opts.version ?? STORE_VERSION), passphrase);
   }
 
@@ -149,6 +151,7 @@ export class PersonalStore {
    *  (P-KGBIO.1, ADR-0454) released, and keeps its passphrase envelope (kdf + wrappedDek) on save, so
    *  the passphrase still opens it. THROWS on a wrong key (GCM auth) or a format-variant mismatch. */
   static openWithKey(path: string, dek: Buffer, opts: { telemetry?: Telemetry; version?: StoreVersion } = {}): PersonalStore {
+    mustOwn("personal");
     const version = opts.version ?? STORE_VERSION;
     const env = readEnvelope(path, version);
     if (env.custody === "passphrase" && (!env.kdf || !env.wrappedDek)) throw new Error("passphrase store is missing its key envelope");

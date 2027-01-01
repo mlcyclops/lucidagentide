@@ -235,7 +235,7 @@ import type { BuddyReply } from "./agent_buddy_service.ts"; // P-BUDDY.1: shared
 import { answerAgentTalk, parseTalkRequest } from "./agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 import { buildDraft, commitDraft, existingPagesFrom, parseClientDraft, refineDraft, type ExistingPage, type KgwCommitView, type KgwTargets } from "./kgw_draft.ts"; // KG4 (ADR-0710): the crafting table
 import { KGW_ASSET_LIMITS, KGW_CHAT_FILE_MAX_BYTES, kgwImportsRoot, listAssets, readAsset, removeAsset, saveChatUpload, storeAsset } from "./kgw_assets.ts"; // KG5/KG7/KG8: world images, music, chat uploads
-import { commitGroom, GROOM_DOCS, GROOM_FILES_BYTES, GROOM_INDEX_MAX, groomPairKey, parseGroomStart, type GroomFactSink } from "./kgw_groom.ts"; // KG11 (ADR-0716): grooming while you forge
+import { commitGroom, GROOM_DOCS, GROOM_FILES_BYTES, GROOM_INDEX_MAX, groomPairKey, parseGroomStart } from "./kgw_groom.ts"; // KG11 (ADR-0716): grooming while you forge
 import { dropGroomJob, groomActive, groomCancel, groomResult, groomRunning, groomStatus, resolveGroomSource, startGroom, type GroomSourceDeps } from "./kgw_groom_job.ts"; // KG11: the groom job slot
 import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, every guard fail-closed
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, pdfTextReply, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
@@ -665,6 +665,7 @@ import { recordBlock } from "./security_log.ts"
 import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
+import { takePersonalDoor } from "./personal_door.ts";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
@@ -699,7 +700,7 @@ import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2:
 import { handleRemoteSpokes, REMOTE_SPOKES_PLUGIN, remoteSpokesPanelUrl, type RemoteSpokesDeps } from "./remote_spokes.ts"; // P-IDE-SPOKES.1 (ADR-0506)
 import { recentTurns } from "./turns_log.ts";
 import { headroomStatus, setHeadroomEnabled, startHeadroom, stopHeadroom } from "./headroom.ts";
-import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, currentStore, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
+import { addReportToKg, changePersonalPassphrase, currentImport, destroyCui, enablePersonal, graphTexts, groomReady, groomWrite, lockUnused, recallForAgent, retainForAgent, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
@@ -766,6 +767,7 @@ const HANDOFF = await takeHandoff().then(async (h) => {
   if (hub) setMeetingHubToken(hub);
   Object.assign(process.env, credentials);
   takeSettingsToken(h.settingsToken);
+  takePersonalDoor(h.personalKey, h.personalUrl); // kept by the door alone
   if (h.owners) { // only lucid-engine-rs sends it; without it this engine owns every group
     takeOwners(h.owners, readOwnerTable(resolvedRepo().root));
     if (owns("settings") !== writesSettings()) throw new OwnersError(`the group "settings" and LUCID_SETTINGS_ROLE name two different writers of the settings file`);
@@ -806,7 +808,7 @@ onSettingsChanged((effects) => {
     if (effects.has("developer")) { if (s.developerMode) startNetdiagWatch(); else stopNetdiagWatch(); }
     if (effects.has("fleet")) { if (s.fleetAutoApprove) fleet.setAutoDefault(true); else fleet.setAutoAll(false); }
     if (effects.has("headroom")) { if (s.headroomEnabled) startHeadroom(); else stopHeadroom(); }
-    if (effects.has("personal")) { if (!s.personalizationEnabled) lockPersonal(); else if (s.personalScope !== "cui") lockCui(); }
+    if (effects.has("personal")) void lockUnused();
     if (effects.has("wake")) applyJobsExternalWake(s.jobsExternalWake === true);
   } finally { // whatever failed above: no agent goes on with the old value
     if (effects.has("restart") || effects.has("workspace")) backend.restart();
@@ -2629,7 +2631,7 @@ async function buildProcessViews(): Promise<ProcessView[]> {
     }
   } catch { /* fleet status failed - no lane entries */ }
   try {
-    const job = importJobStatus();
+    const job = await currentImport();
     if (job?.state === "running") processes.push({ id: `import:${job.jobId}`, kind: "import", label: "Chat-history import", status: job.cancelRequestedAt ? "stopping" : "running", startedAt: job.startedAt, lastActivityAt: job.updatedAt, detail: `${job.messages}/${job.totalMessages} messages` });
   } catch { /* no import entry */ }
   processes.push(...browserProcesses()); // [] until wave 2 registers browser sessions
@@ -2976,32 +2978,6 @@ function groomSourceDeps(): GroomSourceDeps {
   };
 }
 
-/** KG11: accepted facts go into the personal graph through the store's own write path (upsertEntity, addFact, save,
- *  as addReportToKg does), labeled `untrusted` (derived from documents) with the groom job as provenance. The user's
- *  tick on each fact is the approval; the personal store has no promotion gate of its own to record it in. */
-function groomFactSink(): GroomFactSink {
-  return {
-    ready: () => {
-      const s = loadSettings();
-      if (!s.personalizationEnabled) return "Facts about you go into your personal graph, and personalization is off. Turn it on in Settings, or untick the facts.";
-      if (!currentStore()) return "Your personal graph is locked. Unlock it in Settings, or untick the facts.";
-      if (s.personalScope === "cui") return "Groomed facts are not added to the CUI compartment. Switch to Work or Personal, or untick the facts.";
-      return null;
-    },
-    write: (facts) => {
-      const target = currentStore();
-      if (!target) throw new Error("the personal graph is locked");
-      const scope: PersonalScope = loadSettings().personalScope === "work" ? "work" : "personal";
-      for (const f of facts) {
-        const entityId = target.upsertEntity(f.entity, f.kind, "untrusted");
-        target.addFact({ entityId, statement: f.statement, trustLabel: "untrusted", scope, sourceRunId: f.runId, provenanceArtifactId: f.provenance });
-      }
-      target.save();
-      return facts.length;
-    },
-  };
-}
-
 // P-WORLDS.BUILD1 (ADR-0653): world-build artifacts that passed the gate, served only as the sandboxed popup frame.
 const vizArtifacts = new VizArtifactStore();
 
@@ -3311,6 +3287,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   recordBlock,
   securityEvent: emitSecurityEvent,
   pdfText: pdfTextReply,
+  complete: (system, user, signal) => backend.complete(system, user, { signal }),
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,
@@ -6847,12 +6824,13 @@ return Bun.serve({
         const b = await readBody<{ model?: unknown; role?: unknown; sources?: { sessions?: unknown; kg?: unknown; codegraph?: unknown } }>(req);
         const sources = { sessions: !!b.sources?.sessions, kg: !!b.sources?.kg, codegraph: !!b.sources?.codegraph };
         const sessionTitles = sources.sessions ? (await listSessions()).sessions.map((s) => s.title) : [];
+        const kgTexts = sources.kg ? await graphTexts() : [];
         const data = await seedTrivia(
           { role: typeof b.role === "string" ? b.role : "developer", sources, model: typeof b.model === "string" ? b.model : "" },
           {
             providers: {
               sessions: () => sessionTitles,
-              kg: () => { const g = personalGraph(); return g ? [...g.facts.map((f) => f.statement), ...g.nodes.map((n) => n.name)] : []; },
+              kg: () => kgTexts,
               code: () => (loadCodeGraph(currentWorkspace())?.nodes ?? []).map((n) => n.name),
             },
             complete: (system, user, m) => backend.complete(system, user, m ? { model: m } : {}),
@@ -6995,7 +6973,7 @@ return Bun.serve({
       // teach the model it has memory it does not have).
       if (p === "/api/kg/recall" && req.method === "POST") {
         const b = await readBody<{ query?: unknown; kinds?: unknown; limit?: unknown }>(req);
-        return json({ ok: true, data: agentRecall({
+        return json({ ok: true, data: await recallForAgent({
           query: String(b.query ?? ""),
           ...(Array.isArray(b.kinds) ? { kinds: b.kinds.filter((k): k is string => typeof k === "string") } : {}),
           ...(typeof b.limit === "number" ? { limit: b.limit } : {}),
@@ -7005,7 +6983,7 @@ return Bun.serve({
       // re-deriving the shape here would create a second, drifting copy of that contract. It receives
       // `unknown` and returns either a normalized write or a refusal reason.
       if (p === "/api/kg/retain" && req.method === "POST") {
-        return json({ ok: true, data: agentRetain(await readBody<unknown>(req)) });
+        return json({ ok: true, data: await retainForAgent(await readBody<unknown>(req)) });
       }
       if (p === "/api/kb/graph") {
         try {
@@ -7347,7 +7325,7 @@ return Bun.serve({
             proposals, accept, store,
             existingIds: new Set(pages.map((pg) => pg.page_id)),
             existingPairs: new Set(links.map((l) => groomPairKey(l.from_page_id, l.to_page_id))),
-            scan: groomScan, facts: groomFactSink(),
+            scan: groomScan, facts: { ready: groomReady, write: groomWrite },
           });
           if (!r.ok) return json({ ok: false, error: r.error, data: null });
           dropGroomJob(jobId); // unaccepted proposals are dropped with the job

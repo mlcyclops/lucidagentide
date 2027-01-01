@@ -170,6 +170,9 @@ pub struct HandOver {
     pub told: Told,
     /// The token for [`InternalCalls`], which nobody else gets. Without it the engine takes none.
     pub internal_token: Option<String>,
+    /// The key of this start for the door of the group `personal`. The engine gets it only while the owner table gives
+    /// this program that group.
+    pub personal_key: Option<String>,
 }
 
 /// Nothing of it is ever printed.
@@ -723,6 +726,7 @@ mod tests {
             nonce: String::new(),
             told: Told::default(),
             internal_token: None,
+            personal_key: None,
         };
         let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)), 1);
         let sockets = sockets.expect("a name");

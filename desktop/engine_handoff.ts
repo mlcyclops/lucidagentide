@@ -35,6 +35,10 @@ export interface EngineHandoff {
   internalToken?: string;
   /** Who owns each group of routes and files in this run (engine_owners.ts). */
   owners?: Record<string, string>;
+  /** While the program in front owns the group `personal`: the key and address of its door (personal_door.ts). Both or
+   *  neither, and only with a publicPort. */
+  personalKey?: string;
+  personalUrl?: string;
   /** Stop omp after this many milliseconds without use, and start it when it is needed (docs/parity/lean-start.md).
    *  Without it omp runs all the time. */
   ompIdleMs?: number;
@@ -42,7 +46,7 @@ export interface EngineHandoff {
   whisperIdleMs?: number;
 }
 
-export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "owners" | "ompIdleMs" | "whisperIdleMs";
+export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "owners" | "personalKey" | "personalUrl" | "ompIdleMs" | "whisperIdleMs";
 const WHY: Record<HandoffRefusal, string> = {
   announcement: `${HANDOFF_ENV} names a way this engine does not know (it knows "stdin")`,
   none: "the program that started it announced a line on standard input and none came",
@@ -58,6 +62,8 @@ const WHY: Record<HandoffRefusal, string> = {
   internalToken: "internalToken in the line on standard input is not a token of its own, or there is no engineSocket with it",
   owners: "owners in the line on standard input does not name one engine for each group",
   engineSecret: "engineSecret in the line on standard input is not a token, or there is no publicPort with it",
+  personalKey: "personalKey in the line on standard input is not a channel key, or there is no personalUrl with it",
+  personalUrl: "personalUrl in the line on standard input is not the personal door on the public port, or there is no personalKey with it",
   ompIdleMs: "ompIdleMs in the line on standard input is not a time in milliseconds",
   whisperIdleMs: "whisperIdleMs in the line on standard input is not a time in milliseconds",
 };
@@ -98,6 +104,8 @@ export function parseHandoff(line: string): EngineHandoff {
   if (o.internalToken !== undefined && !(isToken(o.internalToken) && o.engineSocket && ![o.mainToken, o.vaultToken, o.settingsToken, o.engineSecret].includes(o.internalToken))) throw new HandoffError("internalToken");
   if (o.owners !== undefined && !(isObject(o.owners) && Object.values(o.owners).every((v) => v === "typescript" || v === "rust"))) throw new HandoffError("owners");
   if (o.engineSecret !== undefined && !(isToken(o.engineSecret) && o.publicPort)) throw new HandoffError("engineSecret");
+  if (o.personalKey !== undefined && !(typeof o.personalKey === "string" && /^[0-9a-f]{64}$/.test(o.personalKey) && o.personalUrl !== undefined)) throw new HandoffError("personalKey");
+  if (o.personalUrl !== undefined && !(o.personalUrl === `http://127.0.0.1:${o.publicPort}/internal/personal` && o.publicPort && o.personalKey !== undefined)) throw new HandoffError("personalUrl");
   if (o.ompIdleMs !== undefined && !isTime(o.ompIdleMs)) throw new HandoffError("ompIdleMs");
   if (o.whisperIdleMs !== undefined && !isTime(o.whisperIdleMs)) throw new HandoffError("whisperIdleMs");
   const credentials: Record<string, string> = {};
@@ -112,6 +120,7 @@ export function parseHandoff(line: string): EngineHandoff {
     ...(o.internalToken === undefined ? {} : { internalToken: o.internalToken as string }),
     ...(o.owners === undefined ? {} : { owners: o.owners as Record<string, string> }),
     ...(o.engineSecret === undefined ? {} : { engineSecret: o.engineSecret as string }),
+    ...(o.personalKey === undefined ? {} : { personalKey: o.personalKey as string, personalUrl: o.personalUrl as string }),
     ...(o.ompIdleMs === undefined ? {} : { ompIdleMs: o.ompIdleMs }),
     ...(o.whisperIdleMs === undefined ? {} : { whisperIdleMs: o.whisperIdleMs }),
   };

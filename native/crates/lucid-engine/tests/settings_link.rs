@@ -728,6 +728,7 @@ mod real {
                     ..Told::default()
                 },
                 internal_token: None,
+                personal_key: None,
             };
             let sockets = SocketFolder::new(&data, port).expect("a folder for socket files");
             let table = OwnerTable::embedded().with_owners(r#"{ "settings": "typescript" }"#);

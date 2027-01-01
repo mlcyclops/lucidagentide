@@ -332,6 +332,39 @@ pub fn add_fact(graph: &mut Graph, new: NewFact<'_>) -> Result<Text, Isolation> 
     Ok(id)
 }
 
+/// One fact a groom job found in documents (`groomWrite`): untrusted, with the run and where it was found.
+///
+/// # Errors
+/// [`Isolation`]; no fact was added.
+pub fn add_groomed(
+    graph: &mut Graph,
+    entity: &Text,
+    kind: UserKind,
+    statement: &Text,
+    scope: Scope,
+    run_id: &str,
+    provenance: &Text,
+) -> Result<(), Isolation> {
+    check_scope(graph, scope)?;
+    let entity = upsert_entity(graph, entity, kind, TrustLabel::Untrusted, 1.0);
+    add_fact(
+        graph,
+        NewFact {
+            entity_id: &entity,
+            statement,
+            trust: TrustLabel::Untrusted,
+            scope,
+            confidence: None,
+            session_id: None,
+            run_id: Some(run_id),
+        },
+    )?;
+    if let Some(fact) = graph.facts.last_mut() {
+        fact.0.set("provenance_artifact_id", provenance.clone());
+    }
+    Ok(())
+}
+
 /// Adds an edge and gives its id (`addLink`).
 pub fn add_link(graph: &mut Graph, from: &Text, to: &Text, relation: &Text) -> Text {
     let id = Text::from(snowflake());

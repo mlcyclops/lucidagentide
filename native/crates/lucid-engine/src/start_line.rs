@@ -168,6 +168,11 @@ struct Line<'a> {
     whisper_idle_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     internal_token: Option<&'a str>,
+    /// The key and the address of the door of the group `personal`, both only while this program owns it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    personal_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    personal_url: Option<String>,
     owners: BTreeMap<&'a str, Owner>,
 }
 
@@ -179,6 +184,10 @@ pub(crate) fn write(
     secret: &Secret,
     owners: &OwnerTable,
 ) -> io::Result<Vec<u8>> {
+    let personal = what
+        .personal_key
+        .as_deref()
+        .filter(|_| owners.is_ours("personal"));
     let mut line = serde_json::to_vec(&Line {
         v: 1,
         main_token: &what.told.main_token,
@@ -191,6 +200,9 @@ pub(crate) fn write(
         omp_idle_ms: IDLE_STOP_MS,
         whisper_idle_ms: (!voice::owned(owners)).then_some(IDLE_STOP_MS),
         internal_token: what.internal_token.as_deref(),
+        personal_key: personal,
+        personal_url: personal
+            .map(|_| format!("http://127.0.0.1:{}/internal/personal", what.public_port)),
         owners: owners
             .groups()
             .map(|g| (g.name(), Group::owner(g)))
@@ -229,6 +241,8 @@ mod tests {
                     "ompIdleMs",
                     "whisperIdleMs",
                     "internalToken",
+                    "personalKey",
+                    "personalUrl",
                     "owners",
                 ];
                 if own.contains(&why) {
@@ -270,6 +284,7 @@ mod tests {
                 public_port: port.try_into().expect("a port"),
                 nonce: String::new(),
                 internal_token: field("internalToken").map(str::to_owned),
+                personal_key: None,
                 told: got,
             };
             let table = OwnerTable::from_json(TABLE).expect("a table");
@@ -289,6 +304,7 @@ mod tests {
             public_port: 1,
             nonce: String::new(),
             internal_token: None,
+            personal_key: None,
             told: Told::default(),
         };
         for (owner, has) in [("typescript", true), ("rust", false)] {
@@ -336,6 +352,7 @@ mod tests {
             nonce: String::new(),
             told,
             internal_token: Some("SECRET".to_owned()),
+            personal_key: None,
         };
         assert_eq!(format!("{what:?}"), "HandOver { .. }");
     }
