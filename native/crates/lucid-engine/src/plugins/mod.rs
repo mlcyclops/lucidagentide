@@ -19,3 +19,13 @@ mod spokes_model;
 pub mod web;
 
 pub use routes::{Config, Plugins};
+
+/// On macOS a socket is made, and closed to the programs this one starts, in two calls: a program started between
+/// them keeps the socket, and with it the port. So a plugin's socket is made, and a plugin's program started, one
+/// at a time. Held for those calls alone.
+fn sockets_and_programs() -> std::sync::MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
