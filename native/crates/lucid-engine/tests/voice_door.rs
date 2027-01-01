@@ -34,7 +34,8 @@ const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
 /// The file of the default tier.
 const TINY: &str = "ggml-tiny.en.bin";
 
-/// The owner table with the group `voice` given to `owner`.
+/// The owner table with the group `voice` given to `owner`. The TypeScript engine hosts the shares here: this front door
+/// has no `share-host` group, and what it passes on is what these tests watch.
 fn table(owner: &str) -> OwnerTable {
     let text =
         std::fs::read_to_string(repo().join("docs/parity/engine-owners.json")).expect("the table");
@@ -42,6 +43,8 @@ fn table(owner: &str) -> OwnerTable {
     for group in table["groups"].as_array_mut().expect("groups") {
         if group["name"] == "voice" {
             group["owner"] = json!(owner);
+        } else if group["name"] == "share-host" {
+            group["owner"] = json!("typescript");
         }
     }
     OwnerTable::from_json(&table.to_string()).expect("a table")

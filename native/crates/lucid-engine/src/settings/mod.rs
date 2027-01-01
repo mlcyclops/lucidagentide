@@ -14,6 +14,7 @@ mod chat_background;
 mod differential;
 mod gateway;
 mod host_name;
+pub(crate) use host_name::host_name;
 mod judgment;
 mod manager_question;
 mod model_choice;

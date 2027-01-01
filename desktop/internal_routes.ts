@@ -7,6 +7,8 @@
 // do not open them, and the program on the public port passes no /internal/ path on.
 
 import { isAbsolute } from "node:path";
+import { type CollabOptions, type CollabTranscriptTurn, MAX_PROMPT_AUDIO_BYTES, validPromptAudio } from "./collab/frames.ts";
+import { type ShareAct, shareActOf, type ShareState, shareStateOf } from "./outside_share.ts";
 import { COMMAND_MODES, COMMAND_NAME_RE, type CommandMode } from "../harness/commands/spec.ts";
 import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts";
 import { slashCommandCreateDraft } from "../harness/commands/handoff.ts";
@@ -63,7 +65,17 @@ export type SideView = (typeof SIDE_VIEWS)[number];
 export const AUTH_BROKER = "/internal/auth/broker";
 export const AUTH_SEEN = "/internal/auth/seen";
 export const RELAY_HOST = "/internal/browser-relay/host";
+/** The share of the Rust engine (outside_share.ts). */
+export const SHARE_STATE = "/internal/share/state";
+export const SHARE_TAPS = "/internal/share/taps";
+export const SHARE_CONTEXT = "/internal/share/context";
+export const SHARE_LANE = "/internal/share/lane";
+export const SHARE_ACT = "/internal/share/act";
+export const SHARE_TRANSCRIBE = "/internal/share/transcribe";
+export const SHARE_AUDIT = "/internal/share/audit";
 const BODY_MAX = 64 * 1024;
+/** The largest voice clip a guest may send, in base64, and the JSON around it. */
+const CLIP_BODY_MAX = Math.ceil(MAX_PROMPT_AUDIO_BYTES / 3) * 4 + 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
 /** A message of a chat, or of an imported export, with the extractor's instructions: far more than BODY_MAX
@@ -88,6 +100,14 @@ export interface EndedTurn {
 /** A message of the window, ready for the agent: its text for the model, for the windows, and as a note to a turn that
  *  runs already. Or why it goes nowhere. */
 export type ChatAsk = { refused: string } | { text: string; shown: string; note: string; goal?: GoalThere };
+/** What the Rust engine cannot know of a share it hosts. */
+export interface ShareContext {
+  session: { sessionId: string; title: string; model: string; hostName: string };
+  posture: { cui: boolean; lockdown: boolean };
+  options: CollabOptions;
+  /** The folder behind each workspace id of `options`. */
+  workspacePaths: Record<string, string>;
+}
 export interface InternalCalls {
   token: string;
   restartAgent(): void;
@@ -168,6 +188,19 @@ export interface InternalCalls {
   /** What `GET /api/auth` of the Rust engine cannot know: the models the user is on (chosen, then last used) and the
    *  version that ran before this one. */
   authSeen(): { current: string[]; upgradedFrom?: string };
+  /** How the share of the Rust engine stands. */
+  shareState(state: ShareState): void;
+  /** The JSON of each tap for its guests; waits for the first. `gone` aborts: the caller closed the connection. */
+  shareTaps(gone: AbortSignal): Promise<string[]>;
+  shareContext(favModels: string[]): ShareContext;
+  /** What was said in the lane so far. Its events are tapped from then on. */
+  shareLane(laneId: string): CollabTranscriptTurn[];
+  /** What a guest asked for, or why it was refused. */
+  shareAct(act: ShareAct): string | null;
+  /** The words of a voice clip, "" when it cannot be transcribed. */
+  transcribe(clip: Uint8Array, mime: string): Promise<string>;
+  /** Audits what happened to the share or a guest of it (collab/collab_audit.ts). False: no such action. */
+  shareAudit(action: string, meta: object): boolean;
 }
 export interface InternalHeld { holder: string | null; own: string[]; elsewhere: string[]; spokes: string[] }
 export interface PluginState { mcp: PluginMcpServer[] }
@@ -397,6 +430,18 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case HISTORY_HELD: run = async ({ id, release }) => (typeof id === "string" ? done(await calls.heldSessions(id, release === true)) : bad("no session")); break;
     case PLUGIN_STATE: run = async ({ mcp }) => (Array.isArray(mcp) ? done(await calls.pluginState({ mcp: mcp as PluginMcpServer[] })) : bad("no servers")); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
+    case SHARE_STATE: run = (body) => { const s = shareStateOf(body); if (!s) return bad("not a state"); calls.shareState(s); return done(); }; break;
+    // The taps are JSON already: the answer of `done` around them, without reading them again.
+    case SHARE_TAPS: run = async () => new Response(`{"ok":true,"data":{"taps":[${(await calls.shareTaps(req.signal)).join(",")}]}}`, { headers: { "content-type": "application/json;charset=utf-8" } }); break;
+    case SHARE_CONTEXT: run = ({ favModels }) => isTexts(favModels) ? done(calls.shareContext(favModels)) : bad("no models"); break;
+    case SHARE_LANE: run = ({ laneId }) => typeof laneId === "string" && laneId ? done({ turns: calls.shareLane(laneId) }) : bad("no lane"); break;
+    case SHARE_ACT: run = (body) => { const a = shareActOf(body); return a ? done({ refused: calls.shareAct(a) }) : bad("not an act"); }; break;
+    case SHARE_TRANSCRIBE: run = async ({ data, mime }) => {
+      const clip = { b64: data, mime };
+      return validPromptAudio(clip) ? done({ text: await calls.transcribe(Buffer.from(clip.b64, "base64"), clip.mime) }) : bad("not a clip");
+    }; break;
+    case SHARE_AUDIT: run = ({ action, meta }) => typeof action === "string" && typeof meta === "object" && meta !== null && !Array.isArray(meta)
+      ? done({ recorded: calls.shareAudit(action, meta) }) : bad("not an audit entry"); break;
     default: return null;
   }
   if (!tokenValid(req.headers.get(INTERNAL_HEADER), calls.token)) return new Response("forbidden", { status: 403 });
@@ -404,7 +449,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE || path === SECURITY_EVENT ? TURN_MAX : BODY_MAX)) return bad("too long");
+    // A guest's words are cut to their length by this engine, not refused for it: as much as a whole turn.
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === SHARE_TRANSCRIBE ? CLIP_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE || path === SECURITY_EVENT || path === SHARE_ACT ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

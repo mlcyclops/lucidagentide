@@ -1078,3 +1078,34 @@ because a manager named with the enterprise add-on becomes a vault destination i
 `/api/secret/*` routes stay with the TypeScript engine: a question that waits is held in its memory, the chat's turn
 shows the dialog, and the agent's request token is made by that engine when it starts the agent.
 
+## The groups `share-guest` and `share-host`
+
+Sharing a session (`/api/collab/*`). `share-guest` is this device in another one's session, `share-host` is others in
+this one's. The protocol, the cryptography and the rules are the crate `lucid-relay-client`; `src/share/` has the
+socket, the routes and one thread for each share. A released app and this program join each other's shares.
+
+| What | Where it is |
+|---|---|
+| Room, key, links, roster, the relay and hosting policy, the guest inbox, the relay token | `share-host`, in memory |
+| What guests see of the session, and what they may do to it | The TypeScript engine: `/internal/share/taps` (asked over and over while a share runs), `context`, `lane`, `act`, `transcribe`, `state`, `audit` (`desktop/outside_share.ts`) |
+| Serving a relay from this device | The group `sharing`, still the TypeScript engine's; `share-host` asks `/api/collab/relay/status` |
+
+Without an answer of the TypeScript engine the posture is unknown, which guests get as the strictest, nothing of a lane
+is replayed and nothing is done. Each question to it has a time limit. A share ends when its group goes back to the
+TypeScript engine, when its relay closes the room for good, when this device stops serving the relay it runs on, and
+when a relay sends far more than a share needs (`FLOOD_*` in `relay_client.rs`).
+
+Differences, all on the strict side:
+
+- A guest's link is checked as the whole room address: user names, queries, fragments and other schemes than `ws` and
+  `wss` are refused, and the room id is made of letters, digits, `_` and `-`. No redirect is followed.
+- A message of a relay is at most 8 MiB, and what waits to be sent or read is bounded.
+- A join whose room was closed and opened again goes on watching only: the write token of the link is not said again,
+  and the window is told to join anew. The TypeScript guest ends when the room closes.
+
+Differences in what guests see:
+
+- After the host's connection came back, guests that the relay kept are back with their right without a new hello.
+- The window of a joined session says when it is being dialed again, and nothing is reported as sent meanwhile.
+
+Live test: `tests/real_share.ts`.

@@ -87,6 +87,7 @@ pub mod reports;
 pub mod security_review;
 pub mod settings;
 pub mod settings_link;
+pub mod share;
 pub mod side;
 pub mod skills;
 pub mod start_line;

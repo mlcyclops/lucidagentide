@@ -49,6 +49,14 @@ pub const MAX_EVENTS_PER_PUMP: usize = 256;
 /// How long a guest that has met the host goes on dialing a room that is closed or gone, while the host has not said
 /// goodbye.
 pub const HOST_RETURN_MS: i64 = 10 * 60_000;
+/// More messages than this in one second, or more bytes than [`FLOOD_BYTES`], is far more than a share needs.
+pub const FLOOD_MESSAGES: usize = 5_000;
+/// The bytes of one second that are too many.
+pub const FLOOD_BYTES: usize = 32 * 1024 * 1024;
+/// Seconds in a row with too much, after which the connection ends.
+pub const FLOOD_SECONDS: u32 = 30;
+/// Why a flooded connection ended.
+pub const FLOOD_REASON: &str = "the relay sent far more than a share needs";
 const BACKOFF_BASE_MS: f64 = 1_000.0;
 const BACKOFF_MAX_MS: f64 = 30_000.0;
 const KEEPALIVE_MS: u64 = 45_000;
@@ -262,6 +270,10 @@ struct Asking {
 }
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says one thing of the connection"
+)]
 struct State {
     /// A question without its answer.
     asking: Option<Asking>,
@@ -282,7 +294,19 @@ struct State {
     rotate_retry: Option<String>,
     /// When the room was first closed or gone, while the guest waits for its host.
     room_gone_at: Option<i64>,
+    /// The host: the relay may still be naming the guests it kept.
+    listing: bool,
+    inbound: Inbound,
     next_id: u64,
+}
+
+/// What came in during the second that runs, and how many loud seconds stand before it.
+#[derive(Default)]
+struct Inbound {
+    since: i64,
+    messages: usize,
+    bytes: usize,
+    loud: u32,
 }
 
 impl State {
@@ -599,6 +623,18 @@ impl CollabSocket {
         }
     }
 
+    /// Whether the guest is dialing again because the room was closed or gone, with no word from a host since.
+    pub(crate) fn room_lost(&self) -> bool {
+        self.inner.state.borrow().room_gone_at.is_some()
+    }
+
+    /// Whether a number the relay names now is one it kept over the host's reconnect. The relay names them when it
+    /// takes the host back, before it carries anything else: before its answer to the first ping and before any
+    /// guest's message.
+    pub(crate) fn listing(&self) -> bool {
+        self.inner.state.borrow().listing
+    }
+
     /// Delivers pending socket events and fires due timers, up to [`MAX_BYTES_PER_PUMP`]: what is left waits for
     /// the next call. A call from inside a handler does nothing.
     pub fn pump(&self) {
@@ -643,12 +679,40 @@ impl CollabSocket {
         if overdue && self.inner.state.borrow().swap_due() {
             self.finish_rotation();
         }
+        if self.flooded(events, bytes) {
+            self.fail_fatal(FLOOD_REASON);
+        }
         self.run_notices();
         self.run_timers();
         self.inner.pumping.set(false);
     }
 
     // --- internals ---
+
+    /// Counts what came in, and says whether it has been too much for [`FLOOD_SECONDS`].
+    fn flooded(&self, messages: usize, bytes: usize) -> bool {
+        let now = self.timer_now();
+        let mut s = self.inner.state.borrow_mut();
+        let inbound = &mut s.inbound;
+        let past = now.saturating_sub(inbound.since);
+        if past >= 1_000 {
+            let loud = inbound.messages > FLOOD_MESSAGES || inbound.bytes > FLOOD_BYTES;
+            // A whole second without a count ends the run.
+            let loud = match (loud, past < 2_000) {
+                (false, _) => 0,
+                (true, true) => inbound.loud + 1,
+                (true, false) => 1,
+            };
+            *inbound = Inbound {
+                since: now,
+                loud,
+                ..Inbound::default()
+            };
+        }
+        inbound.messages += messages;
+        inbound.bytes += bytes;
+        inbound.loud >= FLOOD_SECONDS
+    }
 
     fn timer_now(&self) -> i64 {
         match &self.inner.opts.clock {
@@ -847,22 +911,29 @@ impl CollabSocket {
     }
 
     fn become_open(&self, id: u64) {
-        let early = {
+        let (early, reopened) = {
             let now = (self.inner.wall)();
             let mut s = self.inner.state.borrow_mut();
-            s.attempt = 0;
+            // A guest that waits for its host keeps its backoff and its limit: a relay opens a socket before it says
+            // that there is no room.
+            if s.room_gone_at.is_none() {
+                s.attempt = 0;
+            }
             s.ready = true;
             s.rotate_retry = None;
-            s.room_gone_at = None;
             s.last_inbound = now;
             // A host carries nothing to a new relay connection. Guests join again
             // and get what they missed with the welcome.
-            if self.inner.opened.replace(true) && self.inner.role == Role::Host {
+            let reopened = self.inner.opened.replace(true) && self.inner.role == Role::Host;
+            if reopened {
                 s.drop_pending();
             }
-            s.conn(id)
+            s.listing = reopened;
+            let early = s
+                .conn(id)
                 .map(|c| std::mem::take(&mut c.early))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            (early, reopened.then(|| s.writable()).flatten())
         };
         self.inner.intake.reconnected();
         self.start_keepalive(id);
@@ -870,6 +941,10 @@ impl CollabSocket {
         let handler = self.inner.on_open.borrow().clone();
         if let Some(handler) = handler {
             handler();
+        }
+        // Its answer closes the list of kept guests.
+        if let Some(ws) = reopened {
+            let _ = ws.send_text(KEEPALIVE_FRAME);
         }
         for control in early {
             self.emit_control(control);
@@ -1109,7 +1184,9 @@ impl CollabSocket {
             return;
         };
         if msg.get("t").and_then(Value::as_str) == Some("pong") {
-            self.inner.state.borrow_mut().pong_capable = true;
+            let mut s = self.inner.state.borrow_mut();
+            s.pong_capable = true;
+            s.listing = false;
         } else if let Some(control) = control_message(&msg) {
             self.emit_control(control);
         }
@@ -1123,10 +1200,18 @@ impl CollabSocket {
         if self.is_closed() {
             return;
         }
+        self.inner.state.borrow_mut().listing = false;
         let Ok(frame) = self.inner.intake.open(peer, sealed) else {
             self.fail_fatal("bad key or corrupted frame");
             return;
         };
+        // The host is there.
+        if self.inner.role == Role::Guest && matches!(frame, Some(Frame::Host(_))) {
+            let mut s = self.inner.state.borrow_mut();
+            if s.room_gone_at.take().is_some() {
+                s.attempt = 0;
+            }
+        }
         self.run_notices();
         let handler = self.inner.on_frame.borrow().clone();
         if let (Some(handler), Some(frame)) = (handler, frame) {

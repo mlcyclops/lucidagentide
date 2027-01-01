@@ -76,8 +76,18 @@ pub trait ShareApp {
     fn options(&self) -> Option<CollabOptions> {
         None
     }
-    /// The relay check ended a running share; `share` is its status just before.
-    fn relay_ended(&self, reason: &str, share: &ShareStatus);
+    /// A running share ended without its host. `share` is its status just before.
+    fn relay_ended(&self, reason: &str, why: Ended, share: &ShareStatus);
+}
+
+/// What ended a running share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "the two ways there are")]
+pub enum Ended {
+    /// The relay check refused its relay.
+    Refused,
+    /// Its relay closed the room for good or is gone.
+    Unreachable,
 }
 
 /// Why a share did not start. The text is safe to show.
@@ -311,13 +321,19 @@ impl CollabManager {
             opened: Cell::new(false),
         });
         let on_close = Rc::clone(&watch);
-        transport.set_on_close(Box::new(move |_, will_reconnect| {
+        transport.set_on_close(Box::new(move |reason, will_reconnect| {
             if will_reconnect {
                 // The next open is a reconnect, also when the first dial never opened.
                 on_close.opened.set(true);
             }
-            // A terminal close may be a refused dial: then the share ends with the reason.
-            on_close.still_approved();
+            // A terminal close may be a refused dial: then the share ends with that reason. Any other ends it with its
+            // own.
+            if on_close.still_approved()
+                && !will_reconnect
+                && let Some(inner) = on_close.manager.upgrade()
+            {
+                CollabManager { inner }.relay_gone(reason);
+            }
         }));
         let host = CollabHost::new(
             Watched {
@@ -348,6 +364,16 @@ impl CollabManager {
         }
     }
 
+    /// Ends the running share because its relay is gone for good.
+    pub fn relay_gone(&self, reason: &str) {
+        if let Some(share) = self.status() {
+            self.stop("the relay closed the room");
+            self.inner
+                .app
+                .relay_ended(reason, Ended::Unreachable, &share);
+        }
+    }
+
     /// The running share.
     #[must_use]
     pub fn status(&self) -> Option<ShareStatus> {
@@ -368,6 +394,15 @@ impl CollabManager {
         if let Some(transport) = transport {
             transport.pump();
         }
+        if let Some(host) = self.host() {
+            host.settle();
+        }
+    }
+
+    /// The lanes a guest watches now.
+    #[must_use]
+    pub fn watched_lanes(&self) -> Vec<String> {
+        self.host().map(|h| h.watched_lanes()).unwrap_or_default()
     }
 
     fn host(&self) -> Option<CollabHost> {
@@ -429,7 +464,10 @@ impl Watch {
             && let Some(share) = manager.status()
         {
             manager.stop("the relay is no longer approved");
-            manager.inner.app.relay_ended(&reason, &share);
+            manager
+                .inner
+                .app
+                .relay_ended(&reason, Ended::Refused, &share);
         }
         false
     }
@@ -455,6 +493,9 @@ impl HostTransport for Watched {
     }
     fn set_on_frame(&self, sink: FrameHandler) {
         self.transport.set_on_frame(sink);
+    }
+    fn listing(&self) -> bool {
+        self.transport.listing()
     }
     fn set_on_control(&self, sink: ControlHandler) {
         self.transport.set_on_control(sink);

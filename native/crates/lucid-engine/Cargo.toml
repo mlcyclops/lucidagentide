@@ -29,7 +29,6 @@ lucid-models.workspace = true
 lucid-updater.workspace = true
 # The group `incidents` (`src/incidents.rs`): the incident store is ported there.
 lucid-policy.workspace = true
-lucid-relay-client.workspace = true
 lucid-session.workspace = true
 # The group `history` (`src/history/`): search and the rules that tell a throwaway session.
 regex = "1"
@@ -37,6 +36,13 @@ regex = "1"
 yaml-rust2 = { version = "0.13", default-features = false }
 # The group `voice` (`src/voice/`): the managed offline Whisper is ported there.
 lucid-media.workspace = true
+# The groups `share-guest` and `share-host` (`src/share/`): the protocol, crypto and rules of a share. Its socket is
+# here, with the TLS of `lucid-updater`.
+lucid-relay-client.workspace = true
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-platform-verifier = "0.7"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # The group `usage` starts omp and git as the TypeScript engine does: the start folder is ported in lucid-cli, host
 # git in lucid-workspace, which also resolves a path's links as other programs take it (`src/workspace.rs`).
 lucid-cli = { path = "../lucid-cli" }

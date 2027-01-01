@@ -134,6 +134,11 @@ impl Writer {
         let _ = self.0.send(line.into());
     }
 
+    /// Whether the window has let go of the stream.
+    pub(crate) fn closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
     /// One that does not keep the stream open.
     pub(crate) fn weak(&self) -> WeakWriter {
         WeakWriter(self.0.downgrade())

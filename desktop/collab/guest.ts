@@ -370,6 +370,9 @@ export class CollabGuest {
         if (typeof f.seq === "number" && f.seq > this.#lastSettledSeq) this.#lastSettledSeq = f.seq;
         this.#cb.onUserTurn?.(f.text, f.from, typeof f.seq === "number" ? f.seq : undefined);
         break;
+      case "rejoin":
+        this.#sayHello();
+        break;
       case "bye":
         this.#end(f.reason || "the host ended the session");
         break;

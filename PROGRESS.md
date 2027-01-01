@@ -7431,3 +7431,9 @@ next: a Windows run of these groups; then the routes that wait for the Rust chat
 - Shipped (P-FLEET-RS.10): job routes run one at a time, a change of owner waits for a running job and re-reads the Rust agents, cut-off runs end "interrupted", more places a secret is written are masked, and a refused OS task removal is tried again; both engines where they share the behaviour.
 - Stubbed: a job at a skipped or repeated local time on a clock change behaves as before (docs/parity/plan.md); automations and checkout/check-in stay TypeScript.
 - Next: the controller round (plan written), then owner switch for the fleet groups.
+shipped: share-engine: the route groups share-guest and share-host in the Rust engine (19 of the 22 /api/collab routes), with TypeScript and Rust guests proven against both hosts over a local relay.
+stubbed: guest-auto, relay/serve and relay/status stay TypeScript (group sharing); no Windows or macOS run; a Rust-hosted share keeping the voice server up has no test.
+next: the Windows run and pull request of the share groups; then the three routes left in sharing.
+shipped: share-engine: a Rust share stays responsive under a loud relay, keeps guests over a reconnect, ends with a reason when its relay is gone, and the join panel says when it is dialing again.
+stubbed: no Windows or macOS run; no demo_*.mjs or box audit for the join panel notice; redial screenshots in the dark theme at one size only.
+next: pull request of the share groups with the UX review; then the three routes left in sharing.
