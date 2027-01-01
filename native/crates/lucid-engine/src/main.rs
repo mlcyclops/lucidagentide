@@ -174,7 +174,9 @@ fn with_a_chat_that_starts(table: OwnerTable) -> OwnerTable {
     log(format_args!(
         "the TypeScript engine keeps the chat, which would not start here: {why}"
     ));
-    table.with_owners(r#"{ "chat": "typescript" }"#).unwrap_or(table)
+    table
+        .with_owners(r#"{ "chat": "typescript" }"#)
+        .unwrap_or(table)
 }
 
 /// The table this program was built with and the owners in `file`. A file that is named and cannot be used stops the

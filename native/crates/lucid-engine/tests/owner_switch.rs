@@ -2058,7 +2058,10 @@ async fn a_chat_that_would_not_start_here_is_not_taken() {
     };
     let kept = "the TypeScript engine keeps the chat";
     let log = said().await;
-    assert!(!log.contains(kept), "no sandbox at all is no refusal: {log}");
+    assert!(
+        !log.contains(kept),
+        "no sandbox at all is no refusal: {log}"
+    );
 
     let bwrap = bin.join("bwrap");
     std::fs::write(&bwrap, "#!/bin/sh\n").expect("written");
