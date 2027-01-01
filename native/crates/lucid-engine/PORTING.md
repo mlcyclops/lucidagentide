@@ -532,8 +532,7 @@ What goes on in the TypeScript engine while it does not own the group:
 - `/api/report/to-kg`, a route of the group `personal`, reads a brief and writes none.
 - The GitHub repository list and the clone of a lane ask whether `gh` is signed in (`ghAvailable`), which writes
   nothing. Each engine keeps its own answer for a minute.
-- `/api/goal/reports`, and the start's repair of a report move that stopped half way, work on `.omp/loops`, which is
-  `center`'s.
+- The start's repair of a report move that stopped half way works on `.omp/loops`, which is `center`'s.
 - `bun tools/compliance/evidence.ts` is a program of its own and reads what `GET /api/compliance/report` does.
 
 Way back: `--owners` with `{"reports": "typescript"}` gives the group to the TypeScript engine, at the start or, for a

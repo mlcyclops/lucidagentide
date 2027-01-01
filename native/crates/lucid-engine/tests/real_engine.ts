@@ -172,16 +172,18 @@ try {
   for (const r of agentRoutes) if (byMethod.includes(r)) await same(message("OPTIONS", `${r}?t=${AGENT}`, ""), 404);
   await same(message("GET", "/api/controller/lanes", `x-lucid-token: ${controller}\r\n`), 200);
   await same(message("GET", `/api/interject/pending?target=master&t=${AGENT}`, ""), 200);
-  await same(message("GET", "/api/settings", `x-lucid-token: ${UI}\r\n`), 200);
+  await same(message("GET", "/api/chat/status", `x-lucid-token: ${UI}\r\n`), 200);
   check(`${asked} accepted requests answer as direct`, asked > 50, asked);
 
   const handshake = message("GET", "/", "").replace("Connection: close", "Connection: Upgrade, close\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==");
   const [viaDoor, direct] = [await raw(pub, handshake), await raw(first, handshake)];
   check("a web socket is answered as direct: the engine has none", viaDoor.startsWith("HTTP/1.1 200 ") && viaDoor.toLowerCase() === direct.toLowerCase(), [viaDoor.slice(0, 300), direct.slice(0, 300)]);
-  const change = (place: Place, token: string): Promise<string> => raw(place, message("POST", "/internal/settings/change", `x-lucid-internal: ${token}\r\n`));
-  // The engine owns the settings: with its token it reads the message, which is none. It lets nobody else in, and the front door refuses the path with any token.
-  check("an internal route is answered by the engine and not by the front door", (await change(first, SETTINGS)).startsWith("HTTP/1.1 400 ") && (await change(pub, SETTINGS)).startsWith("HTTP/1.1 403 "));
-  check("the engine refuses another token on its socket", (await change(first, UI)).startsWith("HTTP/1.1 403 "));
+  const internal = (place: Place, path: string, token: string): Promise<string> => raw(place, message("POST", path, `x-lucid-internal: ${token}\r\n`));
+  // The front door owns the settings: the engine behind it sends its changes to the public port, with a token of their own (the message here is none), and takes none itself.
+  const change = "/internal/settings/change";
+  check("a settings change is taken by the front door, with its own token only", (await internal(pub, change, SETTINGS)).startsWith("HTTP/1.1 400 ") && (await internal(pub, change, UI)).startsWith("HTTP/1.1 403 ") && (await internal(first, change, SETTINGS)).startsWith("HTTP/1.1 404 "));
+  const event = "/internal/security/event";
+  check("the engine's own internal route: refused by the front door with any token, and on its socket with another one", (await internal(pub, event, SETTINGS)).startsWith("HTTP/1.1 403 ") && (await internal(pub, event, UI)).startsWith("HTTP/1.1 403 ") && (await internal(first, event, UI)).startsWith("HTTP/1.1 403 "));
 
   console.log("\nuploads");
   const file = Buffer.alloc(3_900_000, "0123456789abcdef\n");
