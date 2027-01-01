@@ -115,7 +115,11 @@ impl FleetGoalGroup {
         let body = body_json(body)?;
         let goal = self.goal();
         let changed = change(&mut locked(&goal), &body);
-        Ok(changed.map_or_else(|e| Outcome::failed(&e), |s| Outcome::data(&s)))
+        // The reply of `desktop/fleet_goal.ts` as the route wraps it: a refusal is an answer, with its words.
+        Ok(match changed {
+            Ok(snapshot) => Outcome::data(&json!({ "ok": true, "data": snapshot })),
+            Err(error) => Outcome::data(&json!({ "ok": false, "error": error })),
+        })
     }
 }
 

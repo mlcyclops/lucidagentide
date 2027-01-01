@@ -32,6 +32,8 @@ const STEPS = {
 };
 
 interface Seen { what: string; status: number; body: unknown }
+/** An answer of a goal route: the reply inside it. */
+interface Replied { data?: { ok?: boolean } }
 interface Lane { id: string; status: string; cwd: string; pendingApproval?: { id: string } }
 
 /** Whether a line of a stream comes by the clock and not by what was asked. */
@@ -206,9 +208,11 @@ async function run(by: Owner): Promise<Seen[]> {
     const started = await L.start({ ...owners, ask: "typescript" }, {}, { LUCID_ENGINE_WAKE_SPAWNED: "1" });
     const last = idOf(await (await L.ask("POST", "/api/fleet/spawn", { cwd: L.ws, name: "last" }, wake)).json());
     await until("the last lane", async () => (await (await L.ask("GET", "/api/fleet/status", undefined, wake)).json() as { data: { lanes: Lane[] } }).data.lanes.find((l) => l.id === last && l.status !== "starting" && l.status !== "working"));
-    const set = await (await L.ask("POST", "/api/fleet/goal", { title: "Ship it", criteria: ["tests pass"], maxUsd: 1, maxHours: 1 }, wake)).json();
-    const added = await (await L.ask("POST", "/api/fleet/goal/task", { title: "Run it", prompt: "say", outputContract: "words", checks: ["read"], assignee: last }, wake)).json() as { ok: boolean };
+    const set = await (await L.ask("POST", "/api/fleet/goal", { title: "Ship it", criteria: ["tests pass"], maxUsd: 1, maxHours: 1 }, wake)).json() as Replied;
+    const added = await (await L.ask("POST", "/api/fleet/goal/task", { title: "Run it", prompt: "say", outputContract: "words", checks: ["read"], assignee: last }, wake)).json() as Replied;
     const seen = await (await L.ask("POST", "/api/ask-lucid", { text: "What is the goal?" }, wake)).json() as { data?: { seen?: { lanes?: number; tasks?: number } } };
+    // The window reads the reply inside the answer: `{ ok, data: { ok, data | error } }`.
+    check(`the goal and its task are answered with a reply by ${by}`, set.data?.ok === true && added.data?.ok === true, { set, added });
     check(`Ask Lucid reads the lane and the goal of ${by}`, seen.data?.seen?.lanes === 1 && seen.data.seen.tasks === 1, { set, added, seen });
     const answer = await (await L.ask("POST", "/api/engine/shutdown", undefined, wake)).json();
     const code = await Promise.race([started.exited, Bun.sleep(15_000).then(() => "it runs on")]);
