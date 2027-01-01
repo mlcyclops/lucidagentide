@@ -775,6 +775,37 @@ fn mark_started(root: &Path, id: &str) {
 }
 
 #[test]
+fn full_auto_the_organization_forbids_answers_nothing() {
+    // The policy is read from the environment, so the check runs in a process of its own.
+    if std::env::var_os("LUCID_MANAGED_CONFIG").is_none() {
+        let root = bench("forbidden-auto-policy");
+        let file = root.join("policy.json");
+        let forbids = r#"{"security":{"exec":{"disableDangerMode":true}}}"#;
+        fs::write(&file, forbids).expect("written");
+        let run = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "full_auto_the_organization_forbids_answers_nothing",
+            ])
+            .env("LUCID_MANAGED_CONFIG", &file)
+            .output()
+            .expect("run");
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && said.contains("1 passed"), "{said}");
+        let _ = fs::remove_dir_all(&root);
+        return;
+    }
+    let fleet = fleet("forbidden-auto", false);
+    fleet.host.ask.store(true, Ordering::SeqCst);
+    let id = fleet.open();
+    fleet.manager.set_auto(&id, true).expect("auto");
+    let summary = asked_by(&fleet, &id, "intent").summary;
+    assert!(summary.contains("wc -l notes.txt"), "{summary}");
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+#[test]
 fn a_card_that_is_cut_says_that_something_is_left_out() {
     let fleet = fleet("cut", false);
     fleet.host.ask.store(true, Ordering::SeqCst);
