@@ -8,6 +8,7 @@
 //! lanes an earlier run left are taken back, and a thread runs the stall ladder and the watch over open calls.
 
 mod channels;
+pub mod goal;
 mod routes;
 
 use std::collections::{BTreeMap, HashMap};
@@ -113,6 +114,12 @@ impl FleetGroup {
         if let Some(open) = open {
             open.manager.shutdown();
         }
+    }
+
+    /// The lanes, if somebody has asked for them.
+    fn opened(&self) -> Option<LaneManager> {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.as_ref().map(|open| open.manager.clone())
     }
 
     /// The lanes, opened on the first call. Blocks.

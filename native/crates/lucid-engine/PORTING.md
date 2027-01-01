@@ -307,6 +307,13 @@ with this program and `lucid-holder` built). On purpose: the permission card of 
 `ended`; a new lane's first views have the repository at once; a `queue/move` with no `index` TypeScript answers ok and this
 program refuses. The machine's load is read on Linux only, so elsewhere no lane is refused for pressure.
 
+## The group `fleet-goal`
+
+`fleet/goal.rs`: `/api/fleet/goal*` over `lucid_features::fleet_goal`, off in the built-in table. Its agents are the
+lanes of the group `fleet`, so switch the two together: with `fleet` on the TypeScript side this group sees no agents
+and dispatches nothing. The goal is read and its heartbeat starts at the first request, and no beat is taken before the
+lanes are open. Before the switch, `desktop/dev.ts` must take the orbit view's goal from this program.
+
 ## The group `fleet-boards`
 
 The built-in table gives it to this program. It answers the eight `/api/fleet/boards*` routes over

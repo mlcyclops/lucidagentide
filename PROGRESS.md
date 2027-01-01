@@ -7401,3 +7401,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.7): each lane route answers the same under both owners with the scripted omp (`tests/real_fleet.ts`, 95 requests, none differ outside the noted ones); Rust lanes got the repository tracker, the pressure readings and the dead lane's progress.
 - Stubbed: pressure readings on Linux only; the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
 - Next: fleet goal, jobs and checkout as Rust groups, off.
+- Shipped (P-FLEET-RS.8): the standing fleet goal as the Rust group `fleet-goal`, off in the owner table; the TypeScript goal stops beating and writing when another program owns it.
+- Stubbed: jobs, automations and checkout routes are not ported; the orbit view still reads the TypeScript goal.
+- Next: checkout routes (they go with `fleet`), then the scheduler for jobs and automations.

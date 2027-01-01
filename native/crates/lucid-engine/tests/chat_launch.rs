@@ -30,6 +30,7 @@ use lucid_engine::chat::lanes::Lanes;
 use lucid_engine::chat::launch::{Config, Launcher, idle_time};
 use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::engine::{Engine, EngineState, Identity};
+use lucid_engine::fleet::goal::FleetGoalGroup;
 use lucid_engine::fleet::{self, FleetGroup};
 use lucid_engine::history::{self, History};
 use lucid_engine::internal::InternalCalls;
@@ -1881,16 +1882,64 @@ async fn fleet_door(bench: &mut Bench) -> (std::net::SocketAddr, Arc<FleetGroup>
         Arc::new(history),
         Arc::new(workspaces),
     ));
-    let owners = OwnerTable::embedded().with_owners(r#"{ "fleet": "rust" }"#);
+    let goal = FleetGoalGroup::new(Arc::clone(&group), &bench.root());
+    let owners = OwnerTable::embedded().with_owners(r#"{ "fleet": "rust", "fleet-goal": "rust" }"#);
     let (_, owners) = watch::channel(owners.expect("a table"));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
     let listener = listener.expect("a port");
     let addr = listener.local_addr().expect("bound");
     let door = FrontDoor::new(addr.port(), down, owners, Limits::default());
     let local: Arc<dyn Local> = Arc::<FleetGroup>::clone(&group);
-    let door = door.with_locals(TOKEN.to_owned(), vec![local]);
+    let door = door.with_locals(TOKEN.to_owned(), vec![local, Arc::new(goal)]);
     tokio::spawn(door.serve(listener));
     (addr, group)
+}
+
+/// The window's routes of the standing goal: a goal and a task are written, the task's turn runs on its lane, and the
+/// goal is read from its file.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fleet_goal_group_dispatches_a_task_to_a_lane() {
+    // Any prompt ends with "", and that one is answered at once.
+    let steps = json!({ "chat": true, "prompts": { "": [{ "chunk": "the report is written" }] } });
+    let mut bench = Bench::with(&json!({}), None, steps);
+    let root = bench.root();
+    let (addr, group) = fleet_door(&mut bench).await;
+    let data = |answer: Value| {
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer["data"].clone()
+    };
+
+    let empty = data(ask(addr, "/api/fleet/goal", Value::Null).await);
+    assert_eq!(empty["goal"], Value::Null, "{empty}");
+
+    let cwd = omp::text(&root.join("ws"));
+    let spawn = json!({ "cwd": cwd, "name": "one" });
+    let spawned = data(ask(addr, "/api/fleet/spawn", spawn).await);
+    let lane = spawned["lane"]["id"].as_str().expect("an id").to_owned();
+    let goal = json!({ "title": "ship", "criteria": ["a report"], "maxUsd": 1, "maxHours": 1 });
+    data(ask(addr, "/api/fleet/goal", goal).await);
+    let task = json!({ "title": "report", "prompt": "write the report", "outputContract": "a report",
+        "checks": ["it is there"], "assignee": lane });
+    data(ask(addr, "/api/fleet/goal/task", task).await);
+
+    let path = format!("/api/fleet/transcript?laneId={lane}");
+    let turns = soon("the task's turn", async {
+        loop {
+            let read = data(ask(addr, &path, Value::Null).await);
+            if read["turns"].to_string().contains("the report is written") {
+                return read["turns"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        turns[0]["text"].to_string().contains("write the report"),
+        "{turns}"
+    );
+    let kept = fs::read_to_string(root.join(".omp/lucid-fleet-goal.json")).expect("a goal file");
+    assert!(kept.contains("\"write the report\""), "{kept}");
+    group.shut_down();
 }
 
 /// The window's routes of a lane: spawned, prompted, its card answered while a second prompt is staged, drained,

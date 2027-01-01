@@ -52,6 +52,7 @@ use lucid_engine::creator_reads::CreatorReads;
 use lucid_engine::design_doc::DesignDoc;
 use lucid_engine::editor::Editor;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
+use lucid_engine::fleet::goal::FleetGoalGroup;
 use lucid_engine::fleet::{self, FleetGroup};
 use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
@@ -371,6 +372,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 Arc::clone(&workspaces),
             );
             _lanes = Some(StopFleet(Arc::clone(&fleet)));
+            let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
+            locals.push(Arc::new(goal));
             locals.push(fleet);
             locals.push(workspaces);
             locals.push(sign_in);
