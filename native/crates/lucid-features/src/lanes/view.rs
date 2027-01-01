@@ -211,6 +211,7 @@ fn code_json(code: &ToolCode) -> Value {
 impl LaneEvent {
     /// The event as the window's stream carries it, with the fields in the order the TypeScript
     /// engine writes them.
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of event")]
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
         let mut put = |key: &str, value: Value| {

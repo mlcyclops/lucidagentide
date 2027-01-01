@@ -416,6 +416,11 @@ impl LaneJudge {
             return verdict;
         }
         let told = self.flags.told.get();
+        if request.plan {
+            return Verdict::Refuse {
+                reason: "a remote agent starts no plan".into(),
+            };
+        }
         let found = told.and_then(|(inner, lane)| Some((inner.upgrade()?, lane.upgrade()?)));
         let policy = found.as_ref().and_then(|(_, lane)| lane.state().remote);
         let (Some((inner, lane)), Some(policy)) = (found, policy) else {
@@ -1809,7 +1814,7 @@ impl Inner {
                 })
             }
             TurnEvent::QuestionGone(id) => {
-                self.ask_gone(lane, id);
+                Inner::ask_gone(lane, id);
                 self.after_answer(lane);
                 None
             }
@@ -2995,7 +3000,7 @@ impl LaneManager {
         let Some(lane) = self.inner.lane(lane_id) else {
             return Answered::Nothing;
         };
-        let question_id = self.question_of(&lane, question_id);
+        let question_id = Self::question_of(&lane, question_id);
         let question = match self.inner.open_question(&lane, &question_id, |_| allow) {
             Ok(question) => question,
             Err(answered) => return answered,
@@ -3049,7 +3054,7 @@ impl LaneManager {
                 .find(|c| Some(c.id.as_str()) == choice);
             chosen.is_some_and(|c| c.meaning != Meaning::Refuse)
         };
-        let question_id = self.question_of(&lane, question_id);
+        let question_id = Self::question_of(&lane, question_id);
         let question = match self.inner.open_question(&lane, &question_id, allows) {
             Ok(question) => question,
             Err(answered) => return answered,

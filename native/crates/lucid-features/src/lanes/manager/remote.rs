@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use lucid_policy::managed_config::RiskTier;
-use lucid_session::agent_turn::{Meaning, Question, Request, Verdict};
+use lucid_session::agent_turn::{Meaning, Question, Request, Verdict, Words};
 use serde_json::{Value, json};
 
 use super::{Inner, Lane, LaneManager, head16, locked, shown_part};
@@ -59,23 +59,32 @@ pub(super) fn judge(
     policy: &RemotePolicy,
     request: &Request<'_>,
 ) -> (Verdict, Option<Judged>) {
-    let said = request.description.or(request.agents_title);
-    let said = said.or(request.kind).or(request.tool);
-    let title = shown_part(said.unwrap_or("a privileged action"), 300);
-    let arguments = request.arguments.unwrap_or(&Value::Null);
-    let call =
-        json!({ "kind": request.kind, "rawInput": arguments, "title": request.agents_title });
-    let class = classify_ask(&call, &lane.cwd);
-    let kind = request.kind.or(request.tool).unwrap_or("action");
-    let judged = Judged {
-        kind: head16(kind, 80).to_owned(),
-        input: canonical(arguments),
-        title,
-        class,
+    let judged = if request.worded.is_some() {
+        worded(lane, request)
+    } else {
+        let said = request.description.or(request.agents_title);
+        let said = said.or(request.kind).or(request.tool);
+        let title = shown_part(said.unwrap_or("a privileged action"), 300);
+        let arguments = request.arguments.unwrap_or(&Value::Null);
+        let call =
+            json!({ "kind": request.kind, "rawInput": arguments, "title": request.agents_title });
+        let kind = request.kind.or(request.tool).unwrap_or("action");
+        Judged {
+            kind: head16(kind, 80).to_owned(),
+            input: canonical(arguments),
+            title,
+            class: classify_ask(&call, &lane.cwd),
+        }
     };
     let refused = |reason: &str| Verdict::Refuse {
         reason: reason.to_owned(),
     };
+    // A person sees the whole action or it does not run.
+    if request.worded == Some(Words::Cut) {
+        let reason = "too large to show for a remote decision";
+        inner.blocked(lane, &judged, reason);
+        return (refused(reason), None);
+    }
     match judged.class.action {
         AskAction::Block => {
             inner.blocked(lane, &judged, &judged.class.reason);
@@ -89,6 +98,28 @@ pub(super) fn judge(
             Err(why) => (refused(&why), None),
         },
         AskAction::Auto | AskAction::Remote => (Verdict::Ask, Some(judged)),
+    }
+}
+
+/// An approval omp tells in its own words. Neither a kind nor a path is safe to take from those (a file name can
+/// hold a line break), so no tier covers it and a person decides, with the words and what is known of the arguments.
+fn worded(lane: &Lane, request: &Request<'_>) -> Judged {
+    let first = request.names.first().map(String::as_str);
+    let tool = request.tool.or(first).unwrap_or("execute");
+    let words = request.description.unwrap_or_default();
+    let below = words
+        .split_once('\n')
+        .filter(|(head, _)| head.starts_with("Allow tool: "));
+    let title = below.map_or(words, |(_, rest)| rest);
+    let title = if title.is_empty() { tool } else { title };
+    let kind = format!("tool:{tool}");
+    let seen = json!({ "tool": tool, "details": words, "arguments": request.arguments });
+    let class = classify_ask(&json!({ "kind": kind }), &lane.cwd);
+    Judged {
+        kind: head16(&kind, 80).to_owned(),
+        input: canonical(&seen),
+        title: shown_part(title, 300),
+        class,
     }
 }
 
@@ -140,7 +171,7 @@ impl Inner {
             return;
         }
         // The check asks a model, so not on the thread that tells the turn's events.
-        let (Some(inner), Some(lane)) = self.flags_of(lane) else {
+        let (Some(inner), Some(lane)) = Self::flags_of(lane) else {
             return;
         };
         let id = id.to_owned();
@@ -152,7 +183,7 @@ impl Inner {
         }
     }
 
-    fn flags_of(&self, lane: &Lane) -> (Option<Arc<Self>>, Option<Arc<Lane>>) {
+    fn flags_of(lane: &Lane) -> (Option<Arc<Self>>, Option<Arc<Lane>>) {
         let told = lane.flags.told.get();
         let inner = told.and_then(|(inner, _)| inner.upgrade());
         (inner, told.and_then(|(_, lane)| lane.upgrade()))
@@ -172,6 +203,11 @@ impl Inner {
                 judged.class.reason,
                 verdict.as_str()
             );
+            let tier = judged.class.tier;
+            if self.verdict_line(lane, "off_task", tier, &reason).is_err() {
+                self.answer_turn(lane, id, None);
+                return;
+            }
             self.park(lane, id, judged, &reason);
             return;
         }
@@ -237,7 +273,7 @@ impl Inner {
     }
 
     /// The question `id` is gone: its ask waits no longer.
-    pub(super) fn ask_gone(&self, lane: &Lane, id: &str) {
+    pub(super) fn ask_gone(lane: &Lane, id: &str) {
         lane.state()
             .remote_ask
             .take_if(|parked| parked.question == id);
@@ -278,9 +314,13 @@ impl LaneManager {
             return false;
         };
         let once = if allow { once_of(question) } else { None };
-        self.inner
+        // An allow without a choice for one call is a refusal, and is not said to be taken.
+        let refused_instead = allow && once.is_none();
+        // False too when the ask ran out between the look above and here: nothing ran then.
+        let sent = self
+            .inner
             .answer_turn(&lane, &parked.question, once.as_deref());
-        true
+        sent && !refused_instead
     }
 
     /// Whether the lane is supervised, and the policy of its remote pairing.
@@ -291,7 +331,7 @@ impl LaneManager {
     }
 
     /// The id omp's question has for the id a window answers: a remote lane shows its ask's.
-    pub(super) fn question_of(&self, lane: &Lane, id: &str) -> String {
+    pub(super) fn question_of(lane: &Lane, id: &str) -> String {
         let state = lane.state();
         let parked = state.remote_ask.as_ref().filter(|p| p.ask.id == id);
         let remote = lane.flags.remote.load(Ordering::SeqCst);

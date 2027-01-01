@@ -97,6 +97,18 @@ pub struct Request<'a> {
     pub description: Option<&'a str>,
     /// omp asks whether its plan may start, which is no call of a tool.
     pub plan: bool,
+    /// Set when omp tells the call in its own words only: a form, or a card with no title or kind of the call.
+    pub worded: Option<Words>,
+}
+
+/// Whether the words omp asks with are all there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "whole or not")]
+pub enum Words {
+    /// Nothing is left out.
+    Whole,
+    /// omp left a part out.
+    Cut,
 }
 
 impl<'a> Request<'a> {
@@ -112,6 +124,7 @@ impl<'a> Request<'a> {
             agents_title: None,
             description: None,
             plan: false,
+            worded: None,
         }
     }
 }
@@ -751,6 +764,13 @@ impl Inner {
             agents_title: asked.title.as_deref(),
             description: asked.description.as_deref(),
             plan: asked.is_plan(),
+            worded: asked.worded.then(|| {
+                if asked.description.as_deref().is_some_and(asked::is_elided) {
+                    Words::Cut
+                } else {
+                    Words::Whole
+                }
+            }),
         }) {
             Verdict::Allow { reason } if text::is_blank(&reason) => Verdict::Ask,
             // A program without a name cannot be allowed by name.

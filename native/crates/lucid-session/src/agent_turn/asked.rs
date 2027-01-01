@@ -116,6 +116,8 @@ pub(super) struct Asked {
     omps_title: bool,
     pub(super) arguments: Option<Value>,
     pub(super) description: Option<String>,
+    /// omp tells the call in its own words only ([`super::Request::worded`]).
+    pub(super) worded: bool,
     /// The sub-agent whose call it is, by its name.
     pub(super) agent: Option<String>,
 }
@@ -154,7 +156,7 @@ fn described_tool(text: &str) -> Option<String> {
 }
 
 /// Whether omp left something out of its description: `[…120ch elided…]`.
-fn is_elided(text: &str) -> bool {
+pub(super) fn is_elided(text: &str) -> bool {
     text.match_indices("ch elided…]").any(|(at, _)| {
         let before = text[..at].trim_end_matches(|c: char| c.is_ascii_digit());
         before.len() < at && before.ends_with("[…")
@@ -277,6 +279,9 @@ impl Asked {
             .collect();
         let description = Some(description.join("\n")).filter(|d| !is_blank(d));
         let described = description.as_deref().and_then(described_tool);
+        let written = described.is_some() && call["kind"] == "other";
+        let worded = call["toolCallId"].is_string()
+            && (written || (call["title"].is_null() && call["kind"].is_null()));
         // Every name the request goes by, as `askToolName` reads them.
         let names: Vec<String> = [
             known.and_then(|k| k.name.clone()),
@@ -310,6 +315,7 @@ impl Asked {
             title: title.or_else(|| known?.title.clone()),
             arguments,
             description,
+            worded,
             agent: params["lucidAgent"].as_str().map(str::to_owned),
         })
     }
@@ -333,6 +339,7 @@ impl Asked {
                 omps_title: false,
                 arguments: None,
                 description: Some(message.to_owned()),
+                worded: false,
                 agent: None,
             });
         }
@@ -371,6 +378,7 @@ impl Asked {
             omps_title: false,
             arguments: call.map(|c| c.arguments.clone()).filter(|a| !a.is_null()),
             description,
+            worded: true,
             agent: None,
         })
     }

@@ -94,6 +94,19 @@ const PROMPTS: &str = r#"{
   "intent": [{ "permission": { "title": "Count the lines", "kind": "execute", "rawInput": { "command": "wc -l notes.txt", "i": "Count the lines" } } }],
   "bash-other": [{ "permission": { "name": "bash", "kind": "other", "rawInput": { "command": "ls" } } }],
   "two-commands": [{ "permission": { "name": "bash", "kind": "execute", "rawInput": { "cmd": "echo aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa aaaaaaaaaa", "command": "wc -l notes.txt" } } }],
+  "card-read": [
+    { "update": { "sessionUpdate": "tool_call", "toolCallId": "r1", "name": "read", "title": "read notes.txt", "kind": "read", "status": "pending", "rawInput": { "path": "notes.txt" } } },
+    { "permission": { "toolCallId": "r1", "rawInput": { "path": "notes.txt" } } }
+  ],
+  "form-read": [
+    { "update": { "sessionUpdate": "tool_call", "toolCallId": "r1", "name": "read", "title": "read notes.txt", "kind": "read", "status": "pending", "rawInput": { "path": "notes.txt" } } },
+    { "form": "Allow tool: read\nPath: notes.txt", "options": ["Approve", "Deny"] }
+  ],
+  "form-cut": [
+    { "update": { "sessionUpdate": "tool_call", "toolCallId": "r1", "name": "read", "title": "read notes.txt", "kind": "read", "status": "pending", "rawInput": { "path": "notes.txt" } } },
+    { "form": "Allow tool: read\nPath: notes.txt\nWhy: [\u2026120ch elided\u2026]", "options": ["Approve", "Deny"] }
+  ],
+  "plan": [{ "form": "Approve plan notes\n1. read them", "options": ["Approve and execute", "Refine plan"] }],
   "forms": [
     { "form": "Use the shorter title for the report?", "options": ["Approve", "Deny"] },
     { "form": "Allow tool: sample notes\nText: a", "options": ["Approve", "Deny"] },
@@ -251,7 +264,10 @@ impl LaneHost for Host {
         Ok(())
     }
     fn off_task(&self, _model: &str, assignment: &str, action: &str) -> OffTask {
-        assert!(!assignment.is_empty() && !action.is_empty());
+        assert!(
+            !assignment.is_empty() && !action.is_empty(),
+            "the check is given both"
+        );
         *self.off_task.lock().expect("off task")
     }
     fn master_model(&self) -> String {
@@ -2009,6 +2025,41 @@ fn a_remote_lane_runs_what_its_policy_allows_and_parks_the_rest_for_its_pairing(
     );
     assert!(fleet.manager.answer_ask(&id, &ask.id, false));
     turn.join().expect("the turn");
+    assert_eq!(lines_of(&fleet)[2..], ["off_task T0", "parked T0"]);
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+#[test]
+fn a_remote_lane_decides_an_approval_told_in_omps_words_only_by_its_person() {
+    let fleet = fleet("remote-forms", false);
+    let policy = RemotePolicy {
+        approval_ms: 3_600_000.0,
+        off_task: false,
+    };
+    let (id, turn, _) = remote_turn(&fleet, policy, "plan");
+    turn.join().expect("no plan starts");
+    for (prompt, heard_of) in [
+        ("card-read", vec!["asks tool:read"]),
+        ("form-read", vec!["asks tool:read"]),
+        ("form-cut", vec!["blocked T2"]),
+        ("plan", vec![]),
+    ] {
+        let (turn, heard) = start(&fleet, &id, prompt);
+        if heard_of
+            .first()
+            .is_some_and(|said| said.starts_with("asks"))
+        {
+            until("the parked ask", || {
+                fleet.manager.pending_ask(&id).is_some()
+            });
+            let ask = fleet.manager.pending_ask(&id).expect("parked");
+            assert!(ask.input.contains("notes.txt"), "{}", ask.input);
+            assert!(fleet.manager.answer_ask(&id, &ask.id, false));
+        }
+        turn.join().expect(prompt);
+        assert_eq!(verdicts_of(&heard), heard_of, "{prompt}");
+    }
     fleet.manager.shutdown();
     let _ = fs::remove_dir_all(&fleet.root);
 }
