@@ -193,3 +193,17 @@ test("only a spec id that is a file name names an export folder", () => {
   expect(exportDir("/w", "agent_1", "electron")).toBe(join("/w", ".omp", "agent-exports", "agent_1", "electron"));
   for (const id of ["", "..", "../out", "a/b", "a\\b"]) expect(exportDir("/w", id, "electron")).toBeNull();
 });
+
+test("a trust note that cannot be read or understood blocks, and none at all does not", () => {
+  const r = mkdtempSync(join(tmpdir(), "trust-note-"));
+  try {
+    const dir = join(r, ".omp", "agents");
+    mkdirSync(join(dir, "folder.trust.json"), { recursive: true });
+    writeFileSync(join(dir, "broken.trust.json"), "{");
+    writeFileSync(join(dir, "odd.trust.json"), '{"trustLabel":"toString"}');
+    for (const id of ["folder", "broken", "odd"]) expect(loadSpecTrust(r, id).trustLabel).toBe("quarantined");
+    expect(loadSpecTrust(r, "none").trustLabel).toBe("trusted");
+  } finally {
+    rmSync(r, { recursive: true, force: true });
+  }
+});
