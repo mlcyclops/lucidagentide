@@ -42,9 +42,20 @@ pub(super) fn of(
     let user = [agent.join("config.yml"), agent.join("config.yaml")]
         .into_iter()
         .find(|file| file.exists());
+    // Over both, the files of `PI_CONFIG_FILES`: omp puts them under LUCID's `--config` file, so a denial there that
+    // the list does not repeat would be gone. `~` is the user's home to omp.
+    let home = base.environment.home()?;
+    let extra = base.environment.user("PI_CONFIG_FILES").unwrap_or_default();
+    let extra = std::env::split_paths(extra)
+        .filter(|file| !file.as_os_str().is_empty())
+        .map(|file| match file.strip_prefix("~") {
+            Ok(rest) => home.join(rest),
+            Err(_) => workspace.join(file),
+        });
     let files: Vec<_> = user
         .into_iter()
         .chain([project.join("settings.json"), project.join("config.yml")])
+        .chain(extra)
         .collect();
     let mut theirs: Vec<(Value, Value)> = Vec::new();
     if files.iter().any(|file| file.exists()) {

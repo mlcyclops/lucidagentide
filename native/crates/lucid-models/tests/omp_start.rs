@@ -851,6 +851,20 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
         .user
         .insert("OMP_PROFILE".into(), "work".into());
     assert_eq!(rules(&launch)["bash"]["patterns"][0]["match"], "work");
+    // And of the user's own further files, which omp puts under LUCID's.
+    bench.write(
+        "extra.yml",
+        "bash: { patterns: [{ match: extra, approval: deny }] }\ntools: { approval: { eval: allow } }\n",
+    );
+    let extra = bench.0.join("extra.yml").to_string_lossy().into_owned();
+    launch
+        .base
+        .environment
+        .user
+        .insert("PI_CONFIG_FILES".into(), extra);
+    let with_extra = rules(&launch);
+    assert_eq!(with_extra["bash"]["patterns"][2]["match"], "extra");
+    assert_eq!(with_extra["tools"]["approval"]["eval"], "lucid");
     // A Bun that does not answer: the rules are not known.
     launch.base.bun = fake_bun(&bench, "1.4.4");
     let error = launch.check().expect_err("refused");

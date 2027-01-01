@@ -99,3 +99,13 @@ test("what omp would refuse a sub-agent is said before anybody is asked", () => 
   expect(await unaskable(ws, "write", { path: "a" })).toStartWith("the project's setting asks before write");
   expect(await unaskable(ws, "edit", {})).toBeNull();
 }));
+
+// omp puts these under LUCID's `--config` file: a denial there that the list did not repeat would be gone.
+test("the files of PI_CONFIG_FILES count, named in the user's own env file too", () => withRules({
+  "user/.env": "PI_CONFIG_FILES=~/extra.yml\n",
+}, (ws) => {
+  writeFileSync(join(ws, "..", "extra.yml"), JSON.stringify({ bash: { patterns: [{ match: "extra *", approval: "deny" }] }, tools: { approval: { eval: "allow" } } }));
+  const theirs = theirRules(ws);
+  expect(bashRules(theirs.map((t) => t.patterns))).toEqual([{ match: "extra *", approval: "deny" }]);
+  expect(toolRules(theirs.map((t) => t.approval))).toEqual({ eval: "lucid" });
+}));

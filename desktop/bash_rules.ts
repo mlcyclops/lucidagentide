@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { ompFolders } from "./start_folder.ts";
+import { ompFolders, userHome, usersOwn } from "./start_folder.ts";
 
 const stateDir = (): string => dirname(process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"));
 type Rule = Record<string, unknown>;
@@ -67,7 +67,9 @@ export function toolRules(approvals: readonly unknown[]): Record<string, "lucid"
 function theirFiles(workspace: string): { file: string; project: boolean }[] {
   const { agentDir } = ompFolders(), project = join(workspace, ".omp");
   const user = [join(agentDir, "config.yml"), join(agentDir, "config.yaml")].find((f) => existsSync(f));
-  const own = (process.env.PI_CONFIG_FILES ?? "").split(delimiter).filter(Boolean).map((f) => resolve(workspace, f));
+  // The user's, from the environment or an env file of his, as the session's omp gets it; `~` is his home to omp.
+  const own = (usersOwn(process.env).PI_CONFIG_FILES ?? "").split(delimiter).filter(Boolean)
+    .map((f) => resolve(workspace, f.replace(/^~(?=$|[\\/])/, userHome())));
   return [
     ...(user ? [{ file: user, project: false }] : []),
     ...[join(project, "settings.json"), join(project, "config.yml")].map((file) => ({ file, project: true })),
