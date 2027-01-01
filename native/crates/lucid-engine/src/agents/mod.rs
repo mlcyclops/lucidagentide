@@ -22,6 +22,7 @@ use lucid_base::common_lock::{FileLock, group_lock_no_link};
 use lucid_base::scanner_sidecar::{GatePolicy, Limits, Scanner, scan_and_decide};
 use lucid_session::util::js_number;
 use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use self::js::{get, str_at};
@@ -101,6 +102,20 @@ fn invalid(spec: Option<&Value>) -> Option<String> {
 }
 
 /// The file name a spec's name gives.
+/// The stem of the files a share of `spec` writes: its name, or with a tag of its id when the file of that name
+/// (`<name><ext>` in `dir`) is another agent's. `mark` is how that file names its agent.
+fn share_stem(dir: &Path, spec: &Value, ext: &str, mark: &str) -> String {
+    let base = file_stem(spec);
+    match fs::read(dir.join(format!("{base}{ext}"))) {
+        Ok(held) if !String::from_utf8_lossy(&held).contains(mark) => {
+            let id = str_at(spec, "spec_id").unwrap_or_default();
+            let tag = format!("{:x}", Sha256::digest(id.as_bytes()));
+            format!("{base}-{}", tag.get(..8).unwrap_or_default())
+        }
+        _ => base,
+    }
+}
+
 fn file_stem(spec: &Value) -> String {
     let mut out = String::new();
     let mut gap = false;
@@ -327,7 +342,9 @@ impl AgentBuilder {
             .map_err(str::to_owned)
             .and_then(|file| {
                 let dir = Self::shares(workspace)?;
-                let stem = file_stem(spec);
+                let id = str_at(spec, "spec_id").unwrap_or_default();
+                let mark = format!("\"spec_id\": {}", Value::from(id));
+                let stem = share_stem(&dir, spec, ".lucid-agent.json", &mark);
                 let name = format!("{stem}.lucid-agent.json");
                 let text = js::file(&file);
                 let setup = share::setup(spec);
@@ -366,7 +383,9 @@ impl AgentBuilder {
             .map_err(str::to_owned)
             .and_then(|workflow| {
                 let dir = Self::shares(workspace)?;
-                let name = format!("{}.n8n.json", file_stem(spec));
+                let id = str_at(spec, "spec_id").unwrap_or_default();
+                let stem = share_stem(&dir, spec, ".n8n.json", &format!("(`{id}`)"));
+                let name = format!("{stem}.n8n.json");
                 let text = js::file(&workflow);
                 store::write(&dir.join(&name), text.as_bytes()).map_err(|e| e.to_string())?;
                 let (installed, note) = self.connector();

@@ -212,11 +212,8 @@ impl Store {
         let Some(id) = safe_id(id) else {
             return false;
         };
-        let removed = fs::remove_file(self.agents().join(format!("{id}.json"))).is_ok();
-        if removed {
-            let _ = fs::remove_file(self.agents().join(format!("{id}.trust.json")));
-        }
-        removed
+        // The trust note stays: the history can bring the spec back, and it comes back as it was judged.
+        fs::remove_file(self.agents().join(format!("{id}.json"))).is_ok()
     }
 
     /// `listSpecHistory`.

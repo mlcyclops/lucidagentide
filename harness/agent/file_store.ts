@@ -13,6 +13,7 @@
 // skip/return-null on a corrupted file. `spec_id` is sanitized to a safe filename to defeat path traversal.
 
 import { readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ensureDir } from "../fs_dirs.ts"; // tolerates Bun-on-Windows EEXIST when the dir already exists
 import { mustOwn } from "../../desktop/engine_owners.ts";
@@ -45,8 +46,23 @@ export interface SpecTrustRecord {
 }
 
 /** Only allow the minted id charset (`agent_<uuid>`) as a filename — never a path separator / traversal. */
-export function safeId(id: unknown): string | null {
+function safeId(id: unknown): string | null {
   return typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
+}
+
+/** Where an export of the spec `id` goes, or null: only an id that is a file name names a folder. */
+export function exportDir(root: string, id: string, target: string): string | null {
+  const sid = safeId(id);
+  return sid ? join(root, ".omp", "agent-exports", sid, target) : null;
+}
+
+/** The file stem of a share of the spec `id` named `name`: the name, or with a tag of the id when the file of that name
+ *  (`<name><ext>` in `dir`) is another agent's. `mark` is how that file names its agent. */
+export function shareStem(dir: string, name: string, ext: string, id: string, mark: string): string {
+  const base = name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 40) || "agent";
+  let held: string;
+  try { held = readFileSync(join(dir, `${base}${ext}`), "utf8"); } catch { return base; }
+  return held.includes(mark) ? base : `${base}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`;
 }
 
 /** Validate then write a spec to `<root>/.omp/agents/<spec_id>.json`. Throws (fail-closed) if invalid. */
@@ -211,7 +227,7 @@ export function deleteSpecFile(root: string, id: string): boolean {
   mustOwn("agent-builder");
   try {
     rmSync(specFile(root, sid));
-    try { rmSync(trustFile(root, sid)); } catch { /* no trust sidecar */ }
+    // The trust note stays: the history can bring the spec back, and it comes back as it was judged.
     return true;
   } catch {
     return false;

@@ -7,7 +7,7 @@ import { test, expect, describe } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, SPEC_HISTORY_KEEP } from "./file_store.ts";
+import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, SPEC_HISTORY_KEEP, exportDir, shareStem } from "./file_store.ts";
 import { newSpecId, SPEC_VERSION, type AgentSpec } from "./spec.ts";
 
 function root(): string {
@@ -174,7 +174,7 @@ describe("spec trust sidecar (P-AGENT.9)", () => {
     }
   });
 
-  test("trust sidecars don't pollute the spec list and die with their spec", () => {
+  test("trust sidecars don't pollute the spec list and outlive their spec", () => {
     const r = root();
     try {
       const s = spec("withtrust");
@@ -184,7 +184,27 @@ describe("spec trust sidecar (P-AGENT.9)", () => {
       expect(list.length).toBe(1); // the .trust.json sidecar is not listed as a spec
       expect(list[0]!.trust_label).toBe("suspicious"); // but its label rides on the summary
       deleteSpecFile(r, s.spec_id);
-      expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("trusted"); // sidecar removed with the spec
+      expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("suspicious"); // stays for a restore from history
+    } finally {
+      rmSync(r, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("export and share names", () => {
+  test("only a spec id that is a file name names an export folder", () => {
+    expect(exportDir("/w", "agent_1", "electron")).toBe(join("/w", ".omp", "agent-exports", "agent_1", "electron"));
+    for (const id of ["", "..", "../out", "a/b", "a\\b"]) expect(exportDir("/w", id, "electron")).toBeNull();
+  });
+
+  test("a second agent of the same name gets its own share file", () => {
+    const r = mkdtempSync(join(tmpdir(), "share-stem-"));
+    try {
+      const stem = (id: string) => shareStem(r, "My Agent", ".lucid-agent.json", id, `"spec_id": "${id}"`);
+      expect(stem("agent_one")).toBe("My_Agent");
+      writeFileSync(join(r, "My_Agent.lucid-agent.json"), '{ "spec_id": "agent_one" }');
+      expect(stem("agent_one")).toBe("My_Agent");
+      expect(stem("agent_two")).toMatch(/^My_Agent-[0-9a-f]{8}$/);
     } finally {
       rmSync(r, { recursive: true, force: true });
     }

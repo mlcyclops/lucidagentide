@@ -347,8 +347,83 @@ async fn specs_are_checked_saved_and_read_as_typescript_does() {
         post(&door, "/api/agent/delete", &trust("one")).await["data"]["deleted"],
         true
     );
-    assert!(!sidecar.exists() && !mine.ws.join(".omp/agents/one.json").exists());
+    assert!(!mine.ws.join(".omp/agents/one.json").exists());
     assert!(mine.ws.join(".omp/agents/history/one").is_dir());
+    assert_eq!(restored_label(&door, "one", "5000").await, "quarantined");
+}
+
+/// The label of the deleted agent `id` once its revision `ts` is brought back from the history.
+async fn restored_label(door: &Door, id: &str, ts: &str) -> Value {
+    let back = json!({ "id": id, "ts": ts });
+    let answer = post(door, "/api/agent/history/restore", &back).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    get(door, "/api/agent").await["specs"]
+        .as_array()
+        .and_then(|specs| specs.iter().find(|s| s["spec_id"] == id))
+        .expect("listed")["trust_label"]
+        .clone()
+}
+
+/// The portable file of `spec`, as the share route writes it.
+async fn shared(door: &Door, spec: &Value) -> Value {
+    post(door, "/api/agent/share", &json!({ "spec": spec })).await["data"].clone()
+}
+
+#[tokio::test]
+async fn every_string_of_an_imported_agent_is_scanned() {
+    let mine = Side::new();
+    let door = mine.front(environment()).await;
+    let hidden = "no\u{202e}\u{200b}yes";
+    for (at, field) in [
+        "/edges/0/label",
+        "/nodes/3/subagentSpecId",
+        "/egress/0",
+        "/kept/big",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut spec = good(&format!("hidden-{at}"), 1);
+        *spec.pointer_mut(field).expect("a field") = json!(hidden);
+        let file = shared(&door, &spec).await;
+        let answer = post(&door, "/api/agent/import", &json!({ "raw": file["json"] })).await;
+        assert_eq!(
+            answer["data"]["trustLabel"], "quarantined",
+            "{field}: {answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_import_labels_an_agent_before_it_saves_it() {
+    let mine = Side::new();
+    let door = mine.front(environment()).await;
+    let file = shared(&door, &good("ordered", 1)).await;
+    let agents = mine.ws.join(".omp/agents");
+    std::fs::create_dir_all(agents.join("ordered.json/in the way")).expect("made");
+    let answer = post(&door, "/api/agent/import", &json!({ "raw": file["json"] })).await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(agents.join("ordered.trust.json").is_file());
+}
+
+#[tokio::test]
+async fn a_second_agent_of_the_same_name_gets_its_own_share_files() {
+    let mine = Side::new();
+    let door = mine.front(environment()).await;
+    let (first, second) = (good("first", 1), good("second", 1));
+    for route in ["/api/agent/share", "/api/agent/n8n-export"] {
+        let write =
+            async |spec: &Value| post(&door, route, &json!({ "spec": spec })).await["data"].clone();
+        let (a, b) = (write(&first).await, write(&second).await);
+        let again = write(&first).await;
+        assert_ne!(a["path"], b["path"], "{route}");
+        assert_eq!(a["path"], again["path"], "{route}");
+        let kept = std::fs::read_to_string(a["path"].as_str().expect("a path")).expect("kept");
+        assert!(
+            kept.contains("first") && !kept.contains("second"),
+            "{route}"
+        );
+    }
 }
 
 #[tokio::test]

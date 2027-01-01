@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use lucid_session::util::{js_string, js_trim};
 use lucid_skills::commands::secret_leaks;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use super::js::{entries, get, list, str_at, text_at};
+use super::js::{entries, get, list, str_at};
 
 const VERSIONS: [f64; 2] = [1.0, 2.0];
 /// `SPEC_VERSION`, of a new spec.
@@ -443,25 +443,24 @@ pub(super) fn holds_secret(spec: &Value) -> bool {
         .any(|text| !secret_leaks(text).is_empty())
 }
 
-/// `collectSpecText`: every piece of free text of a valid spec, which the import gate scans.
+fn every_string<'a>(value: &'a Value, into: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) => into.push(text),
+        Value::Array(list) => list.iter().for_each(|v| every_string(v, into)),
+        Value::Object(map) => {
+            for (key, held) in map {
+                into.push(key);
+                every_string(held, into);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `collectSpecText`: every string of a spec, the names of its fields included. The compiler puts nothing into a prompt
+/// that is not one of them, so no field can be forgotten. The import gate scans this.
 pub(super) fn free_text(spec: &Value) -> String {
-    let mut parts = vec![str_at(spec, "name").unwrap_or_default().to_owned()];
-    parts.extend(text_at(spec, "description"));
-    parts.extend(text_at(spec, "persona"));
-    for secret in list(spec, "secrets") {
-        parts.extend(text_at(secret, "purpose"));
-        let empty = Value::Object(Map::new());
-        let how = get(secret, "provisioning").unwrap_or(&empty);
-        let ticket = get(how, "ticket").unwrap_or(&empty);
-        parts.extend(text_at(how, "instructions"));
-        parts.extend(text_at(ticket, "system"));
-        parts.extend(text_at(ticket, "rationale"));
-        parts.extend(get(how, "provider").and_then(|p| text_at(p, "ref")));
-        parts.extend(entries(get(ticket, "template")).map(|(_, v)| js_string(v)));
-    }
-    for node in list(spec, "nodes") {
-        parts.push(get(node, "label").map_or_else(String::new, js_string));
-        parts.extend(text_at(node, "prompt"));
-    }
+    let mut parts = Vec::new();
+    every_string(spec, &mut parts);
     parts.join("\n")
 }
