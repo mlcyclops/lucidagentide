@@ -138,6 +138,8 @@ export interface InternalCalls {
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
   /** Whether a sign-in or sign-out at a provider may start, and how its program is started. */
   authBroker(verb: "login" | "logout", body: Record<string, unknown>): Promise<BrokerPlan>;
+  /** The Rust engine ended a sign-in it ran: why, for the provider's card here. */
+  signInEnded(oauthId: string, why: string): void;
   /** What `GET /api/auth` of the Rust engine cannot know: the models the user is on (chosen, then last used) and the
    *  version that ran before this one. */
   authSeen(): { current: string[]; upgradedFrom?: string };
@@ -149,8 +151,12 @@ export type BrokerPlan = { oauthId: string } & (
   | { argv: string[]; cwd: string; env: Record<string, string | undefined>; answer: string | null; riskGated: boolean; urlHost: string | null; developerMode: boolean }
 );
 function authBroker(calls: InternalCalls, { verb, body }: Record<string, unknown>): Promise<Response> | Response {
-  if ((verb !== "login" && verb !== "logout") || typeof body !== "object" || body === null) return bad("not a sign-in");
-  return calls.authBroker(verb, body as Record<string, unknown>).then(done);
+  if ((verb !== "login" && verb !== "logout" && verb !== "ended") || typeof body !== "object" || body === null) return bad("not a sign-in");
+  if (verb !== "ended") return calls.authBroker(verb, body as Record<string, unknown>).then(done);
+  const { oauthId, why } = body as Record<string, unknown>;
+  if (typeof oauthId !== "string" || !oauthId || typeof why !== "string" || !why || why.length > 300) return bad("not the end of a sign-in");
+  calls.signInEnded(oauthId, why);
+  return done();
 }
 
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
@@ -221,6 +227,13 @@ function reviewOf(b: Record<string, unknown>): SecurityEventInput | null {
   const release = type === "block_approved";
   const reason = release ? "override by user" : "acknowledged by user";
   return { category: "approval", type, decision: release ? "allow" : "block", severity, tool, reason, sessionId, ...(type === "artifact_reviewed" ? {} : { identity: "user" }) };
+}
+
+/** The acts of one request of the Rust engine's Security panel, or null when one of them is none. */
+function reviewsOf({ type, acts }: Record<string, unknown>): SecurityEventInput[] | null {
+  if (type !== "reviews" || !Array.isArray(acts)) return null;
+  const events = acts.map((a) => (typeof a === "object" && a !== null ? reviewOf(a as Record<string, unknown>) : null));
+  return events.every((e) => e !== null) ? events : null;
 }
 
 /** Only the fields that are metadata of a command, never its text. A rejected draft may have no name. */
@@ -307,7 +320,15 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CURRENT_SESSION: run = () => done(calls.currentSession()); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId) ?? reviewOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => {
+      const stopped = body.type === "loop_block" ? goalBlockOf(body) : null;
+      if (stopped) { calls.goalBlocked(stopped); return done(); }
+      const one = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId);
+      const events = one ? [one] : reviewsOf(body);
+      if (!events) return bad("not a security event");
+      for (const e of events) calls.securityEvent(e);
+      return done();
+    }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
@@ -341,7 +362,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF ? TURN_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === SECURITY_EVENT ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

@@ -9,8 +9,10 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
 use lucid_base::child::run_bounded;
@@ -47,6 +49,13 @@ const WAITS: Waits = Waits {
 const RISK_GATED: u32 = 4;
 const LOGOUT_WAIT: Duration = Duration::from_secs(4);
 const LOGOUT_OUTPUT: u64 = 64 * 1024;
+/// A code of a provider, or the address it redirected to, is far shorter.
+const CODE_MAX: usize = 8 * 1024;
+/// How long a sign-in program has to end after its input was closed, before it is killed.
+const CLOSING: Duration = Duration::from_millis(500);
+/// Why a sign-in ended that the owner table took from this program.
+const GIVEN_AWAY: &str =
+    "The sign-in was stopped because a part of LUCID was switched. Start it again.";
 
 /// What the TypeScript engine alone knows for `GET /api/auth`.
 #[derive(Debug, Default, Deserialize)]
@@ -63,13 +72,37 @@ pub(crate) struct Seen {
 struct Memory {
     /// By `oauthId`, the last one started of each.
     running: Mutex<HashMap<String, Arc<Running>>>,
-    /// All that have not ended, to end them with this program.
-    all: Mutex<Vec<Arc<Running>>>,
+    /// All that have not ended with where each files its credential, to end them with this program.
+    all: Mutex<Vec<(String, Arc<Running>)>>,
     failures: Mutex<OauthFailures>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Milliseconds since 1970, as `Date.now()`.
+fn now() -> i64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(now.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Closes the input of each, waits at most [`CLOSING`] for them to end, then kills each with all it started. One
+/// that still ran is marked first: what it does from here on is no landing of a sign-in.
+fn end<'a>(all: impl Iterator<Item = &'a Arc<Running>> + Clone) {
+    for running in all.clone() {
+        if running.ended().is_none() {
+            running.stopped.store(true, Ordering::Release);
+        }
+        running.close_stdin();
+    }
+    let until = Instant::now() + CLOSING;
+    while Instant::now() < until && all.clone().any(|r| r.ended().is_none()) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    all.for_each(|r| r.kill());
 }
 
 /// The group `provider-sign-in`.
@@ -174,10 +207,47 @@ impl ProviderSignIns {
 
     /// Ends the sign-in programs that still run, so that none outlives this program with the port of its redirect.
     pub fn shut_down(&self) {
-        for running in held(&self.memory.all).drain(..) {
-            running.kill();
-        }
+        let all = std::mem::take(&mut *held(&self.memory.all));
         held(&self.memory.running).clear();
+        end(all.iter().map(|(_, r)| r));
+    }
+
+    /// Ends the sign-ins that run once they are no longer this program's: the TypeScript engine takes their codes
+    /// then, and knows nothing of them. Each provider's card says why, here and there.
+    pub async fn end_when_given_away(self: Arc<Self>) {
+        let mut owners = self.owners.clone();
+        while owners.changed().await.is_ok() {
+            if !self.here() {
+                let this = Arc::clone(&self);
+                // A panic is already on the log.
+                let _ = tokio::task::spawn_blocking(move || this.give_up()).await;
+            }
+        }
+    }
+
+    /// Whether a sign-in of this program can still be finished at it.
+    fn here(&self) -> bool {
+        settings_here(&self.owners)
+            && self
+                .owners
+                .borrow()
+                .groups()
+                .any(|g| g.name() == self.group() && g.owner() == Owner::Rust)
+    }
+
+    fn give_up(&self) {
+        let mut all = std::mem::take(&mut *held(&self.memory.all));
+        held(&self.memory.running).clear();
+        // One that has just signed in needs no word.
+        all.retain(|(_, r)| r.ended() != Some(BrokerExit::Clean));
+        end(all.iter().map(|(_, r)| r));
+        for (vault_id, _) in &all {
+            held(&self.memory.failures).record(vault_id, GIVEN_AWAY, now());
+            let told = self.calls.sign_in_ended(vault_id, GIVEN_AWAY);
+            if let Err(e) = self.handle.block_on(told) {
+                log(format_args!("sign-in: {e}"));
+            }
+        }
     }
 
     fn plan(&self, verb: &'static str, body: &Value) -> Result<Plan, Outcome> {
@@ -195,12 +265,14 @@ impl ProviderSignIns {
         if !keys_ready(group, KEYRING_WAIT) {
             return Ok(refused(NO_KEYS));
         }
-        let mut auth = provider_auth(group)?;
         let seen = self
             .handle
             .block_on(self.calls.auth_seen())
             .map_err(|e| log(format_args!("sign-in: {e}")))
             .ok();
+        // What is read here is compared with the memory and written back: no sign-out comes between.
+        let memory_held = group.oauth_memory();
+        let mut auth = provider_auth(group)?;
         let store = credentials(group);
         let mut cards = Vec::new();
         let mut rows = Vec::new();
@@ -241,6 +313,7 @@ impl ProviderSignIns {
                 memory = next;
             }
         }
+        drop(memory_held);
         annotate_relogin(&mut cards, &rows, &memory);
         for (section, _) in PROVIDERS.iter() {
             let Some(list) = auth.get_mut(section).and_then(Value::as_array_mut) else {
@@ -299,18 +372,18 @@ impl ProviderSignIns {
         let memory = Arc::clone(&self.memory);
         let begun = |running: &Arc<Running>| {
             held(&self.memory.running).insert(id.clone(), Arc::clone(running));
-            held(&self.memory.all).push(Arc::clone(running));
+            held(&self.memory.all).push((vault_id.clone(), Arc::clone(running)));
         };
         let landing = Landing {
             settings: Arc::clone(&self.settings),
             owners: self.owners.clone(),
             handle: self.handle.clone(),
             id: id.clone(),
-            vault_id,
+            vault_id: vault_id.clone(),
             before,
         };
         let on_end = move |running: &Arc<Running>, exit: BrokerExit, out: &str, err: &str| {
-            held(&memory.all).retain(|r| !Arc::ptr_eq(r, running));
+            held(&memory.all).retain(|(_, r)| !Arc::ptr_eq(r, running));
             {
                 let mut latest = held(&memory.running);
                 if latest
@@ -320,13 +393,19 @@ impl ProviderSignIns {
                     latest.remove(&landing.id);
                 }
             }
-            landing.ended(&memory, exit, out, err);
+            landing.ended(&memory, running, exit, out, err);
         };
         match broker::start(plan, waits, begun, on_end) {
-            Ok(answer) => match answer.recv() {
-                Ok(started) => data(&json!(started)),
-                Err(_) => not_started("could not start login"),
-            },
+            Ok(answer) => {
+                // Given away while this one started.
+                if !self.here() {
+                    self.give_up();
+                }
+                match answer.recv() {
+                    Ok(started) => data(&json!(started)),
+                    Err(_) => not_started("could not start login"),
+                }
+            }
             Err(e) => {
                 log(format_args!(
                     "the sign-in program of {id} did not start: {e}"
@@ -339,10 +418,14 @@ impl ProviderSignIns {
     /// `POST /api/auth/oauth-code`: the code the user copied from the provider's page.
     fn code(&self, body: &Value) -> Outcome {
         let id = string_of(body.get("oauthId"));
+        let code = text_of(body.get("code"));
+        if code.len() > CODE_MAX {
+            return data(&json!({ "sent": false, "reason": "the code is too long" }));
+        }
         let running = held(&self.memory.running).get(&id).cloned();
         let sent = match running {
             None => json!({ "sent": false, "reason": format!("no broker running for {id}") }),
-            Some(running) if running.write_line(&text_of(body.get("code"))) => {
+            Some(running) if running.write_line(&code) => {
                 json!({ "sent": true })
             }
             Some(_) => json!({ "sent": false, "reason": "could not send code" }),
@@ -366,6 +449,7 @@ impl ProviderSignIns {
             Err(_) => log(format_args!("omp logout did not run")),
         }
         let group = &*self.settings;
+        let _memory = group.oauth_memory();
         if !id.is_empty() {
             match credentials(group).delete_oauth(OauthDelete::Provider(&id)) {
                 Ok(_) | Err(StoreError::NotFound) => {}
@@ -395,18 +479,20 @@ struct Landing {
 
 impl Landing {
     /// The vault says whether a token landed; the exit code alone does not.
-    fn ended(&self, memory: &Memory, exit: BrokerExit, out: &str, err: &str) {
+    fn ended(&self, memory: &Memory, running: &Running, exit: BrokerExit, out: &str, err: &str) {
         let _in = self.handle.enter();
         let Self { id, vault_id, .. } = self;
+        // One that this program ended has its reason noted where there is one. The rows of its provider may have
+        // changed since it started, through another sign-in or the user: that is not its landing.
+        if running.stopped.load(Ordering::Acquire) {
+            log(format_args!("the sign-in of {id} was ended"));
+            return;
+        }
         let store = credentials(&self.settings);
         let after = credential_snapshot(vault_id, &store);
         let Some(landed) = landed_identity(&self.before, &after, exit) else {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default();
-            let now = i64::try_from(now.as_millis()).unwrap_or(i64::MAX);
             let why = extract_oauth_failure(out, err, 500);
-            held(&memory.failures).record(vault_id, &why, now);
+            held(&memory.failures).record(vault_id, &why, now());
             log(format_args!("the sign-in of {id} left no new credential"));
             return;
         };

@@ -85,6 +85,16 @@ await L.run(async () => {
   await until("the audit", async () => count("block_approved") === 1 && count("block_dismissed") === 4 && count("artifact_reviewed") === 3);
   check("each act is audited once", true);
 
+  // More acts than the queue of records holds, while the engine is away.
+  appendFileSync(blocks, Array.from({ length: 300 }, (_, i) => block(`many${i}`)).join(""));
+  const children = (await Bun.$`pgrep -P ${door.pid}`.text()).split("\n").filter(Boolean);
+  for (const pid of children) if ((await Bun.$`ps -o command= -p ${pid}`.nothrow().text()).includes("dev.ts")) process.kill(Number(pid), "SIGKILL");
+  await until("the engine gone", async () => !(await ask("GET", "/api/health")).ok);
+  const many = await post<{ dismissed: number }>("dismiss-all");
+  check("Rust takes all of them out while the engine is away", many.by === "rust" && many.data.dismissed === 300, many.data.dismissed);
+  await until("every act in the audit", async () => count("block_dismissed") === 304);
+  check("none of them is lost", true);
+
   const ledgers = () => readFileSync(blocks, "utf8") + readFileSync(acks, "utf8");
   const before = ledgers();
   const ours = await told();

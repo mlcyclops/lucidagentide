@@ -823,10 +823,20 @@ impl InternalCalls {
         self.record("/internal/security/event", what, &body).await
     }
 
-    /// Puts what the user did with a row of the Security panel into the audit. `Ok` as for [`Self::record_block`].
-    pub(crate) async fn record_review(&self, act: &Reviewed) -> Result<(), CallError> {
+    /// Puts what the user did with rows of the Security panel into the audit: the acts of one request as one record,
+    /// so that they take one place among those kept. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn record_review(&self, acts: &[Reviewed]) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Reviews<'a> {
+            r#type: &'static str,
+            acts: &'a [Reviewed],
+        }
         let what = "a review of the Security panel".into();
-        self.record("/internal/security/event", what, act).await
+        let body = Reviews {
+            r#type: "reviews",
+            acts,
+        };
+        self.record("/internal/security/event", what, &body).await
     }
 
     /// The omp and the launcher command the group `browser-relay` goes by. `omp` asks for the omp too, which the
@@ -1223,6 +1233,15 @@ impl InternalCalls {
         let sign_in = Broker { verb, body };
         let plan = self.data("/internal/auth/broker", &sign_in, SKILLS_MAX);
         plan.await?.ok_or_else(no_data)
+    }
+
+    /// Tells the TypeScript engine why a sign-in it never saw was ended, for its own card of that provider. `Ok` as
+    /// for [`Self::record_block`].
+    pub(crate) async fn sign_in_ended(&self, oauth_id: &str, why: &str) -> Result<(), CallError> {
+        let ended =
+            serde_json::json!({ "verb": "ended", "body": { "oauthId": oauth_id, "why": why } });
+        let what = "the end of a sign-in".into();
+        self.record("/internal/auth/broker", what, &ended).await
     }
 
     /// The models the user is on and the version that ran before, which `GET /api/auth` needs.

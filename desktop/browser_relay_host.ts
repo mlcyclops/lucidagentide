@@ -24,7 +24,8 @@
 // omp's own modules are deliberately NOT imported here: the engine must not pull the agent into its bundle.
 
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path, { type PlatformPath } from "node:path";
 import type { BrowserRelayPolicy } from "./managed_config.ts";
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
@@ -41,6 +42,10 @@ const HOST_ARGS = ["browser-relay", "native-host"] as const;
 const SUPPORTED: readonly NodeJS.Platform[] = ["win32", "darwin", "linux"];
 
 const REG_TIMEOUT_MS = 15_000;
+/** What a late child has to tidy up after it was asked to end. */
+const TERM_GRACE_MS = 1_000;
+/** A manifest, a launcher or the install registry is far smaller. */
+const READ_MAX = 1024 * 1024;
 const INSTALL_TIMEOUT_MS = 60_000;
 /** Loading the extension into Chrome can restart Chrome, which takes longer. */
 const INSTALL_CHROME_TIMEOUT_MS = 120_000;
@@ -410,12 +415,25 @@ async function writeHostOnly(d: RelayHostDeps, ids: readonly string[], command: 
 
 const tail = (s: string): string => s.trim().split(/\r?\n/).slice(-6).join("\n");
 
+let installs = 0;
+/** Whether an install runs now. A restart of the engine would cut it off with omp's own launcher registered. */
+export const relayInstallRunning = (): boolean => installs > 0;
+
 /** Install or repair the relay host. Refuses (throws RelayInstallRefused) under `browserRelay: "off"`, on an
  *  unsupported platform, or for a folder that is not absolute. A failed install resolves `ok: false`. */
 export async function installRelayHost(
   d: RelayHostDeps,
   policy: BrowserRelayPolicy,
   opts: { extensionDir?: string; loadIntoChrome?: boolean } = {},
+): Promise<RelayInstallResult> {
+  installs++;
+  try { return await install(d, policy, opts); } finally { installs--; }
+}
+
+async function install(
+  d: RelayHostDeps,
+  policy: BrowserRelayPolicy,
+  opts: { extensionDir?: string; loadIntoChrome?: boolean },
 ): Promise<RelayInstallResult> {
   if (policy.mode === "off") throw new RelayInstallRefused("Your organization has switched the Chrome browser relay off, so it cannot be installed.");
   if (d.beside) throw new RelayInstallRefused(BESIDE);
@@ -437,11 +455,12 @@ export async function installRelayHost(
 
   let how: "omp" | "host-only";
   let detail: string | undefined;
+  let failed: string | undefined;
   if (await d.canWrite(extensionDir)) {
     const r = await d.run(installArgv(ompBin, extensionDir, opts.loadIntoChrome === true), opts.loadIntoChrome ? INSTALL_CHROME_TIMEOUT_MS : INSTALL_TIMEOUT_MS);
     detail = tail(`${r.stdout}\n${r.stderr}`) || undefined;
-    if (r.timedOut) return finish(null, false, "omp did not finish installing the browser relay in time.", detail);
-    if (r.exitCode !== 0) return finish(null, false, `omp could not install the browser relay (exit ${r.exitCode ?? "none"}).`, detail);
+    if (r.timedOut) failed = "omp did not finish installing the browser relay in time.";
+    else if (r.exitCode !== 0) failed = `omp could not install the browser relay (exit ${r.exitCode ?? "none"}).`;
     how = "omp";
   } else {
     // Not writable (an admin-provisioned read-only folder): register the host for the folder's id and leave the files alone.
@@ -452,12 +471,15 @@ export async function installRelayHost(
     how = "host-only";
   }
   // omp wrote a launcher that runs plain omp (its side-panel sessions would be ungated); point it at the gated one.
+  // Also after a failed install, which may have registered its launcher before it failed.
   const after = await relayHostStatus(d, policy);
   if (after.registered && after.launcherGated === false) {
     const command = d.hostCommand();
-    if (!command) return finish(how, false, NO_HOST_COMMAND, detail);
-    try { await writeHostOnly(d, [...after.allowedExtensionIds, extensionId], command); } catch (e) { return finish(how, false, errText(e), detail); }
+    let why = command ? undefined : NO_HOST_COMMAND;
+    if (command) try { await writeHostOnly(d, [...after.allowedExtensionIds, extensionId], command); } catch (e) { why = errText(e); }
+    if (why && !failed) return finish(how, false, why, detail);
   }
+  if (failed) return finish(null, false, failed, detail);
   return finish(how, true, how === "omp" ? "The Chrome browser relay is installed." : "The browser relay host is registered for the folder your administrator manages.", detail);
 }
 
@@ -491,18 +513,43 @@ export async function autoRegisterRelayHost(d: RelayHostDeps, policy: BrowserRel
 
 // ── The real machine ────────────────────────────────────────────────────────────────────────────
 
+/** Runs argv, as `run_captured` of the Rust engine: a child that is late is ended with all it started, asked first
+ *  where the system has a way to ask. */
 async function runChild(argv: string[], timeoutMs: number): Promise<RunResult> {
+  const windows = process.platform === "win32";
   try {
-    const child = Bun.spawn(argv, { ...lucidStart(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+    // Detached: the leader of a group of its own, so that the group can be ended.
+    const child = Bun.spawn(argv, { ...lucidStart(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, detached: !windows });
+    const endAll = (signal: "SIGTERM" | "SIGKILL"): void => {
+      if (windows) { Bun.spawnSync([system32Exe("taskkill.exe"), "/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdout: "ignore", stderr: "ignore" }); return; }
+      try { process.kill(-child.pid, signal); } catch { /* the group has ended */ }
+    };
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
+    let forGood: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => { timedOut = true; endAll("SIGTERM"); forGood = setTimeout(() => endAll("SIGKILL"), TERM_GRACE_MS); }, timeoutMs);
     try {
       const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
       return { exitCode: timedOut ? null : exitCode, stdout, stderr, timedOut };
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      // What is left of the group closed its pipes but still runs.
+      if (forGood) { clearTimeout(forGood); endAll("SIGKILL"); }
+    }
   } catch (e) {
     return { exitCode: null, stdout: "", stderr: e instanceof Error ? e.message : String(e), timedOut: false };
   }
+}
+
+/** The text of a plain file of a normal size; null for any other and for one that cannot be read. */
+async function readPlain(file: string): Promise<string | null> {
+  try {
+    // A pipe opens at once and is turned down, instead of waiting for a writer.
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      const info = await handle.stat();
+      return info.isFile() && info.size <= READ_MAX ? await handle.readFile("utf8") : null;
+    } finally { await handle.close(); }
+  } catch { return null; } // absent or unreadable: status reports it as missing
 }
 
 export function realRelayHostDeps(o: { home: string; ompBin: () => string; hostCommand: () => string[] | null; beside?: boolean }): RelayHostDeps {
@@ -514,7 +561,7 @@ export function realRelayHostDeps(o: { home: string; ompBin: () => string; hostC
     ompBin: o.ompBin,
     hostCommand: o.hostCommand,
     run: runChild,
-    readText: async (file) => { try { return await readFile(file, "utf8"); } catch { return null; } }, // absent or unreadable: status reports it as missing
+    readText: readPlain,
     exists: async (file) => { try { await stat(file); return true; } catch { return false; } },
     realpath: (p) => realpath(p),
     readDir: (dir) => readdir(dir),

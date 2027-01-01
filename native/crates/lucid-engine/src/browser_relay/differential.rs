@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::internal::RelayHost;
 
 use super::*;
+use crate::internal::CallError;
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
@@ -74,6 +75,8 @@ for b in "$HOME/.config/google-chrome" "$HOME/Library/Application Support/Chromi
   mkdir -p "$b/NativeMessagingHosts"
   printf '{"name":"sh.omp.browser","path":"%s","allowed_origins":["chrome-extension://%s/"]}\n' "$host" "$id" > "$b/NativeMessagingHosts/sh.omp.browser.json"
 done
+# Registered its own launcher, then failed.
+case "$dir" in */half) exit 3 ;; esac
 "##;
 
 /// Temporary folders: `home` is the one both sides work on, the rest is beside it.
@@ -294,6 +297,7 @@ impl With {
         };
         let mut relay = BrowserRelay::new(
             &temp.home(),
+            &temp.root,
             env,
             PolicySources::from_process(),
             Box::new(move |_| Ok(host.clone())),
@@ -686,4 +690,73 @@ fn the_texts_are_read_and_written_alike() {
         "gated": gated.map(|(argv, gated, os)| launcher_gated(&owned(&argv), gated.map(|g| owned(&g)).as_deref(), os)),
     });
     assert_eq!(ours, theirs);
+}
+
+#[test]
+fn a_host_that_a_failed_install_registered_is_pointed_at_the_gated_launcher() {
+    let temp = Temp::new();
+    let calls = [Call::Install(Some(temp.at("half")), false), Call::Status]
+        .map(|call| (With::default(), call));
+    let answers = both(&temp, |_| {}, &calls);
+    assert_eq!(answers[0]["ok"], false, "{}", answers[0]);
+    assert_eq!(answers[1]["launcherGated"], true, "{}", answers[1]);
+}
+
+#[test]
+fn a_launcher_that_is_no_plain_file_of_a_normal_size_is_not_read() {
+    let temp = Temp::new();
+    let prepare = |temp: &Temp| {
+        let launcher = temp.at("launcher");
+        temp.write(
+            ".config/chromium/NativeMessagingHosts/sh.omp.browser.json",
+            &format!(r#"{{"name":"sh.omp.browser","path":"{launcher}"}}"#),
+        );
+        let line = "exec '/opt/made-up/bun' 'browser-relay' 'native-host'\n";
+        temp.write("launcher", &format!("{line}{}", "#".repeat(2 << 20)));
+    };
+    let calls = [(With::default(), Call::Status)];
+    let answers = both(&temp, prepare, &calls);
+    assert_eq!(answers[0]["launcherTarget"], Value::Null, "{}", answers[0]);
+
+    // One that never ends. The test of the size above stands for the TypeScript engine, which would not come back.
+    let relay = With::default().relay(&temp);
+    let launcher = temp.home().join("launcher");
+    fs::remove_file(&launcher).expect("made above");
+    std::os::unix::fs::symlink("/dev/zero", &launcher).expect("link");
+    let status = relay.status(relay.policy()).ok().expect("a status");
+    assert_eq!(status.launcher_target, None);
+}
+
+#[test]
+fn an_engine_that_goes_away_during_an_install_leaves_the_host_gated() {
+    let temp = Temp::new();
+    fs::create_dir_all(temp.home()).expect("home");
+    let with = With::default();
+    let mut relay = with.relay(&temp);
+    let asked = AtomicU32::new(0);
+    let answer = relay.ask;
+    relay.ask = Box::new(move |omp| {
+        if asked.fetch_add(1, Ordering::Relaxed) == 0 {
+            answer(omp)
+        } else {
+            Err(CallError::NotSent("made up".to_owned()))
+        }
+    });
+    let done = relay.install(relay.policy(), None, false);
+    let done = done.ok().expect("the install is done");
+    assert!(done.ok, "{}", done.message);
+    assert_eq!(done.status.launcher_gated, Some(true));
+    assert_eq!(done.status.state, "ready", "{:?}", done.status.problems);
+}
+
+#[test]
+fn a_windows_folder_without_a_drive_is_on_the_engines_drive() {
+    let temp = Temp::new();
+    let mut relay = With::default().relay(&temp);
+    relay.platform = "win32";
+    relay.cwd = r"C:\work".to_owned();
+    assert_eq!(
+        relay.unpacked_id(r"\made-up"),
+        extension_id(r"C:\made-up", "win32")
+    );
 }

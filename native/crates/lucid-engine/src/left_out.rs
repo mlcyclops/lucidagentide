@@ -8,10 +8,12 @@
 //! The workspace's own files are not to be trusted: its YAML is read as events, so that no alias is ever unfolded.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -212,13 +214,16 @@ fn string(text: String, style: TScalarStyle, tag: Option<&Tag>) -> Option<String
     (is_text && !text.is_empty()).then_some(text)
 }
 
+/// A list of strings, shared by all that name it: an alias copies nothing.
+type Strings = Rc<Vec<Rc<str>>>;
+
 /// What an anchor names, as far as the list of extensions can use it.
 #[derive(Clone)]
 enum Anchored {
-    Text(String),
-    List(Vec<String>),
+    Text(Rc<str>),
+    List(Strings),
     /// A map, by the list under its own `extensions`.
-    Map(Option<Vec<String>>),
+    Map(Option<Strings>),
 }
 
 /// What a map waits for.
@@ -240,21 +245,25 @@ struct Open {
     /// In a map, where it stands.
     key: Key,
     /// The strings that stand directly in this list.
-    strings: Vec<String>,
+    strings: Vec<Rc<str>>,
     /// The strings of the list under the key `extensions` of this map.
-    extensions: Option<Vec<String>>,
+    extensions: Option<Strings>,
 }
 
-/// The strings of the list under `extensions` of a YAML file that holds one document, a map. Nothing of any other.
-fn extensions_of(text: &str) -> Vec<String> {
+/// The strings of the list under `extensions` of a YAML file that holds one document, a map. Nothing of any other,
+/// and nothing of one that is not read by `until`.
+fn extensions_of(text: &str, until: Instant) -> Strings {
     let mut parser = Parser::new_from_str(text);
     let mut open: Vec<Open> = Vec::new();
     let mut anchors: HashMap<usize, Anchored> = HashMap::new();
-    let (mut documents, mut out) = (0_usize, Vec::new());
+    let (mut documents, mut out) = (0_usize, Strings::default());
     loop {
         let Ok((event, _)) = parser.next_token() else {
-            return Vec::new();
+            return Strings::default();
         };
+        if Instant::now() >= until {
+            return Strings::default();
+        }
         // What ended with this event; nothing of use for a scalar that is no text.
         let (value, anchor) = match event {
             Event::StreamEnd => break,
@@ -274,12 +283,12 @@ fn extensions_of(text: &str) -> Vec<String> {
             }
             Event::Scalar(text, style, anchor, tag) => {
                 let text = string(text, style, tag.as_ref());
-                (text.map(Anchored::Text), anchor)
+                (text.map(|t| Anchored::Text(t.into())), anchor)
             }
             Event::Alias(id) => (anchors.get(&id).cloned(), 0),
             Event::SequenceEnd => {
                 let Some(done) = open.pop() else { break };
-                (Some(Anchored::List(done.strings)), done.anchor)
+                (Some(Anchored::List(Rc::new(done.strings))), done.anchor)
             }
             Event::MappingEnd => {
                 let Some(done) = open.pop() else { break };
@@ -307,14 +316,14 @@ fn extensions_of(text: &str) -> Vec<String> {
         match std::mem::take(&mut above.key) {
             Key::Next => {
                 above.key = match value {
-                    Some(Anchored::Text(text)) => Key::Of(text),
+                    Some(Anchored::Text(text)) => Key::Of(text.to_string()),
                     _ => Key::Other,
                 };
             }
             Key::Of(key) if key == "extensions" => {
                 above.extensions = Some(match value {
                     Some(Anchored::List(list)) => list,
-                    _ => Vec::new(),
+                    _ => Strings::default(),
                 });
             }
             // A merge takes the other map's list unless this one has its own.
@@ -326,7 +335,26 @@ fn extensions_of(text: &str) -> Vec<String> {
             Key::Of(_) | Key::Other => {}
         }
     }
-    if documents == 1 { out } else { Vec::new() }
+    if documents == 1 {
+        out
+    } else {
+        Strings::default()
+    }
+}
+
+/// Each path once, where it first stood, as the last item that has it.
+fn once_each<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<&'a Item> {
+    let (mut out, mut at) = (Vec::new(), HashMap::new());
+    for item in items {
+        match at.entry(item.path.as_str()) {
+            Entry::Occupied(place) => out[*place.get()] = item,
+            Entry::Vacant(place) => {
+                place.insert(out.len());
+                out.push(item);
+            }
+        }
+    }
+    out
 }
 
 /// What omp itself would load for a session in `workspace`.
@@ -343,10 +371,13 @@ fn find(workspace: &str, agent_dir: &str, home: &str, limit: Duration) -> Vec<It
         let config = search
             .text(&join(&[root, "config.yml"]))
             .unwrap_or_default();
-        for raw in extensions_of(&config) {
+        for raw in extensions_of(&config, search.until).iter() {
+            if search.late() {
+                break;
+            }
             let path = match raw.strip_prefix('~') {
                 Some(rest) => join(&[home, rest]),
-                None => node_path::resolve(&[workspace, &raw]),
+                None => node_path::resolve(&[workspace, raw]),
             };
             search.add("extension", &path);
         }
@@ -602,17 +633,8 @@ impl Local for LeftOut {
             }
             return Outcome::data(&json!({}));
         }
-        let mut fresh: Vec<&Item> = Vec::new();
-        for item in found
-            .iter()
-            .filter(|items| self.memory.is_new(items))
-            .flatten()
-        {
-            match fresh.iter_mut().find(|x| x.path == item.path) {
-                Some(x) => *x = item,
-                None => fresh.push(item),
-            }
-        }
+        let new = found.iter().filter(|items| self.memory.is_new(items));
+        let fresh = once_each(new.flatten());
         let note = (!fresh.is_empty()).then(|| note(&fresh));
         Outcome::data(&json!({ "items": found.first(), "note": note }))
     }

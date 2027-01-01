@@ -9,14 +9,21 @@
 //   unshare -rn sh -c 'ip link set lo up && timeout 600 bun native/crates/lucid-engine/tests/real_provider_signin.ts BINARY'
 
 import { Database } from "bun:sqlite";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, lucid, until } from "./real_common.ts";
 
 process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=/nonexistent"; // no keyring of this computer
 delete process.env.ANTHROPIC_API_KEY;
 
-const L = await lucid(() => "");
+// xai-oauth: a sign-in that starts a program of its own, which only an end of its process group ends.
+const L = await lucid((root) => `
+if (process.argv.includes("login") && process.argv.includes("xai-oauth")) {
+  const helper = Bun.spawn(["sleep", "300"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  (await import("node:fs")).writeFileSync(${JSON.stringify(join(root, "pids"))}, process.pid + " " + helper.pid);
+  console.log("https://example.test/xai ");
+  await new Promise((r) => setTimeout(r, 300000));
+}`);
 const { root, data, home, port, ask, reply } = L;
 
 interface Row { id: string; oauthId?: string; oauthActive: boolean; oauthError?: { message: string; at: number }; relogin?: { reason: string }; restoreModel?: string }
@@ -141,9 +148,59 @@ await L.run(async () => {
   check("Rust signs out", out.by === "rust" && !row(out.data, "anthropic").oauthActive && !row(out.data, "anthropic").relogin, row(out.data, "anthropic"));
   check("the credential is gone", vault((db) => db.query("select count(*) as n from auth_credentials where provider = 'anthropic'").get() as { n: number }).n === 0);
 
-  // A broker that still waits ends with the front door.
+  // A sign-out while the providers are asked for again and again stays a sign-out.
+  let wrong = 0;
+  for (let i = 0; i < 25; i++) {
+    vault((db) => { db.exec("delete from auth_credentials where provider = 'anthropic'"); db.exec(`insert into auth_credentials (provider, credential_type, identity_key) values ('anthropic', 'oauth', 'email:r${i}@example.test')`); });
+    await auth();
+    let go = true;
+    const polls = [1, 2, 3].map(async () => { while (go) await auth(); });
+    await reply("/api/auth/logout", "POST", { oauthId: "anthropic" });
+    go = false;
+    await Promise.all(polls);
+    if ((await anthropic()).relogin) wrong++;
+  }
+  check("no sign-out on purpose asks to sign in again", wrong === 0, wrong);
+
+  await login();
+  const long = await code("x".repeat(20_000));
+  check("a code longer than any is refused", long.by === "rust" && long.data.sent === false && long.data.reason === "the code is too long", long.data);
+
+  const helped = async (): Promise<[number, number]> => {
+    rmSync(join(root, "pids"), { force: true });
+    check("a sign-in with a program of its own", (await reply<Started>("/api/auth/oauth", "POST", { oauthId: "xai-oauth" })).data.url === "https://example.test/xai");
+    return (await until("its programs", async () => existsSync(join(root, "pids")) && readFileSync(join(root, "pids"), "utf8"))).split(" ").map(Number) as [number, number];
+  };
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  // Two sign-ins at one provider: the second lands, the first is left waiting, and the user goes back.
+  vault((db) => { db.exec("delete from auth_credentials where provider = 'anthropic'"); db.exec("insert into auth_credentials (provider, credential_type, identity_key) values ('anthropic', 'oauth', 'email:first@example.test')"); });
+  await login();
+  await login();
+  await code("land email:second@example.test");
+  await until("the second account", async () => (settings().activeAccount as Record<string, string> | undefined)?.anthropic === "oauth:email:second@example.test");
+  vault((db) => db.exec("update auth_credentials set disabled_cause = case when identity_key like '%first%' then null else 'made-up' end where provider = 'anthropic'"));
+  const accounts = () => JSON.stringify(vault((db) => db.query("select identity_key, disabled_cause from auth_credentials where provider = 'anthropic' order by id").all()));
+  const chosen = accounts();
+
+  const given = await helped();
+  await L.give(door, { "provider-sign-in": "typescript" });
+  await until("the engine's group again", async () => (await auth()).by === "typescript");
+  await until("the programs ended by the change", async () => !given.some(alive));
+  const card = await until("why, on the card", async () => { const { data: d } = await auth(); return [...d.majors, ...d.others].find((p) => p.oauthId === "xai-oauth")?.oauthError; });
+  check("a change of owner ends a sign-in and says so", card.message.includes("sign-in was stopped"), card);
+  check("ending a sign-in that was left waiting switches no account", accounts() === chosen, accounts());
+  await login();
+  const longThere = await code("x".repeat(20_000));
+  check("the TypeScript engine refuses such a code alike", longThere.by === "typescript" && longThere.data.sent === false && longThere.data.reason === "the code is too long", longThere);
+  await L.give(door, {});
+  await until("Rust once more", async () => (await auth()).by === "rust");
+
+  // A broker that still waits ends with the front door, and so does what another one started.
   check("a broker that waits", (await login()).data.started);
+  const last = await helped();
   await L.stop(door);
+  await until("nothing of the sign-in left", async () => !last.some(alive));
+  check("what a sign-in started ends with the front door", true);
   await until("no broker left", async () => (await Bun.$`pgrep -f ${`${root}.*auth-broker login anthropic`}`.nothrow().quiet()).exitCode !== 0);
   check("it does not outlive the front door", true);
 });

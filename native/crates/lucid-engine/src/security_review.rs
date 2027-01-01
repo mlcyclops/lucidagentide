@@ -302,12 +302,12 @@ impl SecurityReview {
         }
     }
 
-    fn tell(&self, events: Vec<Reviewed>) {
-        for event in events {
-            let told = self.handle.block_on(self.calls.record_review(&event));
-            if let Err(e) = told {
-                log(format_args!("security review: the audit was not told: {e}"));
-            }
+    fn tell(&self, events: &[Reviewed]) {
+        if events.is_empty() {
+            return;
+        }
+        if let Err(e) = self.handle.block_on(self.calls.record_review(events)) {
+            log(format_args!("security review: the audit was not told: {e}"));
         }
     }
 }
@@ -329,7 +329,7 @@ impl Local for SecurityReview {
         }
         if asked.path == "/api/security/dismiss-all" {
             let (dismissed, events) = self.ledgers.dismiss_all();
-            self.tell(events);
+            self.tell(&events);
             return data(dismissed);
         }
         // The TypeScript engine throws for a body it cannot read and for `null`.
@@ -362,7 +362,7 @@ impl Local for SecurityReview {
             }
             _ => return not_found(),
         };
-        self.tell(events);
+        self.tell(&events);
         data(answer)
     }
 }

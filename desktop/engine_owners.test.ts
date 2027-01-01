@@ -634,6 +634,15 @@ describe("internal calls", () => {
     expect((await call(SECURITY_EVENT, folder)).json).toEqual({ ok: true, data: null });
     expect(jsonl("lucid-audit.jsonl").filter((l) => (l as { message?: string }).message === folder.reason)).toEqual([expect.objectContaining({ unmapped: expect.objectContaining({ category: "approval", decision: "allow" }) })]);
 
+    // The acts of one request of the Rust engine's Security panel: one record, one audit entry per act.
+    const dismissed = (): Line[] => jsonl("lucid-audit.jsonl").filter((l) => l.finding_info?.types[0] === "block_dismissed");
+    const act = { type: "block_dismissed", severity: "low", tool: "read_untrusted", sessionId: "session-of-a-review" };
+    expect((await call(SECURITY_EVENT, { type: "reviews", acts: [act, { ...act, severity: "none" }] })).status).toBe(400);
+    expect((await call(SECURITY_EVENT, { type: "reviews", acts: act })).status).toBe(400);
+    expect(dismissed()).toEqual([]);
+    expect((await call(SECURITY_EVENT, { type: "reviews", acts: Array.from({ length: 1000 }, () => act) })).json).toEqual({ ok: true, data: null });
+    expect(dismissed().length).toBe(1000);
+
     const rejected = { event: "command_rejected", name: "fix", reason: "invalid" };
     for (const bad of [{}, { ...created, event: "skill_activated" }, { ...created, name: 1 }, { ...created, name: "" }, { ...created, name: "Fix" }, { ...created, name: "x".repeat(33) }, { ...created, mode: undefined }, { ...created, mode: "other" }, { event: "command_rejected", name: "fix", mode: "send" }, { ...rejected, name: "x".repeat(60_000) }, { ...rejected, reason: "" }, { ...rejected, reason: "x".repeat(301) }]) expect((await call(COMMAND_EVENT, bad)).status).toBe(400);
     expect(commandEvents()).toEqual([]);

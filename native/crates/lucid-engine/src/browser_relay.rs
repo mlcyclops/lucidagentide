@@ -12,7 +12,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
@@ -23,7 +23,7 @@ use lucid_base::atomic_file::err_code;
 use lucid_base::child::run_captured;
 use lucid_base::exe_path::system32_exe;
 use lucid_base::node_path;
-use lucid_cli::start_folder::{lucid_start, resolve};
+use lucid_cli::start_folder::{lucid_start, resolve_for};
 use lucid_policy::managed_config::{
     BrowserRelayMode, BrowserRelayPolicy, PolicySources, load_policy, managed_browser_relay,
 };
@@ -54,6 +54,8 @@ const INSTALL_WAIT: Duration = Duration::from_mins(1);
 /// Loading the extension into the browser can restart it, which takes longer.
 const INSTALL_CHROME_WAIT: Duration = Duration::from_mins(2);
 const OUTPUT_MAX: usize = 4 * 1024 * 1024;
+/// A manifest, a launcher or the install registry is far smaller.
+const READ_MAX: u64 = 1024 * 1024;
 
 const BESIDE: &str = "This preview does not install the browser relay. The installed LUCID does.";
 const NO_HOST_COMMAND: &str = "LUCID could not find its bundled bun and gated launcher, so it cannot register the browser relay host.";
@@ -181,6 +183,8 @@ pub struct BrowserRelay {
     /// As Node names it.
     platform: &'static str,
     home: String,
+    /// The TypeScript engine's working folder, whose drive a Windows path without one is on.
+    cwd: String,
     env: HashMap<String, String>,
     sources: PolicySources,
     /// Read at the first use and kept, as the TypeScript engine keeps its policy.
@@ -208,10 +212,11 @@ fn host_platform() -> &'static str {
 }
 
 impl BrowserRelay {
-    /// `env` is this program's, which the TypeScript engine was started with.
+    /// `env` is this program's, which the TypeScript engine was started with, in `cwd`.
     #[must_use]
     pub fn new(
         home: &Path,
+        cwd: &Path,
         env: HashMap<String, String>,
         sources: PolicySources,
         ask: AskHost,
@@ -219,6 +224,7 @@ impl BrowserRelay {
         Self {
             platform: host_platform(),
             home: home.to_string_lossy().into_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
             env,
             sources,
             policy: OnceLock::new(),
@@ -309,7 +315,7 @@ impl BrowserRelay {
 
     /// The id the browser gives `dir` loaded unpacked: links are kept on Windows and resolved elsewhere.
     fn unpacked_id(&self, dir: &str) -> String {
-        let absolute = resolve("", &[dir]);
+        let absolute = resolve_for(self.platform, &self.cwd, &[dir]);
         let real = (self.platform != "win32")
             .then(|| fs::canonicalize(&absolute).ok())
             .flatten()
@@ -358,6 +364,15 @@ impl BrowserRelay {
     }
 
     fn status(&self, policy: &BrowserRelayPolicy) -> Result<Status, Stop> {
+        self.status_knowing(policy, None)
+    }
+
+    /// The status. With `host` the TypeScript engine is not asked again.
+    fn status_knowing(
+        &self,
+        policy: &BrowserRelayPolicy,
+        host: Option<&RelayHost>,
+    ) -> Result<Status, Stop> {
         let extension_dir = policy
             .extension_dir
             .clone()
@@ -403,12 +418,12 @@ impl BrowserRelay {
             ));
             return Ok(status);
         }
-        self.look(&mut status)?;
+        self.look(&mut status, host)?;
         Ok(status)
     }
 
     /// Fills in what the host on this machine is.
-    fn look(&self, status: &mut Status) -> Result<(), Stop> {
+    fn look(&self, status: &mut Status, host: Option<&RelayHost>) -> Result<(), Stop> {
         let (registered, files) = self.registered_manifests();
         let mut allowed = BTreeSet::new();
         let mut manifest_read = false;
@@ -432,7 +447,13 @@ impl BrowserRelay {
         }
         status.launcher_gated = match &status.launcher_target {
             Some(argv) => {
-                let gated = (self.ask)(false).map_err(Stop::Engine)?.host_command;
+                let asked;
+                let gated = if let Some(host) = host {
+                    &host.host_command
+                } else {
+                    asked = (self.ask)(false).map_err(Stop::Engine)?;
+                    &asked.host_command
+                };
                 Some(launcher_gated(argv, gated.as_deref(), self.platform))
             }
             None => status.launcher_path.is_some().then_some(false),
@@ -595,8 +616,9 @@ impl BrowserRelay {
         said: Result<&str, &str>,
         detail: Option<String>,
         folder: Folder,
+        host: &RelayHost,
     ) -> Result<Installed, Stop> {
-        let status = self.status(policy)?;
+        let status = self.status_knowing(policy, Some(host))?;
         // A host that registered but still has something wrong says so.
         let message = match (said, status.problems.first()) {
             (Ok(message), Some(problem)) => format!("{message} {problem}"),
@@ -639,6 +661,7 @@ impl BrowserRelay {
         if requested.is_some_and(|dir| !node_path::is_absolute(self.platform, dir)) {
             return refused("The extension folder must be an absolute path.");
         }
+        // Asked once, before the first write: an engine that goes away later cannot leave the install half done.
         let host = (self.ask)(true).map_err(Stop::Engine)?;
         if let Some(why) = host.failed {
             return Err(Stop::NoOmp(why));
@@ -646,6 +669,7 @@ impl BrowserRelay {
         // A bare `omp` would be found on PATH: the one omp the launcher must never be left to find on its own.
         let Some(omp) = host
             .omp_bin
+            .clone()
             .filter(|bin| node_path::is_absolute(self.platform, bin))
         else {
             return refused(
@@ -654,8 +678,9 @@ impl BrowserRelay {
         };
         // Policy wins over a request: the admin's folder is the one whose id the allowlist names.
         let chosen = policy.extension_dir.as_deref().or(requested);
-        let extension_dir = resolve(
-            "",
+        let extension_dir = resolve_for(
+            self.platform,
+            &self.cwd,
             &[&chosen.map_or_else(
                 || self.join(&[&self.host_dir(), "extension"]),
                 str::to_owned,
@@ -667,7 +692,7 @@ impl BrowserRelay {
             dir: extension_dir,
         };
         let mut detail = None;
-        let how = if can_write(&folder.dir) {
+        let (how, failed) = if can_write(&folder.dir) {
             let mut argv = vec![omp, "browser-relay".to_owned(), "install".to_owned()];
             if !load_into_chrome {
                 argv.push("--no-chrome".to_owned());
@@ -692,40 +717,55 @@ impl BrowserRelay {
                     "omp could not install the browser relay (exit {code})."
                 ))
             };
-            if let Some(message) = failed {
-                return self.installed(policy, None, Err(&message), detail, folder);
-            }
-            "omp"
+            ("omp", failed)
         } else {
             // An admin-provisioned read-only folder: register the host for its id and leave the files alone.
-            let Some(command) = host.host_command else {
-                return self.installed(policy, None, Err(NO_HOST_COMMAND), None, folder);
+            let Some(command) = &host.host_command else {
+                return self.installed(policy, None, Err(NO_HOST_COMMAND), None, folder, &host);
             };
             let mut ids = self.known_ids();
             ids.push(folder.id.clone());
-            if let Err(e) = self.write_host_only(ids, &command) {
-                return self.installed(policy, None, Err(&e), None, folder);
+            if let Err(e) = self.write_host_only(ids, command) {
+                return self.installed(policy, None, Err(&e), None, folder, &host);
             }
-            "host-only"
+            ("host-only", None)
         };
         // omp wrote a launcher that runs plain omp, whose sessions would skip the gate: point it at the gated one.
-        let after = self.status(policy)?;
-        if after.registered && after.launcher_gated == Some(false) {
-            let Some(command) = (self.ask)(false).map_err(Stop::Engine)?.host_command else {
-                return self.installed(policy, Some(how), Err(NO_HOST_COMMAND), detail, folder);
-            };
-            let mut ids = after.allowed_extension_ids;
-            ids.push(folder.id.clone());
-            if let Err(e) = self.write_host_only(ids, &command) {
-                return self.installed(policy, Some(how), Err(&e), detail, folder);
-            }
+        // Also after a failed install, which may have registered its launcher before it failed.
+        if let Err(e) = self.gate_launcher(policy, &host, &folder.id)?
+            && failed.is_none()
+        {
+            return self.installed(policy, Some(how), Err(&e), detail, folder, &host);
+        }
+        if let Some(message) = failed {
+            return self.installed(policy, None, Err(&message), detail, folder, &host);
         }
         let message = if how == "omp" {
             "The Chrome browser relay is installed."
         } else {
             "The browser relay host is registered for the folder your administrator manages."
         };
-        self.installed(policy, Some(how), Ok(message), detail, folder)
+        self.installed(policy, Some(how), Ok(message), detail, folder, &host)
+    }
+
+    /// Points a registered launcher that runs plain omp at the gated one, admitting `id` too. The inner error says
+    /// why it could not.
+    fn gate_launcher(
+        &self,
+        policy: &BrowserRelayPolicy,
+        host: &RelayHost,
+        id: &str,
+    ) -> Result<Result<(), String>, Stop> {
+        let after = self.status_knowing(policy, Some(host))?;
+        if !after.registered || after.launcher_gated != Some(false) {
+            return Ok(Ok(()));
+        }
+        let mut ids = after.allowed_extension_ids;
+        ids.push(id.to_owned());
+        Ok(match &host.host_command {
+            Some(command) => self.write_host_only(ids, command),
+            None => Err(NO_HOST_COMMAND.to_owned()),
+        })
     }
 
     /// `autoRegisterRelayHost`: under `auto` it registers the host, under `user` it repairs one the user installed
@@ -903,10 +943,25 @@ fn reason(e: &io::Error, call: &str) -> String {
     format!("{code}: {}, {call}", words.to_lowercase())
 }
 
-/// The text of a file, or `None` when it cannot be read.
+/// The text of a plain file of a normal size, `None` for any other and for one that cannot be read.
 fn read_text(file: &str) -> Option<String> {
-    let bytes = fs::read(file).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // A pipe opens at once and is turned down below, instead of waiting for a writer.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        rustix::fs::OFlags::NONBLOCK.bits().cast_signed(),
+    );
+    let file = options.open(file).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(READ_MAX + 1).read_to_end(&mut bytes).ok()?;
+    u64::try_from(bytes.len())
+        .is_ok_and(|n| n <= READ_MAX)
+        .then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A new file. What is at its name already, a link too, is removed and never written through.

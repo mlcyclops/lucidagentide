@@ -241,7 +241,7 @@ import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, ev
 import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, pdfTextReply, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { attachmentRetentionDays, managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
-import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
+import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, relayInstallRunning, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
 import { GitAi, handleGitAiRoute, realGitAiIo, type GitAiDeps } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): the commit panel, Draft with AI
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
@@ -3377,6 +3377,8 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
 /** Send a device-authorization code to a running broker's stdin (xAI "Grok Build", GitHub device flow, etc.).
  *  The broker prints "Paste the authorization code (or full redirect URL)::" and reads a line from stdin. */
 function sendOauthCode(oauthId: string, code: string): { sent: boolean; reason?: string } {
+  // A code of a provider, or the address it redirected to, is far shorter.
+  if (Buffer.byteLength(code) > 8 * 1024) return { sent: false, reason: "the code is too long" };
   const proc = oauthBrokers.get(oauthId);
   if (!proc) return { sent: false, reason: "no broker running for " + oauthId };
   const sink = proc.stdin; // Bun types this number | FileSink | undefined; the broker spawns with stdin:"pipe" → FileSink
@@ -3410,6 +3412,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
   authBroker: brokerPlan,
+  signInEnded: (oauthId, why) => { recordOauthFailure(oauthId, why); },
   relayHost: (omp) => {
     const hostCommand = lucidHostCommand();
     if (!omp) return { hostCommand, ompBin: null };
@@ -3478,6 +3481,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   busy: () => backend.folderBusy()
     ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
     ?? (jobScheduler.running().length ? "a scheduled job is running" : null)
+    ?? (relayInstallRunning() ? "the browser relay is being installed" : null)
     ?? (importJobStatus()?.state === "running" || kbIngestJobStatus()?.state === "running" ? "an import is running" : null)
     ?? (groomRunning() ? "a knowledge graph is being groomed" : null)
     ?? (programsRunning() ? "a render is running" : null),

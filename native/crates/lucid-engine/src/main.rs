@@ -358,6 +358,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 calls.clone(),
             ));
             _sign_ins = Some(StopSignIns(Arc::clone(&provider_sign_ins)));
+            tokio::spawn(Arc::clone(&provider_sign_ins).end_when_given_away());
             let relay = relay_group(&group, calls.clone());
             tokio::spawn(Arc::clone(&relay).register_when_up(
                 state.subscribe(),
@@ -581,6 +582,7 @@ fn relay_group(group: &Config, calls: InternalCalls) -> Arc<BrowserRelay> {
     let env = group.env.clone().into_iter().collect();
     Arc::new(BrowserRelay::new(
         &group.home,
+        &group.folder,
         env,
         PolicySources::from_process(),
         ask,

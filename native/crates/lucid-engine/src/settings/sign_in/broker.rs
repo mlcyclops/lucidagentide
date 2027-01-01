@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -94,6 +95,8 @@ pub(super) struct Started {
 pub(super) struct Running {
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<OwnedChild>,
+    /// This program ended it: how it ended says nothing.
+    pub(super) stopped: AtomicBool,
 }
 
 impl std::fmt::Debug for Running {
@@ -119,14 +122,21 @@ impl Running {
             .is_ok()
     }
 
-    /// Ends the program, for the end of this one.
+    /// Closes the program's input, at which `omp auth-broker` ends by itself. One that is being written to keeps it.
+    pub(super) fn close_stdin(&self) {
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
+        }
+    }
+
+    /// Ends the program and all it started.
     pub(super) fn kill(&self) {
         // One that has ended already is what was wanted.
-        let _ = held(&self.child).kill();
+        let _ = held(&self.child).kill_all();
     }
 
     /// How it ended, once it has.
-    fn ended(&self) -> Option<BrokerExit> {
+    pub(super) fn ended(&self) -> Option<BrokerExit> {
         match held(&self.child).try_exit() {
             Ok(Some(Some(0))) => Some(BrokerExit::Clean),
             Ok(Some(_)) | Err(_) => Some(BrokerExit::Failed),
@@ -205,7 +215,9 @@ fn drain(mut pipe: impl Read + Send + 'static, of: usize, to: Sender<(usize, Opt
 
 /// How long the output of a program that has ended is still waited for: a program it started may keep its pipes open.
 const AFTER_END: Duration = Duration::from_millis(500);
+/// How often the program is looked at while the request that started it waits, and after that.
 const LOOK: Duration = Duration::from_millis(20);
+const LOOK_AFTER: Duration = Duration::from_millis(500);
 
 struct Watch {
     plan: Plan,
@@ -300,7 +312,12 @@ impl Watch {
             if ended.is_none() {
                 ended = self.running.ended().map(|exit| (exit, Instant::now()));
             }
-            match output.recv_timeout(LOOK) {
+            let look = if self.answer.is_some() {
+                LOOK
+            } else {
+                LOOK_AFTER
+            };
+            match output.recv_timeout(look) {
                 Ok((of, Some(chunk))) => self.take(of, &chunk),
                 Ok((_, None)) => {
                     open -= 1;
@@ -309,7 +326,7 @@ impl Watch {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => thread::sleep(LOOK),
+                Err(RecvTimeoutError::Disconnected) => thread::sleep(look),
             }
             if let Some((url, at)) = &self.url_seen
                 && Instant::now() >= *at
@@ -363,6 +380,7 @@ pub(super) fn start(
     let running = Arc::new(Running {
         stdin: Mutex::new(child.take_stdin()),
         child: Mutex::new(child),
+        stopped: AtomicBool::new(false),
     });
     begun(&running);
     // A risk-gated login gets its answer once it asks; any other question is answered at once.

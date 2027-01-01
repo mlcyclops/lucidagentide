@@ -125,6 +125,8 @@ pub struct SettingsGroup {
     /// Opened at the first request, which is when this program is the file's one writer: opening it repairs a damaged
     /// file.
     opened: Mutex<Option<Arc<Opened>>>,
+    /// See [`Self::oauth_memory`].
+    oauth_memory: Mutex<()>,
 }
 
 /// What works on the open settings.
@@ -429,6 +431,7 @@ impl SettingsGroup {
             workspace,
             agent,
             opened: Mutex::default(),
+            oauth_memory: Mutex::default(),
         }
     }
 
@@ -675,6 +678,14 @@ impl SettingsGroup {
     }
 
     /// The settings with their secrets.
+    /// Held from reading the sign-ins and `oauthMemory` to writing the memory, by every request that does either, so
+    /// that what one has just forgotten is not remembered again by another. Taken before the settings are read.
+    fn oauth_memory(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.oauth_memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn values(&self) -> Result<Object, Stop> {
         Ok(self.stored()?)
     }

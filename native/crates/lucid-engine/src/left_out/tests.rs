@@ -157,6 +157,48 @@ fn engine(root: &Path, inputs: &Value) -> Value {
 }
 
 #[test]
+fn a_file_of_many_aliases_is_read_at_once() {
+    let many = 40_000;
+    let text = format!(
+        "a: &a\n{}b:\n{}extensions: *a\n",
+        "- x\n".repeat(many),
+        "- *a\n".repeat(many)
+    );
+    let began = Instant::now();
+    let until = began + Duration::from_secs(60);
+    assert_eq!(extensions_of(&text, until).len(), many);
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
+    // The time of the search counts inside the file too.
+    assert_eq!(extensions_of(&text, began).len(), 0);
+}
+
+#[test]
+fn many_paths_are_taken_once_each_at_once() {
+    let items: Vec<Item> = (0..200_000)
+        .map(|n| Item {
+            kind: if n < 100_000 { "hook" } else { "tool" },
+            path: format!("/made-up/{}", n % 100_000),
+        })
+        .collect();
+    let began = Instant::now();
+    let once = once_each(items.iter());
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(once.len(), 100_000);
+    assert_eq!(
+        (once[0].path.as_str(), once[0].kind),
+        ("/made-up/0", "tool")
+    );
+}
+
+#[test]
 fn the_search_and_what_is_kept_of_it_are_the_engines() {
     let root = std::env::temp_dir().join(format!("lucid-left-out-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -192,7 +234,12 @@ fn the_search_and_what_is_kept_of_it_are_the_engines() {
     );
     assert!(!memory.is_new(&items));
     for (i, yaml) in YAML.iter().enumerate() {
-        assert_eq!(json!(extensions_of(yaml)), said["yaml"][i], "{yaml:?}");
+        let until = Instant::now() + Duration::from_secs(60);
+        let ours: Vec<String> = extensions_of(yaml, until)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(json!(ours), said["yaml"][i], "{yaml:?}");
     }
     let ours: Vec<String> = hashed
         .iter()
