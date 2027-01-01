@@ -38,6 +38,19 @@ fn a_damaged_exec_file_is_kept_beside_the_new_one() {
 
 const ROUNDS: usize = 120;
 
+/// How often a save that found the lock taken for its whole wait is asked again.
+const TRIES: usize = 20;
+
+/// As the TypeScript writer: a refused save is asked again, and the last refusal is the test's.
+fn saved(mut save: impl FnMut() -> std::io::Result<()>) {
+    for _ in 1..TRIES {
+        if save().is_ok() {
+            return;
+        }
+    }
+    save().expect("saved");
+}
+
 struct Home(PathBuf);
 
 impl Home {
@@ -64,12 +77,12 @@ struct Writer {
 }
 
 impl Writer {
-    fn start(home: &Path, rounds: usize, name: &str) -> Self {
+    fn start(home: &Path, rounds: usize, name: &str, tries: usize) -> Self {
         let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| "bun".into());
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ts_policy_writer.ts");
         let mut child = Command::new(bun)
             .arg(script)
-            .args([&rounds.to_string(), name])
+            .args([&rounds.to_string(), name, &tries.to_string()])
             .env("HOME", home)
             .env("USERPROFILE", home)
             .stdin(Stdio::piped())
@@ -121,16 +134,17 @@ fn writers_in_both_languages_keep_every_answer() {
     let names = ["tsa", "tsb"];
     let mut writers: Vec<Writer> = names
         .iter()
-        .map(|n| Writer::start(&home.0, ROUNDS, n))
+        .map(|n| Writer::start(&home.0, ROUNDS, n, TRIES))
         .collect();
     writers.iter_mut().for_each(Writer::go);
     for i in 0..ROUNDS {
-        update_exec(&exec, |store| {
-            let mut next = store.clone();
-            next.allow_programs.push(format!("rs{i}"));
-            next
-        })
-        .expect("saved");
+        saved(|| {
+            update_exec(&exec, |store| {
+                let mut next = store.clone();
+                next.allow_programs.push(format!("rs{i}"));
+                next
+            })
+        });
         for (url, choice) in [
             (format!("https://rs{i}.example/"), EgressChoice::AskSite),
             (
@@ -138,7 +152,7 @@ fn writers_in_both_languages_keep_every_answer() {
                 EgressChoice::AllowSite,
             ),
         ] {
-            record_egress_at(&egress, &whitelist, &url, choice, None).expect("saved");
+            saved(|| record_egress_at(&egress, &whitelist, &url, choice, None));
         }
     }
     let refused: usize = writers.into_iter().map(Writer::refused).sum();
@@ -178,7 +192,7 @@ fn a_save_without_the_lock_writes_nothing_and_says_so() {
     let home = Home::new("held");
     let (exec, egress, whitelist) = seed(&home);
     let before = std::fs::read_to_string(&exec).expect("seeded");
-    let mut writer = Writer::start(&home.0, 1, "ts");
+    let mut writer = Writer::start(&home.0, 1, "ts", 1);
     let _held = group_lock(&home.0.join(".omp"), "policy-write", Duration::from_secs(5))
         .expect("lock")
         .expect("free");
