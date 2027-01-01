@@ -7389,3 +7389,9 @@ next: the route group personal in Rust.
 - **shipped:** `feat/installers` (caa9b7b58) and `staging/rust-integration` merged into `feat/updater`; the installer test cleanup also resets the runner's temp folder permissions.
 - **stubbed:** nothing is published, signed with a real certificate or released; installs and updates by hand on Windows, macOS and from a real AppImage are untried.
 - **next:** the head opens one pull request into `staging/rust-integration`; `APP_VERSION` goes above 2.8.4 at release.
+shipped: P-CENTER.3: the route group personal in the Rust engine: store, key, gate, import job and a signed door for the TypeScript engine; the memory promotion gate in Rust.
+stubbed: Windows not run for this part; PORTING blob rows for harness/personal wait for the merge.
+next: the Windows run and pull request of personal; then the sign-in remainder.
+shipped: personal store review fixes, both engines: unfinished copies removed on destroy, passphrase change and open; a linked store with a missing target is kept; one key derivation at a time; 2 s lock wait on the desktop's main thread; four more tests.
+stubbed: Lock in the Rust app still waits for a write that waits for another process's store lock; the device unlock is not tried on a desktop.
+next: pull request of personal; release note: quit the old version before starting the new one.

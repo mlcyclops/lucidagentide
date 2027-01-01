@@ -16,7 +16,8 @@
 //! `fleet-boards`, [`folders`] the group `folders`, [`goals`] the group `goal-reads`, [`codegraph`] the group `code-graph` and
 //! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`, [`attachments`] the
 //! group `attachments`, [`agents`] the group `agent-builder`. [`design_doc`] is the group `design-doc`, [`kgw_reads`] the
-//! group `kgw-reads`, [`creator_reads`] the group `creator-reads` and [`meetings`] the group `meetings`.
+//! group `kgw-reads`, [`creator_reads`] the group `creator-reads` and [`meetings`] the group `meetings`. [`personal`] is
+//! the group `personal`: the personal knowledge graph, whose keys never leave this program.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -26,7 +27,8 @@
 //! - It sets no limit on how long the engine may be silent. The limits it does set are in [`proxy::Limits`].
 //! - A request goes only to the engine this program started, that still runs and that has proven itself once on this very
 //!   connection, unless it was told to attach to another one.
-//! - `/internal/` is between the two engines and not answered on the port the app knows.
+//! - `/internal/` is between the two engines. On the port the app knows, only the TypeScript engine's own two ways in
+//!   open, each with its proof: a change of the settings, and the door of the group `personal`.
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
@@ -64,6 +66,7 @@ pub mod old_engine;
 pub mod owner_switch;
 pub mod owners;
 pub mod parent;
+pub mod personal;
 pub mod preview_files;
 pub mod proof;
 pub mod proxy;

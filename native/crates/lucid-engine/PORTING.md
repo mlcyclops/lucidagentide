@@ -5,6 +5,15 @@ The front door itself is new code. `src/usage/` is a port: the routes of the gro
 with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with `lucid_skills::routes`, and
 `src/reports/` the group `reports` with `lucid_workspace::repo_collect` and `lucid_features::{brief, evals}`.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/personal.ts` | `4339946e922951d854e57565595894f48adb2f95` | `8f636e19ea` |
+
 ## Sources
 
 | TypeScript source | blob | as of |

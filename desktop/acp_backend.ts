@@ -2709,7 +2709,7 @@ class Backend {
     const built = buildUserTurnPreamble({
       persona: this.persona,
       skill: this.skill,
-      profile: recallPreamble(), // P9.2: re-read each turn so newly-learned facts show up
+      profile: await recallPreamble(), // P9.2: re-read each turn so newly-learned facts show up
       designInvariants: readDesignInvariants(currentWorkspace()), // P-DESIGN.1: honor DESIGN.md every turn
       spokenReply: spokenReplyForTurn(), // P-VOICE.5: hands-free? then answer for the EAR, not the screen
       // CREATOR-0 (ADR-0284): Creator workspace rules, standing while the mode is on and gone the turn
@@ -2851,6 +2851,7 @@ class Backend {
       // persona + skill + the live <user-profile> profile are STANDING guidance re-delivered every
       // turn; the cross-session <recalled-memory> is a one-time session-start recall. See preamble.ts.
       const head = await this.turnPreamble(this.uiMode() === "creator");
+      if (this.recoveryTurn !== turn) return;
       this.lastTask = text.replace(/\s+/g, " ").trim().slice(0, 200);
       const body = head + text;
       // P-VISION.1 (ADR-0136): user-attached images ride as ACP image content blocks after the text. omp's

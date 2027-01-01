@@ -232,7 +232,7 @@
     {
       "name": "personal",
       "step": 2,
-      "owner": "typescript",
+      "owner": "rust",
       "routes": [
         "POST /api/kg/recall",
         "POST /api/kg/retain",
@@ -263,6 +263,7 @@
         "POST /api/personal/vault",
         "POST /api/report/to-kg"
       ],
+      "lent": ["POST /api/kg/recall", "POST /api/kg/retain"],
       "files": [
         { "file": "personal:lucid-personal.kg.enc", "by": ["harness/personal/store.ts"] },
         { "file": "personal:lucid-personal.kg.protectors.json", "by": ["harness/personal/protectors.ts"] },
@@ -909,6 +910,7 @@
         "ANY /internal/chat/startup-model",
         "ANY /internal/chat/usage-limit",
         "ANY /internal/command/event",
+        "ANY /internal/complete",
         "ANY /internal/credentials/reload",
         "ANY /internal/history/live",
         "ANY /internal/history/steps",
