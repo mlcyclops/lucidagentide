@@ -93,7 +93,7 @@ const calls = {
   chatAsk: async (asked, model) => asked.no ? { refused: "not " + model } : { text: model + asked.text, shown: asked.text, note: "" },
   chatEnded: (turn) => note("calls", JSON.stringify(turn)),
   isUsageLimit: (error) => error.includes("limit"),
-  currentSession: () => session,
+  currentSession: () => ({ sessionId: session, stored: false, ui: "agent" }),
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
     if (how === "refuse") throw new Error("this test refuses the answer");
@@ -2151,7 +2151,8 @@ async fn a_turn_is_told(calls: &InternalCalls, done: &Path) {
         Ok(ChatAsk::Ready {
             text: "m x".to_owned(),
             shown: "x".to_owned(),
-            note: String::new()
+            note: String::new(),
+            goal: None,
         }),
         "what it is for whom"
     );

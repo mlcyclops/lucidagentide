@@ -114,7 +114,8 @@ impl App for Host {
         self.updated(session, update);
     }
 
-    fn prepare(&self, client: &AcpClient, session: &str, _: &Ask) -> Result<Prepared, String> {
+    fn prepare(&self, client: &AcpClient, session: &str, ask: &Ask) -> Result<Prepared, String> {
+        self.approvals.goes_by(ask.request_id.as_deref());
         let creator = {
             let lists = self.lists();
             if let Some(why) = lists.not_in_mode {

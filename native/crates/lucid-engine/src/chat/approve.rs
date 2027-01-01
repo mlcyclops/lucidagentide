@@ -15,14 +15,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lucid_base::build_flavor::OmpMode;
 use lucid_policy::egress_policy::{EgressChoice, load_egress, record_egress_at};
-use lucid_policy::exec_policy::{ExecStore, clamp_exec, load_exec, update_exec};
+use lucid_policy::exec_policy::{
+    DialType, ExecStore, LoopDial, clamp_exec, load_exec, update_exec,
+};
 use lucid_policy::gate_audit::gate_deny_reason;
 use lucid_policy::managed_config::{
-    DangerKind, ManagedConfig, danger_mode_allowed, managed_sandbox_folders_locked,
+    DangerKind, ManagedConfig, RiskTier, danger_mode_allowed, managed_sandbox_folders_locked,
 };
-use lucid_policy::network_whitelist::{WhitelistContext, load_whitelist};
+use lucid_policy::network_whitelist::{WhitelistContext, load_whitelist, within_call_budget};
 use lucid_session::agent_turn::{
-    Decided, Decision, Folder, Network, Policy, Rules, Site, Turns, WebRule, WebTarget,
+    CONFINED, Decided, Decision, Folder, GoalStop, NOBODY, Network, Policy, Rules, Site, Turns,
+    WebRule, WebTarget,
 };
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -31,7 +34,7 @@ use tokio::task::AbortHandle;
 use super::beside::{locked, text};
 use super::config::Chosen;
 use super::host::Host;
-use crate::internal::{CallAnswer, GateDecision, GateKind};
+use crate::internal::{CallAnswer, GateDecision, GateKind, Goal};
 use crate::log::log;
 
 /// What the agent reads when a call it was asked about may not run.
@@ -51,12 +54,43 @@ pub(super) struct Approvals {
     opened: std::sync::Mutex<HashSet<String>>,
     /// One question about an address at a time.
     one: tokio::sync::Mutex<()>,
+    /// The goal whose turn runs.
+    goal: std::sync::Mutex<Option<Goal>>,
+    /// The goal of the message sent last, with the window's id of it.
+    sent: std::sync::Mutex<Option<(Option<String>, Goal)>>,
+    /// The calls of a goal so far to each address that may have a number of them.
+    spent: std::sync::Mutex<(String, HashMap<String, f64>)>,
 }
 
 impl Approvals {
     pub(super) fn turn_began(&self) {
         locked(&self.opened).clear();
         self.guest.store(false, Ordering::SeqCst);
+        locked(&self.goal).take();
+    }
+
+    /// The message `request` is about to start a turn, in this goal or in none.
+    pub(super) fn sends(&self, request: Option<&str>, goal: Option<Goal>) {
+        *locked(&self.sent) = goal.map(|goal| (request.map(str::to_owned), goal));
+    }
+
+    /// The turn of the message `request` goes by the rules of its goal.
+    pub(super) fn goes_by(&self, request: Option<&str>) {
+        let sent = locked(&self.sent);
+        let of = sent.as_ref().filter(|(id, _)| id.as_deref() == request);
+        *locked(&self.goal) = of.map(|(_, goal)| goal.clone());
+    }
+
+    /// Whether the message sent last was in a goal and is not named by `request`, which is then not the goal's own word.
+    pub(super) fn others_goal(&self, request: Option<&str>) -> bool {
+        (locked(&self.sent).as_ref())
+            .is_some_and(|(id, goal)| !goal.own || request.is_none() || id.as_deref() != request)
+    }
+
+    /// The goal that words from an edit link took full auto away from.
+    pub(super) fn guest_goal(&self) -> Option<String> {
+        let goal = locked(&self.goal).as_ref().map(|goal| goal.id.clone());
+        goal.filter(|_| self.guest.load(Ordering::SeqCst))
     }
 }
 
@@ -74,24 +108,69 @@ impl Policy for Host {
 
     /// The window of a turn may be gone for a while; its questions wait for it as long as they wait for a person.
     fn person(&self, _: &str) -> bool {
-        true
+        (locked(&self.approvals.goal).as_ref()).is_none_or(|goal| !goal.unattended)
     }
 
+    /// A goal is never asked about everything: its dial decides.
     fn asks_all(&self, _: &str) -> bool {
-        self.lists().chosen == Chosen::Ask
+        self.lists().chosen == Chosen::Ask && locked(&self.approvals.goal).is_none()
+    }
+
+    fn dial(&self, _: &str) -> Option<LoopDial> {
+        let guest = self.approvals.guest.load(Ordering::SeqCst);
+        let goal = locked(&self.approvals.goal);
+        let goal = goal.as_ref()?;
+        let dial = if guest { &goal.guest_dial } else { &goal.dial };
+        let rows = DialType::ALL.into_iter();
+        Some(
+            rows.filter_map(|row| Some((row, RiskTier::parse(dial.get(row.as_str())?)?)))
+                .collect(),
+        )
+    }
+
+    fn goal_stopped(&self, stop: GoalStop) {
+        self.audit(GateDecision {
+            kind: GateKind::Goal,
+            decision: "block",
+            severity: stop.severity,
+            tool: start(&stop.tool, 40),
+            tier: Some(stop.tier.as_str()),
+            reason: start(&stop.reason, 200),
+            session_id: None,
+            why: Some(stop.rule.as_str()),
+        });
+    }
+
+    fn within_budget(&self, _: &str, host: &str, budget: f64) -> bool {
+        let Some(goal) = locked(&self.approvals.goal).as_ref().map(|g| g.id.clone()) else {
+            return false;
+        };
+        let mut spent = locked(&self.approvals.spent);
+        if spent.0 != goal {
+            *spent = (goal, HashMap::new());
+        }
+        let used = spent.1.entry(host.to_owned()).or_default();
+        let within = within_call_budget(*used, Some(budget));
+        if within {
+            *used += 1.0;
+        }
+        within
     }
 
     fn context(&self, _: &str) -> WhitelistContext {
         WhitelistContext {
             project: Some(self.launcher.last().0.to_string_lossy().into_owned()),
-            r#loop: Some(false),
+            r#loop: Some(locked(&self.approvals.goal).is_some()),
         }
     }
 
     fn full_auto(&self, _: &str, kind: DangerKind) -> bool {
         let chosen = {
             let lists = self.lists();
-            lists.chosen == Chosen::FullAuto && lists.mode != OmpMode::Plan.as_str()
+            let goal = locked(&self.approvals.goal);
+            goal.as_ref()
+                .map_or(lists.chosen == Chosen::FullAuto, |goal| goal.full_auto)
+                && lists.mode != OmpMode::Plan.as_str()
         };
         chosen
             && !self.approvals.guest.load(Ordering::SeqCst)
@@ -191,6 +270,7 @@ fn of_a_folder(decision: &'static str, reason: &str) -> GateDecision {
         tier: None,
         reason: start(reason, 200),
         session_id: None,
+        why: None,
     }
 }
 
@@ -204,13 +284,21 @@ fn audited(decision: &Decision) -> Option<GateDecision> {
         tier,
         reason: start(&reason, 200),
         session_id: None,
+        why: None,
     };
     if let Decided::Rule(why) = &decision.how {
-        // Only the lockdown of a session refuses by itself.
-        let refused = !decision.allowed && question.grant.is_none();
-        let tool = "egress-lockdown-cui";
-        let reason = format!("{why} · {}", question.tool.as_deref().unwrap_or_default());
-        return refused.then(|| of(GateKind::Egress, "high", tool, None, reason));
+        if decision.allowed || question.grant.is_some() {
+            return None;
+        }
+        let asked = question.tool.as_deref().unwrap_or_default();
+        let reaches_out = question.kind.as_deref() == Some("fetch") || asked == "browser";
+        let (kind, tool) = match why {
+            why if why == CONFINED => (GateKind::Egress, "egress-lockdown-cui"),
+            why if !why.ends_with(NOBODY) => return None, // the goal's own record says it
+            _ if reaches_out => (GateKind::Egress, "egress"),
+            _ => (GateKind::Exec, asked),
+        };
+        return Some(of(kind, "high", tool, None, format!("{why} · {asked}")));
     }
     let how = how_it_ended(decision)?;
     if let Some(command) = &question.command {
@@ -264,6 +352,7 @@ impl Host {
             v.get("guestFullAuto") == Some(&Value::Bool(false))
         }) {
             self.approvals.guest.store(true, Ordering::SeqCst);
+            self.chat_changed();
         }
     }
 
@@ -343,6 +432,9 @@ impl Host {
     /// `desktop/web_read_policy.ts`).
     async fn web_read(&self, session: &str, turns: &Turns, event: &Value) -> Result<(), String> {
         let rules = self.rules();
+        if let Some(why) = rules.dialed(session, DialType::WebFetch, text(event, "tool")) {
+            return Err(why);
+        }
         for target in super::launch::array(&event["targets"]) {
             let url = text(target, "url");
             let target = WebTarget {
@@ -392,6 +484,7 @@ impl Host {
                     tier: None,
                     reason: start(&format!("{}: {why}", target.url), 200),
                     session_id: None,
+                    why: None,
                 });
                 Err(why)
             }

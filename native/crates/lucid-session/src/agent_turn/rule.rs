@@ -20,8 +20,8 @@ use lucid_policy::egress_policy::{
     full_auto_egress, is_local_file_target, load_egress, record_egress,
 };
 use lucid_policy::exec_policy::{
-    ExecOpts, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask, default_exec_path,
-    exec_store, exec_verdict, managed_denied, starts_a_program, update_exec,
+    DialType, ExecOpts, ExecStore, ExecVerdict, LoopDial, UNKNOWN_PROGRAM, classify_exec_ask,
+    default_exec_path, exec_store, exec_verdict, managed_denied, starts_a_program, update_exec,
 };
 use lucid_policy::json::Value as Rated;
 use lucid_policy::lockdown_route::{http_host, lockdown_egress_exempt};
@@ -35,6 +35,7 @@ use lucid_policy::network_whitelist::{
 use serde_json::Value;
 
 use super::browser::{self, Browser};
+use super::dial::{self, GoalStop};
 use super::places::{self, Address};
 use super::question::Question;
 use super::{Command, Decision, Folder, Judge, Meaning, Request, Site, Verdict};
@@ -108,6 +109,16 @@ pub trait Policy: Send + Sync {
     /// Record a decision.
     fn record(&self, decision: &Decision);
 
+    /// What the goal that runs in `session` lets the agent do without a person, or none when none runs.
+    fn dial(&self, _session: &str) -> Option<LoopDial> {
+        None
+    }
+    /// The rules of the goal kept a call from running.
+    fn goal_stopped(&self, _stop: GoalStop) {}
+    /// One more call of the goal in `session` to `host`, which may have `budget` of them: whether this is still one.
+    fn within_budget(&self, _session: &str, _host: &str, _budget: f64) -> bool {
+        false
+    }
     /// Whether the agent asks about nothing in `session`, as far as the organization leaves that open for `kind`.
     fn full_auto(&self, _session: &str, _kind: DangerKind) -> bool {
         false
@@ -321,6 +332,9 @@ fn allow(reason: &str) -> Verdict {
     }
 }
 
+/// What the reason ends with when a person would have to decide.
+pub const NOBODY: &str = "and nobody is there to answer";
+
 fn refuse(reason: impl Into<String>) -> Verdict {
     Verdict::Refuse {
         reason: reason.into(),
@@ -365,7 +379,8 @@ fn site(address: &str, decision: Option<EgressDecision>) -> Site {
 /// What the agent reads when an address stays closed.
 const NO_PUBLIC_WEB: &str = "CUI lockdown is on and this is a CUI session, so nothing on the public web may be opened. Do not look for another way; tell the user";
 const READ_RAW: &str = "under CUI lockdown a page on this machine or an enclave host is read with :raw at the end of its address, because the normal reader may pass the address on to a public service";
-const CONFINED: &str = "web access is blocked: this session must reach no public site";
+/// Why nothing of a session under lockdown reaches out.
+pub const CONFINED: &str = "web access is blocked: this session must reach no public site";
 
 fn web(address: &str) -> bool {
     let starts = |p: &str| {
@@ -382,7 +397,7 @@ impl<P: Policy> Rules<P> {
         if self.0.person(request.session) {
             verdict
         } else {
-            refuse("this needs a person's decision, and nobody is there to answer")
+            refuse(format!("this needs a person's decision, {NOBODY}"))
         }
     }
 
@@ -410,6 +425,14 @@ impl<P: Policy> Rules<P> {
         };
         let class = ask.cls;
         let mut store = self.0.commands();
+        if let Some(dial) = self.0.dial(request.session) {
+            if let Some(stop) = dial::command_stopped(&store, &class, &dial) {
+                return self.goal_stops(stop);
+            }
+            if request.tool.is_some() {
+                return allow(&class.reason);
+            }
+        }
         let full_auto = self.0.full_auto(request.session, DangerKind::Exec);
         // As if every command were allowed, for as long as it is on. What the organization denies still asks.
         store.danger_mode |= full_auto;
@@ -430,7 +453,7 @@ impl<P: Policy> Rules<P> {
             } else {
                 denied.as_deref().unwrap_or(&class.reason)
             };
-            return refuse(format!("{why}, and nobody is there to answer"));
+            return refuse(format!("{why}, {NOBODY}"));
         }
         let told = !class.programs.iter().any(|p| p == UNKNOWN_PROGRAM);
         let always_ask = class.always_prompt || denied.is_some() || request.tool.is_none();
@@ -444,9 +467,27 @@ impl<P: Policy> Rules<P> {
         })
     }
 
+    /// Nobody is asked about what the rules of a goal stop.
+    fn goal_stops(&self, stop: GoalStop) -> Verdict {
+        let why = format!("this goal may not do that: {}", stop.reason);
+        self.0.goal_stopped(stop);
+        refuse(why)
+    }
+
+    /// Why the goal in `session` lets no call of `tool` of this row run, when it does not.
+    pub fn dialed(&self, session: &str, row: DialType, tool: &str) -> Option<String> {
+        let stop = dial::stopped(&self.0.dial(session)?, row, tool)?;
+        match self.goal_stops(stop) {
+            Verdict::Refuse { reason } => Some(reason),
+            _ => None,
+        }
+    }
+
     /// None: the network rules allow `address` without a person. The same decision reads the
     /// organization's host lists, and asks about an address without a host, as a file has none.
     fn closed(
+        &self,
+        session: &str,
         network: &Network,
         context: &WhitelistContext,
         address: &str,
@@ -455,14 +496,18 @@ impl<P: Policy> Rules<P> {
         let (whitelist, hosts) = (&network.whitelist, &network.hosts);
         let site = places::site(address);
         let decision = decide_egress(&site, context, managed, whitelist, hosts);
-        // Nobody counts the calls of a loop here, so an entry with a limit allows none of them.
-        let limited = decision
-            .entry
-            .as_ref()
-            .is_some_and(|e| e.call_budget.is_some());
-        let open =
-            decision.verdict == EgressVerdict::Allow && !(limited && context.r#loop == Some(true));
-        (!open).then_some(decision)
+        if decision.verdict != EgressVerdict::Allow {
+            return Some(decision);
+        }
+        let budget = decision.entry.as_ref().and_then(|e| e.call_budget);
+        if let Some(budget) = budget.filter(|_| context.r#loop == Some(true)) {
+            let host = http_host(Some(address)).unwrap_or_else(|| address.to_owned());
+            if !self.0.within_budget(session, &host, budget) {
+                self.0.goal_stopped(GoalStop::budget());
+                return Some(decision);
+            }
+        }
+        None
     }
 
     /// Whether full auto opens these: none of them is a site the organization closes.
@@ -498,9 +543,10 @@ impl<P: Policy> Rules<P> {
         if self.full_auto_opens(session, &network, &[url]) {
             return WebRule::Allow;
         }
-        Self::closed(&network, &self.0.context(session), url).map_or(WebRule::Allow, |decision| {
-            WebRule::Ask(site(url, Some(decision)))
-        })
+        self.closed(session, &network, &self.0.context(session), url)
+            .map_or(WebRule::Allow, |decision| {
+                WebRule::Ask(site(url, Some(decision)))
+            })
     }
 
     /// Whether every site is open in `session`, so that it does not matter where one leads.
@@ -604,6 +650,14 @@ impl<P: Policy> Rules<P> {
                 return Some(refuse(CONFINED));
             }
         }
+        let row = if class == Class::Search {
+            DialType::WebSearch
+        } else {
+            DialType::WebFetch
+        };
+        if let Some(why) = self.dialed(request.session, row, request.tool.unwrap_or("web")) {
+            return Some(refuse(why));
+        }
         let network = self.0.network();
         let sites: Option<Vec<&str>> = addresses
             .iter()
@@ -640,7 +694,7 @@ impl<P: Policy> Rules<P> {
         let context = self.0.context(request.session);
         let mut closed = sites
             .iter()
-            .filter_map(|s| Some((*s, Self::closed(&network, &context, s)?)));
+            .filter_map(|s| Some((*s, self.closed(request.session, &network, &context, s)?)));
         Some(match (closed.next(), closed.next()) {
             (None, _) if !sites.is_empty() => {
                 opened("the network rules allow every address of the call")
@@ -672,6 +726,12 @@ impl<P: Policy> Rules<P> {
         }
         if let Some(verdict) = self.outside(request, class) {
             return verdict;
+        }
+        let named = request.tool.or(request.kind).unwrap_or_default();
+        if let Some(row) = dial::row_of(request)
+            && let Some(why) = self.dialed(request.session, row, named)
+        {
+            return refuse(why);
         }
         // The mode decides about the rest, as TypeScript does (`permitByMode`). What has no name is not allowed by it,
         // and a folder set to ask every time asks.

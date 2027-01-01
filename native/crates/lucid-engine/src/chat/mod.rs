@@ -16,6 +16,7 @@ pub mod host;
 mod idle;
 pub mod launch;
 mod link;
+mod ownership;
 mod recovery;
 pub mod routes;
 pub mod stream;

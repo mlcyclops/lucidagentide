@@ -105,12 +105,19 @@ fn ts_engine_recovery_last_session_round_trips_and_the_newest_write_wins() {
         session: session.into(),
         cwd: "C:/work".into(),
         at,
+        handed_over: None,
     };
     assert!(write_last_session(&path, &of("019a-first", 1.0)));
     assert!(write_last_session(&path, &of("019a-second", 2.0)));
     assert_eq!(read_last_session(&path), Some(of("019a-second", 2.0)));
     assert!(!write_last_session(&path, &of("a/b", 3.0)));
     assert_eq!(read_last_session(&path), Some(of("019a-second", 2.0)));
+    let handed = LastSession {
+        handed_over: Some("ask".into()),
+        ..of("019a-third", 4.0)
+    };
+    assert!(write_last_session(&path, &handed));
+    assert_eq!(read_last_session(&path), Some(handed));
 }
 
 #[test]

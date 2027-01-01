@@ -420,7 +420,8 @@
         "POST /api/interject",
         "POST /api/liveness/stop-call",
         "GET /api/recovery/state",
-        "GET /api/session-health"
+        "GET /api/session-health",
+        "GET /api/session/busy"
       ],
       "files": []
     },

@@ -15,7 +15,7 @@ with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with 
 | `desktop/settings_store.ts` (`settingsFile`) | `c4ed1314673dcfa6d0ba36cad736141d93b5bd7a` | `c7fbd4fe` |
 | `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `694478da8b353300d9d201061fa3f228c515138b` | `a5f9f4d6` |
 | `desktop/dev.ts` (the routes this program answers, those of their groups only; the rest is passed on) | `67c42ffd8e491aceccf65da40fe29ba0240f37cc` | checked against `e8f7b1684` |
-| `desktop/engine_recovery.ts` (the checks of the incident routes) | `781e1d37de8dbd352ff30c1abfdb04554dfb25ee` | `c7fbd4fe` |
+| `desktop/engine_recovery.ts` (the checks of the incident routes) | `291572b80aa4afb0ba4dd0a9bfcfb85fed51ed57` | `c7fbd4fe` |
 | `desktop/lean_start.ts` (`IdleStop`, `WhisperOnDemand`, the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
 
 Sources that a module header or a file name points to and that this crate does not port:
@@ -579,7 +579,7 @@ holds the agent's token; it comes here as a `decide` among the events of the tur
 answer back. That is no when the turn ends, the agent gives the call up, or no turn asks for events any more.
 
 `src/chat/link.rs` keeps the two engines at one answer to "which session is open" (`desktop/outside_chat.ts`, blob
-`2f0b0a580231c8d2fb077967163d7e8fbbf2af0e`, is the other end). The chat tells its session, its turn and its model over
+`f4cc16c87901b58806795612ff799a87d828f70e`, is the other end). The chat tells its session, its turn and its model over
 `/internal/chat/sync` and gets back what the TypeScript engine wants of it: a restart, a restart that keeps the
 session, a new session, no start while the folder changes, a note. So the settings, the skills and the history ask one
 owner, whoever it is. `/api/session/archive` refuses a session that the Rust chat has open.
@@ -629,4 +629,9 @@ On purpose different:
   answer to a command of several parts covers every later command of the turn.
 - A tool that omp asks about because of a folder the user set to ask every time asks. TypeScript lets it run by its mode.
 - The policy is read at every question, TypeScript reads it when it starts.
-- Goals and their dial stay in the TypeScript engine, so no call is decided by one here.
+- Goals, automations, sharing and the scheduler stay in the TypeScript engine, which asks for their turns at the front
+  door like the window. What a goal allows comes with its message (`goal` of `/internal/chat/ask`), and its dial is
+  applied here (`agent_turn/dial.rs`, from `goal_dial.ts` and `exec_policy.ts`). A sub-agent goes by the dial as well.
+- The chat changes its owner while LUCID runs: the one that loses it ends its turn and its omp, and the other opens the
+  same session at the next need, in the mode of the composer. A session without a prompt is not handed over, because omp
+  has not written it down. Notes that wait without a turn are lost, as with a restart of the TypeScript engine.

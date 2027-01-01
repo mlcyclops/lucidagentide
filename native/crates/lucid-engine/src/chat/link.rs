@@ -15,6 +15,7 @@ use tokio::sync::Notify;
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::sleep;
 
+use super::config::Chosen;
 use super::host::Host;
 use crate::internal::{ChatState, Done, Want, Wanted, What};
 use crate::log::log;
@@ -129,6 +130,11 @@ impl Host {
     }
 
     fn stands(&self, chat: &Chat) -> ChatState {
+        // The lock ends here: one taken within the expression below holds to its end.
+        let (model, full_auto) = {
+            let lists = self.lists();
+            (lists.model(), lists.chosen == Chosen::FullAuto)
+        };
         ChatState {
             session_id: chat.session(),
             started_at: chat
@@ -136,7 +142,9 @@ impl Host {
                 .filter(|turn| turn.running)
                 .map(|turn| turn.started_at),
             task: locked(&self.link.task).clone(),
-            model: self.lists().model(),
+            model,
+            full_auto,
+            guest_goal: self.approvals.guest_goal(),
         }
     }
 

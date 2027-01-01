@@ -306,10 +306,11 @@ The rule of the chat (`Rules`, `tests/tool_rule.rs`, and in front of the scripte
 - The mode decides about a tool that no rule covers, as `permitByMode` does: it runs, unless the session asks about everything. When omp asks because of a folder the user set to ask every time, a person decides; TypeScript lets the call through. A standing folder grant is always a person's, and is refused where a folder cannot be granted.
 - Leave to visit a site covers the visit. A browser call that also starts a program, takes over a tab or runs a script is asked about after the site; one that acts in a page is always a person's.
 - In full auto nothing asks but what the organization closes and what the browser does in a page.
-- With nobody there, whatever would ask is refused.
+- With nobody there, whatever would ask is refused. The log names it for what it is, a site or a command.
+- In a goal its dial comes before the mode (`src/agent_turn/dial.rs`, desktop/goal_dial.ts eba7b920bd8a1ded19053e7f6e0a4c36f9e40238 and `loopVerdict` of desktop/exec_policy.ts 59a8f9a8e9e7357d9a4263bc55476f0599c0768a): what it stops is answered `cancelled`, without a card, and told to the goal. What a person has to decide still asks, when somebody is there.
 - A test reads the tool names out of `harness/omp/*_extension.ts` and fails when one has no rule.
 
-In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, goal loops, line counts, ownership, and what is kept after a turn. What the app makes of a call (previews, design documents, drafts of agents and slash commands) and the picture of how far a turn is go through the `App` trait of `turn_life`.
+In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, the loop of a goal (it stays in TypeScript), line counts, ownership, and what is kept after a turn. What the app makes of a call (previews, design documents, drafts of agents and slash commands) and the picture of how far a turn is go through the `App` trait of `turn_life`.
 
 ## turn_life (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: what is around `session/prompt`; turns_log.ts, chat_gate.ts, health_watch.ts, turn_recovery.ts; the operator notes of interject_store.ts; the last-session file of engine_recovery.ts)
 

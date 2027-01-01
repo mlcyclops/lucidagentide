@@ -270,7 +270,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
     let mut whisper = None;
     // And so does the agent of the chat.
-    let mut _agent = None;
+    let mut agent = None;
     let mut settings = None;
     // And the log says what the TypeScript engine never got.
     let mut _unsent = None;
@@ -310,7 +310,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
-            _agent = Some(StopChat(Arc::clone(&chat)));
+            agent = Some(StopChat(Arc::clone(&chat)));
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
             let reports = reports_group(&group, &command.folder, &told, link, &calls);
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
@@ -348,6 +348,9 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let mut old = DataFolder::new(&folder, port, &nonce);
             if let Some(StopWhisper(voice)) = &whisper {
                 old = old.with_voice(Arc::clone(voice));
+            }
+            if let Some(StopChat(chat)) = &agent {
+                old = old.with_chat(Arc::clone(chat));
             }
             if let Some(settings) = &settings {
                 old = old.with_settings(Arc::clone(settings));

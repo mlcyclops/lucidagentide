@@ -95,8 +95,25 @@ impl Lists {
         Value::Array(out)
     }
 
+    /// Another engine had `session` open, and the composer showed `ui`. Full auto stands in the settings.
+    pub(super) fn goes_on(&mut self, session: &str, ui: &str) {
+        session.clone_into(&mut self.session);
+        let plan = ui == "plan";
+        let mode = if plan {
+            OmpMode::Plan
+        } else {
+            OmpMode::Default
+        };
+        mode.as_str().clone_into(&mut self.mode);
+        match ui {
+            "ask" => self.chosen = Chosen::Ask,
+            "creator" => self.chosen = Chosen::Creator,
+            _ => {}
+        }
+    }
+
     /// What the composer shows (`uiMode`).
-    fn ui(&self) -> &'static str {
+    pub(super) fn ui(&self) -> &'static str {
         if self.mode == OmpMode::Plan.as_str() {
             return "plan";
         }

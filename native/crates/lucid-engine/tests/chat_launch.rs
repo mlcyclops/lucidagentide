@@ -100,7 +100,7 @@ async fn helper(
             }
             "/internal/chat/ask" => {
                 let text = &body["asked"]["text"];
-                json!({ "text": text, "shown": text, "note": text })
+                json!({ "text": text, "shown": text, "note": text, "goal": body["asked"]["goal"] })
             }
             // The model the settings of the test ask for last; without one omp's own stands.
             "/internal/chat/startup-model" => json!({ "model": body["remembered"] }),
@@ -956,6 +956,36 @@ async fn a_command_runs_once_a_person_at_the_window_allowed_it() {
     let why = audit[1]["reason"].as_str().expect("a reason");
     assert!(why.starts_with("denied by you · "), "{why}");
     assert!(audit[1]["sessionId"].is_string(), "{audit:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dial_of_a_goal_decides_without_a_card() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let addr = front(&mut bench).await;
+    for tier in ["T0", "T4"] {
+        let mut asked = run();
+        asked["goal"] = json!({
+            "id": "g1", "own": true, "unattended": true, "fullAuto": false,
+            "dial": { "shell": tier }, "guestDial": {},
+        });
+        let mut window = Conn::open(addr).await;
+        window.send(post(addr, "/api/chat", TOKEN, &asked)).await;
+        to_the_end(&mut window).await;
+    }
+    let refused = json!({ "outcome": "cancelled" });
+    assert_eq!(bench.replies(), [refused, outcome("allow_once")]);
+    let audit = bench.calls("/internal/security/event", 1).await;
+    let of = |name: &str| audit[0][name].as_str();
+    assert_eq!(
+        [of("type"), of("why"), of("decision"), of("tool")],
+        ["loop_block", "risk-dial", "block", "npm"].map(Some),
+        "{audit:?}"
+    );
+
+    // The next message is no goal's: it asks.
+    let (mut window, card) = card(addr, "/api/chat", &run()).await;
+    assert!(choose(addr, &card, ONCE).await);
+    to_the_end(&mut window).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

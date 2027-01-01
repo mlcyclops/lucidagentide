@@ -136,7 +136,7 @@ import { probeRateLimits } from "./ratelimit_probe.ts";
 import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
 import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, NotTaken, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
-import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
+import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, type LastSession, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
 import { heldLaneAlive, heldSessionIn, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
@@ -1111,7 +1111,15 @@ const collabManager = new CollabManager({
       .catch(() => { /* non-fatal: the lane records its own error state */ });
   },
   onGuestFleetStop: (laneId) => { fleet.stop(laneId); },
-  onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
+  onGuestFleetAnswer: (laneId, askId, allow, scope, guest) => {
+    const answered = fleet.answer(laneId, askId, allow, scope);
+    if (answered.changed) return ASK_CHANGED;
+    if (answered.ok) {
+      const lane = fleet.owners().find((o) => o.id === laneId), by = `guest ${guest.name.slice(0, 48)}`;
+      emitSecurityEvent({ category: "approval", type: "lane_approval", decision: allow ? "allow" : "block", severity: "medium", tool: "fleet_agent", reason: `${by} answered a request of ${lane?.name ?? laneId}${allow && scope === "session" ? " for its session" : ""}`.slice(0, 200), sessionId: lane?.sessionId ?? undefined, identity: by });
+    }
+    return undefined;
+  },
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
   onGuestInterject: (target, text) => {
@@ -2069,7 +2077,27 @@ const checkouts: CheckoutRegistry = new CheckoutRegistry({
 });
 backend.onAuthoredPath = (path) => checkouts.recordWrite({ id: "master", name: "main composer" }, path, currentWorkspace());
 // P-WAIT.1: a write claim counts only while its holder's turn runs (the backstop behind endTurn).
-if (!owns("chat")) backend.elsewhere = new OutsideChat(publishOwnSessions);
+if (!owns("chat")) backend.elsewhere = new OutsideChat((now, before) => {
+  if (now.sessionId !== before.sessionId) publishOwnSessions();
+  const goal = backend.goalThere(undefined);
+  if (goal && now.guestGoal === goal.id) backend.guestSpoke();
+  if (!collabManager.active) return;
+  if (now.model !== before.model) collabManager.refreshOptions(); // P-COLLAB.14
+  // As at /api/chat: a turn that began while the session is shared goes to the guests, a goal's does not.
+  if (now.startedAt !== null && now.startedAt !== before.startedAt && !goal) void shareTurnThere();
+}, undefined, () => ({ url: `http://127.0.0.1:${ENGINE_PORT}`, token: TOKEN }));
+/** Shows the guests the turn the Rust chat runs. */
+async function shareTurnThere(): Promise<void> {
+  type Shared = Parameters<typeof collabManager.tapEvent>[0];
+  const tap = (event: unknown): void => { try { collabManager.tapEvent(event as Shared); } catch { /* non-fatal */ } };
+  try {
+    await backend.elsewhere?.watch((event) => {
+      tap(event);
+      // What the turn said before this engine saw it.
+      if (event.type === "turn-snapshot" && "snapshot" in event) { const { text } = event.snapshot as { text: string }; if (text) tap({ type: "token", text }); }
+    });
+  } catch (e) { console.error(`[collab] the guests lost sight of a turn: ${e instanceof Error ? e.message : String(e)}`); }
+}
 backend.writeClaims.isRunning = (id) => id === "master" ? backend.midTurn().busy : fleet.sessionsView().some((s) => s.id === id && s.running);
 backend.checkoutBriefing = () => checkouts.briefingFor("master", currentWorkspace());
 // P-PROGRESS.1: the estimate's history starts from the latency ledger's tail (every past chat turn's
@@ -2477,6 +2505,9 @@ async function promptWithAttachments(prompt: string, rawIds: unknown): Promise<{
   return r.ok ? { ok: true, text: withAttachmentBlock(prompt, r.text), block: r.text, textPaths: r.textPaths } : r;
 }
 
+/** Who wrote a message that came over the edit link of a shared session, or undefined for the user. */
+const guestName = (from: unknown): string | undefined => typeof from === "string" && from.trim() ? from.slice(0, 48) : undefined;
+
 /** What a message to the main chat is for the model, the windows and a turn that runs already, or why it goes nowhere.
  *  `model` is the one it would run on. The Rust engine asks for the same (/internal/chat/ask). */
 async function askOfChat({ text, share, attachments }: Record<string, unknown>, model: string): Promise<ChatAsk> {
@@ -2607,8 +2638,14 @@ setInterval(() => {
 // env and must not write another instance's resume file.
 const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Number(process.env.LUCID_IDENTITY_PORT) || (PUBLIC_PORT ?? PORT) : PUBLIC_PORT ?? PORT;
 const LAST_SESSION_FILE = lastSessionPath(IDENTITY_PORT);
-const PREVIOUS_SESSION = readLastSession(LAST_SESSION_FILE);
+const { handedOver, ...lastSession }: Partial<LastSession> = readLastSession(LAST_SESSION_FILE) ?? {};
+const PREVIOUS_SESSION = lastSession.sessionId === undefined ? null : lastSession as LastSession;
 backend.configureRecovery({ persistSession: (sessionId) => { writeLastSession(LAST_SESSION_FILE, { sessionId, cwd: currentWorkspace(), at: Date.now() }); } });
+// The Rust engine had the chat until now and ended its agent: the same conversation goes on here, once.
+if (PREVIOUS_SESSION && handedOver !== undefined && !backend.elsewhere) {
+  writeLastSession(LAST_SESSION_FILE, PREVIOUS_SESSION);
+  if (PREVIOUS_SESSION.cwd === currentWorkspace()) backend.takeOver(PREVIOUS_SESSION.sessionId, normalizeUiMode(handedOver, BUILD.creatorBuild));
+}
 /** Why omp must stay though Main does not use it. */
 function neededElsewhere(): string | null { return pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null; }
 if (HANDOFF?.ompIdleMs) backend.startLean({
@@ -3351,6 +3388,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
   securityEvent: emitSecurityEvent,
+  goalBlocked: (b) => backend.goalBlocked(b),
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,
@@ -3365,14 +3403,22 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     if (session !== recalledFor) { recalledFor = session; await refreshRecall(); } // as at /api/newSession
     return backend.preambleFor(session, creator);
   },
-  chatAsk: askOfChat,
+  chatAsk: async (asked, model) => {
+    const goal = backend.goalThere(asked.requestId) ?? undefined;
+    const text = String(asked.text ?? "");
+    if (goal?.own) return { text, shown: text, note: text, goal };
+    const answer = await askOfChat(asked, model);
+    if ("refused" in answer) return answer;
+    if (collabManager.active) { try { collabManager.tapUserTurn(answer.shown, guestName(asked.from)); } catch { /* non-fatal */ } }
+    return { ...answer, goal };
+  },
   chatStartupModel: (configOptions, remembered) => backend.startupModelFor(configOptions, remembered),
   chatEnded: (turn) => backend.turnEnded(turn),
   chatEvents: (session) => backend.outside.next(session),
   chatAnswer: (id, answer) => backend.outside.answer(id, answer),
   chatSync: (state, done) => { if (!backend.elsewhere) throw new Error("this engine runs the chat itself"); return backend.elsewhere.next(state, done); },
   sessionHeld: (id) => { const l = spokeHolding(id); return l && { laneId: l.laneId, name: l.name, status: l.status }; },
-  chatNeeded: neededElsewhere,
+  chatNeeded: () => neededElsewhere() ?? backend.loopRuns(),
   chatFolders: (given) => {
     if (process.platform !== "win32" || managedSandboxFoldersLocked(managedConfig().config)) return { rx: [], rw: [] };
     const plan = verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx: given.rx, grantRw: given.rw, skipped: [] });
@@ -3380,7 +3426,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   },
   chatFolderGranted: (path, mode, reason) => approveFolder({ path, mode, reason, at: new Date().toISOString() }),
   isUsageLimit: matchesUsageLimitText,
-  currentSession: () => backend.currentSessionId() ?? null,
+  currentSession: () => { const sessionId = backend.currentSessionId() ?? null; return { sessionId, stored: backend.hadPrompt() || !!sessionPathById(sessionId), ui: backend.uiMode() }; },
   cloneRepo: (url) => cloneRepo(url),
   liveSessions: () => ({
     appVersion: APP_VERSION,
@@ -7744,7 +7790,7 @@ return Bun.serve({
         backend.cancel();
         return json({ ok: true, data: { cancelled: true } });
       }
-      if (p === "/api/goal/cancel" && req.method === "POST") { backend.cancelGoal(); return json({ ok: true, data: { cancelled: true } }); } // P-GOAL.2: stop the loop
+      if (p === "/api/goal/cancel" && req.method === "POST") { if ((await readBody<{ wait?: unknown }>(req)).wait === true) await backend.stopGoalForSwitch(); else backend.cancelGoal(); return json({ ok: true, data: { cancelled: true } }); } // P-GOAL.2: stop the loop
       // P-IDE.2 (ADR-0029): set/clear the active BUNDLED skill. Its prompt is TRUSTED (app corpus), so
       // it's wrapped in `<active-skill>` and delivered as a user-turn preamble (persona/recall path) —
       // never the frozen prefix. Clearing passes {clear:true}.
@@ -8645,7 +8691,7 @@ return Bun.serve({
         // P-COLLAB.3 (ADR-0192): when a share is live, mirror this turn to view-only guests. The tap is a
         // best-effort passthrough — a collab failure must never break the local chat stream.
         // P-COLLAB.15: `from` (present for a guest-driven turn) attributes the broadcast; else the host authors it.
-        const turnFrom = typeof from === "string" && from.trim() ? String(from).slice(0, 48) : undefined;
+        const turnFrom = guestName(from);
         if (collabManager.active) { try { collabManager.tapUserTurn(prompt, turnFrom); } catch { /* non-fatal */ } }
         // P-REATTACH.1 + P-INTERJECT.1: a prompt that arrives while the master turn is RUNNING is an
         // INTERJECTION, not a superseding turn. The old path called backend.prompt() unconditionally,

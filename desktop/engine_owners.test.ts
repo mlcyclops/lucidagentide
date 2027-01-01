@@ -537,11 +537,11 @@ describe("internal calls", () => {
   test("an engine without the chat says of it what the other one says, and has that start it again", async () => {
     const e = await boot(newHome(), { owners: without("chat") });
     const call = (path: string, body?: unknown): Promise<Reply> => ask(e, "POST", path, { [INTERNAL_HEADER]: e.internal }, body);
-    const state = { sessionId: "rust-1", startedAt: 5, task: "fix it", model: "p/m" };
+    const state = { sessionId: "rust-1", startedAt: 5, task: "fix it", model: "p/m", fullAuto: false, guestGoal: null };
     for (const bad of [{ state }, { state: {}, done: [] }, { state, done: [{ n: 1 }] }]) expect((await call(CHAT_SYNC, bad)).status).toBe(400);
     const open = call(CHAT_SYNC, { state, done: [] });
     await Bun.sleep(100);
-    expect((await call(CURRENT_SESSION)).json.data).toEqual({ sessionId: "rust-1" });
+    expect((await call(CURRENT_SESSION)).json.data).toEqual({ sessionId: "rust-1", stored: false, ui: "agent" });
     expect((await call(HISTORY_LIVE)).json.data).toMatchObject({ sessionId: "rust-1", busy: true });
     expect((await call(BUSY)).json.data).toEqual({ busy: "a turn is running" });
     expect((await ui(e, "GET", "/api/processes")).json.data.processes).toContainEqual(expect.objectContaining({ id: "master-turn", startedAt: 5, detail: "p/m" }));
@@ -550,7 +550,7 @@ describe("internal calls", () => {
     expect(wanted).toEqual({ from: expect.any(String), wants: [{ n: 1, kind: "restart" }] });
     void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [{ n: 1, ok: true }] }).catch(() => {});
     await Bun.sleep(100);
-    expect((await call(CURRENT_SESSION)).json.data).toEqual({ sessionId: null });
+    expect((await call(CURRENT_SESSION)).json.data).toMatchObject({ sessionId: null });
   }, 120_000);
 
   test("each one needs its own token, does its work and takes no other method", async () => {
@@ -578,7 +578,7 @@ describe("internal calls", () => {
     const agents = (): { env: Record<string, string> }[] => readdirSync(h.root).filter((f) => f.startsWith("child-")).map((f) => JSON.parse(readFileSync(join(h.root, f), "utf8")) as { env: Record<string, string> }).filter((c) => c.env.LUCID_INTERJECT_TARGET);
     const chat = async (): Promise<void> => { expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"'); };
 
-    expect((await call(CURRENT_SESSION)).json).toEqual({ ok: true, data: { sessionId: null } });
+    expect((await call(CURRENT_SESSION)).json).toEqual({ ok: true, data: { sessionId: null, stored: false, ui: "agent" } });
     expect((await call(BUSY)).json).toEqual({ ok: true, data: { busy: null } });
     await chat();
     const session = (await call(CURRENT_SESSION)).json.data.sessionId as string;
@@ -673,6 +673,10 @@ describe("internal calls", () => {
     if (process.platform !== "win32") expect((await call(CHAT_FOLDERS, { rx: ["C:\\a"], rw: [] })).json.data).toEqual({ rx: [], rw: [] });
     for (const bad of [{}, { path: "", mode: "rx", reason: "" }, { path: "C:\\a", mode: "all", reason: "" }, { path: "C:\\a", mode: "rw" }]) expect((await call(CHAT_FOLDER_GRANTED, bad)).status).toBe(400);
 
+    // A call a goal's rules stopped, which its report and the audit get.
+    const stopped = { type: "loop_block", why: "risk-dial", decision: "block", tool: "npm", tier: "T3", severity: "high", reason: "over the goal's dial" };
+    for (const bad of [{ ...stopped, why: "x" }, { ...stopped, decision: "allow" }, { ...stopped, tier: undefined }]) expect((await call(SECURITY_EVENT, bad)).status).toBe(400);
+    expect((await call(SECURITY_EVENT, stopped)).json).toEqual({ ok: true, data: null });
     // A turn of its chat: what stands before the text, and what is kept of it.
     for (const bad of [{}, { session: "", creator: true }, { session: "s" }]) expect((await call(CHAT_PREAMBLE, bad)).status).toBe(400);
     at(join(h.ws, "DESIGN.md"), "Buttons are square.");

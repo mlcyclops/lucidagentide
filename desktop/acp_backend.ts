@@ -85,7 +85,7 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 // rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import type { EndedTurn } from "./internal_routes.ts";
-import type { OutsideChat } from "./outside_chat.ts";
+import type { GoalBlock, GoalThere, OutsideChat } from "./outside_chat.ts";
 import { OutsideTurn } from "./outside_turn.ts";
 import { turnError } from "./provider_error.ts";
 import { sessionFilePath } from "./sessions.ts";
@@ -874,7 +874,7 @@ class Backend {
   private openWorkHeard: (() => void) | null = null;
   /** The process and session the last prompt went to: a later prompt in the same session on another process tells the
    *  agent that what the old one held is gone. */
-  private promptedIn: { acp: ACPClient; session: string } | null = null;
+  private promptedIn: { acp: ACPClient | null; session: string } | null = null;
   private restartWhy = "";
   /** The conversation could not be opened again; the next prompt's stream says so once. */
   private lostNote = "";
@@ -956,6 +956,9 @@ class Backend {
     for (const said of this.openWork.values()) if (said.openAt >= asked - wait) return said.open;
     return null;
   }
+
+  /** Whether the open session had a prompt in this run, so that omp wrote it down. */
+  hadPrompt(): boolean { return !!this.sessionId && this.promptedIn?.session === this.sessionId; }
 
   /** The line for the agent, when the process that got the last prompt of this session is not the one that runs. */
   private restartedLine(): string {
@@ -1082,7 +1085,8 @@ class Backend {
    *  (Share, `guestFullAuto`): the turn asks as Agent does. */
   private guestSpeaks = false;
   get fullAuto(): boolean {
-    return (this.autoOwnsMain ? this.scheduleFullAuto : this.fullAutoOn) && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan";
+    const chosen = this.elsewhere ? this.elsewhere.state.fullAuto : this.fullAutoOn;
+    return (this.autoOwnsMain ? this.scheduleFullAuto : chosen) && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan";
   }
   /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
   guestSpoke(): void {
@@ -1095,6 +1099,21 @@ class Backend {
     const max = managedPolicyNow().config?.security?.loop?.maxAutoTier;
     return Object.fromEntries(DIAL_TYPES.map((row) => [row, clampDialRow(set[row] ?? DIAL_DEFAULT[row], max)]));
   }
+  /** The round of a goal that the Rust chat runs now, by its request id. */
+  private goalRound: string | null = null;
+  /** Names the running goal, so that the Rust chat counts its calls over all rounds. */
+  private goalId = "";
+  /** What the turn of a running goal goes by while the Rust engine has the chat, or null. */
+  goalThere(requestId: unknown): GoalThere | null {
+    if (!this.goalActive || !this.loopDial) return null;
+    return { id: this.goalId, own: requestId !== undefined && requestId === this.goalRound, unattended: this.unattended, fullAuto: this.fullAuto, dial: this.loopDial, guestDial: loadSettings().guestFullAuto === false && this.fullAuto ? this.dialFrom({}) : this.loopDial };
+  }
+  /** The Rust chat kept a goal's call from running. */
+  goalBlocked({ why, ...event }: GoalBlock): void {
+    if (this.goalActive) this.loopBlocks.push({ iter: this.loopIter, tool: event.tool.slice(0, 40), tier: event.tier, reason: why });
+    if (why !== "call-budget") emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", ...event });
+  }
+
   /** dev.ts: the choice of the last run. */
   restoreFullAuto(on: boolean): void { this.fullAutoOn = on; }
   // CREATOR-0: true only after setUiMode("creator") in a Creator build. It selects the Creator workspace
@@ -1389,7 +1408,7 @@ class Backend {
     const tier = ROW_TIER[row];
     if (loopVerdict(this.loopDial[row], tier) === "auto") return false;
     this.loopBlocks.push({ iter: this.loopIter, tool: tool.slice(0, 40), tier, reason: "risk-dial" });
-    emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: tier === "T3" ? "high" : "medium", tool: tool.slice(0, 40), tier, reason: `the /goal dial for ${row} is at ${this.loopDial[row] ?? "T0"}`, sessionId: this.sessionId ?? undefined });
+    emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: tier === "T3" ? "high" : "medium", tool: tool.slice(0, 40), tier, reason: `the /goal dial for ${row} is at ${this.loopDial[row] ?? "T0"}`, sessionId: this.currentSessionId() ?? undefined });
     return true;
   }
 
@@ -2224,7 +2243,7 @@ class Backend {
     // moment to say no, in Ask mode too.
     const row = dialRow(tool, "", input);
     if (mine && !isRuled(tool, input) && (row === "edit" || row === "delete" || row === "subagent")) {
-      return !fromChat && this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
+      return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
     if (fromChat) return this.outside.decide({ tool, input }, signal);
     const ask = mine ? this.acp?.onRequest : undefined;
@@ -2377,6 +2396,12 @@ class Backend {
   /** The session that is open in the omp of this engine. */
   heldSession(): string | null { return this.sessionId; }
 
+  /** What works in Main's session beyond a single turn, or null. */
+  loopRuns(): string | null {
+    if (this.goalActive) return "a goal loop is running";
+    return this.autoRunning && this.autoOwnsMain ? "an automation is running" : null;
+  }
+
   /** P-SWITCH.1 (ADR-0403): why loading another session into Main, or starting a new one, would stop
    *  work right now, or null when nothing would be lost. loadSession/newSession run clearTurnRecovery,
    *  which cancels a live turn (ADR-0385, and correctly so), so the HTTP routes ask this first and refuse
@@ -2384,8 +2409,8 @@ class Backend {
    *  because it is the bigger thing the user would lose. Only an automation that OWNS Main blocks: an
    *  agent-kind run lives in startAgentRun's own child, so a switch stops nothing of it (#460 case 2). */
   switchBlocker(): string | null {
-    if (this.goalActive) return "a goal loop is running";
-    if (this.autoRunning && this.autoOwnsMain) return "an automation is running";
+    const loop = this.loopRuns();
+    if (loop) return loop;
     if (this.askActive || this.recoveryTurn?.running || this.elsewhere?.state.startedAt != null) return "a turn is running";
     return null;
   }
@@ -2557,6 +2582,19 @@ class Backend {
     this.aiLoc.clear(); // P-STALL.2: a respawn orphans any tracked calls
   }
 
+  /** dev.ts, at the start: the Rust engine had the chat and ended its agent. The session it had opens here at the next
+   *  need, as after an idle stop, in the mode the composer shows. Full auto is restored from the settings. */
+  takeOver(id: string, uiMode: UiMode): void {
+    const mode = normalizeUiMode(uiMode, BUILD_INFO.creatorBuild), posture = uiModePosture(mode);
+    this.creatorModeActive = mode === "creator";
+    this.permissionMode = posture.permissionMode;
+    this.sessionId = id;
+    this.currentModeId = posture.ompMode;
+    this.asleep = { id, mode: posture.ompMode, selected: {} };
+    this.promptedIn = { acp: null, session: id };
+    this.restartWhy = "because another part of LUCID runs the chat now";
+  }
+
   /** Restart for a change the conversation outlives (another account's key): the next process opens the same
    *  session again, as after an idle stop, so the agent keeps what was said. While that session is not open again
    *  yet, `asleep` is what it had; the fields here are of no session then. A copy: a wake() that still runs ends with
@@ -2623,12 +2661,21 @@ class Backend {
     recordLatency({ model: t.model, sessionId: t.session || undefined, tSent: startedAt, tFirstToken: firstMs === undefined ? null : startedAt + firstMs, tEnd: startedAt + tookMs, ok, tokensIn, costUsd });
   }
 
+  /** One round of a goal in the chat of the Rust engine, as one more message there. */
+  private async promptThere(chat: OutsideChat, text: string, onEvent: (e: ChatEvent) => void): Promise<void> {
+    if (await chat.running()) throw new Error(TURN_ALREADY_RUNNING);
+    const round = crypto.randomUUID();
+    this.goalRound = round;
+    try { await chat.prompt(text, round, (e) => onEvent(e as ChatEvent)); } finally { this.goalRound = null; }
+  }
+
   /** Run one turn, streaming events to onEvent; resolves after `done`. Captures the
    *  assistant reply so the personalization distiller can learn from the turn (P9.2).
    *  P-STALL.2 (ADR-0263): the turn waits as long as the work takes - no time cutoff. Stop ends it, and
    *  a dead omp child rejects the in-flight request (ACPClient drains pending on exit). */
   async prompt(text: string, onEventRaw: (e: ChatEvent) => void, images?: { data: string; mimeType: string }[], options?: { signal?: AbortSignal; prompt?: string; requestId?: string; guest?: boolean }): Promise<void> {
     if (this.recoveryTurn?.running || this.listener) throw new Error(TURN_ALREADY_RUNNING);
+    if (this.elsewhere) return await this.promptThere(this.elsewhere, text, onEventRaw); // the round of a goal
     if (options?.guest) this.guestSpoke();
     const startedAt = Date.now();
     const turn = new LiveTurn<ChatEvent>(options?.prompt ?? text, this.sessionId, () => pendingSnapshot(this.openCalls, Date.now()), options?.requestId);
@@ -2920,6 +2967,7 @@ class Backend {
     const prevMode = this.permissionMode;
     this.permissionMode = "auto"; // unattended: auto-approve tool calls (the gate still scans every one)
     this.goalActive = true; this.goalCancelled = false;
+    this.goalId = crypto.randomUUID();
     let settleGoal: () => void = () => {};
     this.goalSettled = new Promise<void>((r) => { settleGoal = r; });
     // P-GOAL.13 (ADR-0067): the loop's exec policy is the per-command-type DIAL, clamped by the managed
@@ -3153,7 +3201,7 @@ class Backend {
     let matured: PreflightSpec = spec;
     let maturedGoal = "";
     try {
-      const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModel() }).value;
+      const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModelName() }).value;
       const out = await this.complete(preflightSystemPrompt(), preflightUserPrompt(spec, summarizePriorRuns(relevant)), { idleMs: 90_000, model });
       const fields = parsePreflightJson(out);
       matured = mergeMatured(spec, fields);
@@ -3178,7 +3226,7 @@ class Backend {
 
   /** One scheduler tick: never overlap a live chat turn or another loop; run at most one due automation. */
   private async tickAutomations(): Promise<void> {
-    if (this.askActive || this.goalActive || this.autoRunning || this.pendingPerms > 0) return; // never preempt the user
+    if (this.askActive || this.goalActive || this.autoRunning || this.pendingPerms > 0 || this.elsewhere?.state.startedAt != null) return; // never preempt the user
     const due = nextDueAutomation(currentWorkspace(), Date.now());
     if (!due) return;
     await this.runAutomation(due.id).catch(() => {}); // a background run must never crash the timer
@@ -3188,7 +3236,7 @@ class Backend {
    *  the store so the UI can show last-run status. Background runs stream nowhere — the durable goal
    *  memory file (written by runGoal) is the audit trail. */
   async runAutomation(id: string, onEvent?: (e: ChatEvent) => void): Promise<{ ran: boolean; result?: string }> {
-    if (this.autoRunning || this.goalActive || this.askActive) return { ran: false };
+    if (this.autoRunning || this.goalActive || this.askActive || await this.elsewhere?.running()) return { ran: false };
     const ws = currentWorkspace();
     const a: Automation | undefined = listAutomations(ws).find((x) => x.id === id);
     if (!a) return { ran: false };
@@ -3377,7 +3425,7 @@ class Backend {
    *  P-GOAL.6: runs on the resolved CHECKER model (the user's choice, else a cheap/capable recommendation,
    *  else the maker's model) — a distinct, cheaper judge that costs less to run every iteration. */
   private async checkGoal(a: { goal: string; condition: string; command: string; lastWork: string; criteria?: string }): Promise<{ done: boolean; reason: string }> {
-    const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModel() }).value;
+    const model = resolveCheckerModel({ chosen: checkerModel(), models: this.accessibleModels(), current: this.activeModelName() }).value;
     // P-GOAL.12 (ADR-0057): give the small checker the matured SUCCESS CRITERIA from the Pre-Flight design,
     // and have it report back against EACH — appropriate context for a deterministic grade, not a bare check.
     const criteriaBlock = a.criteria ? `\n\nGrade against these success criteria (report which are met / unmet):\n${a.criteria.slice(0, 1500)}` : "";
@@ -3407,6 +3455,7 @@ class Backend {
     // A user Stop that reaches a running /goal loop through the plain chat cancel (the composer's turn view
     // routes Stop there) must end the LOOP, not just this iteration, or the next iteration starts at once.
     if (!opts?.forRecover && this.goalActive) this.goalCancelled = true;
+    if (this.goalRound) void this.elsewhere?.cancel(this.goalRound).catch(() => {}); // a front door that is gone took the turn along
     if (this.unsent) this.unsent.stopped = true;
     try { if (this.acp && this.sessionId) this.acp.notify("session/cancel", { sessionId: this.sessionId }); } catch { /* best-effort */ }
   }

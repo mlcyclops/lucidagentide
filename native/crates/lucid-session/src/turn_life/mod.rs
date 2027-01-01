@@ -895,6 +895,7 @@ impl Inner {
                 session: session.to_owned(),
                 cwd: self.app.folder().to_string_lossy().into_owned(),
                 at: epoch_ms(),
+                handed_over: None,
             },
         );
         self.app.session_opened(omp.client(), session, reply, how);
@@ -1310,6 +1311,35 @@ impl Chat {
         } else {
             Err("The chat session could not be resumed. The next message starts a new one.".into())
         }
+    }
+
+    /// Go on at the next need with `session`, which another program had open until now and has let go.
+    pub fn take_over(&self, session: &str) {
+        if !is_session_id(session) {
+            return;
+        }
+        {
+            let mut state = locked(&self.inner.state);
+            state.session = Some(session.to_owned());
+            // As after an idle time: a start that fails loses nothing.
+            state.rested = Some(session.to_owned());
+            state.why = "because another part of LUCID runs the chat now";
+            // No omp of this program has this number.
+            state.prompted = Some(Prompted {
+                omp: 0,
+                session: session.to_owned(),
+            });
+        }
+        self.inner.app.changed();
+    }
+
+    /// As [`shut_down`](Self::shut_down), and the session for another program to go on with. None when there is none omp
+    /// could open again, or omp may still run.
+    pub fn hand_over(&self) -> Option<String> {
+        let gone = self.shut_down();
+        let mut state = locked(&self.inner.state);
+        state.forget_fresh();
+        state.session.clone().filter(|_| gone)
     }
 
     /// Stop the turn, end omp, and start neither again. True once omp's end is confirmed.

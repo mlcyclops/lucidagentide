@@ -5,7 +5,7 @@
 //! and its models, modes and commands.
 
 use std::fmt;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
@@ -13,9 +13,11 @@ use lucid_session::turn_life::{Ask, Chat, Clocks, Files, MASTER, Note, NoteRefus
 use lucid_session::util::js_trim;
 use serde_json::{Map, Value, json};
 
+use super::beside::locked;
 use super::config::{Fresh, NotMade};
 use super::host::Host;
 use super::idle::REPORT_MAX;
+use super::ownership::Whose;
 use super::stream::Lines;
 use crate::internal::ChatAsk;
 use crate::local::Asker;
@@ -115,16 +117,29 @@ impl Answer {
 /// The notes of the other agents for the chat, which the TypeScript engine has.
 const NOTES_THERE: &str = "/api/interject/pending?target=master";
 
+/// How long the end of a goal is waited for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Until {
+    /// It knows.
+    Told,
+    /// Nothing of it works any more, as far as the wait for an answer is enough.
+    Over,
+}
+
 /// The group's state.
 pub struct ChatGroup {
     pub(super) host: Host,
     /// Reads and writes nothing before the first request: until then another engine may have the chat.
-    pub(super) chat: LazyLock<Chat, Box<dyn FnOnce() -> Chat + Send>>,
+    pub(super) open: Mutex<Option<Chat>>,
+    clocks: Clocks,
+    pub(super) files: Files,
+    /// Whose the chat is, as the engine was told that started last.
+    pub(super) whose: Mutex<Whose>,
     ui_token: String,
     /// For the lanes, which are that engine's.
     pub(super) asker: Asker,
     /// The session of the run before this one.
-    pub(super) previous: Arc<OnceLock<Value>>,
+    pub(super) previous: Mutex<Value>,
 }
 
 impl fmt::Debug for ChatGroup {
@@ -136,22 +151,35 @@ impl fmt::Debug for ChatGroup {
 impl ChatGroup {
     /// The chat of this engine. Nothing runs yet.
     pub fn new(host: Host, clocks: Clocks, files: Files, ui_token: String) -> Self {
-        let app = host.clone();
-        let previous = Arc::new(OnceLock::new());
         Self {
             host,
-            previous: Arc::clone(&previous),
-            chat: LazyLock::new(Box::new(move || {
-                app.restore();
-                let _ = previous.set(super::recovery::previous(&files.last_session));
-                let judge = Arc::new(app.rules());
-                let chat = Chat::new(Box::new(app.clone()), judge, clocks, files);
-                app.link(&chat);
-                chat
-            })),
+            open: Mutex::default(),
+            clocks,
+            files,
+            whose: Mutex::default(),
+            previous: Mutex::default(),
             ui_token,
             asker: Asker::default(),
         }
+    }
+
+    /// The chat, which begins with the first use.
+    pub(super) fn chat(&self) -> Chat {
+        locked(&self.open)
+            .get_or_insert_with(|| self.begin())
+            .clone()
+    }
+
+    /// Nothing runs in it yet.
+    pub(super) fn begin(&self) -> Chat {
+        let host = &self.host;
+        host.restore();
+        *locked(&self.previous) = super::recovery::previous(&self.files.last_session);
+        let judge = Arc::new(host.rules());
+        let app = Box::new(host.clone());
+        let chat = Chat::new(app, judge, self.clocks, self.files.clone());
+        host.link(&chat);
+        chat
     }
 
     /// What a request of the group asks; `None` for one the group does not have.
@@ -219,7 +247,8 @@ impl ChatGroup {
     /// Ends the turn and the agent with everything it started. Blocks.
     pub fn shut_down(&self) {
         self.host.unlink();
-        if let Some(chat) = LazyLock::get(&self.chat)
+        let chat = locked(&self.open).clone();
+        if let Some(chat) = chat
             && !chat.shut_down()
         {
             log(format_args!("chat: the agent may still run"));
@@ -228,8 +257,8 @@ impl ChatGroup {
 
     /// The answer to `plan`, with the request's `body`. Blocks, but not for a turn.
     pub(crate) fn answer(&self, plan: Plan, body: &[u8]) -> Answer {
-        // LazyLock first: it reads what was known and chosen before.
-        let chat = &*self.chat;
+        // First: it reads what was known and chosen before.
+        let chat = &self.chat();
         match plan {
             Plan::Status => return self.status(),
             Plan::Config(fresh) => return Answer::json(&self.host.config(chat, fresh)),
@@ -300,7 +329,7 @@ impl ChatGroup {
     }
 
     fn status(&self) -> Answer {
-        let turn = self.chat.status(None, None).map(|s| {
+        let turn = self.chat().status(None, None).map(|s| {
             json!({
                 "turnId": s.turn_id, "sessionId": s.session_id, "startedAt": s.started_at,
                 "running": s.running,
@@ -321,14 +350,30 @@ impl ChatGroup {
             .is_some_and(|name| !name.trim().is_empty());
         // Its files, its account and the note on who watches are the TypeScript engine's.
         let ask = match self.host.ask(&body) {
-            Ok(ChatAsk::Ready { text, shown, note }) => Ask {
+            Ok(ChatAsk::Ready {
                 text,
-                shown: Some(shown),
-                note: Some(note),
-                blocks,
-                request_id,
-                guest,
-            },
+                shown,
+                note,
+                goal,
+            }) => {
+                // A note for a turn that runs goes by what that turn began with.
+                if !self
+                    .chat()
+                    .status(None, None)
+                    .is_some_and(|turn| turn.running)
+                {
+                    let goal = goal.map(|goal| *goal);
+                    self.host.approvals.sends(request_id.as_deref(), goal);
+                }
+                Ask {
+                    text,
+                    shown: Some(shown),
+                    note: Some(note),
+                    blocks,
+                    request_id,
+                    guest,
+                }
+            }
             Ok(ChatAsk::Refused { refused }) => return Answer::not_started(&refused),
             Err(e) => {
                 log(format_args!("chat: a message was not taken: {e}"));
@@ -336,7 +381,7 @@ impl ChatGroup {
             }
         };
         let asked = ask.text.clone();
-        let sent = self.chat.send(ask);
+        let sent = self.chat().send(ask);
         if let Sent::Started(_) = sent {
             self.host.works_on(&asked);
         }
@@ -361,7 +406,7 @@ impl ChatGroup {
             Ok(named) => named,
             Err(refused) => return refused,
         };
-        match self.chat.attach(turn, request) {
+        match self.chat().attach(turn, request) {
             Some(window) => Answer::watch(window, &[]),
             None => Answer::refused(
                 StatusCode::CONFLICT,
@@ -376,14 +421,26 @@ impl ChatGroup {
             Err(refused) => return refused,
         };
         let one = turn.is_some() || request.is_some();
-        if one && self.chat.status(turn, request).is_none() {
+        if one && self.chat().status(turn, request).is_none() {
             return Answer::refused(
                 StatusCode::CONFLICT,
                 "The requested chat turn is no longer available. A different turn will not be canceled.",
             );
         }
-        self.chat.stop(turn, request);
+        // Whoever stops a round means the goal. What stops it there comes back here with the id of the round.
+        if self.host.approvals.others_goal(request) {
+            self.stop_goal(Until::Told);
+        }
+        self.chat().stop(turn, request);
         Answer::json(&json!({ "ok": true, "data": { "cancelled": true } }))
+    }
+
+    /// Ends the goal that runs in the chat, if one does.
+    pub(super) fn stop_goal(&self, until: Until) {
+        let body = json!({ "wait": until == Until::Over }).to_string();
+        if self.asker.post("/api/goal/cancel", body.into()).is_none() {
+            log(format_args!("chat: nobody said whether a goal was stopped"));
+        }
     }
 
     /// A note for the agent of the chat, or of a lane.
@@ -404,9 +461,9 @@ impl ChatGroup {
         };
         // The user's own push is for a turn that runs. Another one waits for the next.
         let taken = if is("live") {
-            self.chat.note(note)
+            self.chat().note(note)
         } else {
-            self.chat.notes().add(MASTER, note)
+            self.chat().notes().add(MASTER, note)
         };
         Answer::json(&match taken {
             Ok(pending) => json!({ "ok": true, "data": { "pending": pending } }),
@@ -436,13 +493,13 @@ impl ChatGroup {
             .then(|| serde_json::from_slice(body).ok())
             .flatten();
         let work = self.host.launcher.open_work();
-        let noted = report.is_some_and(|r| work.note(&r, self.chat.session().as_deref()));
+        let noted = report.is_some_and(|r| work.note(&r, self.chat().session().as_deref()));
         Answer::json(&json!({ "ok": true, "data": { "noted": noted } }))
     }
 
     /// The notes for the agent, which reads them after a tool.
     fn take_notes(&self) -> Answer {
-        let notes = self.chat.hand_over_notes();
+        let notes = self.chat().hand_over_notes();
         // Those of other agents are there. The user's come without them.
         let there = self.asker.get(NOTES_THERE);
         let there = there.filter(|(status, _)| *status == StatusCode::OK);
@@ -460,8 +517,8 @@ impl ChatGroup {
     fn permission(&self, body: &Map<String, Value>) -> Answer {
         let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
         let resolved = match body.get("optionId") {
-            None | Some(Value::Null) => self.chat.answer(id, None),
-            Some(Value::String(choice)) => self.chat.answer(id, Some(choice)),
+            None | Some(Value::Null) => self.chat().answer(id, None),
+            Some(Value::String(choice)) => self.chat().answer(id, Some(choice)),
             Some(_) => false,
         };
         Answer::json(&json!({ "ok": true, "data": { "resolved": resolved } }))

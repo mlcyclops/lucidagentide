@@ -526,6 +526,7 @@ async fn run(
                 return Ended::Stopped;
             }
             change = &mut due => {
+                last_words(old, lifeline.as_mut(), &mut child).await;
                 // Without one the engine cannot say whether it is busy: what waits for it ends with it.
                 *hold = hold.take().or(change);
                 state.send_replace(EngineState::Down(SWITCHING.to_owned()));
@@ -585,6 +586,25 @@ async fn run(
         drop(lifeline);
         end(child).await;
         return ended(reason, !proving);
+    }
+}
+
+/// What the program asks of an engine that is about to end for others. It is asked meanwhile whether it runs, as every
+/// request does.
+async fn last_words(old: &mut impl OldEngine, line: Option<&mut Lifeline>, child: &mut Child) {
+    // One that never came up knows nothing.
+    let Some(line) = line else {
+        return;
+    };
+    let ending = old.ending();
+    tokio::pin!(ending);
+    loop {
+        tokio::select! {
+            () = &mut ending => return,
+            Some(yes) = line.asked() => if runs(child) {
+                let _ = yes.send(());
+            },
+        }
     }
 }
 

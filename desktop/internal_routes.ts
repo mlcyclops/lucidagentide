@@ -12,7 +12,7 @@ import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts";
 import { slashCommandCreateDraft } from "../harness/commands/handoff.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
-import { chatStateOf, type ChatState, type Wanted } from "./outside_chat.ts";
+import { chatStateOf, type ChatState, type GoalBlock, type GoalThere, type Wanted } from "./outside_chat.ts";
 import type { WebAnswer } from "./web_read_policy.ts";
 
 export const INTERNAL_HEADER = "x-lucid-internal";
@@ -61,18 +61,22 @@ export interface EndedTurn {
 }
 /** A message of the window, ready for the agent: its text for the model, for the windows, and as a note to a turn that
  *  runs already. Or why it goes nowhere. */
-export type ChatAsk = { refused: string } | { text: string; shown: string; note: string };
+export type ChatAsk = { refused: string } | { text: string; shown: string; note: string; goal?: GoalThere };
 export interface InternalCalls {
   token: string;
   restartAgent(): void;
   /** Read the stored keys again: new ones are set, ones that are gone are removed. */
   reloadCredentials(): void;
   recordBlock(b: InternalBlock): { id: string };
-  currentSession(): string | null;
+  /** The session of the chat, whether omp wrote it down (only then another omp can open it), and the mode of the
+   *  composer. */
+  currentSession(): { sessionId: string | null; stored: boolean; ui: string };
   /** What would be cut off if this engine ended now, for the log, or null. */
   busy(): string | null;
   cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   securityEvent(e: SecurityEventInput): void;
+  /** The rules of a goal kept a call from running. */
+  goalBlocked(b: GoalBlock): void;
   commandEvent(event: "command_created" | "command_rejected", fields: Record<string, unknown>): void;
   /** The skills omp would load for the workspace, or none when that cannot be found out. */
   discoverSkills(workspace: string): Promise<InternalSkill[]>;
@@ -130,6 +134,14 @@ function decisionOf({ decision, severity, tool, tier, reason, sessionId }: Recor
   if (!isReason(tool) || !isReason(reason) || (sessionId !== undefined && typeof sessionId !== "string")) return null;
   if (tier !== undefined && (typeof tier !== "string" || !/^T[0-4]$/.test(tier))) return null;
   return { category: DECISIONS[type], type, decision, severity, tool, reason, tier, sessionId };
+}
+
+const GOAL_RULES: readonly unknown[] = ["managed-deny", "catastrophic", "risk-dial", "call-budget"] satisfies GoalBlock["why"][];
+
+/** A call that the rules of a goal kept from running, or null. */
+function goalBlockOf({ why, ...b }: Record<string, unknown>): GoalBlock | null {
+  const event = b.decision === "block" && typeof b.tier === "string" && GOAL_RULES.includes(why) ? decisionOf(b, "exec_decision") : null;
+  return event && { why: why as GoalBlock["why"], tool: event.tool ?? "", tier: event.tier as GoalBlock["tier"], severity: event.severity, reason: event.reason ?? "", sessionId: event.sessionId };
 }
 
 /** What a report's reach-out to the network or a decision about a call is audited as, or null. Nothing else can be put
@@ -223,10 +235,10 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case AGENT_RESTART: run = () => { calls.restartAgent(); return done(); }; break;
     case CREDENTIALS_RELOAD: run = () => { calls.reloadCredentials(); return done(); }; break;
     case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;
-    case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;
+    case CURRENT_SESSION: run = () => done(calls.currentSession()); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body) ?? commitOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case AGENT_PREPARE: run = (body) => prepare(calls, body); break;

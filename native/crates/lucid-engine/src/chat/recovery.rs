@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 
 use super::beside::{locked, tail};
 use super::host::Host;
-use super::routes::{Answer, ChatGroup};
+use super::routes::{Answer, ChatGroup, Until};
 use crate::local::number;
 use crate::log::log;
 
@@ -186,12 +186,28 @@ fn string(value: Option<&Value>) -> String {
     }
 }
 
+/// What a chat with a turn is busy with.
+const A_TURN: &str = "a turn is running";
+
 impl ChatGroup {
     /// What another session, or a new one, would stop.
-    fn busy(&self) -> Option<&'static str> {
-        let turn = self.chat.status(None, None);
+    fn busy(&self) -> Option<String> {
+        // The TypeScript engine has the goals and automations. They outrank the turn they run.
+        let there = self.data_there("/api/session/busy")["busy"].take();
+        if let Some(why) = there.as_str().filter(|why| *why != A_TURN) {
+            return Some(why.to_owned());
+        }
+        let turn = self.chat().status(None, None);
         turn.is_some_and(|turn| turn.running)
-            .then_some("a turn is running")
+            .then(|| A_TURN.to_owned())
+    }
+
+    /// Before the session changes: nothing of a goal may go on in the next one.
+    fn end_goal(&self) {
+        let there = self.data_there("/api/session/busy")["busy"].take();
+        if there.as_str().is_some_and(|why| why != A_TURN) {
+            self.stop_goal(Until::Over);
+        }
     }
 
     /// The 409 while the chat works, unless the user chose to stop it.
@@ -201,7 +217,7 @@ impl ChatGroup {
         }
         let busy = self.busy()?;
         let error = format!("Main is busy ({busy}). Send force: true to stop it and switch.");
-        let session = self.chat.session();
+        let session = self.chat().session();
         let body = json!({ "ok": false, "busy": busy, "sessionId": session, "error": error });
         Some(Answer::Status(StatusCode::CONFLICT, body.to_string()))
     }
@@ -212,15 +228,16 @@ impl ChatGroup {
     }
 
     pub(super) fn session_busy(&self) -> Answer {
-        data(&json!({ "busy": self.busy(), "sessionId": self.chat.session() }))
+        data(&json!({ "busy": self.busy(), "sessionId": self.chat().session() }))
     }
 
     pub(super) fn new_session(&self, body: &Map<String, Value>) -> Answer {
         if let Some(refused) = self.refused(body) {
             return refused;
         }
-        self.chat.new_session();
-        match self.chat.in_session(|_, _| ()) {
+        self.end_goal();
+        self.chat().new_session();
+        match self.chat().in_session(|_, _| ()) {
             Ok(()) => Answer::json(&json!({ "ok": true })),
             Err(why) => Self::broken(why),
         }
@@ -258,7 +275,8 @@ impl ChatGroup {
             let why = back["error"].as_str().unwrap_or("unknown error");
             return refuse(&format!("Could not restore the archived session: {why}"));
         }
-        match self.chat.load(&id) {
+        self.end_goal();
+        match self.chat().load(&id) {
             Ok(()) => Answer::json(&json!({ "ok": true })),
             Err(why) => {
                 log(format_args!("chat: a session was not opened: {why}"));
@@ -269,10 +287,10 @@ impl ChatGroup {
 
     pub(super) fn needed(&self, body: &Map<String, Value>) -> Answer {
         if body.get("keep") == Some(&Value::Bool(true)) {
-            self.chat.used();
+            self.chat().used();
             return data(&json!({ "ready": false }));
         }
-        match self.chat.in_session(|_, _| ()) {
+        match self.chat().in_session(|_, _| ()) {
             Ok(()) => data(&json!({ "ready": true })),
             Err(why) => {
                 log(format_args!("chat: the agent did not start: {why}"));
@@ -292,7 +310,7 @@ impl ChatGroup {
     }
 
     pub(super) fn health(&self) -> Answer {
-        let health = self.chat.health();
+        let health = self.chat().health();
         let pending = health
             .pending
             .iter()
@@ -317,7 +335,7 @@ impl ChatGroup {
             lanes => lanes,
         };
         // Its own chat is idle, and so is the progress it tells.
-        let progress = self.chat.progress().unwrap_or(there["progress"].take());
+        let progress = self.chat().progress().unwrap_or(there["progress"].take());
         data(&json!({ "master": master, "lanes": lanes, "progress": progress }))
     }
 
@@ -327,9 +345,9 @@ impl ChatGroup {
             Value::Null => json!([]),
             incidents => incidents,
         };
-        let previous = self.previous.get().cloned().unwrap_or_default();
+        let previous = locked(&self.previous).clone();
         data(&json!({
-            "previous": previous, "currentSessionId": self.chat.session(), "incidents": incidents,
+            "previous": previous, "currentSessionId": self.chat().session(), "incidents": incidents,
         }))
     }
 
@@ -353,7 +371,7 @@ impl ChatGroup {
             Err(why) => return Self::broken(why),
         }
         let asked = now_ms();
-        let Err(why) = self.chat.load(id) else {
+        let Err(why) = self.chat().load(id) else {
             return data(&json!({ "ok": true, "sessionId": id }));
         };
         let incident = self.host.incident(
@@ -376,18 +394,18 @@ impl ChatGroup {
     }
 
     pub(super) fn recover(&self) -> Answer {
-        let had = self.chat.session().is_some();
-        let dead = self.chat.health().dead;
+        let had = self.chat().session().is_some();
+        let dead = self.chat().health().dead;
         let asked = now_ms();
         let by_person = &self.host.link.by_person;
         if by_person.swap(true, Ordering::SeqCst) {
             return data(
-                &json!({ "ok": false, "sessionId": self.chat.session(), "reason": RECOVERING }),
+                &json!({ "ok": false, "sessionId": self.chat().session(), "reason": RECOVERING }),
             );
         }
-        let recovered = self.chat.recover();
+        let recovered = self.chat().recover();
         by_person.store(false, Ordering::SeqCst);
-        let session = self.chat.session();
+        let session = self.chat().session();
         let recovered = recovered.as_ref().copied().map_err(String::as_str);
         if recovered == Err(RECOVERING) {
             return data(&json!({ "ok": false, "sessionId": session, "reason": RECOVERING }));
@@ -442,7 +460,7 @@ impl ChatGroup {
             _ => return self.there("/api/liveness/stop-call", body),
         }
         let not = |reason: &str| data(&json!({ "ok": false, "stopped": [], "reason": reason }));
-        let Some(call) = self.chat.open_call() else {
+        let Some(call) = self.chat().open_call() else {
             return not("No tool call is running in the chat.");
         };
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
@@ -463,7 +481,7 @@ impl ChatGroup {
             ));
         }
         // Full: the end of the call says enough.
-        let _ = (self.chat.notes()).add(MASTER, stopped_call_note(&call.label, flat).as_str());
+        let _ = (self.chat().notes()).add(MASTER, stopped_call_note(&call.label, flat).as_str());
         locked(&self.host.beside.pulse).reset();
         let failed = failed.map(|f| format!(" {f}")).unwrap_or_default();
         let names = ended.stopped.join(", ");

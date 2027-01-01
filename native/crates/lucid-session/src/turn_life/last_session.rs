@@ -14,7 +14,7 @@ const MAX_CWD: usize = 4096;
 
 /// The session, as the file holds it.
 #[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::exhaustive_structs, reason = "the three fields of the file")]
+#[expect(clippy::exhaustive_structs, reason = "the fields of the file")]
 pub struct LastSession {
     /// omp's id.
     pub session: String,
@@ -22,6 +22,8 @@ pub struct LastSession {
     pub cwd: String,
     /// When it was opened, epoch ms.
     pub at: f64,
+    /// The engine that had it ended its agent, so that the other engine goes on with it in this mode of the composer.
+    pub handed_over: Option<String>,
 }
 
 /// Whether `id` may name a session: it addresses files, so no separators, spaces or `..`.
@@ -41,6 +43,7 @@ pub fn read_last_session(path: &Path) -> Option<LastSession> {
         session: value["sessionId"].as_str()?.to_owned(),
         cwd: value["cwd"].as_str()?.to_owned(),
         at: value["at"].as_f64()?,
+        handed_over: value["handedOver"].as_str().map(str::to_owned),
     };
     (is_session_id(&found.session) && crate::util::len_utf16(&found.cwd) <= MAX_CWD)
         .then_some(found)
@@ -56,6 +59,9 @@ pub fn write_last_session(path: &Path, last: &LastSession) -> bool {
     {
         return false;
     }
-    let record = json!({ "sessionId": last.session, "cwd": last.cwd, "at": last.at });
+    let mut record = json!({ "sessionId": last.session, "cwd": last.cwd, "at": last.at });
+    if let Some(mode) = &last.handed_over {
+        record["handedOver"] = json!(mode);
+    }
     write_atomic(path, record.to_string().as_bytes()).is_ok()
 }

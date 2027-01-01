@@ -22,6 +22,7 @@
 
 mod asked;
 mod browser;
+mod dial;
 mod event;
 mod inbox;
 mod places;
@@ -45,9 +46,10 @@ use lucid_models::acp::{
 use lucid_models::omp_start::Omp;
 use serde_json::{Value, json};
 
+pub use dial::{GoalStop, StopRule};
 pub use event::{TurnEvent, Usage};
 pub use question::{Argument, Choice, Command, Folder, Meaning, Question, Site};
-pub use rule::{Network, Policy, Rules, WebRule, WebTarget};
+pub use rule::{CONFINED, NOBODY, Network, Policy, Rules, WebRule, WebTarget};
 pub use text::Text;
 
 use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};

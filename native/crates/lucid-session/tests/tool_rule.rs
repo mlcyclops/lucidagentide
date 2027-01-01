@@ -6,16 +6,17 @@
 //! the same rule in front of one.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 use lucid_policy::egress_policy::EgressStore;
-use lucid_policy::exec_policy::ExecStore;
+use lucid_policy::exec_policy::{DialType, ExecStore, LoopDial};
 use lucid_policy::managed_config::{DangerKind, ManagedEgressPolicy, PolicyList, RiskTier};
 use lucid_policy::network_whitelist::{
     EntryKind, NetZone, TrustScope, WhitelistContext, WhitelistEntry, empty_store,
 };
 use lucid_session::agent_turn::{
-    Command, Decision, Folder, Judge, Network, Policy, Request, Rules, Site, Verdict, WebRule,
-    WebTarget,
+    Command, Decision, Folder, GoalStop, Judge, Network, Policy, Request, Rules, Site, Verdict,
+    WebRule, WebTarget,
 };
 use serde_json::{Value, json};
 
@@ -40,6 +41,9 @@ struct Desk {
     context: WhitelistContext,
     full_auto: bool,
     windows: bool,
+    /// The dial of the goal that runs.
+    dial: Option<LoopDial>,
+    stops: Arc<Mutex<Vec<(&'static str, String)>>>,
 }
 
 impl Policy for Desk {
@@ -95,6 +99,16 @@ impl Policy for Desk {
         }
     }
     fn record(&self, _: &Decision) {}
+    fn dial(&self, _: &str) -> Option<LoopDial> {
+        self.dial.clone()
+    }
+    fn goal_stopped(&self, stop: GoalStop) {
+        let mut stops = self.stops.lock().expect("one test");
+        stops.push((stop.rule.as_str(), stop.tool));
+    }
+    fn within_budget(&self, _: &str, _: &str, budget: f64) -> bool {
+        budget >= 5.0
+    }
 }
 
 /// What the rule says in the session `session` about a call of `tool` with `arguments`.
@@ -808,7 +822,7 @@ fn a_session_that_must_reach_no_public_site_opens_none() {
 }
 
 #[test]
-fn an_address_with_a_limit_of_calls_is_a_persons_in_a_loop() {
+fn an_address_with_a_limit_of_calls_is_open_in_a_loop_while_some_are_left() {
     let page = json!({ "url": "https://counted.example.com/a" });
     let desk = |in_a_loop| Desk {
         context: WhitelistContext {
@@ -818,7 +832,8 @@ fn an_address_with_a_limit_of_calls_is_a_persons_in_a_loop() {
         ..knows(&["docs.example.com"])
     };
     assert!(allowed(&place(desk(false), "fetch", &page)));
-    assert_eq!(place(desk(true), "fetch", &page), Verdict::Ask);
+    // Within its five calls.
+    assert!(allowed(&place(desk(true), "fetch", &page)));
     let docs = json!({ "url": "https://docs.example.com/a" });
     assert!(allowed(&place(desk(true), "fetch", &docs)));
 }
@@ -849,4 +864,80 @@ fn a_refusal_with_nobody_there_says_why() {
         why(nobody(), None, "ls"),
         "a call without a tool name needs a person, and nobody is there to answer"
     );
+}
+
+/// A goal with the defaults of its dial (`DIAL_DEFAULT` of `desktop/goal_dial.ts`).
+fn goal(desk: Desk) -> Desk {
+    let dial = [
+        (DialType::Edit, RiskTier::T1),
+        (DialType::WebFetch, RiskTier::T2),
+        (DialType::WebSearch, RiskTier::T2),
+        (DialType::Subagent, RiskTier::T2),
+    ];
+    Desk {
+        dial: Some(dial.into()),
+        ..desk
+    }
+}
+
+#[test]
+fn a_goal_goes_by_its_dial_and_asks_nobody_about_it() {
+    let refused = |desk: Desk, tool: &str, arguments: &Value| {
+        let stops = Arc::clone(&desk.stops);
+        let verdict = says(desk, tool, arguments);
+        assert!(
+            matches!(verdict, Verdict::Refuse { .. }),
+            "{tool}: {verdict:?}"
+        );
+        let stopped = stops.lock().expect("one test").pop();
+        stopped.expect("a stop is told")
+    };
+    let file = json!({ "path": "a.txt", "content": "x" });
+    let gone = json!({ "path": "a.txt", "op": "delete" });
+    for (tool, arguments) in [
+        ("bash", &bash("git status")),
+        ("write", &file),
+        ("task", &json!({ "tasks": [] })),
+        ("read", &json!({ "path": "a.txt" })),
+    ] {
+        assert!(
+            allowed(&says(goal(Desk::default()), tool, arguments)),
+            "{tool}"
+        );
+    }
+    let dial = |tool: &str| ("risk-dial", tool.to_owned());
+    assert_eq!(
+        refused(goal(Desk::default()), "bash", &bash("npm install a")),
+        dial("npm")
+    );
+    assert_eq!(
+        refused(goal(Desk::default()), "delete", &file),
+        dial("delete")
+    );
+    assert_eq!(refused(goal(Desk::default()), "edit", &gone), dial("edit"));
+    let wipe = refused(goal(Desk::default()), "bash", &bash("rm -rf /"));
+    assert_eq!(wipe.0, "catastrophic");
+    // What the organization denies runs under no dial.
+    let mut full = goal(Desk::default());
+    full.dial = Some(DialType::ALL.map(|row| (row, RiskTier::T4)).into());
+    assert!(allowed(&says(full, "bash", &bash("rm -rf build"))));
+    let mut closed = goal(knows(&["docs.example.com"]));
+    let page = json!({ "url": "https://docs.example.com/a" });
+    closed.dial = Some(LoopDial::new());
+    assert_eq!(refused(closed, "fetch", &page), dial("fetch"));
+}
+
+#[test]
+fn a_goal_still_asks_about_a_site_nobody_allowed() {
+    let page = json!({ "url": "https://new.example.com/a" });
+    let site = says(goal(Desk::default()), "fetch", &page);
+    assert!(matches!(site, Verdict::AskSite { .. }), "{site:?}");
+    let alone = Desk {
+        nobody: true,
+        ..goal(Desk::default())
+    };
+    assert!(matches!(
+        says(alone, "fetch", &page),
+        Verdict::Refuse { .. }
+    ));
 }

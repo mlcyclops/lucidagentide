@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { chatStateOf, OutsideChat } from "./outside_chat.ts";
 
-const idle = { sessionId: "s1", startedAt: null, task: "", model: "m" };
+const idle = { sessionId: "s1", startedAt: null, task: "", model: "m", fullAuto: false, guestGoal: null };
 
 test("a want is given until it was carried out, and says how it went", async () => {
   const chat = new OutsideChat();
@@ -19,16 +19,16 @@ test("a want is given until it was carried out, and says how it went", async () 
   expect(await after).toEqual({ from: got.from, wants: [] });
 });
 
-test("the state is that of the last question, and another session is said once", async () => {
-  let opened = 0;
-  const chat = new OutsideChat(() => { opened++; });
+test("the state is that of the last question, and each is told with the one before it", async () => {
+  const told: unknown[] = [];
+  const chat = new OutsideChat((now, before) => { told.push([before.sessionId, before.startedAt, now.sessionId, now.startedAt]); });
   expect(chat.state.sessionId).toBeNull();
   const first = chat.next(idle, []);
   const second = chat.next({ ...idle, startedAt: 5 }, [], 20); // ends the first
   expect((await first).wants).toEqual([]);
   expect(chat.state.startedAt).toBe(5);
   await second;
-  expect(opened).toBe(1);
+  expect(told).toEqual([[null, null, "s1", null], ["s1", null, "s1", 5]]);
 });
 
 test("an engine that asks no more holds nothing up, but a note waits for the next one", async () => {
@@ -41,5 +41,28 @@ test("an engine that asks no more holds nothing up, but a note waits for the nex
 
 test("what is no state is refused", () => {
   expect(chatStateOf(idle)).toEqual(idle);
-  for (const bad of [null, 5, {}, { ...idle, sessionId: 5 }, { ...idle, startedAt: "1" }, { ...idle, task: null }]) expect(chatStateOf(bad)).toBeNull();
+  for (const bad of [null, 5, {}, { ...idle, sessionId: 5 }, { ...idle, startedAt: "1" }, { ...idle, task: null }, { ...idle, fullAuto: 1 }, { ...idle, guestGoal: 1 }]) expect(chatStateOf(bad)).toBeNull();
+});
+
+test("a turn is asked of the front door and its events come one by one", async () => {
+  const asked: unknown[] = [];
+  const line = JSON.stringify({ type: "token", text: "grün" });
+  const bytes = new TextEncoder().encode(`{"type":"ping"}\n${line}\n{"type":"done"}\n`);
+  const cut = bytes.indexOf(0xc3) + 1; // in the middle of a letter
+  using door = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (r) => {
+    const path = new URL(r.url).pathname;
+    asked.push([path, r.headers.get("x-lucid-token"), r.method === "POST" ? await r.json() : null]);
+    if (path === "/api/chat/status") return Response.json({ ok: true, data: { running: true } });
+    if (path === "/api/chat/cancel") return Response.json({ ok: true });
+    if (asked.length > 3) return new Response("no", { status: 503 });
+    return new Response(new ReadableStream({ async start(c) { c.enqueue(bytes.slice(0, cut)); await Bun.sleep(20); c.enqueue(bytes.slice(cut)); c.close(); } }));
+  } });
+  const chat = new OutsideChat(undefined, undefined, () => ({ url: door.url.origin, token: "t" }));
+  const events: unknown[] = [];
+  expect(await chat.running()).toBe(true);
+  await chat.prompt("go", "r1", (e) => events.push(e));
+  await chat.cancel("r1");
+  expect(events).toEqual([JSON.parse(line), { type: "done" }]);
+  await expect(chat.prompt("go", "r2", () => {})).rejects.toThrow("503");
+  expect(asked).toEqual([["/api/chat/status", "t", null], ["/api/chat", "t", { text: "go", requestId: "r1" }], ["/api/chat/cancel", "t", { requestId: "r1" }], ["/api/chat", "t", { text: "go", requestId: "r2" }]]);
 });

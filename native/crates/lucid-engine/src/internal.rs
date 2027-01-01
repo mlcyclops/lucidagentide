@@ -109,6 +109,9 @@ pub enum GateKind {
     /// It wanted a folder for good.
     #[serde(rename = "sandbox_grant")]
     Folder,
+    /// The rules of a goal kept it from something.
+    #[serde(rename = "loop_block")]
+    Goal,
 }
 
 /// A decision about a call of the agent, for the audit. Never the command itself.
@@ -130,6 +133,9 @@ pub(crate) struct GateDecision {
     pub(crate) reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) session_id: Option<String>,
+    /// Which rule of a goal it was, for the goal's report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) why: Option<&'static str>,
 }
 
 /// The answer to a call the agent asked the TypeScript engine about.
@@ -249,7 +255,29 @@ pub enum ChatAsk {
         shown: String,
         /// What a turn that runs already gets instead. May be empty.
         note: String,
+        /// The goal that runs, in whose turn the message is.
+        #[serde(default)]
+        goal: Option<Box<Goal>>,
     },
+}
+
+/// What the turn of a goal goes by. The TypeScript engine has the goal and runs its rounds as messages.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Goal {
+    /// The same over all rounds.
+    pub id: String,
+    /// The message is the goal's own and not the user's.
+    pub own: bool,
+    /// Nobody is there to answer a card.
+    pub unattended: bool,
+    /// The goal runs in full auto.
+    pub full_auto: bool,
+    /// The tier of each row, by their names.
+    pub dial: BTreeMap<String, String>,
+    /// The same from the moment on that words from an edit link reach the agent.
+    pub guest_dial: BTreeMap<String, String>,
 }
 
 /// Without the texts, which are the person's.
@@ -285,6 +313,10 @@ pub struct ChatState {
     pub task: String,
     /// The model of the session.
     pub model: String,
+    /// The user chose full auto for the chat.
+    pub full_auto: bool,
+    /// The goal that words from an edit link took full auto away from.
+    pub guest_goal: Option<String>,
 }
 
 /// A want that was carried out, and whether it went well.
@@ -521,8 +553,14 @@ struct Names {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Session {
-    session_id: Option<String>,
+pub(crate) struct OpenChat {
+    pub(crate) session_id: Option<String>,
+    /// omp wrote it down, so that another omp can open it.
+    #[serde(default)]
+    pub(crate) stored: bool,
+    /// The mode of the composer.
+    #[serde(default)]
+    pub(crate) ui: String,
 }
 
 /// One lane of the fleet, as far as it decides who holds a session.
@@ -1022,10 +1060,13 @@ impl InternalCalls {
     /// # Errors
     /// See [`CallError`].
     pub async fn current_session(&self) -> Result<Option<String>, CallError> {
-        let session: Option<Session> = self
-            .data("/internal/session", &Nothing {}, ANSWER_MAX)
-            .await?;
-        Ok(session.ok_or_else(no_data)?.session_id)
+        Ok(self.open_chat().await?.session_id)
+    }
+
+    /// The same with the mode of the composer.
+    pub(crate) async fn open_chat(&self) -> Result<OpenChat, CallError> {
+        let open = self.data("/internal/session", &Nothing {}, ANSWER_MAX);
+        open.await?.ok_or_else(no_data)
     }
 
     /// Which sessions the main chat and the lanes hold.
