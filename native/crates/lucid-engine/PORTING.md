@@ -17,6 +17,7 @@ with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with 
 | `desktop/dev.ts` (the routes this program answers, those of their groups only; the rest is passed on) | `67c42ffd8e491aceccf65da40fe29ba0240f37cc` | checked against `e8f7b1684` |
 | `desktop/engine_recovery.ts` (the checks of the incident routes) | `781e1d37de8dbd352ff30c1abfdb04554dfb25ee` | `c7fbd4fe` |
 | `desktop/lean_start.ts` (`IdleStop`, `WhisperOnDemand`, the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
+| `desktop/attachments.ts` (staging, describing, removing, the retention sweep) | `12d96f5d8a2692ece9c7f2e74af3db07119de8b2` | `c99b27f15` with the change of this port |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
@@ -264,6 +265,32 @@ managed `workspaceRoots`, and `POST /api/fs/pickfolder` with the system's folder
 
 Differences: the one-dialog-at-a-time rule holds in each program by itself, so the TypeScript engine's dialog for a
 sandbox folder grant and this one can be open at once.
+
+## The group `attachments`
+
+The built-in table gives it to this program. It answers `/api/attachments`, `/api/attachments/policy`,
+`/api/attachments/remove` and `/api/attachments/describe` as `desktop/attachments.ts` and `desktop/dev.ts` do, and
+deletes the staged files past the policy's retention, two minutes after its start and then every six hours, while it has
+the group. The folders under `~/.omp/attachments` keep their layout and their records byte for byte: the TypeScript
+engine reads them when a message is sent. Every front door on a data folder may own the group at once.
+
+What it asks of the TypeScript engine:
+
+| What | How, and without an answer |
+|---|---|
+| The text of a PDF, whose reader is there | `/internal/attachments/pdf`; the file is not added |
+| The audit record of a file the scan blocked | `/internal/security/event`; one that did not reach the engine is kept and sent once an engine is up |
+
+Differences:
+
+- The policy is read at the first request and kept, by each program for itself.
+- A record whose `createdAt` is not written as both engines write it is dated by its folder.
+- The words of an error of the operating system differ.
+- A name cut to length ends on a whole character. The TypeScript engine now does the same.
+
+`tests/attachments_door.rs` compares both engines on the same files, and
+`bun native/crates/lucid-engine/tests/real_attachments.ts` (its first lines say how) runs every route with the real
+engine.
 
 ## The group `goal-reads`
 

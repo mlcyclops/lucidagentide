@@ -14,7 +14,8 @@
 //! the group `reports`, [`settings`] the groups `settings` and `sign-in`, and [`compare`] runs a group beside its owner before it
 //! changes hands. A group whose answers need nothing the front door holds is a [`local::Local`]: [`boards`] is the group
 //! `fleet-boards`, [`folders`] the group `folders`, [`goals`] the group `goal-reads`, [`codegraph`] the group `code-graph` and
-//! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`.
+//! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`, [`attachments`] the
+//! group `attachments`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -28,6 +29,7 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod attachments;
 pub mod boards;
 pub mod bundled;
 pub mod codegraph;

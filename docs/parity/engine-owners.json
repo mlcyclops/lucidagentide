@@ -390,6 +390,21 @@
       ]
     },
     {
+      "name": "attachments",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/attachments",
+        "POST /api/attachments/describe",
+        "GET /api/attachments/policy",
+        "POST /api/attachments/remove"
+      ],
+      "files": [
+        { "file": "omp:attachments/**", "by": ["desktop/attachments.ts"] },
+        { "file": "omp:attachments/*/*/meta.json", "by": ["desktop/attachments.ts"] }
+      ]
+    },
+    {
       "name": "fleet-boards",
       "step": 4,
       "owner": "rust",
@@ -603,10 +618,6 @@
         "ANY /api/agents/folder/progress",
         "POST /api/ask-lucid",
         "POST /api/ask-lucid/warm",
-        "POST /api/attachments",
-        "POST /api/attachments/describe",
-        "GET /api/attachments/policy",
-        "POST /api/attachments/remove",
         "ANY /api/attention",
         "ANY /api/attention/ack",
         "ANY /api/audit",
@@ -809,6 +820,7 @@
         "POST /api/worlds/uninstall",
         "ANY /api/worlds/update-notices",
         "ANY /internal/agent/restart",
+        "ANY /internal/attachments/pdf",
         "ANY /internal/busy",
         "ANY /internal/command/event",
         "ANY /internal/credentials/reload",
@@ -845,8 +857,6 @@
         { "file": "omp:lucid-blocks.jsonl", "by": ["desktop/security_log.ts"] },
         { "file": "omp:lucid-audit.jsonl", "by": ["desktop/audit_export.ts"] },
         { "file": "omp:lucid-sec-acks.jsonl", "by": ["desktop/security_ack.ts"] },
-        { "file": "omp:attachments/**", "by": ["desktop/attachments.ts"] },
-        { "file": "omp:attachments/*/*/meta.json", "by": ["desktop/attachments.ts"] },
         { "file": "omp:ask-lucid/images/**", "by": ["desktop/image_edit.ts", "desktop/dev.ts"] },
         { "file": "workspace:.omp/loops/**", "by": ["desktop/goal_memory.ts"] },
         { "file": "workspace:.omp/loops/*/run-log.jsonl", "by": ["desktop/goal_memory.ts"] },

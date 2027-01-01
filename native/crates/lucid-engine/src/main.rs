@@ -38,6 +38,7 @@ use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::codegraph::CodeGraphs;
@@ -292,6 +293,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             );
             let internal = random_hex::<32>()?;
             let calls = InternalCalls::new(state.subscribe(), port, &internal);
+            let attachments = attachments(
+                &group,
+                &command.folder,
+                calls.clone(),
+                served.clone(),
+                switch.guards(),
+            );
             let own = settings_group(&group, &command.folder, &told, calls.clone())?;
             settings = Some(Arc::clone(&own));
             let link = settings_link(&group, &command.folder, &told, state.subscribe())?
@@ -314,7 +322,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             _unsent = Some(ReportUnsent(calls.clone()));
             let workspaces =
                 workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
-            let mut locals = local_groups(&group, &command.folder, calls.clone(), &own);
+            let mut locals =
+                local_groups(&group, &command.folder, calls.clone(), &own, attachments);
             locals.push(workspaces);
             locals.push(sign_in);
             door = door
@@ -501,6 +510,7 @@ fn local_groups(
     folder: &Path,
     calls: InternalCalls,
     own: &SettingsGroup,
+    attachments: Arc<Attachments>,
 ) -> Vec<Arc<dyn Local>> {
     let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
     let env: HashMap<String, String> = group
@@ -545,7 +555,37 @@ fn local_groups(
         )),
         Arc::new(System::default()),
         Arc::new(Market::new(own.vault())),
+        attachments,
     ]
+}
+
+/// The group `attachments`. A task of its own deletes the expired files whenever this program has the group then.
+fn attachments(
+    group: &Config,
+    folder: &Path,
+    calls: InternalCalls,
+    served: watch::Receiver<OwnerTable>,
+    guards: Guards,
+) -> Arc<Attachments> {
+    let env = group
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let attachments = Arc::new(Attachments::new(
+        &group.home,
+        folder,
+        env,
+        PolicySources::from_process(),
+        calls,
+    ));
+    tokio::spawn(Arc::clone(&attachments).sweep_when_owned(
+        served,
+        guards,
+        SWEEP_FIRST,
+        SWEEP_EVERY,
+    ));
+    attachments
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so

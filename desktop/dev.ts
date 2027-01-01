@@ -238,7 +238,7 @@ import { KGW_ASSET_LIMITS, KGW_CHAT_FILE_MAX_BYTES, kgwImportsRoot, listAssets, 
 import { commitGroom, GROOM_DOCS, GROOM_FILES_BYTES, GROOM_INDEX_MAX, groomPairKey, parseGroomStart, type GroomFactSink } from "./kgw_groom.ts"; // KG11 (ADR-0716): grooming while you forge
 import { dropGroomJob, groomActive, groomCancel, groomResult, groomRunning, groomStatus, resolveGroomSource, startGroom, type GroomSourceDeps } from "./kgw_groom_job.ts"; // KG11: the groom job slot
 import { safeFetchText } from "./kgw_url_fetch.ts"; // KG11: one public page, every guard fail-closed
-import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
+import { ATTACH_DISABLED, attachmentsPromptBlock, describeStaged, parseAttachmentIds, pdfTextReply, removeStagedAttachment, stageAttachment, sweepAttachments, withAttachmentBlock, withAttachmentReference, type AttachDeps } from "./attachments.ts"; // P-ATTACH.1 (ADR-0598)
 import { attachmentRetentionDays, managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (ADR-0598)
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
@@ -2479,7 +2479,8 @@ function scheduleAttachmentSweep(): void {
   const tick = (delay: number): void => {
     const t = setTimeout(() => {
       const retentionDays = attachmentRetentionDays();
-      try { if (retentionDays !== null) sweepAttachments(ATTACH_ROOT, { now: Date.now(), retentionDays }); }
+      // The engine that has the group `attachments` deletes; asked at each run, the owner can change.
+      try { if (retentionDays !== null && owns("attachments")) sweepAttachments(ATTACH_ROOT, { now: Date.now(), retentionDays }); }
       catch (e) { console.error(`[attachments] retention sweep failed: ${e instanceof Error ? e.message : String(e)}`); }
       tick(AUTO_ARCHIVE_EVERY_MS);
     }, delay);
@@ -3309,6 +3310,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
   securityEvent: emitSecurityEvent,
+  pdfText: pdfTextReply,
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,

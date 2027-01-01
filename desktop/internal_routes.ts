@@ -8,6 +8,8 @@
 
 import { isAbsolute } from "node:path";
 import { COMMAND_MODES, COMMAND_NAME_RE, type CommandMode } from "../harness/commands/spec.ts";
+import { ATTACH_LIMITS } from "./attach_kinds.ts";
+import type { PdfTextReply } from "./attachments.ts";
 import type { SecurityEventInput } from "./audit_export.ts";
 import { tokenValid } from "./origin_guard.ts";
 
@@ -24,7 +26,10 @@ export const COMMAND_EVENT = "/internal/command/event";
 export const SKILLS_DISCOVER = "/internal/skills/discover";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
+export const PDF_TEXT = "/internal/attachments/pdf";
 const BODY_MAX = 64 * 1024;
+/** One attached file in base64 (attach_kinds.ts ATTACH_LIMITS.bytes), and the JSON around it. */
+const PDF_BODY_MAX = Math.ceil(ATTACH_LIMITS.bytes / 3) * 4 + 1024;
 const REASON_MAX = 300;
 
 export interface InternalBlock { tool: string; severity: string; findings: string; reason: string; sessionId?: string }
@@ -51,6 +56,8 @@ export interface InternalCalls {
   liveSessions(): InternalLive;
   /** The activity recorded beside a session, once the recorder counts on from the transcript's user messages. */
   sessionSteps(sessionId: string, userTotal: number): unknown[];
+  /** The text of an attached PDF: there is no PDF reader outside this engine. */
+  pdfText(data: Uint8Array): Promise<PdfTextReply>;
 }
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
@@ -80,6 +87,13 @@ function launchOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, tool, reason } = b;
   if (type !== "preview_electron_launch" || tool !== "preview" || !isReason(reason)) return null;
   return { category: "exec", decision: "allow", severity: "info", type, tool, reason };
+}
+
+/** The Rust engine's scan refused an attached file: the event dev.ts records for one that it refused itself. */
+function attachBlockOf(b: Record<string, unknown>, sessionId: string | null): SecurityEventInput | null {
+  const { type, tool, reason } = b;
+  if (type !== "scanner_block" || tool !== "attachment" || !isReason(reason)) return null;
+  return { category: "scanner", type, decision: "block", severity: "high", tool, reason, sessionId: sessionId ?? undefined };
 }
 
 /** Only the fields that are metadata of a command, never its text. A rejected draft may have no name. */
@@ -119,7 +133,8 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? attachBlockOf(body, calls.currentSession()); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
@@ -131,7 +146,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   let body: unknown;
   try {
     const text = await req.text();
-    if (text.length > BODY_MAX) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");
