@@ -376,7 +376,7 @@ impl Launcher {
         let bans: Vec<String> = array(&judgment["bans"])
             .filter_map(|ban| Some(ban["label"].as_str()?.to_owned()))
             .collect();
-        let overlays = self.overlays(now, &rule, &judgment, prepared.skills)?;
+        let overlays = self.overlays(now, &rule, &judgment, &prepared.skills)?;
         let keys = self.keys(now);
         let secrets: BTreeMap<String, String> = self
             .secrets
@@ -591,19 +591,22 @@ impl Launcher {
         now: &Now,
         rule: &ModelRule,
         judgment: &Value,
-        skills: PathBuf,
+        skills: &Path,
     ) -> Result<ConfigOverlays, String> {
         let folder = self.folder.join("settings");
         let failed = |e: std::io::Error| {
             format!("the agent's settings files cannot be written, so it does not start: {e}")
         };
         std::fs::create_dir_all(&folder).map_err(failed)?;
+        // The engine wrote it where a container of Windows does not read.
+        let own = folder.join(skills.file_name().unwrap_or_default());
+        std::fs::copy(skills, &own).map_err(failed)?;
         let files = ConfigOverlays {
             judgment: folder.join("lucid-judgment.yml"),
             model_roles: folder.join("lucid-model-roles.yml"),
             result_window: folder.join("lucid-result-window.yml"),
             per_call_model: folder.join("lucid-per-call-model.yml"),
-            skills,
+            skills: own,
         };
         let chain: Vec<String> = array(&judgment["chain"])
             .filter_map(|judge| Some(judge.as_str()?.to_owned()))

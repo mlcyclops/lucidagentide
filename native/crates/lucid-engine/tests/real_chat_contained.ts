@@ -9,7 +9,9 @@
 // With the second word the TypeScript engine has the chat, to compare the two.
 //
 // Needs `bun install` in this checkout and the network, on Windows also bin/lucid-appcontainer.exe with its loopback
-// exemption, and SCANNER_PYTHON.
+// exemption, and SCANNER_PYTHON; there with `bun install --backend=copyfile`: a package that is a hard link into Bun's
+// cache keeps the rights of the cache, and the container cannot read it. The Python has to lie in this checkout for the same
+// reason, and the NUL device has to be open to containers (`wxc-host-prep.exe prepare-null-device`, until the next boot).
 
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,7 +22,7 @@ const IDLE = 20_000;
 const owner = process.argv[3] === "typescript" ? "typescript" : "rust";
 const L = await lucid("real omp");
 useModel(L.home);
-writeFileSync(join(L.data, "gui.json"), JSON.stringify({ workspace: L.ws, lastModel: "fake/fake-1" }));
+writeFileSync(join(L.data, "lucid-gui.json"), JSON.stringify({ workspace: L.ws, lastModel: "fake/fake-1" }));
 writeFileSync(join(L.home, ".omp", "lucid-whitelist.json"), JSON.stringify({ version: 1, posture: { allowAll: false, allowWebSearch: false }, entries: [] }));
 const beside = join(L.root, "beside");
 mkdirSync(beside);
@@ -96,7 +98,7 @@ async function folder(door: Door): Promise<Door> {
   const refused = await say(wish, no);
   check("a folder is asked for", refused.cards.length === 1, refused);
   check("and a no gives none", !await outside(mark("beside", beside)));
-  const given = await say(wish, yes);
+  const given = await say(wish, option(/grant:allow/));
   check("a yes gives it", given.cards.length === 1 && await outside(mark("beside", beside)), [given, heard.at(-1)]);
   await L.stop(door);
   const next = await L.start({ chat: owner }, { ompIdleMs: IDLE });
@@ -108,7 +110,7 @@ await L.run(async () => {
   let door = await L.start({ chat: owner }, { ompIdleMs: IDLE });
   await first("a start");
   await L.ask("POST", "/api/uimode", { uiMode: "ask" });
-  check("in the sandbox", !/without (the|a) sandbox|not runtime-isolated/.test(L.log()), L.log().slice(-2000));
+  check("in the sandbox", !/without (the|a) sandbox|not runtime-isolated/i.test(L.log()), L.log().slice(-2000));
   await kinds();
   check("nothing is written beside the workspace", !await outside(mark("beside", beside)));
   // The sandbox of Linux leaves the home folder open.

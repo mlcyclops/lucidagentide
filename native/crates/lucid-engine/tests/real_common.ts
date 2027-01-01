@@ -4,10 +4,10 @@
 // What the real_*.ts programs of a group in Rust share: a LUCID of temporary folders (home, data root, workspace) with
 // the house fake agent, and front doors on it before the REAL engine (desktop/dev.ts).
 
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { tmpdir, userInfo } from "node:os";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { handoffLine } from "../../../../desktop/engine_handoff.ts";
 import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
 
@@ -56,12 +56,15 @@ export async function freePort(): Promise<number> {
 /** The LUCID of one run. The program's one argument is lucid-engine-rs; `prelude` makes, from the temporary root, the
  *  code that every start of the agent runs first. "real omp": the one of this checkout, in the sandbox of this machine. */
 export async function lucid(prelude: ((root: string) => string) | "real omp") {
-  const binary = process.argv[2];
-  if (!binary) throw new Error(`usage: bun ${basename(Bun.main)} <lucid-engine-rs>`);
+  if (!process.argv[2]) throw new Error(`usage: bun ${basename(Bun.main)} <lucid-engine-rs>`);
+  const binary = resolve(process.argv[2]);
   // By its long name: a container of Windows is given folders by name.
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "lucid-real-")));
+  // What another program gave LUCID's container in the temporary folder for good does not count in here.
+  if (WINDOWS) await Bun.$`icacls ${root} /inheritance:r /grant:r ${`${userInfo().username}:(OI)(CI)F`} ${"*S-1-5-18:(OI)(CI)F"} ${"*S-1-5-32-544:(OI)(CI)F"}`.quiet();
   const [data, home, ws, bin] = ["data", "home", join("home", "ws"), "bin"].map((d) => { const p = join(root, d); mkdirSync(p, { recursive: true }); return p; }) as [string, string, string, string];
-  const settings = join(data, "gui.json");
+  // The desktop app names no settings file: with the real omp its own places count, also for what omp is given.
+  const settings = join(data, prelude === "real omp" ? "lucid-gui.json" : "gui.json");
   writeFileSync(settings, JSON.stringify({ workspace: ws }));
   let omp = join(REPO, "node_modules", ".bin", WINDOWS ? "omp.exe" : "omp");
   if (prelude !== "real omp") {
@@ -72,7 +75,7 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
   if (WINDOWS) mkdirSync(env.LOCALAPPDATA = join(home, "AppData", "Local"), { recursive: true });
   Object.assign(env, isolatedHome(home), {
-    LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
+    LUCID_DATA_ROOT: data, ...(prelude === "real omp" ? {} : { LUCID_GUI_SETTINGS_FILE: settings }), LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
     LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
   });
   const port = await freePort();
@@ -127,10 +130,15 @@ export async function lucid(prelude: ((root: string) => string) | "real omp") {
         await scenario();
         console.log("\nall passed");
       } catch (e) {
-        console.error(readFileSync(log, "utf8").slice(-4000));
+        for (const file of [log, join(home, ".omp", "lucid-acp.log")]) { // the engines, and what omp said
+          if (existsSync(file)) console.error(readFileSync(file, "utf8").slice(-4000));
+        }
+        console.error(e); // before the cleanup, which can fail too
         throw e;
       } finally {
         for (const door of doors) {
+          // Windows keeps the files of a program that still runs, and the engine outlives a front door that is killed.
+          if (WINDOWS) await Bun.$`powershell -NoProfile -Command ${`Get-CimInstance Win32_Process -Filter "ProcessId=${door.pid} OR ParentProcessId=${door.pid}" | ForEach-Object { taskkill /PID $_.ProcessId /T /F }`}`.nothrow().quiet();
           door.kill("SIGKILL");
           await door.exited;
         }
