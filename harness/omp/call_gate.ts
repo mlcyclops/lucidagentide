@@ -8,7 +8,7 @@
 // omp still asks for the main agent, by its approval mode, and this part of the security gate asks the engine for a
 // sub-agent. A web search is only reading to omp, so it is asked about here for every agent.
 
-import { unaskable as ompRefuses } from "../../desktop/bash_rules.ts";
+import { refusal } from "../../desktop/bash_rules.ts";
 import { askEngine, type Block, engineRoute, type Env } from "./engine_answer.ts";
 import { CHANGES_SETTINGS, changesSettings, namesSettings } from "./own_settings.ts";
 import { isRuled } from "./web_targets.ts";
@@ -22,15 +22,15 @@ export const TOOL_APPROVAL_ENV = "LUCID_TOOL_APPROVAL_URL";
 
 type Agent = { agent?: { kind?: string; id?: string } };
 
-/** A sub-agent's call that omp refuses whatever is answered: said at once, before this gate or the web gate shows a
- *  person a card. Only with an engine, whose own rules make omp ask (bash_rules.ts). */
-export async function unaskable(tool: string, input: unknown, ctx?: Agent, env: Env = process.env): Promise<Block | undefined> {
-  if (ctx?.agent?.kind !== "sub" || !engineRoute(TOOL_APPROVAL_ENV, env)) return undefined;
+/** A call that no answer lets through (bash_rules.ts): a rule of the user or the project denies it, for every agent and
+ *  in every kind of session, or omp would refuse it a sub-agent of a session that has an engine to ask. Said at once,
+ *  before this gate or the web gate shows a person a card. */
+export async function ruledOut(tool: string, input: unknown, ctx?: Agent, env: Env = process.env): Promise<Block | undefined> {
   try {
-    const reason = await ompRefuses(process.cwd(), tool, input);
+    const reason = await refusal(process.cwd(), tool, input, ctx?.agent?.kind === "sub" && !!engineRoute(TOOL_APPROVAL_ENV, env));
     return reason ? { block: true, reason: `Blocked by LUCID: ${reason}.` } : undefined;
   } catch (e) {
-    return { block: true, reason: `Blocked by LUCID: the rules of this project could not be read (${e instanceof Error ? e.message : String(e)}).` };
+    return { block: true, reason: `Blocked by LUCID: the rules of you and of this project could not be read (${e instanceof Error ? e.message : String(e)}).` };
   }
 }
 
@@ -38,7 +38,7 @@ export async function callGate(tool: string, input: unknown, ctx?: Agent, env: E
   const url = engineRoute(TOOL_APPROVAL_ENV, env);
   // A folder grant is for the main agent only: acp_desktop.yml leaves omp's question on, so omp refuses a sub-agent.
   const dialed = DIALED.has(tool) && env.LUCID_INTERJECT_TARGET?.trim() === "master";
-  const settings = (DIALED.has(tool) || tool.startsWith("mcp__")) && changesSettings(input, process.cwd(), env);
+  const settings = (DIALED.has(tool) || tool.startsWith("mcp__")) && changesSettings(tool, input, process.cwd(), env);
   if (tool === "sandbox_grant_dir") return undefined;
   // A built agent, `lucid acp`, `lucid tui`: there is no engine that could show the question.
   if (!url) return settings ? { block: true, reason: `Blocked by LUCID: ${CHANGES_SETTINGS}, and this session has nobody to ask. Change it yourself: in LUCID's Settings, or in the file.` } : undefined;

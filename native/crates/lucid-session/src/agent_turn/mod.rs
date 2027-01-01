@@ -161,13 +161,29 @@ fn runs_a_program(text: &str) -> bool {
             !rest.starts_with(['.', '[', ']'])
                 && (matches!(
                     name,
-                    "pi" | "make" | "guile" | "gu" | "platform" | "script" | "source" | "run" | "r"
+                    "pi" | "make"
+                        | "guile"
+                        | "gu"
+                        | "platform"
+                        | "script"
+                        | "source"
+                        | "eval"
+                        | "run"
+                        | "r"
                 ) || ["she", "pip", "py", "start"]
                     .iter()
                     .any(|start| name.starts_with(start))
                     || word.starts_with("interpreter-exec"))
         });
+    // `$_shell("…")` and its kin, anywhere in an expression.
+    let inside = lower.match_indices("$_").any(|(at, mark)| {
+        let rest = lower.get(at + mark.len()..).unwrap_or_default();
+        rest.split(|c| !part(c))
+            .next()
+            .is_some_and(|name| name.contains("shell"))
+    });
     command
+        || inside
         || lower.split(|c| !part(c)).any(|name| {
             matches!(
                 name,

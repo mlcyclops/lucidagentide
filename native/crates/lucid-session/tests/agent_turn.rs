@@ -810,7 +810,9 @@ fn in_an_allowed_debugger_what_starts_a_program_is_asked_about_each_time() {
         debug("c4", "own", json!({ "action": "custom_request" })),
         evaluate("c5", "python", "python import os"),
         evaluate("c6", "pipe", "pipe p 1 | sh"),
-        evaluate("c7", "member", "c.d"),
+        evaluate("c7", "function", "p $_shell(\"touch x\")"),
+        evaluate("c8", "text", "eval \"%s touch x\", \"shell\""),
+        evaluate("c9", "member", "c.d"),
     ];
     let rule = Rule {
         judged: json!({}),
@@ -829,7 +831,12 @@ fn in_an_allowed_debugger_what_starts_a_program_is_asked_about_each_time() {
             assert!(bench.turns.answer(&question.id, Some(choice)));
         }
     });
-    assert_eq!(lines, ["start", "shell", "own", "python", "pipe"]);
+    assert_eq!(
+        lines,
+        [
+            "start", "shell", "own", "python", "pipe", "function", "text"
+        ]
+    );
 }
 
 #[test]

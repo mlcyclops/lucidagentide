@@ -60,7 +60,8 @@ out.debugger = await turn(debugAsks, ["exec:allow-turn", "exec:allow-once"]);
 const launch = debug({ action: "launch", program: "/bin/true" });
 const evaluate = (expression) => debug({ action: "evaluate", expression });
 out.programs = await turn([launch, evaluate("a->b != 1"), evaluate("shell touch x"), debug({ action: "custom_request", custom_command: "c" }),
-  evaluate("python import os"), evaluate("pipe p 1 | sh"), evaluate("c.d")], ["exec:allow-turn", "exec:allow-once", "exec:allow-once", "exec:allow-once", "exec:allow-once"]);
+  evaluate("python import os"), evaluate("pipe p 1 | sh"), evaluate('p $_shell("touch x")'), evaluate('eval "%s touch x", "shell"'), evaluate("c.d")],
+  ["exec:allow-turn", ...Array(6).fill("exec:allow-once")]);
 // While the shell's card is open: a sub-agent asks about the same session, and then a guest's words join the turn.
 let sub;
 out.owner = await turn([launch, evaluate("shell ls")], ["exec:allow-turn", "exec:allow-once"], (card) => {
@@ -141,7 +142,7 @@ test.skipIf(onWindows)("a debugger allowed for the turn is not asked about again
   expect(result.debugger.cards.map((c) => c.detail.split("\n")[0])).toEqual(["/bin/true", "/bin/false", "tool: debug"]);
 });
 test.skipIf(onWindows)("in an allowed debugger what starts a program is asked about each time", () => {
-  expect(result.programs.cards.length).toBe(5); // the launch, the shell, the adapter's own request, python and the pipe
+  expect(result.programs.cards.length).toBe(7); // the launch, the shell, the adapter's own request, python, the pipe, $_shell and eval
 });
 test.skipIf(onWindows)("what one agent was allowed of the debugger is not another's, and ends when a guest's words join", () => {
   expect([result.owner.cards.length, result.sub]).toEqual([3, false]);
