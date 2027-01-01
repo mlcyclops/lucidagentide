@@ -1109,3 +1109,12 @@ Differences in what guests see:
 - The window of a joined session says when it is being dialed again, and nothing is reported as sent meanwhile.
 
 Live test: `tests/real_share.ts`.
+
+## The group `subagents`
+
+`GET /api/subagents` (`?laneId=`), what the delegation card reads of the subtasks of Main's session or an agent's:
+`lucid_session::subagent_activity` over omp's folder, in `src/subagents.rs`. It has no state and writes nothing. The
+session is the one `/api/session/busy` or `/api/fleet/status` names, asked through the front door, so it holds
+whichever program has the chat and the lanes. A session nobody names has no runs.
+
+Live test: `tests/real_subagents.ts`.
