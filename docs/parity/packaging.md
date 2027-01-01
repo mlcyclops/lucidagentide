@@ -83,7 +83,8 @@ curses. A Python tool that opens a Tk window does not run on the bundled Python.
 | Linux x64 | `LucidAgent-x86_64.AppImage`, deb and rpm `lucidagentide-desktop` | `/opt/LucidAgentIDE`, `/usr/bin/lucidagentide-desktop` |
 
 A release also writes `latest.yml`, `latest-mac.yml` and `latest-linux.yml` for the updater
-(`native/xtask/src/package/feed.rs`); nothing uploads them yet.
+(`native/xtask/src/package/feed.rs`). `.github/workflows/release-rust.yml` checks the finished set
+(`cargo xtask release-check`) and puts it into a draft release (`docs/RUST-RELEASE.md`).
 
 It uses the released app's port 5319, the data folder `LucidAgentIDE` (the Rust app's own; the old one is copied once),
 registers `lucid://`, and owns the scheduled jobs' system tasks and the browser relay host: it does not set

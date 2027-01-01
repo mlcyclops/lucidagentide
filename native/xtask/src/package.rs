@@ -11,7 +11,7 @@
 //!
 //! On macOS the app gets the local signature that Apple silicon needs to run it.
 
-mod feed;
+pub(crate) mod feed;
 mod fetch;
 mod glibc;
 mod icons;
