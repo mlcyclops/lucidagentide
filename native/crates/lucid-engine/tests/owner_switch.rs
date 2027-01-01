@@ -2304,6 +2304,9 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     skills_are_found(&calls, &data.0).await;
     an_agent_is_prepared(&calls, &data.0).await;
     a_turn_is_told(&calls, &done).await;
+    let told = lines(&done);
+    let different: std::collections::HashSet<_> = told.iter().collect();
+    assert_eq!(different.len(), told.len(), "each call once: {told:?}");
     assert!(!format!("{calls:?}").contains(TOKEN));
     // Whatever the client had there is replaced.
     let mut headers = hyper::HeaderMap::new();
@@ -2326,7 +2329,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         .restart_agent()
         .await;
     assert!(matches!(gone, Err(CallError::NotSent(_))), "{gone:?}");
-    assert_eq!(lines(&done).len(), 7, "nothing was asked twice");
+    assert_eq!(lines(&done), told, "nothing was asked twice");
 }
 
 /// The engine is not ended for the change while a record is on its way, which would leave nobody knowing what became of
