@@ -52,8 +52,8 @@
     <CustomAction Id="SetStopApp" Property="WixQuietExecCmdLine"
                   Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]resources\windows\cleanup.ps1&quot; -InstallDir &quot;[INSTALLFOLDER].&quot;" />
     <CustomAction Id="StopApp" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
-    <!-- A real removal takes the tasks, the `lucid` command and the links away: as the user for what is theirs, and
-         as the system for every user's tasks. -->
+    <!-- A real removal takes the tasks, the `lucid` command and the links that lead into the folder away: as the user
+         for what is theirs, and as the system for every user's tasks. -->
     <CustomAction Id="SetCleanUpUser" Property="CleanUpUser"
                   Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]resources\windows\cleanup.ps1&quot; -InstallDir &quot;[INSTALLFOLDER].&quot; -Uninstall" />
     <CustomAction Id="CleanUpUser" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="deferred" Impersonate="yes"

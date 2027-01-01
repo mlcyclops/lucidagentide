@@ -6,9 +6,10 @@
 #   test_installers.ps1 -Dir <folder with the signing job's LucidAgent-Setup.exe and LucidAgent-<version>-x64.msi>
 #     -Released 2.8.4 [-Only <groups>]
 # Setup: over the released Electron app with a file held, then while it runs, as electron-updater starts it; the start
-# of the new app and its `lucid`; over itself while it runs, with a file held, stopped in the middle and beside files
-# that are not ours; the uninstaller, with a junction in the folder; a folder the user picked; a full disk; back to
-# the released app; over the released MSI. MSI: a failed upgrade of the released one, the upgrade, removal.
+# of the new app and its `lucid`; as 2.8.4 starts it; over itself while it runs, with a file held, twice at once,
+# stopped while it unpacks and while it removes the old app, and beside files and links that are not ours; the
+# uninstaller; an update that would take an install for all users; folders the user picked; a full disk; back to the
+# released app; over the released MSI. MSI: a failed upgrade of the released one, the upgrade, removal.
 # -Only runs the named groups, each of which needs no other: update (from the released app to the uninstaller),
 # picked, disk, back, over-msi, msi. Each case has 15 minutes; one that takes longer is named and ends the test.
 param(
@@ -89,7 +90,21 @@ New-Item -ItemType Directory -Force (Split-Path $marker) | Out-Null
 Set-Content -LiteralPath $marker 'kept'
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 function Get-Running { Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$app\", 'OrdinalIgnoreCase') } }
-function Get-Job-Task { Get-ScheduledTask -TaskName 'LUCID Job installer-test' -ErrorAction SilentlyContinue }
+function Get-Job-Task([string] $name = 'installer-test') { Get-ScheduledTask -TaskName "LUCID Job $name" -ErrorAction SilentlyContinue }
+# A job's task as the app registers it (desktop/os_schedule.ts), for the install in $folder.
+function New-Job-Task([string] $folder, [string] $name = 'installer-test') {
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$folder\resources\repo\bin\lucid.exe`" jobs"
+  Register-ScheduledTask -TaskName "LUCID Job $name" -Action $action -Trigger (New-ScheduledTaskTrigger -Once -At '23:59') -Force | Out-Null
+}
+$runOnce = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+function Get-Resume { (Get-ItemProperty -LiteralPath $runOnce -ErrorAction SilentlyContinue).'!LucidAgentSetup' }
+$forAll = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\06dfb053-4084-54aa-85ca-1f4e4d9425da'
+# The entry of an install for all users; its uninstaller only leaves a mark that it was run.
+function New-For-All {
+  Set-Content -LiteralPath "$work\for-all.cmd" "@echo ran> `"$work\for-all-ran`"" -Encoding Ascii
+  New-Item -Path $forAll -Force | Out-Null
+  Set-ItemProperty -LiteralPath $forAll UninstallString "`"$work\for-all.cmd`" /allusers"
+}
 
 # The app is started with an empty home of its own.
 $real = @{ USERPROFILE = $env:USERPROFILE; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
@@ -105,7 +120,9 @@ if (Wanted 'update') {
   Case "released app $Released"
   Check ((Run $oldSetup '/S', '/currentuser') -eq 0) 'the released Setup installs'
   Check (Test-Path "$app\resources\app.asar") 'the released app is installed'
-  schtasks /Create /TN 'LUCID Job installer-test' /SC ONCE /ST 23:59 /TR 'cmd /c exit' /F | Out-Null
+  New-Job-Task $app
+  # Another install's.
+  New-Job-Task (Join-Path $work 'another') 'installer-other'
   Start-App
   Check (Wait-Until { Get-Running } 60) 'the released app runs'
 
@@ -150,6 +167,13 @@ if (Wanted 'update') {
   Check (Wait-Until { Test-Path "$blank\AppData\Local\Microsoft\WindowsApps\lucid.cmd" } 30) 'the lucid command is written'
   Check (Wait-Until { (Get-ItemProperty 'HKCU:\Software\Classes\lucid\shell\open\command' -ErrorAction SilentlyContinue).'(default)' -like "*$app*" } 30) 'lucid:// opens this app'
 
+  Case 'as 2.8.4 starts it, without /S'
+  Use-Blank-Home
+  Check ((Run $setup '--updated', '--force-run') -eq 0) 'Setup ends without a page to answer'
+  Use-Real-Home
+  Check (Wait-Until { Get-Running } 60) 'and starts the app'
+  Get-Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
   Case 'over itself, while it runs'
   Check ((Run $setup '/S') -eq 0) 'Setup installs over the running app'
   Check (-not (Get-Running)) 'the running app was closed'
@@ -159,6 +183,15 @@ if (Wanted 'update') {
   Check ((Run $setup '/S', '--updated') -eq 2) 'Setup says it failed'
   $held.Close()
   Check (-not (Test-Path "$app.new")) 'the unpacked copy is removed'
+  Check (-not (Get-Resume)) 'and nothing is left for the next sign-in'
+  Check-Install $app
+
+  Case 'a second Setup while one runs'
+  $p = Start-Process -FilePath $setup -ArgumentList '/S', '--updated' -PassThru
+  $null = $p.Handle
+  Check (Wait-Until { Test-Path "$app.new\resources" } 120) 'the first is unpacking'
+  Check ((Run $setup '/S') -eq 2) 'the second says it did nothing'
+  Check ($p.WaitForExit(600000) -and $p.ExitCode -eq 0) 'the first installs'
   Check-Install $app
 
   Case 'Setup stopped in the middle'
@@ -169,7 +202,34 @@ if (Wanted 'update') {
   Check (Test-Path "$app.new") 'a partial copy is left'
   Check-Install $app
   Check ((Run $setup '/S', '--updated') -eq 0) 'Setup runs again'
-  Check (-not (Test-Path "$app.new")) 'and takes the partial copy away'
+  Check (-not (Test-Path "$app.new") -and -not (Test-Path "$app.new.lucid-setup")) 'and takes the partial copy away'
+
+  Case 'a folder of the name Setup unpacks into, not its own'
+  New-Item -ItemType Directory -Force "$app.new" | Out-Null
+  Set-Content -LiteralPath "$app.new\mine.txt" 'mine'
+  Check ((Run $setup '/S', '--updated') -eq 0) 'Setup installs'
+  Check ((Get-Content -LiteralPath "$app.new\mine.txt") -eq 'mine') 'and leaves it alone'
+  Check (-not (Test-Path "$app.new2")) 'and takes its own away'
+  Remove-Item -LiteralPath "$app.new" -Recurse -Force
+
+  Case 'Setup stopped while it removes the old app, and the next sign-in'
+  $p = Start-Process -FilePath $setup -ArgumentList '/S', '--updated' -PassThru
+  # The program goes first, and the rest takes seconds.
+  for ($i = 0; $i -lt 20000 -and -not ((Test-Path "$app.new\resources") -and -not (Test-Path "$app\LucidAgentIDE.exe")); $i++) { Start-Sleep -Milliseconds 10 }
+  & taskkill.exe /T /F /PID $p.Id | Out-Null
+  $p.WaitForExit()
+  Check (-not (Test-Path "$app\LucidAgentIDE.exe")) 'it was stopped with no app installed'
+  $entry = Get-Resume
+  Check ($entry -match '^"([^"]+)" (.+)$') "the next sign-in is to finish it: $entry"
+  if ($Matches) {
+    $copy, $arguments = $Matches[1], $Matches[2].Split(' ')
+    Check (Test-Path -LiteralPath $copy) 'the Setup it starts is there'
+    # What Windows does at the sign-in.
+    Check ((Run $copy $arguments) -eq 0) 'and finishes the update'
+  }
+  Check-Install $app
+  Check (Test-Path $uninstallKey) 'the app is registered'
+  Check (-not (Get-Resume)) 'nothing is left for the next sign-in'
 
   Case 'beside a program that is not ours'
   Copy-Item "$env:SystemRoot\System32\PING.EXE" "$app\mine.exe"
@@ -178,13 +238,19 @@ if (Wanted 'update') {
   Check (-not $mine.HasExited) 'the program that is not ours runs on'
   Check-Install $app
 
+  Case 'an update writes nothing through a link'
+  $linked = Join-Path $work 'linked'
+  New-Item -ItemType Directory -Force $linked | Out-Null
+  Set-Content -LiteralPath "$linked\opengl32.dll" 'mine'
+  Remove-Item -LiteralPath "$app\resources\software-gl" -Recurse -Force
+  cmd /c "mklink /J `"$app\resources\software-gl`" `"$linked`"" | Out-Null
+  Check ((Run $setup '/S') -eq 0) 'Setup installs'
+  Check ((Get-Content -LiteralPath "$linked\opengl32.dll") -eq 'mine') "the user's file is as it was"
+  Check-Install $app
+
   Case 'an update leaves an install for all users and an MSI alone'
   Check ((Msi '/i' $oldMsi) -eq 0) 'the released MSI installs beside this one'
-  # The entry of an install for all users; its uninstaller only leaves a mark that it was run.
-  $forAll = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\06dfb053-4084-54aa-85ca-1f4e4d9425da'
-  Set-Content -LiteralPath "$work\for-all.cmd" "@echo ran> `"$work\for-all-ran`"" -Encoding Ascii
-  New-Item -Path $forAll -Force | Out-Null
-  Set-ItemProperty -LiteralPath $forAll UninstallString "`"$work\for-all.cmd`" /allusers"
+  New-For-All
   Check ((Run $setup '/S', '--updated') -eq 0) 'Setup updates this user''s install'
   Check (@(Get-Msi).Count -eq 1) 'the MSI stays installed'
   Check (-not (Test-Path "$work\for-all-ran")) 'the uninstaller for all users is not run'
@@ -216,10 +282,19 @@ if (Wanted 'update') {
   Remove-Item -LiteralPath $app -Recurse -Force
   Check (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) 'no shortcut is left'
   Check (-not (Get-Job-Task)) 'no task is left'
+  Check ([bool](Get-Job-Task 'installer-other')) "another install's task stays"
+  Unregister-ScheduledTask -TaskName 'LUCID Job installer-other' -Confirm:$false
   Check (-not (Test-Path $command)) 'no lucid command is left'
   Check (-not (Test-Path 'HKCU:\Software\Classes\lucid')) 'no lucid:// link is left'
   Check ([Environment]::GetEnvironmentVariable('Path', 'User') -eq $userPath) 'PATH is as before'
   Check ((Get-Content $marker) -eq 'kept') 'the data stays'
+
+  Case 'an update with nobody to ask keeps an install for all users'
+  New-For-All
+  Check ((Run $setup '/S', '--updated') -eq 2) 'Setup does nothing'
+  Check (-not (Test-Path "$work\for-all-ran")) 'the uninstaller for all users is not run'
+  Check (-not (Test-Path "$app\LucidAgentIDE.exe")) 'and no second install appears'
+  Remove-Item -LiteralPath $forAll -Recurse -Force
 }
 
 if (Wanted 'picked') {
@@ -233,6 +308,16 @@ if (Wanted 'picked') {
   Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path "$picked\LucidAgentIDE") } 90) 'the uninstaller ends and leaves no program'
   if (Test-Path "$picked\LucidAgentIDE") { Show-Left "$picked\LucidAgentIDE" }
   Check ((@(Get-ChildItem -LiteralPath $picked -Force | ForEach-Object Name) -join ' ') -eq 'mine.txt') "the user's file is all that is left"
+
+  Case "a folder of the user's own with the app's name"
+  $named = Join-Path $work 'proj\lucidagentide'
+  New-Item -ItemType Directory -Force $named | Out-Null
+  Set-Content -LiteralPath "$named\README.txt" 'mine'
+  Check ((Run $setup '/S', "/D=$named") -eq 0) 'Setup installs'
+  Check (Test-Path "$named\LucidAgentIDE\LucidAgentIDE.exe") 'into a folder below it'
+  [void](Run "$named\LucidAgentIDE\Uninstall LucidAgentIDE.exe" '/currentuser', '/S')
+  Check (Wait-Until { -not (Test-Path $uninstallKey) -and -not (Test-Path "$named\LucidAgentIDE") } 90) 'the uninstaller ends'
+  Check ((Get-Content -LiteralPath "$named\README.txt") -eq 'mine') "the user's file is as it was"
 }
 
 if (Wanted 'disk') {
@@ -298,11 +383,14 @@ if (Wanted 'msi') {
   Check (-not (Test-Path "$all\resources\app.asar")) 'the old program is gone'
   Check ((Get-Content "$all\resources\install-kind" -Raw).Trim() -eq 'msi') 'install-kind is msi'
   Check-Install $all
-  schtasks /Create /TN 'LUCID Job installer-test' /SC ONCE /ST 23:59 /TR 'cmd /c exit' /F | Out-Null
+  New-Job-Task $all
+  New-Job-Task $app 'installer-other'
   Check ((Msi '/x' $msi) -eq 0) 'the MSI removes'
   Check (-not (Test-Path $all)) 'no program is left'
   Check (@(Get-Msi).Count -eq 0) 'no entry is left'
   Check (-not (Get-Job-Task)) 'no task is left'
+  Check ([bool](Get-Job-Task 'installer-other')) "a user's own install keeps its task"
+  Unregister-ScheduledTask -TaskName 'LUCID Job installer-other' -Confirm:$false
   Check (-not (Test-Path 'HKLM:\Software\Classes\lucid')) 'no lucid:// link is left'
   Check ((Get-Content $marker) -eq 'kept') 'the data stays'
   if ($script:failed) { Get-Content "$work\msi.log" -Tail 60 -ErrorAction SilentlyContinue }

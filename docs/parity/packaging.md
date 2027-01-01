@@ -98,31 +98,36 @@ ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
   app did; a `lucid.cmd` without the marker line stays (`crates/lucid-app/src/cli_forwarder.rs`).
 - **Setup over the old app**: same registry keys, name and shortcuts as electron-builder. It runs the installed version's
   own uninstaller with `--updated`, so data, tasks and shortcuts stay; `--updated /S` from electron-updater ends with
-  the Rust app. An install for all users is removed by its uninstaller with elevation, else Setup stops. An update of
-  the user's own install leaves an install for all users and an MSI as they are. Going back, the old Setup uninstalls
-  the Rust app the same way.
+  the Rust app, and so does 2.8.4's start without `/S`, which shows no pages. An install for all users is removed by its
+  uninstaller with elevation, else Setup stops. An update of the user's own install leaves an install for all users and
+  an MSI as they are. Going back, the old Setup uninstalls the Rust app the same way.
 - **Nothing is lost on a failed update**: Setup unpacks into `<folder>.new`, has the new program compare its files
-  (`--check-package`), and only then removes the old one and renames the new folder into its place. A full disk, a held
-  file or a stopped Setup leaves the installed app whole.
-- **The folder**: a folder picked on the folder page or with `/D=` gets `LucidAgentIDE` below it. Only programs named
-  in `resources/windows/programs.txt` are ended. The uninstaller first renames each file and folder at the top and back,
-  and removes nothing when one is held; then it removes the files it installed (and Python's `__pycache__`), and goes
-  into no folder that is a junction or link.
+  (`--check-package`), and only then removes the old one and renames the new folder into its place. A full disk or a
+  held file leaves the installed app whole. While the old one is being removed there is none: a copy of Setup is
+  registered in `RunOnce`, and the next sign-in finishes what was stopped. One Setup runs at a time, with the released
+  Setup's mutex.
+- **Installed for all users** (a Setup install or an MSI): removing it takes the app from everybody, so the user is
+  asked, also when 2.8.4 started the update. An update with nobody to ask (`/S`) keeps it.
+- **The folder**: a folder picked on the folder page or with `/D=` gets `LucidAgentIDE` below it, unless it has that
+  name and is missing, empty or holds the uninstaller. Only programs named in `resources/windows/programs.txt` are
+  ended. The uninstaller first renames each file and folder at the top and back, and removes nothing when one is held;
+  then it removes the files it installed (and Python's `__pycache__`), and goes into no folder that is a junction or
+  link.
 - **MSI**: the old MSI's upgrade code, so it replaces that one; the removal is part of the transaction, so a failed
   upgrade brings the old app back. It writes over every file, else a file of the old app
   with a version number counts as newer and goes with the old product. A Setup over an MSI install removes the MSI,
   elevated, else it stops: the old app's updater would leave both (deliberate change). An MSI over a per-user Setup
   install lands beside it, as before: a management tool cannot remove a user's install.
-- **Uninstall** (`windows/cleanup.ps1`, both installers): ends our programs that run from the folder, removes the `LUCID Job *`
-  tasks, the `lucid.cmd` with the marker, `lucid://` and the browser relay host when they point into the folder, the
-  local agent manifests and crash dumps. The data stays. The old app also removed a per-machine Windows Error Reporting
+- **Uninstall** (`windows/cleanup.ps1`, both installers): ends our programs that run from the folder; removes the
+  `LUCID Job *` tasks, the `lucid.cmd` with the marker, `lucid://` and the browser relay host when they point into the
+  folder; the local agent manifests and crash dumps. The data stays. The old app also removed a per-machine Windows Error Reporting
   key that the Rust app never writes.
 - **Linux**: the deb and rpm replace the old packages in place (nfpm). An upgrade over the old rpm registers, then
   removes, the `update-alternatives` entry that the old package's uninstall script expects; without it dnf 5 fails the
   upgrade. The tar.gz with `install.sh` stays for the preview.
 - **macOS**: the zip as before. The cask at the switch is `native/packaging/macos/lucidagentide.rb`.
 - **Signing**: a job of its own (`sign-windows`) takes the built app's folder and runs no build script. It downloads
-  signtool and Microsoft's signing library anew, compares them with pins, signs the programs, libraries and PowerShell
+  signtool and Microsoft's signing library, compares them with pins in every step that signs, signs the programs, libraries and PowerShell
   scripts, makes the uninstaller and the installers again (`windows/pack.ps1`), signs them and rewrites `latest.yml`.
   The account and profile are the old build's. The secrets reach only its signing steps, and only on `package/sign-*`
   branches; else it signs with a certificate made for the run, so that every run goes the same way. macOS stays ad-hoc
@@ -137,6 +142,7 @@ ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
 - An AppImage of 2.8.4 or older does not update itself to the Rust app: download the new AppImage and start it instead
   of the old one. The old one offers nothing; a check by hand says the download failed. Its file stays as it is on
   every system. (`latest-linux.yml` names the AppImage under `appImage`, which only the Rust updater reads.)
+- On an older Linux the 2.8.4 deb offers the update at every start: choose Later, 2.8.4 keeps working.
 - There is no build for Intel Macs: the Mac update feed lists only arm64, so an Intel Mac reports "ZIP file not
   provided" and keeps the old app.
 - There is no Linux arm64 build and no `latest-linux-arm64.yml`.

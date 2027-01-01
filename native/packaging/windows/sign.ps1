@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: BUSL-1.1
 
 # The signing job's signer: Azure Artifact Signing with the account, profile and timestamp server of the old build
-# (ADR-0447, ADR-0870), through signtool and Microsoft's signing library, both downloaded anew into -Tools and
-# compared with the pins below. It loads no module of the machine's beside Windows PowerShell's own.
+# (ADR-0447, ADR-0870), through signtool and Microsoft's signing library. Both are downloaded into -Tools, and every
+# run that signs compares them with the pins below and unpacks them anew just before it uses them. It loads no module
+# of the machine's beside Windows PowerShell's own.
 #   sign.ps1 -Tools <new folder> -Stage            downloads the tools; no credential
 #   sign.ps1 -Tools <folder> -Folder <app folder>  signs what Windows loads or runs under it
 #   sign.ps1 -Tools <folder> -File <file>          signs this one
@@ -26,14 +27,13 @@ $sdk = Join-Path $Tools 'sdk'
 $client = Join-Path $Tools 'client'
 $signtool = Join-Path $sdk 'bin\10.0.22621.0\x64\signtool.exe'
 
-if ($Stage) {
-  # The versions and pins of stage-trusted-signing.ps1.
-  [void] (Expand-Pinned 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/10.0.22621.3233/microsoft.windows.sdk.buildtools.10.0.22621.3233.nupkg' `
-      '333109862e342aa04c217c91ebb2d550d8a5decdcb0a7e8b83f115623c830e0b' $Tools 'sdk')
-  [void] (Expand-Pinned 'https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/1.0.53/microsoft.trusted.signing.client.1.0.53.nupkg' `
-      'b5abe405d1464e59c2c4f4fe8b4653bf184fe3e975a75c9628d366ed384c6979' $Tools 'client')
-  exit 0
-}
+# The versions and pins of stage-trusted-signing.ps1. The download is kept and compared; what is unpacked from it is
+# written over whatever lay there.
+[void] (Expand-Pinned 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/10.0.22621.3233/microsoft.windows.sdk.buildtools.10.0.22621.3233.nupkg' `
+    '333109862e342aa04c217c91ebb2d550d8a5decdcb0a7e8b83f115623c830e0b' $Tools 'sdk')
+[void] (Expand-Pinned 'https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/1.0.53/microsoft.trusted.signing.client.1.0.53.nupkg' `
+    'b5abe405d1464e59c2c4f4fe8b4653bf184fe3e975a75c9628d366ed384c6979' $Tools 'client')
+if ($Stage) { exit 0 }
 
 if ($Folder) {
   $root = (Resolve-Path -LiteralPath $Folder).Path.TrimEnd('\')
