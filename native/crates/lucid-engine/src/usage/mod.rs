@@ -73,9 +73,12 @@ impl Config {
     pub fn new(
         home: PathBuf,
         folder: PathBuf,
-        env: HashMap<String, String>,
+        mut env: HashMap<String, String>,
         ui_token: String,
     ) -> Self {
+        for token in TOKENS {
+            env.retain(|name, _| !name.eq_ignore_ascii_case(token));
+        }
         Self {
             files: home.join(".omp").join("agent"),
             home,

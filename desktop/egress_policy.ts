@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { managedConfig, type ManagedEgressPolicy, NO_MATCH, readableEgress } from "./managed_config.ts";
 import {
-  DEFAULT_POSTURE, type EgressPosture, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv4ToInt, ipv6Groups, isMetadataHost, loadWhitelist,
+  DEFAULT_POSTURE, type EgressPosture, editWhitelist, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv4ToInt, ipv6Groups, isMetadataHost, loadWhitelist,
   managedHostProblem, managedListsUnreadable, matchIp, normalizeHost, parseHostEntry, readStoreFile, setPosture, WHITELIST_FILE,
   whitelistMatch, writeStoreFile, type WhitelistContext, type WhitelistEntry, type WhitelistStore,
 } from "./network_whitelist.ts";
@@ -302,8 +302,7 @@ export function recordEgress(url: string, choice: EgressChoice): void {
   if (choice === "allow-once" || choice === "deny") return;
   changePolicy(FILE, () => {
     const store = loadEgress();
-    const whitelist = store.unreadable && loadWhitelist();
-    if (whitelist && whitelist.posture.allowAll) writeStoreFile(WHITELIST_FILE, setPosture(whitelist, { allowAll: false }));
+    if (store.unreadable && loadWhitelist().posture.allowAll) editWhitelist((w) => setPosture(w, { allowAll: false }));
     writeStoreFile(FILE, applyEgressChoice(store, url, store.unreadable && choice === "danger" ? "allow-site" : choice), "; every other site asks until Allow all websites is turned on again in Settings");
   });
 }

@@ -8,7 +8,7 @@
 // PATH electron → null = show the manual command). All fs injected - no disk, no spawn here.
 
 import { describe, expect, test } from "bun:test";
-import { detectElectronApp, electronBinaryIn, electronLaunchPlan } from "./preview_electron.ts";
+import { detectElectronApp, electronBinaryIn, electronLaunchPlan, launchEnv } from "./preview_electron.ts";
 
 type Files = Record<string, string>;
 const io = (files: Files, platform: NodeJS.Platform = "win32") => ({
@@ -93,5 +93,16 @@ describe("electronLaunchPlan", () => {
   });
   test("never plans a launch for a non-Electron detection", () => {
     expect(electronLaunchPlan({ electron: false, appDir: APP, reasons: [], localElectron: null }, "/usr/bin/electron")).toBeNull();
+  });
+});
+
+describe("launchEnv", () => {
+  test("keeps the user's environment and leaves out the engine's variables and stored keys", () => {
+    const env = {
+      PATH: "/bin", HOME: "/h", DISPLAY: ":0", SSH_AUTH_SOCK: "/s", LUCID_PREVIEW_ACT_URL: "u", OMP_X: "1", PI_Y: "2",
+      ANTHROPIC_API_KEY: "made-up-a", GH_TOKEN: "made-up-b", AWS_ACCESS_KEY_ID: "made-up-c", ELECTRON_RUN_AS_NODE: "1",
+      BY_NAME: "x", BY_VALUE: "made-up-stored", GONE: undefined,
+    };
+    expect(launchEnv(env, { names: ["BY_NAME"], values: ["made-up-stored", ""] })).toEqual({ PATH: "/bin", HOME: "/h", DISPLAY: ":0", SSH_AUTH_SOCK: "/s" });
   });
 });

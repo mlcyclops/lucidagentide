@@ -167,7 +167,7 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 
 ## auth_vault
 
-Every decision the TS makes is over the `AuthStore` trait: `rows`, `active_oauth` and `prints` (reads), `update` and `update_active` (under one write lock), `delete_oauth`. `auth_vault::sqlite::SqliteAuthStore` implements it over `agent.db`. Nothing calls it yet; the TS engine still owns these calls.
+Every decision the TS makes is over the `AuthStore` trait: `rows`, `active_oauth` and `prints` (reads), `update` and `update_active` (under one write lock), `delete_oauth`. `auth_vault::sqlite::SqliteAuthStore` implements it over `agent.db`. The group `sign-in` of `lucid-engine` calls it for `/api/accounts` and `/api/auth/logout-all`; the other calls are the TS engine's.
 
 The adapter:
 

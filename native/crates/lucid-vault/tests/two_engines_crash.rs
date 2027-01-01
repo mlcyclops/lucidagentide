@@ -177,7 +177,10 @@ impl Field {
             };
             if raw.is_empty() {
                 // Killed between the create and the write, or a living one is there right now.
-                let made = fs::metadata(&lock).and_then(|m| m.modified()).unwrap();
+                // A living holder can release it between the read and this look.
+                let Ok(made) = fs::metadata(&lock).and_then(|m| m.modified()) else {
+                    continue;
+                };
                 std::thread::sleep(Duration::from_millis(300));
                 let same = fs::metadata(&lock)
                     .is_ok_and(|m| m.len() == 0 && m.modified().unwrap() == made);

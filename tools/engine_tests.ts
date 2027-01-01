@@ -82,7 +82,7 @@ export function testFiles(repo = REPO): string[] {
  *  `unshare -rn` makes the caller root of the new namespace, which it has to be to bring loopback up; the tests
  *  then run one user namespace further in, as the caller's own user again, so that file modes bind them and no
  *  test takes itself for root. */
-function offlinePrefix(): { prefix: string[] } | { lacks: string } {
+export function offlinePrefix(): { prefix: string[] } | { lacks: string } {
   if (process.platform !== "linux") return { lacks: `network namespaces are a Linux feature; this is ${process.platform}` };
   // Loopback is brought up by this file itself (--lo-up): the runner image has no `ip`.
   const loUp = [process.execPath, import.meta.path, "--lo-up"];

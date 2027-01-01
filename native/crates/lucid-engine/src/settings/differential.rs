@@ -122,6 +122,27 @@ pub(super) struct Begin {
     pub(super) vault: bool,
     /// Whether that key store refuses.
     pub(super) refuses: bool,
+    /// The sign-ins in omp's vault: provider, identity and why it is disabled.
+    pub(super) sign_ins: &'static [(&'static str, &'static str, Option<&'static str>)],
+}
+
+/// A key store that has not said yet whether it has the key.
+struct Silent;
+
+impl OsKeyStore for Silent {
+    fn kind(&self) -> VaultBackendKind {
+        VaultBackendKind::Libsecret
+    }
+
+    fn read(&self) -> MasterRead {
+        Err(MasterMiss::Unreadable(
+            "The keyring has not answered yet".to_owned(),
+        ))
+    }
+
+    fn create(&self, _: &VaultKey) -> bool {
+        false
+    }
 }
 
 /// A key store: it gives its key or refuses.
@@ -164,12 +185,33 @@ impl Lucid {
         if let Some(policy) = &begin.policy {
             fs::write(lucid.policy(), policy.to_string()).expect("written");
         }
+        if !begin.sign_ins.is_empty() {
+            lucid.sign_in(begin.sign_ins);
+        }
         for (name, text) in &begin.files {
             let path = lucid.home().join(name);
             fs::create_dir_all(path.parent().expect("a folder")).expect("made");
             fs::write(path, text).expect("written");
         }
         lucid
+    }
+
+    fn sign_in(&self, rows: &[(&str, &str, Option<&str>)]) {
+        let folder = self.home().join(".omp/agent");
+        fs::create_dir_all(&folder).expect("made");
+        let db = rusqlite::Connection::open(folder.join("agent.db")).expect("made");
+        db.execute_batch(
+            "create table auth_credentials (id integer primary key autoincrement, provider text not null, \
+             credential_type text not null, data text not null default '{}', disabled_cause text, \
+             identity_key text, created_at integer not null default 0, updated_at integer not null default 0)",
+        )
+        .expect("made");
+        let add = "insert into auth_credentials (provider, credential_type, identity_key, disabled_cause) \
+                   values (?1, 'oauth', ?2, ?3)";
+        for row in rows {
+            db.execute(add, [Some(row.0), Some(row.1), row.2])
+                .expect("added");
+        }
     }
 
     pub(super) fn home(&self) -> PathBuf {
@@ -215,11 +257,24 @@ impl Lucid {
 
     /// The group on this folder, without a key store.
     pub(super) fn group(&self, begin: &Begin) -> (SettingsGroup, Arc<Counted>) {
-        let env = self.env(begin);
-        let vault = self.home().join(".omp/lucid-engine-vault");
         let store = begin
             .vault
             .then(|| -> Box<dyn OsKeyStore> { Box::new(Fixed(begin.refuses)) });
+        self.group_with(begin, store)
+    }
+
+    /// A group whose keyring does not answer.
+    pub(super) fn silent_group(&self, begin: &Begin) -> SettingsGroup {
+        self.group_with(begin, Some(Box::new(Silent))).0
+    }
+
+    fn group_with(
+        &self,
+        begin: &Begin,
+        store: Option<Box<dyn OsKeyStore>>,
+    ) -> (SettingsGroup, Arc<Counted>) {
+        let env = self.env(begin);
+        let vault = self.home().join(".omp/lucid-engine-vault");
         let agent = Arc::new(Counted::default());
         let config = Config {
             home: self.home(),
@@ -247,7 +302,7 @@ impl Lucid {
     fn neutral(&self, text: &str) -> String {
         // A time below another key is the one the case gave.
         static MADE: LazyLock<Regex> = LazyLock::new(|| {
-            let made = r#"\b(ws:)[0-9a-f]{16}\b|\b(cred_[a-z0-9]+_)[0-9a-z]+_[0-9a-z]+\b|\b(lp_[a-z0-9_]+_)[0-9a-z]{8}\b|\b(mcp-|agent-)[0-9a-f]{8}\b|("(?:created|updated|added|rotated)At": ?|"until": ?)1[0-9]{12}\b"#;
+            let made = r#"\b(key:)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(@)[0-9a-f]{8}\b|\b(ws:)[0-9a-f]{16}\b|\b(cred_[a-z0-9]+_)[0-9a-z]+_[0-9a-z]+\b|\b(lp_[a-z0-9_]+_)[0-9a-z]{8}\b|\b(mcp-|agent-)[0-9a-f]{8}\b|("(?:created|updated|added|rotated)At": ?|"until": ?)1[0-9]{12}\b"#;
             Regex::new(made).expect("a valid pattern")
         });
         let text = text.replace(&*self.0.to_string_lossy(), "<root>");
@@ -256,7 +311,7 @@ impl Lucid {
             "RustCrypto (compiled into LUCID)",
             "node:crypto (Bun 1.4.4 BoringSSL)",
         );
-        MADE.replace_all(&text, "${1}${2}${3}${4}${5}0")
+        MADE.replace_all(&text, "${1}${2}${3}${4}${5}${6}${7}0")
             .into_owned()
     }
 }
@@ -331,7 +386,10 @@ fn typescript(begin: &Begin, requests: &[Asked]) -> Vec<Seen> {
 /// The settings file as it is compared: with the order of its keys, without its layout.
 fn file(text: &str) -> String {
     let value: Value = serde_json::from_str(text).unwrap_or_default();
-    String::from_utf8(js::stringify(&value)).expect("UTF-8")
+    let text = String::from_utf8(js::stringify(&value)).expect("UTF-8");
+    // This program names the key of each account it writes ("" for none), the TypeScript owner leaves both out.
+    text.replace(r#","keyRef":"account:key:0@0""#, "")
+        .replace(r#","keyRef":"""#, "")
 }
 
 fn rust(begin: &Begin, requests: &[Asked]) -> Vec<Seen> {
