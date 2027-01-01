@@ -88,14 +88,16 @@ await L.run(async () => {
       note("an answer of 1 MB: to the end, ms", owner, t.end);
     }
     for (const [what, mb] of await memory(door)) note(`after the long answers: ${what}, MB`, owner, mb);
-    const id = `long-${owner}-${round}`;
-    longSession(id);
-    const began = performance.now();
-    const opened = await L.ask("POST", "/api/session/load", { id }).then((r) => r.text());
-    note(`a session of ${TURNS} turns: to open, ms`, owner, performance.now() - began);
-    if (!/"ok":true/.test(opened)) throw new Error(`FAIL: ${opened}`);
-    note(`a session of ${TURNS} turns: its first answer, ms`, owner, (await turn("and now")).end);
-    await until("its session", async () => JSON.stringify(await L.ask("GET", "/api/session/busy").then((r) => r.json())).includes(id));
+    for (let i = 0; i < 5; i++) {
+      const id = `long-${owner}-${round}-${i}`;
+      longSession(id);
+      const began = performance.now();
+      const opened = await L.ask("POST", "/api/session/load", { id }).then((r) => r.text());
+      note(`a session of ${TURNS} turns: to open, ms`, owner, performance.now() - began);
+      if (!/"ok":true/.test(opened)) throw new Error(`FAIL: ${opened}`);
+      note(`a session of ${TURNS} turns: its first answer, ms`, owner, (await turn("and now")).end);
+      await until("its session", async () => JSON.stringify(await L.ask("GET", "/api/session/busy").then((r) => r.json())).includes(id));
+    }
     await L.stop(door);
   }
   console.log("\n| | TypeScript | Rust | Rust / TypeScript |\n| --- | ---: | ---: | ---: |");

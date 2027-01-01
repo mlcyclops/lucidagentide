@@ -25,7 +25,7 @@ const L = await lucid((root) => {
   return `require("node:fs").writeFileSync(${JSON.stringify(join(root, "agent-env-"))} + process.pid + ".json", JSON.stringify(process.env));
 Object.assign(process.env, { FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: ${JSON.stringify(steps)}, FAKE_ACP_TRACE: ${JSON.stringify(join(root, "trace"))} });`;
 });
-const { root, data, home, ask, reply } = L;
+const { root, data, home, ask, reply, log } = L;
 
 /** The text of every prompt the chat process, or a side process, was sent. */
 const prompts = (side: boolean): string[] => existsSync(join(root, "trace"))
@@ -93,7 +93,7 @@ await L.run(async () => {
   check("a retain is refused", !refused.ok && refused.locked && refused.refused, refused);
 
   console.log("\nwhat must not be anywhere");
-  check("the passphrase is in no log", !readFileSync(join(root, "log"), "utf8").includes(PASS));
+  check("the passphrase is in no log", !log().includes(PASS));
   check("no agent learns of the door", !agentEnv().some((e) => Object.values(e).some((v) => v.includes("/internal/personal"))));
   check("the data root holds no passphrase", !readdirSync(data).filter((f) => f.endsWith(".json")).some((f) => readFileSync(join(data, f), "utf8").includes(PASS)));
   await L.stop(door);
