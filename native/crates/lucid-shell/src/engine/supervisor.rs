@@ -1909,7 +1909,7 @@ mod tests {
         let mut s = Supervisor::new(
             StdSpawner::default(),
             LoopbackNet,
-            SystemProcesses::new(),
+            SystemProcesses::alone(),
             EngineTarget {
                 plan,
                 port,
@@ -1972,7 +1972,7 @@ mod tests {
 
         /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
         fn engine(script: &str, ready: usize) -> Real {
-            let mut s = over(SystemProcesses::new(), script);
+            let mut s = over(SystemProcesses::alone(), script);
             s.start(QUERY_LIMIT, &mut |_| {});
             let started = Instant::now();
             loop {
@@ -2019,7 +2019,8 @@ mod tests {
 
         #[test]
         fn a_crashed_engine_leaves_a_helper_that_is_reported() {
-            let mut s = engine("sleep 60 >/dev/null 2>&1 & sleep 0.5; exit 1", 1);
+            // The engine stays long enough that one look at the processes finds its helper, on a loaded machine too.
+            let mut s = engine("sleep 60 >/dev/null 2>&1 & sleep 5; exit 1", 1);
             wait_exit(&mut s);
             let r = s.stop(QUIT_BUDGET);
             assert_eq!(r.processes, []);
@@ -2048,7 +2049,7 @@ mod tests {
         /// Job control gives the helper a process group of its own, as `detached` does.
         #[test]
         fn a_helper_that_left_the_group_is_reported_once_it_was_seen() {
-            let script = "sh -c 'set -m; sleep 63 >/dev/null 2>&1 & sleep 1'; exit 1";
+            let script = "sh -c 'set -m; sleep 63 >/dev/null 2>&1 & sleep 5'; exit 1";
             let mut s = engine(script, 1);
             assert!(s.observe().is_some());
             wait_exit(&mut s);

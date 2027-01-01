@@ -784,6 +784,13 @@ impl SystemProcesses {
         }
     }
 
+    /// [`Self::new`] with a reader of its own. For tests: those of one program run side by side, and through the one
+    /// reader each would wait for the queries of all the others, past its own limit on a loaded machine.
+    #[doc(hidden)]
+    pub fn alone() -> Self {
+        Self::reading(system_list)
+    }
+
     /// The same over a table that `read` gives, for tests.
     #[doc(hidden)]
     pub fn reading(read: Reader) -> Self {
