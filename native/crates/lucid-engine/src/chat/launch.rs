@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
@@ -20,7 +20,7 @@ use lucid_base::owned_child::Breakaway;
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::data_root::discovery_files;
 use lucid_cli::egress::AuditFile;
-use lucid_cli::omp_launch::omp_entry_of;
+use lucid_cli::omp_launch::{omp_entry_of, omp_head_length};
 use lucid_cli::policy::MASTER_APPENDED_POLICY;
 use lucid_cli::repo::launcher_bun;
 use lucid_cli::run::{self, boots_here, trusted_folders};
@@ -64,9 +64,10 @@ use lucid_vault::meetings_hub::{
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::vault_store::VaultStore;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use tokio::runtime::Handle;
 
-use super::idle::OpenWork;
+use super::idle::{OPEN_WORK_SPAWN, OpenWork};
 use crate::engine::TOKENS;
 use crate::internal::{Folders, InternalCalls, PreparedAgent};
 use crate::log::log;
@@ -154,6 +155,19 @@ pub struct Launcher {
     secrets: EnvFiles,
     /// The workspace of the last start, and the tool servers for its session.
     last: Mutex<(PathBuf, Value)>,
+    checked: Mutex<Checks>,
+}
+
+/// What the check of a container of Windows was about ([`start_facts`]).
+type Facts = [u8; 32];
+
+/// The answers of the check of a container of Windows: whether the agent starts inside, which takes seconds.
+#[derive(Debug, Default)]
+struct Checks {
+    /// The start that was made last, until it has a session.
+    last: Option<Facts>,
+    /// A start that led to a session: the next one like it goes unchecked.
+    good: Option<Facts>,
 }
 
 impl fmt::Debug for Launcher {
@@ -248,6 +262,7 @@ impl Launcher {
             providers,
             secrets,
             last: Mutex::new((PathBuf::new(), json!([]))),
+            checked: Mutex::default(),
         }
     }
 
@@ -256,6 +271,21 @@ impl Launcher {
     pub(super) fn last(&self) -> (PathBuf, Value) {
         let last = self.last.lock();
         last.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn checks(&self) -> MutexGuard<'_, Checks> {
+        self.checked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The agent of the last start has a session.
+    pub(super) fn started(&self) {
+        let mut checks = self.checks();
+        checks.good = checks.last;
+    }
+
+    /// The agent was given a folder: the next start is checked.
+    pub(super) fn rights_changed(&self) {
+        *self.checks() = Checks::default();
     }
 
     /// Whether `token` is the one that the agent of the chat has.
@@ -809,9 +839,18 @@ impl Launcher {
                 breakaway: Breakaway::Forbidden,
             }
         };
-        // ponytail: on Windows each start first asks the contained omp for its version, 1 to 3 s. Keep the answer by
-        // what the container is given when that is too slow.
+        // The agent starts inside the container either way. The check only says beforehand why it would not, so one
+        // like the last that worked goes without, as in TypeScript. Its answer counts until the next start.
         let boots = |launch: &run::Launch| {
+            let facts = start_facts(&launch.cmd, &argv, &ctx);
+            let known = {
+                let mut checks = self.checks();
+                checks.last = Some(facts);
+                checks.good.take() == Some(facts)
+            };
+            if known {
+                return Ok(());
+            }
             let began = Instant::now();
             let answer = boots_here(launch);
             let ms = began.elapsed().as_millis();
@@ -905,6 +944,47 @@ impl Launcher {
     }
 }
 
+/// What the agent of `argv` and its container are made of: the programs as they are on disk, the folders and the
+/// variables it is given, the proxy. Only what is new at each start is left out.
+fn start_facts(container: &str, argv: &[String], ctx: &SandboxCtx) -> Facts {
+    let head = &argv[..omp_head_length(argv)];
+    let on_disk: Vec<_> = head
+        .iter()
+        .map(String::as_str)
+        .chain([container])
+        .map(|file| {
+            let file = std::fs::metadata(file).ok();
+            file.map(|f| (f.len(), f.modified().ok()))
+        })
+        .collect();
+    let start = ctx.start_folder.as_deref().unwrap_or_default();
+    let env: Vec<_> = ctx
+        .windows
+        .env
+        .iter()
+        .filter(|(name, value)| name != OPEN_WORK_SPAWN && value != start)
+        .collect();
+    let SandboxCtx {
+        workspace,
+        start_folder: _,
+        home,
+        proxy,
+        install_roots,
+        read_only,
+        hidden,
+        engine_files,
+        daemons,
+        daemon_dir,
+        windows,
+    } = ctx;
+    let given = (
+        (workspace, home, proxy, install_roots, read_only),
+        (hidden, engine_files, daemons, daemon_dir),
+        (&windows.rx, &windows.rw, &windows.tmp_dir, env),
+    );
+    Sha256::digest(format!("{container:?} {head:?} {on_disk:?} {given:?}")).into()
+}
+
 /// Whether this machine has a sandbox to start the agent in.
 fn isolates(resolution: &BackendResolution) -> bool {
     resolution.as_ref().is_ok_and(|r| r.backend.isolates())
@@ -990,4 +1070,59 @@ fn text(path: &Path) -> Result<String, String> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| format!("{} is not a name LUCID can hand on", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx(start: &str, word: &str) -> SandboxCtx {
+        let var = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        SandboxCtx {
+            workspace: "/ws".into(),
+            start_folder: Some(start.into()),
+            home: "/home".into(),
+            proxy: None,
+            install_roots: Vec::new(),
+            read_only: Vec::new(),
+            hidden: Vec::new(),
+            engine_files: None,
+            daemons: Daemons::default(),
+            daemon_dir: None,
+            windows: WindowsGrants {
+                rw: vec!["/ws".into()],
+                env: vec![
+                    var(OPEN_WORK_SPAWN, word),
+                    var("LUCID_START_FOLDER", start),
+                    var("PATH", "/bin"),
+                ],
+                ..WindowsGrants::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_start_is_like_the_last_one_only_with_the_same_programs_folders_and_variables() {
+        let program = std::env::temp_dir().join(format!("lucid-facts-{}", std::process::id()));
+        std::fs::write(&program, "one").expect("written");
+        let argv = [text(&program).expect("a name"), "acp".into()];
+        let facts = |ctx: &SandboxCtx| start_facts("/helper", &argv, ctx);
+        let first = facts(&ctx("/starts/1", "a"));
+        assert_eq!(first, facts(&ctx("/starts/2", "b")));
+
+        let mut other = ctx("/starts/2", "b");
+        other.windows.rw.push("/given".into());
+        assert_ne!(first, facts(&other));
+        let mut other = ctx("/starts/2", "b");
+        other.windows.env[2].1 = "/other".into();
+        assert_ne!(first, facts(&other));
+        let mut other = ctx("/starts/2", "b");
+        other.workspace = "/elsewhere".into();
+        assert_ne!(first, facts(&other));
+
+        std::fs::write(&program, "another one").expect("written");
+        let changed = facts(&ctx("/starts/1", "a"));
+        std::fs::remove_file(&program).expect("removed");
+        assert_ne!(first, changed);
+    }
 }

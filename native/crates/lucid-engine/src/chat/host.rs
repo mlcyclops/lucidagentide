@@ -107,6 +107,7 @@ impl App for Host {
     }
 
     fn session_opened(&self, client: &AcpClient, session: &str, reply: &Value, how: Opened) {
+        self.launcher.started();
         self.opened(client, session, reply, how);
     }
 

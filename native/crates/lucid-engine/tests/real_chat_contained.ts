@@ -49,7 +49,8 @@ async function first(what: string): Promise<void> {
   const ms = Math.round(performance.now() - began);
   check(`${what}: the agent answers`, text(turn).includes("finished"), turn.events);
   const checked = /the check of the container took (\d+) ms/.exec(L.log().slice(from))?.[1];
-  check(`${what}: a container of Windows was checked first`, (checked !== undefined) === (WINDOWS && owner === "rust"));
+  // Nothing changed while it rested, so the answer of the start before still holds.
+  check(`${what}: a container of Windows is checked at the first start only`, (checked !== undefined) === (WINDOWS && owner === "rust" && what === "a start"));
   console.log(`time ${what}: ${ms} ms to the end of the first answer${checked ? `, ${ms - Number(checked)} ms without the check` : ""}`);
 }
 

@@ -30,6 +30,8 @@ use super::host::Host;
 use crate::log::log;
 use crate::proof::random_hex;
 
+/// The variable with the word of one omp, new at each start.
+pub(super) const OPEN_WORK_SPAWN: &str = "LUCID_OPEN_WORK_SPAWN";
 /// How often omp says what it has open, at most.
 const REPORT: Duration = Duration::from_secs(2);
 /// More than omp ever names. The body of a report has this length at most.
@@ -84,7 +86,7 @@ impl OpenWork {
         };
         Ok([
             ("LUCID_OPEN_WORK_URL".into(), url),
-            ("LUCID_OPEN_WORK_SPAWN".into(), spawn),
+            (OPEN_WORK_SPAWN.into(), spawn),
             (
                 "LUCID_OPEN_WORK_MS".into(),
                 self.every.as_millis().to_string(),

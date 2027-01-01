@@ -235,6 +235,7 @@ impl Policy for Host {
     /// The TypeScript engine keeps the list and changes the folder, when the agent's tool asks it to: with this answer
     /// and not without.
     fn grant_folder(&self, folder: &Folder) -> Result<(), String> {
+        self.launcher.rights_changed();
         let mode = if folder.write { "rw" } else { "rx" };
         let calls = self.launcher.calls();
         let granted = calls.chat_folder_granted(&folder.path, mode, &folder.reason);
