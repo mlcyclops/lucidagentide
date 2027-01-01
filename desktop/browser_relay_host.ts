@@ -30,6 +30,7 @@ import type { BrowserRelayPolicy } from "./managed_config.ts";
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { lucidStart } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { bunIsolation } from "./omp_bin.ts"; // ADR-0838
+import { mustOwn } from "./engine_owners.ts"; // the Rust engine may own the host (group browser-relay)
 
 /** The native messaging host name omp registers with Chrome and the extension connects to. */
 export const RELAY_HOST_NAME = "sh.omp.browser";
@@ -519,15 +520,17 @@ export function realRelayHostDeps(o: { home: string; ompBin: () => string; hostC
     readDir: (dir) => readdir(dir),
     pidAlive: (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
     canWrite: async (dir) => {
+      mustOwn("browser-relay"); // first: an install writes only after this
       const probe = path.join(dir, `.lucid-write-probe-${process.pid}`);
       try { await mkdir(dir, { recursive: true }); await writeFile(probe, ""); await rm(probe, { force: true }); return true; } catch { return false; }
     },
     writeFile: async (file, text, mode) => {
+      mustOwn("browser-relay");
       await mkdir(path.dirname(file), { recursive: true });
       const staged = `${file}.${process.pid}.tmp`;
       try { await writeFile(staged, text, mode === undefined ? undefined : { mode }); await rename(staged, file); }
       catch (e) { await rm(staged, { force: true }).catch(() => {}); throw e; }
     },
-    removeFile: (file) => rm(file, { force: true }),
+    removeFile: async (file) => { mustOwn("browser-relay"); await rm(file, { force: true }); },
   };
 }

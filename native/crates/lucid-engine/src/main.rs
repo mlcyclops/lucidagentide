@@ -42,6 +42,7 @@ use lucid_base::repo_root::resolved_repo;
 use lucid_engine::agents::AgentBuilder;
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
+use lucid_engine::browser_relay::BrowserRelay;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{self, Launcher};
@@ -355,6 +356,12 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 calls.clone(),
             ));
             _sign_ins = Some(StopSignIns(Arc::clone(&provider_sign_ins)));
+            let relay = relay_group(&group, calls.clone());
+            tokio::spawn(Arc::clone(&relay).register_when_up(
+                state.subscribe(),
+                served.clone(),
+                switch.guards(),
+            ));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
@@ -372,6 +379,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(sign_in);
             locals.push(provider_sign_ins);
             locals.push(Arc::new(SecurityReview::new(&group.home, calls.clone())));
+            locals.push(relay);
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door
@@ -557,6 +565,19 @@ fn reports_group(
         told.main_token.clone(),
     );
     Arc::new(Reports::new(config).with_engine(calls.clone(), link))
+}
+
+/// The group `browser-relay`, which asks the TypeScript engine for its omp and launcher command.
+fn relay_group(group: &Config, calls: InternalCalls) -> Arc<BrowserRelay> {
+    let ask = Box::new(move |omp| Handle::current().block_on(calls.relay_host(omp)));
+    // Its omp is started with this program's variables, which hold no token any more.
+    let env = group.env.clone().into_iter().collect();
+    Arc::new(BrowserRelay::new(
+        &group.home,
+        env,
+        PolicySources::from_process(),
+        ask,
+    ))
 }
 
 /// The commit panel's decisions go to the audit of the TypeScript engine, in the order they were made.

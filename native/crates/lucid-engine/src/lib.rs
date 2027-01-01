@@ -17,7 +17,8 @@
 //! [`system`] the group `system`, [`market`] the group `market`, [`git_ai`] the group `git-ai`, [`attachments`] the
 //! group `attachments`, [`agents`] the group `agent-builder`. [`design_doc`] is the group `design-doc`, [`kgw_reads`] the
 //! group `kgw-reads`, [`creator_reads`] the group `creator-reads` and [`meetings`] the group `meetings`. [`personal`] is
-//! the group `personal`: the personal knowledge graph, whose keys never leave this program.
+//! the group `personal`: the personal knowledge graph, whose keys never leave this program. [`browser_relay`] is the
+//! group `browser-relay`.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -35,6 +36,7 @@
 pub mod agents;
 pub mod attachments;
 pub mod boards;
+pub mod browser_relay;
 pub mod bundled;
 pub mod chat;
 pub mod codegraph;

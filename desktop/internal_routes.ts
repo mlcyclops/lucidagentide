@@ -52,6 +52,7 @@ export const PDF_TEXT = "/internal/attachments/pdf";
 export const MODEL_COMPLETE = "/internal/complete";
 export const AUTH_BROKER = "/internal/auth/broker";
 export const AUTH_SEEN = "/internal/auth/seen";
+export const RELAY_HOST = "/internal/browser-relay/host";
 const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
@@ -88,6 +89,9 @@ export interface InternalCalls {
   currentSession(): { sessionId: string | null; stored: boolean; ui: string; notes: { text: string; guest: boolean }[] };
   /** A note that waited in the Rust chat when this engine took the chat over. */
   chatNote(note: { text: string; guest: boolean }): void;
+  /** LUCID's gated launcher and, when `omp`, the omp this engine resolved, for the browser relay host the Rust engine
+   *  writes. `failed`: why this engine cannot start an omp. */
+  relayHost(omp: boolean): { hostCommand: string[] | null; ompBin: string | null; failed?: string };
   /** What would be cut off if this engine ended now, for the log, or null. */
   busy(): string | null;
   cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
@@ -327,6 +331,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_HANDOFF: run = handoff; break;
     case AUTH_BROKER: run = (body) => authBroker(calls, body); break;
     case AUTH_SEEN: run = () => done(calls.authSeen()); break;
+    case RELAY_HOST: run = ({ omp }) => (typeof omp === "boolean" ? done(calls.relayHost(omp)) : bad("no question")); break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;
     default: return null;

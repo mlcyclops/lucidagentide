@@ -712,6 +712,19 @@
       ]
     },
     {
+      "name": "browser-relay",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/browser-relay/install",
+        "ANY /api/browser-relay/status"
+      ],
+      "files": [
+        { "file": "omp:browser-relay/**", "by": ["desktop/browser_relay_host.ts"] },
+        { "file": "os:NativeMessagingHosts/**", "by": ["desktop/browser_relay_host.ts"] }
+      ]
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -743,8 +756,6 @@
         "POST /api/automations/enable",
         "POST /api/automations/full-auto",
         "POST /api/automations/run",
-        "POST /api/browser-relay/install",
-        "ANY /api/browser-relay/status",
         "POST /api/browser/act",
         "POST /api/browser/capture",
         "POST /api/browser/click",
@@ -909,6 +920,7 @@
         "ANY /internal/attachments/pdf",
         "ANY /internal/auth/broker",
         "ANY /internal/auth/seen",
+        "ANY /internal/browser-relay/host",
         "ANY /internal/busy",
         "ANY /internal/chat/answer",
         "ANY /internal/chat/ask",
@@ -1019,7 +1031,6 @@
         { "file": "data:job-reports/**", "by": ["desktop/job_report.ts"] },
         { "file": "os:systemd/user/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:LaunchAgents/**", "by": ["desktop/os_schedule.ts"] },
-        { "file": "os:NativeMessagingHosts/**", "by": ["desktop/browser_relay_host.ts"] },
         { "file": "data:agent_obs.duckdb", "by": ["harness/memory/obs_path.ts"] },
         { "file": "data:agent_obs.duckdb*.mirror.json", "by": ["harness/memory/obs_mirror.ts"] },
         { "file": "data:.agent_obs.move.lock", "by": ["harness/memory/obs_path.ts"] }

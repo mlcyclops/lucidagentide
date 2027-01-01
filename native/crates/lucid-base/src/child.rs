@@ -89,6 +89,57 @@ pub fn run_bounded(command: Command, timeout: Duration, max: u64) -> io::Result<
     })
 }
 
+/// What a child of [`run_captured`] left.
+#[derive(Debug)]
+#[expect(clippy::exhaustive_structs, reason = "a plain result record")]
+pub struct Output {
+    /// Exit code, `128 + signal` when a signal ended it; `None` when it was killed at the timeout.
+    pub code: Option<i32>,
+    /// Its output.
+    pub stdout: Vec<u8>,
+    /// Its messages.
+    pub stderr: Vec<u8>,
+    /// It was killed at the timeout.
+    pub timed_out: bool,
+}
+
+/// Runs `command` with no stdin and both streams captured, as `Bun.spawn` with a kill timer does: at `timeout` the
+/// child alone is killed (what it started stays) and what it wrote is kept. The pipes are read until they close,
+/// but never longer than `timeout` or 500 ms past the child's end.
+///
+/// # Errors
+///
+/// The spawn or read failure, `FileTooLarge` past `max` bytes on a stream.
+pub fn run_captured(mut command: Command, timeout: Duration, max: usize) -> io::Result<Output> {
+    // CREATE_NO_WINDOW.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command.stdin(Stdio::null());
+    let done = run(
+        command,
+        Limits {
+            stdin: None,
+            timeout,
+            max,
+            grace: Duration::from_millis(500),
+            hold: true,
+            stderr: true,
+            group: false,
+        },
+    )?;
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&done.status);
+    #[cfg(not(unix))]
+    let signal: Option<i32> = None;
+    let code = done.status.code().or_else(|| signal.map(|s| s + 128));
+    Ok(Output {
+        code: code.filter(|_| !done.timed_out),
+        stdout: done.stdout,
+        stderr: done.stderr,
+        timed_out: done.timed_out,
+    })
+}
+
 /// What a finished child of [`run_held`] left.
 #[derive(Debug)]
 #[expect(clippy::exhaustive_structs, reason = "a plain result record")]
@@ -356,6 +407,28 @@ mod tests {
         let mut c = Command::new("sh");
         c.args(["-c", script]);
         c
+    }
+
+    #[test]
+    fn a_captured_run_keeps_what_was_written_before_a_kill() {
+        let long = Duration::from_secs(10);
+        let out = run_captured(sh("echo out; echo err >&2; kill -9 $$"), long, 64).expect("runs");
+        assert_eq!(
+            (out.code, out.stdout.as_slice(), out.stderr.as_slice()),
+            (Some(137), &b"out\n"[..], &b"err\n"[..])
+        );
+        let started = Instant::now();
+        let late = run_captured(
+            sh("echo out; exec sleep 30"),
+            Duration::from_millis(300),
+            64,
+        )
+        .expect("runs");
+        assert_eq!(
+            (late.code, late.timed_out, late.stdout.as_slice()),
+            (None, true, &b"out\n"[..])
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

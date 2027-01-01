@@ -18,6 +18,7 @@ commit in the last column.
 
 | TypeScript source | blob | as of |
 |---|---|---|
+| `desktop/browser_relay_host.ts` | `ed3296bcac41cd7f06816ed6155f6a3b2d52a5a7` | `023c1bb41` with the change of this port |
 | `harness/memory/obs_mirror.ts` (`readHarnessMirror`) | `55ae3bba4896c959ff1985cbc2fdedc81b026951` | `e9cd8d82` |
 | `harness/memory/obs_path.ts` (`obsDbPath`) | `371a5b83d47c49847ba8f7d2a966c68a1316bcb0` | `e9cd8d82` |
 | `desktop/workspace.ts` (`currentWorkspace`, `defaultWorkspace`) | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `c7fbd4fe` |
@@ -477,6 +478,22 @@ goes to the TypeScript engine as a whole (it is lent).
 Differences: both ledgers are read anew for each request. A last line that was cut off is closed before a mark is added,
 so the mark is not lost with it. In both engines a line of the block ledger that cannot be read is now passed over;
 before, everything after it was hidden.
+
+## The group `browser-relay`
+
+The built-in table gives it to this program (`src/browser_relay.rs`). It answers `/api/browser-relay/status` and
+`POST /api/browser-relay/install`, as `desktop/dev.ts` over `browser_relay_host.ts`: it runs `omp browser-relay install`,
+writes LUCID's launcher in `~/.omp/browser-relay/lucid` and the browsers' `sh.omp.browser.json` manifests (on Windows
+also the registry value), and at each start of the TypeScript engine registers or repairs the host as that engine does
+when it owns the group. The browser relay policy and `LUCID_JOB_TASK_OWNER` it reads itself.
+`/internal/browser-relay/host` gives what only the TypeScript engine knows: the omp it resolved and the gated launcher's
+command, which names its Bun.
+
+Differences: omp gets this program's environment, without what the TypeScript engine has added to its own (vault
+credentials among it). An omp that writes more than 4 MiB on a stream has failed, and its streams are read at most as
+long as it may run. Installs run one at a time, and every front door on a data folder may own the group at once. The file staged beside each written file, and the probe of the extension folder, are
+new files: a link waiting at such a name is removed, where the TypeScript engine writes through it. A failed system call
+is worded nearly as Bun words it. A manifest that only Node's JSON reader takes (a lone surrogate) counts as damaged.
 
 ## The group `workspace`
 

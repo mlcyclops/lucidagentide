@@ -199,6 +199,20 @@ pub enum CommandEvent<'a> {
     },
 }
 
+/// What only the TypeScript engine knows of the browser relay host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the fields of the call")]
+pub struct RelayHost {
+    /// LUCID's gated launcher as an argv, on that engine's Bun.
+    pub host_command: Option<Vec<String>>,
+    /// The omp that engine resolved, when it was asked for.
+    pub omp_bin: Option<String>,
+    /// Why that engine cannot start an omp.
+    #[serde(default)]
+    pub failed: Option<String>,
+}
+
 /// One skill omp would load for a workspace, without the hidden and the nameless ones.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -813,6 +827,26 @@ impl InternalCalls {
     pub(crate) async fn record_review(&self, act: &Reviewed) -> Result<(), CallError> {
         let what = "a review of the Security panel".into();
         self.record("/internal/security/event", what, act).await
+    }
+
+    /// The omp and the launcher command the group `browser-relay` goes by. `omp` asks for the omp too, which the
+    /// engine may have to probe first.
+    ///
+    /// # Errors
+    /// [`CallError`] when the engine was not asked or did not answer.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the one field of the call"
+    )]
+    pub async fn relay_host(&self, omp: bool) -> Result<RelayHost, CallError> {
+        let body = serde_json::json!({ "omp": omp });
+        let answer = self.ask(
+            "/internal/browser-relay/host",
+            &body,
+            Some(FILES_WAIT),
+            ANSWER_MAX,
+        );
+        taken(answer.await?)?.ok_or_else(no_data)
     }
 
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].
