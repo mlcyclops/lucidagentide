@@ -326,10 +326,11 @@ edges can come in another order.
 
 The built-in table gives it to this program. It answers `/api/editor/file` and `/api/editor/save` (`src/editor.rs`, as
 `desktop/editor.ts`). A save is scanned by the Python scanner first, and a scan that cannot be had refuses it. Paths are
-held to the home folder by name, as there: a link inside it is followed. It has no state files.
+held to the home folder by name, as there: a link inside it is followed. A save refuses a pipe or a device, and a file on
+disk over 32 MB is a conflict without being read, in both engines. It has no state files.
 
-Differences: a write the system refuses is answered with the system's words, which differ between the runtimes. A pipe
-is answered "That path is not a file." at once, where the TypeScript engine waits for a writer. A body with a lone
+Differences: a write the system refuses is answered with the system's words, which differ between the runtimes. A read
+of a pipe is answered "That path is not a file." at once, where the TypeScript engine waits for a writer. A body with a lone
 surrogate is no JSON here and gets 500.
 
 ## The group `preview-files`
@@ -431,7 +432,8 @@ session comes from `GET /api/session/busy`, the lanes' folders from `GET /api/fl
 
 A clone runs git here with the token rules of `lucid-workspace` (`clone_token.rs`). Both engines take the lock
 `~/.omp/locks/clone-<hash of the folder>.lock` around it, so the window, a fleet spawn and `/internal/workspace/clone`
-do not write one folder at a time. Lent to the TypeScript engine: `/api/repo/github`, and a clone that git gave up at a
+do not write one folder at a time. A folder that holds something and is no repository is never removed to make room,
+in either engine: the clone is refused and says so. Lent to the TypeScript engine: `/api/repo/github`, and a clone that git gave up at a
 redirect while it carried a token (that engine has the HTTPS client that asks where the repository went).
 
 ## The group `git-ai`
