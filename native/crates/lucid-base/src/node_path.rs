@@ -4,7 +4,7 @@
 //! `path.join`, `path.normalize`, `path.isAbsolute` and `String#trim` as Node has them, for ports that
 //! take the platform as Node names it (`win32`, `darwin`, `linux`) instead of going by the host.
 
-use crate::jsnode::{js_trim, posix, win32};
+use crate::jsnode::{host, js_trim, posix, win32};
 
 /// `path.join(...parts)` of `platform`.
 #[must_use]
@@ -34,6 +34,18 @@ pub fn is_absolute(platform: &str, path: &str) -> bool {
     } else {
         posix::is_absolute(path)
     }
+}
+
+/// `path.resolve(...parts)` of this machine.
+#[must_use]
+pub fn resolve(parts: &[&str]) -> String {
+    host::resolve(parts)
+}
+
+/// `path.dirname(path)` of this machine.
+#[must_use]
+pub fn dirname(path: &str) -> String {
+    host::dirname(path)
 }
 
 /// `text.trim()`.

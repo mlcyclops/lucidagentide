@@ -61,6 +61,7 @@ use lucid_engine::history::{self, History};
 use lucid_engine::incidents::Incidents;
 use lucid_engine::internal::InternalCalls;
 use lucid_engine::kgw_reads::KgwReads;
+use lucid_engine::left_out::LeftOut;
 use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
@@ -385,6 +386,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 std::env::var_os(name)
             })));
             locals.push(Arc::new(ReleaseNotice::new(&group)));
+            locals.push(left_out_group(&group));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door
@@ -836,6 +838,14 @@ fn chat_group(
         files,
         told.main_token.clone(),
     ))
+}
+
+/// The group `left-out`.
+fn left_out_group(group: &Config) -> Arc<LeftOut> {
+    let var = |name: &str| std::env::var_os(name);
+    let file = settings_file(&group.home, &group.folder, var);
+    let workspace = Workspace::new(group.home.clone(), group.folder.clone(), file);
+    Arc::new(LeftOut::new(group, workspace, var))
 }
 
 /// The group `voice`, for the engine installed in `folder`. It reads its settings from the settings file of that engine

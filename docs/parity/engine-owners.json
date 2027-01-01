@@ -702,6 +702,13 @@
       "files": []
     },
     {
+      "name": "left-out",
+      "step": 4,
+      "owner": "rust",
+      "routes": ["ANY /api/left-out"],
+      "files": [{ "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] }]
+    },
+    {
       "name": "agent-builder",
       "step": 4,
       "owner": "rust",
@@ -867,7 +874,6 @@
         "GET /api/jobs/targets",
         "POST /api/jobs/update",
         "POST /api/judgment/trace",
-        "ANY /api/left-out",
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "POST /api/agent/open-work",
@@ -1002,7 +1008,6 @@
         { "file": "omp:lucid-folder-change.json", "by": ["desktop/agent_folder.ts"] },
         { "file": "workspace:.mcp.json", "by": ["desktop/agent_folder.ts"] },
         { "file": "data:attention-inbox.json", "by": ["desktop/attention_center.ts"] },
-        { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] },
         { "file": "data:controller-pairings.json", "by": ["desktop/controller/store.ts"] },
         { "file": "data:controller-lanes.json", "by": ["desktop/controller/lane_store.ts"] },
         { "file": "omp:lucid-fleet-goal.json", "by": ["desktop/fleet_goal.ts"] },

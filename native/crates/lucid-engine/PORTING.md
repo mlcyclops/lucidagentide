@@ -900,3 +900,14 @@ writes at a start after a move from a development build to a release, and `ack` 
 whole.
 
 Differences: a `LUCID_IDENTITY_PORT` that is not a plain port number counts as none.
+
+## The group `left-out`
+
+The built-in table gives it to this program (`src/left_out.rs`): `/api/left-out`, the files made for omp that a LUCID
+session does not load. The agents' folders it asks the TypeScript engine for (`GET /api/fleet/status`). What the user was
+told is kept in `lucid-left-out.json` with the same keys (`Bun.hash` of the paths), so a note read once stays read
+whichever program owns the group.
+
+Differences: `config.yml` is read as a stream of events, so an alias is never unfolded; of its types only the string
+matters, and the two YAML readers differ on some files that are broken. The folders are searched one after another, each with its own 3 s. A file that is no plain file is not opened.
+
