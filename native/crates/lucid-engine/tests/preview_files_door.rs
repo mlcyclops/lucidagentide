@@ -148,6 +148,15 @@ fn server() -> u16 {
     port
 }
 
+/// Where the `electron` package keeps its program in the app, as both engines look for it.
+const ELECTRON: &str = if cfg!(target_os = "macos") {
+    "dev/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+} else if cfg!(windows) {
+    "dev/node_modules/electron/dist/electron.exe"
+} else {
+    "dev/node_modules/electron/dist/electron"
+};
+
 fn lay(home: &Path) {
     let put = |name: &str, bytes: &[u8]| {
         let path = home.join(name);
@@ -169,7 +178,7 @@ fn lay(home: &Path) {
     );
     put("dev/main.js", b"const { app } = require('electron');");
     put("dev/index.html", b"<p/>");
-    put("dev/node_modules/electron/dist/electron", b"#!/bin/sh\n");
+    put(ELECTRON, b"#!/bin/sh\n");
     put("up/package.json", br#"{"dependencies":{"electron":"1"}}"#);
     put("up/src/index.html", b"<p/>");
     put("imp/package.json", br#"{"main":"/m.js"}"#);
@@ -318,7 +327,7 @@ async fn an_app_starts_only_when_it_is_one_and_the_request_is_the_users() {
 
     let home = Folder::new();
     lay(&home.0);
-    let binary = home.0.join("dev/node_modules/electron/dist/electron");
+    let binary = home.0.join(ELECTRON);
     std::fs::write(&binary, "#!/bin/sh\nenv > environment\npwd > started\n").expect("written");
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("set");
     // The app is given the door's environment and not this process's, which cargo put these into.

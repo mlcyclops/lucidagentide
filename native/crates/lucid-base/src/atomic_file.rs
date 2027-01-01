@@ -544,14 +544,22 @@ mod tests {
         let dir = scratch("default-acl");
         let file = dir.join("a.txt");
         std::fs::write(&file, "one").expect("made");
+        // Version 2, then tag, permissions and id of each entry: the owner, a named user, the group, the mask, others.
         let uid = rustix::process::getuid().as_raw();
-        let set = std::process::Command::new("setfacl")
-            .args(["-d", "-m", &format!("u:{uid}:rwx")])
-            .arg(&dir)
-            .status();
-        if !set.is_ok_and(|s| s.success()) {
-            return;
+        let mut acl = 2_u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in [
+            (0x01_u16, 7_u16, u32::MAX),
+            (0x02, 7, uid),
+            (0x04, 5, u32::MAX),
+            (0x10, 7, u32::MAX),
+            (0x20, 5, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(perm.to_le_bytes());
+            acl.extend(id.to_le_bytes());
         }
+        let flags = rustix::fs::XattrFlags::empty();
+        rustix::fs::setxattr(&dir, "system.posix_acl_default", &acl, flags).expect("set");
         assert!(replace_file(&file, b"two", || true).expect("saved"));
         assert!(!carries_more(&file));
         let _ = std::fs::remove_dir_all(&dir);
