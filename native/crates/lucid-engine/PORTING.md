@@ -618,8 +618,10 @@ On purpose different:
   ended it.
 - `/api/config/refresh` does not restart the helper omp of the TypeScript engine.
 - The lines `[ASKSAGE_DIAG]` are not kept for the error of a turn yet.
-- On Windows nothing starts, because `lucid_cli::sandbox` contains nothing there yet. For the same reason no folder is
-  granted for good yet (`can_grant_folders`): the agent hears no, and nobody is asked.
+- On Windows the agent first answers `--version` inside its container, at each start; TypeScript keeps the answer. When
+  it does not answer, nothing starts, as with `lucid` in a terminal; TypeScript may go on without the container. The
+  TypeScript engine keeps the list of folders the user gave (`/internal/chat/folders`, `/internal/chat/folder-granted`).
+  So far this was compiled for Windows and not run there.
 - The card of a tool without a card of its own names that tool and lists every argument. TypeScript names omp's kind of
   tool. No card offers what omp would keep by itself ("Always allow"), so every call comes back to the rules. A card for
   a command that asks every time has no `program`.

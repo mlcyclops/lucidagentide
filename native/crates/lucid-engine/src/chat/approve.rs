@@ -17,10 +17,12 @@ use lucid_base::build_flavor::OmpMode;
 use lucid_policy::egress_policy::{EgressChoice, load_egress, record_egress_at};
 use lucid_policy::exec_policy::{ExecStore, clamp_exec, load_exec, update_exec};
 use lucid_policy::gate_audit::gate_deny_reason;
-use lucid_policy::managed_config::{DangerKind, ManagedConfig, danger_mode_allowed};
+use lucid_policy::managed_config::{
+    DangerKind, ManagedConfig, danger_mode_allowed, managed_sandbox_folders_locked,
+};
 use lucid_policy::network_whitelist::{WhitelistContext, load_whitelist};
 use lucid_session::agent_turn::{
-    Decided, Decision, Network, Policy, Rules, Site, Turns, WebRule, WebTarget,
+    Decided, Decision, Folder, Network, Policy, Rules, Site, Turns, WebRule, WebTarget,
 };
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -141,6 +143,26 @@ impl Policy for Host {
         )
     }
 
+    fn can_grant_folders(&self) -> Result<(), String> {
+        self.launcher.gives_folders()?;
+        if managed_sandbox_folders_locked(self.launcher.policy().policy.config()) {
+            // Nobody is asked, so no decision of a person tells of it.
+            self.audit(of_a_folder("block", "blocked (folders managed by policy)"));
+            return Err("your organization manages which folders the sandbox can reach".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The TypeScript engine keeps the list and changes the folder, when the agent's tool asks it to: with this answer
+    /// and not without.
+    fn grant_folder(&self, folder: &Folder) -> Result<(), String> {
+        let mode = if folder.write { "rw" } else { "rx" };
+        let calls = self.launcher.calls();
+        let granted = calls.chat_folder_granted(&folder.path, mode, &folder.reason);
+        tokio::task::block_in_place(|| self.launcher.runtime().block_on(granted))
+            .map_err(|e| e.to_string())
+    }
+
     fn record(&self, decision: &Decision) {
         if let Some(of) = audited(decision) {
             self.audit(of);
@@ -158,6 +180,18 @@ fn how_it_ended(decision: &Decision) -> Option<String> {
         Decided::NotSaved(why) => format!("not saved ({why})"),
         _ => return None,
     })
+}
+
+fn of_a_folder(decision: &'static str, reason: &str) -> GateDecision {
+    GateDecision {
+        kind: GateKind::Folder,
+        decision,
+        severity: "medium",
+        tool: "sandbox_grant_dir".to_owned(),
+        tier: None,
+        reason: start(reason, 200),
+        session_id: None,
+    }
 }
 
 fn audited(decision: &Decision) -> Option<GateDecision> {
@@ -189,6 +223,11 @@ fn audited(decision: &Decision) -> Option<GateDecision> {
         let reason = format!("{how} · {}", command.reason);
         let tier = Some(TIERS[usize::from(command.reach.min(4))]);
         return Some(of(GateKind::Exec, severity, tool, tier, reason));
+    }
+    if let Some(folder) = &question.grant {
+        let said = if decision.allowed { "allow" } else { "block" };
+        let reason = format!("{how} · {} {}", folder.access(), folder.path);
+        return Some(of_a_folder(said, &reason));
     }
     let site = question.site.as_ref()?;
     let tool = if site.local_file {

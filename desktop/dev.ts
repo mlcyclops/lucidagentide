@@ -119,7 +119,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, approveFolder, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
@@ -3370,6 +3370,12 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   chatSync: (state, done) => { if (!backend.elsewhere) throw new Error("this engine runs the chat itself"); return backend.elsewhere.next(state, done); },
   sessionHeld: (id) => { const l = spokeHolding(id); return l && { laneId: l.laneId, name: l.name, status: l.status }; },
   chatNeeded: neededElsewhere,
+  chatFolders: (given) => {
+    if (process.platform !== "win32" || managedSandboxFoldersLocked(managedConfig().config)) return { rx: [], rw: [] };
+    const plan = verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx: given.rx, grantRw: given.rw, skipped: [] });
+    return { rx: plan.grantRx, rw: plan.grantRw };
+  },
+  chatFolderGranted: (path, mode, reason) => approveFolder({ path, mode, reason, at: new Date().toISOString() }),
   isUsageLimit: matchesUsageLimitText,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),

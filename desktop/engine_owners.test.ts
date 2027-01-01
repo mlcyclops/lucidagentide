@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
+import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_FOLDER_GRANTED, CHAT_FOLDERS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -529,7 +529,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF, CHAT_HELD, CHAT_NEEDED, CHAT_SYNC]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF, CHAT_HELD, CHAT_NEEDED, CHAT_FOLDERS, CHAT_FOLDER_GRANTED, CHAT_SYNC]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -588,7 +588,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_ANSWER, { id: "i", allow: false, reason: "" }], [CHAT_HANDOFF, { title: "t", args: {} }], [CHAT_HELD, { sessionId: "none" }], [CHAT_NEEDED], [CHAT_SYNC, { state: { sessionId: null, startedAt: null, task: "", model: "" }, done: [] }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_ANSWER, { id: "i", allow: false, reason: "" }], [CHAT_HANDOFF, { title: "t", args: {} }], [CHAT_HELD, { sessionId: "none" }], [CHAT_NEEDED], [CHAT_FOLDERS, { rx: [], rw: [] }], [CHAT_FOLDER_GRANTED, { path: "C:\\none", mode: "rx", reason: "" }], [CHAT_SYNC, { state: { sessionId: null, startedAt: null, task: "", model: "" }, done: [] }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -624,6 +624,12 @@ describe("internal calls", () => {
     expect(decisions()).toEqual([]);
     expect((await call(SECURITY_EVENT, commit)).json).toEqual({ ok: true, data: null });
     expect(decisions()).toEqual([expect.objectContaining({ unmapped: expect.objectContaining({ category: "exec", decision: "block" }) })]);
+
+    // A folder for good is an approval of the user's.
+    const folder = { type: "sandbox_grant", tool: "sandbox_grant_dir", decision: "allow", severity: "medium", reason: "allow · read C:\\a" };
+    expect((await call(SECURITY_EVENT, { ...folder, decision: "ask" })).status).toBe(400);
+    expect((await call(SECURITY_EVENT, folder)).json).toEqual({ ok: true, data: null });
+    expect(jsonl("lucid-audit.jsonl").filter((l) => (l as { message?: string }).message === folder.reason)).toEqual([expect.objectContaining({ unmapped: expect.objectContaining({ category: "approval", decision: "allow" }) })]);
 
     const rejected = { event: "command_rejected", name: "fix", reason: "invalid" };
     for (const bad of [{}, { ...created, event: "skill_activated" }, { ...created, name: 1 }, { ...created, name: "" }, { ...created, name: "Fix" }, { ...created, name: "x".repeat(33) }, { ...created, mode: undefined }, { ...created, mode: "other" }, { event: "command_rejected", name: "fix", mode: "send" }, { ...rejected, name: "x".repeat(60_000) }, { ...rejected, reason: "" }, { ...rejected, reason: "x".repeat(301) }]) expect((await call(COMMAND_EVENT, bad)).status).toBe(400);
@@ -662,6 +668,10 @@ describe("internal calls", () => {
     expect((await call(CHAT_HELD, {})).status).toBe(400);
     expect((await call(CHAT_HELD, { sessionId: "none" })).json.data).toEqual({ held: null });
     expect((await call(CHAT_NEEDED)).json.data).toEqual({ why: null });
+    // The folders a user gave it, which only a container of Windows is given.
+    for (const bad of [{}, { rx: [], rw: [1] }, { rx: "C:\\a", rw: [] }]) expect((await call(CHAT_FOLDERS, bad)).status).toBe(400);
+    if (process.platform !== "win32") expect((await call(CHAT_FOLDERS, { rx: ["C:\\a"], rw: [] })).json.data).toEqual({ rx: [], rw: [] });
+    for (const bad of [{}, { path: "", mode: "rx", reason: "" }, { path: "C:\\a", mode: "all", reason: "" }, { path: "C:\\a", mode: "rw" }]) expect((await call(CHAT_FOLDER_GRANTED, bad)).status).toBe(400);
 
     // A turn of its chat: what stands before the text, and what is kept of it.
     for (const bad of [{}, { session: "", creator: true }, { session: "s" }]) expect((await call(CHAT_PREAMBLE, bad)).status).toBe(400);

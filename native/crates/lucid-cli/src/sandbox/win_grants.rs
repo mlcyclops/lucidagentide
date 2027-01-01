@@ -270,7 +270,7 @@ pub(super) fn runtime_grants(i: &Runtime<'_>) -> WindowsGrants {
 }
 
 /// `path` with the folder `first` in front, unless it is on it already (`prependPathOverlay`).
-pub(super) fn path_with(path: &str, first: &str) -> String {
+pub fn path_with(path: &str, first: &str) -> String {
     let mut parts = path.split(';').filter(|p| !p.is_empty());
     if parts.any(|p| key(p) == key(first)) {
         path.to_owned()

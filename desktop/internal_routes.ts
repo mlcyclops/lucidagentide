@@ -39,6 +39,8 @@ export const CHAT_ANSWER = "/internal/chat/answer";
 export const CHAT_SYNC = "/internal/chat/sync";
 export const CHAT_HELD = "/internal/chat/held";
 export const CHAT_NEEDED = "/internal/chat/needed";
+export const CHAT_FOLDERS = "/internal/chat/folders";
+export const CHAT_FOLDER_GRANTED = "/internal/chat/folder-granted";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
 export const HISTORY_LIVE = "/internal/history/live";
 export const HISTORY_STEPS = "/internal/history/steps";
@@ -46,6 +48,9 @@ const BODY_MAX = 64 * 1024;
 /** A question and its whole answer. */
 const TURN_MAX = 16 * 1024 * 1024;
 const REASON_MAX = 300;
+
+/** Folders of a contained start on Windows: to read, and to read and write. */
+export interface Folders { rx: string[]; rw: string[] }
 
 export interface InternalBlock { tool: string; severity: string; findings: string; reason: string; sessionId?: string }
 export interface InternalSkill { name: string; description: string; source: string; filePath: string; baseDir: string; nativeInvocation?: string }
@@ -91,6 +96,10 @@ export interface InternalCalls {
   sessionHeld(sessionId: string): { laneId: string; name: string; status: string } | null;
   /** Why the chat's agent must stay though the chat does not use it. */
   chatNeeded(): string | null;
+  /** The folders the user gave the chat's agent for good that a start with these folders may add. */
+  chatFolders(given: Folders): Folders;
+  /** The user gave the chat's agent a folder for good: its tool may claim it once. */
+  chatFolderGranted(path: string, mode: "rx" | "rw", reason: string): void;
   /** Whether a provider's error says that the account's limit is used up. */
   isUsageLimit(error: string): boolean;
   /** Which sessions the main chat and the lanes hold. */
@@ -110,21 +119,24 @@ function blockOf(b: Record<string, unknown>): InternalBlock | null {
   return { tool, severity, findings, reason, ...(sessionId === undefined ? {} : { sessionId }) };
 }
 
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isReason = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= REASON_MAX;
 
+const DECISIONS = { exec_decision: "exec", egress_decision: "egress", sandbox_grant: "approval" } as const;
+
 /** A decision about a call of the Rust engine's agent, or null. */
-function decisionOf({ decision, severity, tool, tier, reason, sessionId }: Record<string, unknown>, type: "exec_decision" | "egress_decision"): SecurityEventInput | null {
+function decisionOf({ decision, severity, tool, tier, reason, sessionId }: Record<string, unknown>, type: keyof typeof DECISIONS): SecurityEventInput | null {
   if ((decision !== "allow" && decision !== "block") || (severity !== "critical" && severity !== "high" && severity !== "medium")) return null;
   if (!isReason(tool) || !isReason(reason) || (sessionId !== undefined && typeof sessionId !== "string")) return null;
   if (tier !== undefined && (typeof tier !== "string" || !/^T[0-4]$/.test(tier))) return null;
-  return { category: type === "exec_decision" ? "exec" : "egress", type, decision, severity, tool, reason, tier, sessionId };
+  return { category: DECISIONS[type], type, decision, severity, tool, reason, tier, sessionId };
 }
 
 /** What a report's reach-out to the network or a decision about a call is audited as, or null. Nothing else can be put
  *  into the audit this way. */
 function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   const { type, reason } = b;
-  if (type === "exec_decision" || type === "egress_decision") return decisionOf(b, type);
+  if (type === "exec_decision" || type === "egress_decision" || type === "sandbox_grant") return decisionOf(b, type);
   if (type !== "report_fetch" && type !== "report_pr_list") return null;
   const tool = type === "report_fetch" ? "git" : "gh";
   if (b.tool !== tool || !isReason(reason)) return null;
@@ -224,6 +236,12 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CHAT_SYNC: run = (body) => sync(calls, body); break;
     case CHAT_HELD: run = ({ sessionId }) => typeof sessionId === "string" ? done({ held: calls.sessionHeld(sessionId) }) : bad("no session"); break;
     case CHAT_NEEDED: run = () => done({ why: calls.chatNeeded() }); break;
+    case CHAT_FOLDERS: run = ({ rx, rw }) => isTexts(rx) && isTexts(rw) ? done(calls.chatFolders({ rx, rw })) : bad("no folders"); break;
+    case CHAT_FOLDER_GRANTED: run = ({ path, mode, reason }) => {
+      if (typeof path !== "string" || !path || (mode !== "rx" && mode !== "rw") || typeof reason !== "string") return bad("no folder");
+      calls.chatFolderGranted(path, mode, reason);
+      return done();
+    }; break;
     case CHAT_HANDOFF: run = handoff; break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;
     case HISTORY_STEPS: run = ({ sessionId, userTotal }) => (typeof sessionId === "string" && typeof userTotal === "number" ? done({ steps: calls.sessionSteps(sessionId, userTotal) }) : bad("no session")); break;

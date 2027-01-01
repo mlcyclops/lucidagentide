@@ -16,18 +16,22 @@ use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::origin_guard::token_valid;
+use lucid_base::owned_child::Breakaway;
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::data_root::discovery_files;
 use lucid_cli::egress::AuditFile;
+use lucid_cli::omp_launch::omp_entry_of;
 use lucid_cli::policy::MASTER_APPENDED_POLICY;
 use lucid_cli::repo::launcher_bun;
-use lucid_cli::run::trusted_folders;
+use lucid_cli::run::{self, boots_here, trusted_folders};
 use lucid_cli::sandbox::daemon::Daemons;
 use lucid_cli::sandbox::folders::install_folders;
-use lucid_cli::sandbox::win_grants::WindowsGrants;
+use lucid_cli::sandbox::mxc;
+use lucid_cli::sandbox::win_grants::{self, WindowsGrants};
+use lucid_cli::sandbox::windows_host::{self, GrantsAsk};
 use lucid_cli::sandbox::{
-    BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
-    live_resolution, proxy_child_env, require_isolation, sandbox_disclosure, wrap_for_profile,
+    Backend, BackendResolution, SandboxCtx, SandboxDecision, SandboxPlan, SandboxProxy,
+    host_platform, live_resolution, proxy_child_env, require_isolation,
 };
 use lucid_cli::start_folder::start_root;
 use lucid_features::vault_env::{EnvSettings, VaultEnv};
@@ -64,7 +68,7 @@ use tokio::runtime::Handle;
 
 use super::idle::OpenWork;
 use crate::engine::TOKENS;
-use crate::internal::{InternalCalls, PreparedAgent};
+use crate::internal::{Folders, InternalCalls, PreparedAgent};
 use crate::log::log;
 use crate::proof::Secret;
 use crate::settings::{Answer, Asked, SettingsGroup};
@@ -193,6 +197,11 @@ impl Launcher {
         calls: InternalCalls,
         runtime: Handle,
     ) -> Self {
+        if cfg!(windows) {
+            // A name counts in any case there, and this map is looked up by its exact spelling.
+            let env = config.env.drain();
+            config.env = env.map(|(n, v)| (n.to_ascii_uppercase(), v)).collect();
+        }
         for token in TOKENS {
             config
                 .env
@@ -284,14 +293,10 @@ impl Launcher {
     /// # Errors
     /// Why nothing may start, for the person.
     pub fn launch(&self) -> Result<Ready, String> {
-        if cfg!(windows) {
-            // `lucid_cli::sandbox` wraps nothing there yet, and the TypeScript engine's starts are contained.
-            return Err("this engine cannot contain the agent on Windows yet".to_owned());
-        }
         let now = self.now()?;
         let home = self.config.home.to_string_lossy();
         let workspace = text(&now.workspace)?;
-        let resolution = live_resolution(&home, &workspace);
+        let mut resolution = live_resolution(&home, &workspace);
         let prepared = self
             .runtime
             .block_on(self.calls.prepare_agent(&now.workspace))
@@ -300,16 +305,17 @@ impl Launcher {
         let launch = self.describe(&now, prepared, &resolution)?;
         let checked = launch.check().map_err(|e| e.to_string())?;
         let sandbox = if isolates(&resolution) {
-            let wrapped = self.wrap(&launch, &checked, &workspace, &resolution)?;
+            let wrapped = self.wrap(&launch, &checked, &workspace, &mut resolution)?;
             Sandbox::Wrapped {
                 start: wrapped,
                 carries: Carries::Arguments,
             }
         } else {
-            let disclosure = sandbox_disclosure(host_platform());
-            log(format_args!("chat: {disclosure}"));
+            let reason =
+                resolution.map_or_else(|why| why, |r| r.disclosure(host_platform()).join(" "));
+            log(format_args!("chat: {reason}"));
             Sandbox::Unavailable {
-                reason: resolution.err().unwrap_or(disclosure),
+                reason,
                 isolation: if require_isolation() {
                     Isolation::Required
                 } else {
@@ -680,7 +686,22 @@ impl Launcher {
                 out.remove(name);
             }
         }
+        if let Ok(Backend::AppContainer(_)) = resolution.as_ref().map(|r| &r.backend) {
+            // This container has the variables of the start, and the sandbox's own folder and git count in it.
+            out.remove("TEMP");
+            out.remove("TMP");
+            let path = out.entry("PATH".to_owned()).or_default();
+            *path = self.git_first(path);
+        }
         out
+    }
+
+    /// `path` with the git in front that a contained session can start: it asks the engine.
+    fn git_first(&self, path: &str) -> String {
+        win_grants::path_with(
+            path,
+            &format!(r"{}\tools\git-broker", self.config.repo.root),
+        )
     }
 
     /// The variables of LUCID's extensions.
@@ -719,7 +740,7 @@ impl Launcher {
         launch: &Launch,
         checked: &Checked,
         workspace: &str,
-        resolution: &BackendResolution,
+        resolution: &mut BackendResolution,
     ) -> Result<ContainedSpawn, String> {
         let (env, home) = (&self.config.env, text(&self.config.home)?);
         let spawn = checked.spawn();
@@ -741,9 +762,20 @@ impl Launcher {
         let daemons = Daemons::find(env, &home);
         let backend = resolution.as_ref().map_err(Clone::clone)?;
         let daemon_dir = backend.backend.cover().and_then(|by| daemons.prepare(by));
+        let argv: Vec<String> = std::iter::once(&spawn.cmd)
+            .chain(&spawn.args)
+            .cloned()
+            .collect();
+        let start_env: HashMap<String, String> = spawn.env.iter().cloned().collect();
+        let windows = if backend.backend.on_windows() {
+            self.windows_folders(launch, &argv, workspace, &start_env, &backend.backend)?
+        } else {
+            WindowsGrants::default()
+        };
+        let cwd = text(&spawn.cwd)?;
         let ctx = SandboxCtx {
             workspace: workspace.to_owned(),
-            start_folder: Some(text(&spawn.cwd)?),
+            start_folder: Some(cwd.clone()),
             proxy,
             install_roots: install_folders(
                 &self.config.repo.root,
@@ -761,22 +793,86 @@ impl Launcher {
             daemons,
             daemon_dir,
             home,
-            windows: WindowsGrants::default(),
+            windows,
         };
-        let argv: Vec<String> = std::iter::once(&spawn.cmd)
-            .chain(&spawn.args)
-            .cloned()
-            .collect();
-        match wrap_for_profile(&argv, ProfileCaps::TRUSTED_LOCAL, &ctx, resolution) {
-            SandboxDecision::Spawn { plan, .. } => Ok(ContainedSpawn {
+        let start = |plan: SandboxPlan| {
+            let mut env = start_env.clone();
+            env.extend(plan.env);
+            run::Launch {
                 cmd: plan.cmd,
                 args: plan.args,
-                env: plan.env,
-                release: None,
-            }),
+                cwd: cwd.clone(),
+                env,
+                breakaway: Breakaway::Forbidden,
+            }
+        };
+        // ponytail: on Windows each start first asks the contained omp for its version, 1 to 3 s. Keep the answer by
+        // what the container is given when that is too slow.
+        match run::decide(&argv, &ctx, resolution, &start, &boots_here) {
+            SandboxDecision::Spawn { plan, .. } => {
+                // The request of a container of Windows holds the session's variables.
+                let request = plan.args.clone();
+                Ok(ContainedSpawn {
+                    cmd: plan.cmd,
+                    args: plan.args,
+                    env: plan.env,
+                    release: Some(Box::new(move || mxc::release(&request))),
+                })
+            }
             SandboxDecision::Refuse { reason } => Err(reason),
             _ => Err("the sandbox gave an answer that is not known here".to_owned()),
         }
+    }
+
+    /// The folders and variables of a container of Windows: what omp needs, what this start was told, and what the
+    /// user gave the agent for good.
+    fn windows_folders(
+        &self,
+        launch: &Launch,
+        argv: &[String],
+        workspace: &str,
+        env: &HashMap<String, String>,
+        backend: &Backend,
+    ) -> Result<WindowsGrants, String> {
+        let home = text(&self.config.home)?;
+        let mut given = windows_host::grants(&GrantsAsk {
+            repo: &self.config.repo.root,
+            home: &home,
+            workspace,
+            bun: Some(&launch.base.bun),
+            omp: omp_entry_of(argv),
+            env,
+        })?;
+        given.rx.push(text(&self.folder)?);
+        // The other container reads the folder's own access list, where the user's answer is already.
+        if matches!(backend, Backend::Mxc(_)) {
+            let now = Folders {
+                rx: given.rx.clone(),
+                rw: given.rw.clone(),
+            };
+            match self.runtime.block_on(self.calls.chat_folders(&now)) {
+                Ok(more) => {
+                    given.rx.extend(more.rx);
+                    given.rw.extend(more.rw);
+                }
+                Err(e) => log(format_args!(
+                    "chat: the agent starts without the folders it was given: {e}"
+                )),
+            }
+        }
+        Ok(given)
+    }
+
+    /// Whether a folder can be given to the agent for good: a container of Windows is given folders with the helper.
+    pub(super) fn gives_folders(&self) -> Result<(), String> {
+        if !cfg!(windows) {
+            return Err("a folder can be granted for good only on Windows".to_owned());
+        }
+        let helper = Path::new(&self.config.repo.root).join("bin/lucid-appcontainer.exe");
+        if !helper.exists() {
+            return Err("the bundled lucid-appcontainer helper is missing".to_owned());
+        }
+        Ok(())
     }
 
     /// The proxy of this process, for every contained agent of it.

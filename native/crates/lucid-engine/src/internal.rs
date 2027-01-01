@@ -106,6 +106,9 @@ pub enum GateKind {
     /// It wanted to reach a site, or to open a file in the browser.
     #[serde(rename = "egress_decision")]
     Egress,
+    /// It wanted a folder for good.
+    #[serde(rename = "sandbox_grant")]
+    Folder,
 }
 
 /// A decision about a call of the agent, for the audit. Never the command itself.
@@ -216,6 +219,16 @@ pub struct PreparedAgent {
     /// `mcpServers` of a session, some with a key.
     #[serde(rename = "mcpServers")]
     pub mcp_servers: serde_json::Value,
+}
+
+/// Folders of a contained start on Windows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(clippy::exhaustive_structs, reason = "the two lists of the call")]
+pub struct Folders {
+    /// To read.
+    pub rx: Vec<String>,
+    /// To read and write.
+    pub rw: Vec<String>,
 }
 
 /// What the TypeScript engine makes of a message of the window.
@@ -874,6 +887,38 @@ impl InternalCalls {
             .data("/internal/chat/needed", &Nothing {}, ANSWER_MAX)
             .await?;
         Ok(needed.ok_or_else(no_data)?.why)
+    }
+
+    /// The folders the user gave the agent for good, of those that a start with the folders `given` may add. Each was
+    /// looked at again there.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_folders(&self, given: &Folders) -> Result<Folders, CallError> {
+        let kept = self
+            .data("/internal/chat/folders", given, ANSWER_MAX)
+            .await?;
+        kept.ok_or_else(no_data)
+    }
+
+    /// A person gave the agent a folder for good: its tool may fetch it there now, once.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn chat_folder_granted(
+        &self,
+        path: &str,
+        mode: &str,
+        reason: &str,
+    ) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Granted<'a> {
+            path: &'a str,
+            mode: &'a str,
+            reason: &'a str,
+        }
+        let granted = Granted { path, mode, reason };
+        self.done("/internal/chat/folder-granted", &granted).await
     }
 
     /// The drafts for the user in a tool call of this title and these arguments, as events of the window's stream.
