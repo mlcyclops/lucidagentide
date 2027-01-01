@@ -741,10 +741,10 @@ Source: `desktop/version.ts` @ `6dbbcdd38bbde312b6217c15428e48184746f7be`
 | (none; characterization) | char_version_app_version_is_semver_core_plus_optional_prerelease |
 | (none; characterization) | char_version_app_version_has_no_surrounding_whitespace_or_v_prefix |
 
-Differential: APP_VERSION 1 (the module exports one constant and no functions).
+Differential: none. The first test reads `desktop/version.ts` and fails when the two versions differ.
 
 - The module is 910 lines of release-notes comment plus `export const APP_VERSION`. The unit-prompt lists "omp-legacy-pi-modules" as an external import, but that name only appears inside a comment (desktop/version.ts:458); there is no runtime import, so nothing is left unported.
-- version.ts says desktop/package.json mirrors APP_VERSION. That is not tested from the crate: it would reach outside native/crates/lucid-base and go red on any TS version bump while the port is pinned to the shas.txt snapshot. Rule: Bump APP_VERSION in src/version.rs with each release; regenerating the differential fixture catches drift.
+- version.ts says desktop/package.json mirrors APP_VERSION. Rule: bump APP_VERSION in src/version.rs with each release (docs/RELEASING.md). The chat names it in incidents and keeps its list of models by it.
 
 **Behavior notes**
 
@@ -752,7 +752,7 @@ Differential: APP_VERSION 1 (the module exports one constant and no functions).
 
 **Not differentially checked**
 
-- No functions; the one constant APP_VERSION is checked (1 case).
+- No functions; the one constant is compared with the source itself.
 
 ### addon_seam
 
