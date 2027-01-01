@@ -194,7 +194,11 @@ function wordsLeadThere(text: string, folder: string, own: Places): boolean {
   if (own.users.some((u) => stood.has(posix.dirname(u)) && names.has(posix.basename(u)))) return true;
   for (const base of folders) {
     let entries: Dirent[];
-    try { entries = readdirSync(base, { withFileTypes: true }); } catch { continue; } // not there
+    try { entries = readdirSync(base, { withFileTypes: true }); } catch (e) {
+      const why = (e as NodeJS.ErrnoException).code;
+      if (why === "ENOENT" || why === "ENOTDIR") continue; // not there
+      return true; // there, and its links cannot be read
+    }
     if ((left -= 1 + (entries.length >> 4)) < 0) return true;
     for (const e of entries) if (e.isSymbolicLink() && names.has(e.name.toLowerCase()) && look(join(base, e.name)).theirs) return true;
   }
