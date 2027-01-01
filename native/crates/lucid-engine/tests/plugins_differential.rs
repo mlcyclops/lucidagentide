@@ -28,7 +28,7 @@ const SCRIPT: &str = r#"
 const fs = require("node:fs"), path = require("node:path");
 Bun.plugin({ name: "stand-ins", setup(b) {
   b.onLoad({ filter: /desktop[\\/]security_log\.ts$/ }, () => ({ loader: "ts", contents: "export function recordBlock() {}" }));
-  b.onLoad({ filter: /desktop[\\/]plugins[\\/]install\.ts$/ }, () => ({ loader: "ts", contents: "export function uninstallPlugin() {}\nexport function logPluginAttempt() {}" }));
+  b.onLoad({ filter: /desktop[\\/]plugins[\\/]install\.ts$/ }, () => ({ loader: "ts", contents: "export function uninstallBesideRust() {}\nexport function uninstallPlugin() {}\nexport function logPluginAttempt() {}" }));
 } });
 const desktop = process.env.REPO + "/desktop/";
 const runtime = await import(desktop + "plugins/runtime.ts");
