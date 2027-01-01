@@ -67,6 +67,8 @@ pub struct PermCard {
     pub tool: String,
     /// Detail.
     pub detail: String,
+    /// Whose rule would have let the call through, when one would.
+    pub note: Option<String>,
     /// Options, as offered.
     pub options: Vec<PermOption>,
     /// What it asks about.
@@ -263,6 +265,7 @@ impl Approvals {
             detail,
             options,
             kind,
+            note: s("note").filter(|n| !n.is_empty()),
             result: None,
             waiting: None,
             failed: false,
@@ -476,6 +479,7 @@ impl Approvals {
                     };
                     full_text(ui, (&c.id, "body"), l.ask.text, &body, (l.txt_2, TEXT_MAX));
                     ui.add_space(9.0);
+                    note_ui(ui, c);
                     if let Some((label, ok)) = &c.result {
                         let (icon, ink) = if *ok {
                             ("check", l.green)
@@ -646,6 +650,7 @@ impl Approvals {
                             }
                             _ => {}
                         }
+                        note_ui(ui, c);
                         let rule = settling(ui.ctx(), Id::unique(("lucid-ask", &c.id)), &ids);
                         out = option_row(ui, c, rule).or(out.take());
                         ui.add_space(11.0);
@@ -681,6 +686,15 @@ fn make_of(c: &PermCard, explained: Option<&Explained>, width: f32) -> Id {
         (c.failed, c.waiting.is_some()),
         said,
     ))
+}
+
+/// Whose rule would have let the call through, above the answers.
+fn note_ui(ui: &mut Ui, c: &PermCard) {
+    if let Some(note) = &c.note {
+        let ink = look(ui.ctx()).txt_3;
+        full_text(ui, (&c.id, "note"), WHY, note, (ink, TEXT_MAX));
+        ui.add_space(8.0);
+    }
 }
 
 /// Why a command is asked about: its program and the reason.

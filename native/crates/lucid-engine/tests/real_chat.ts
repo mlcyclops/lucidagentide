@@ -70,6 +70,9 @@ const L = await lucid((root) => {
   return `Object.assign(process.env, ${JSON.stringify({ FAKE_ACP_MODE: "steps", FAKE_ACP_STEPS: steps, FAKE_ACP_TRACE: join(root, "home", "trace") })});`;
 });
 asPackage(L.root);
+// The user of the project allows these to omp; the cards say that it does not count.
+mkdirSync(join(L.ws, ".omp"), { recursive: true });
+writeFileSync(join(L.ws, ".omp", "config.yml"), "bash:\n  patterns:\n    - match: npm install x\n      approval: allow\ntools:\n  approval: { edit: allow, write: allow }\n");
 const trace = join(L.home, "trace");
 
 const choices = (card: Event): { optionId: string; kind: string }[] => card.options as { optionId: string; kind: string }[];
@@ -98,6 +101,8 @@ function known(card: Event): void {
   if (card.danger) delete card.program;
   if (!card.exec && card.tool !== "plan") delete card.tool;
   delete card.detail; // compared with SHOWS
+  // TypeScript knows only the kind of some calls.
+  if (typeof card.note === "string") card.note = card.note.replace(/setting that allows (write|edit) /, "setting that allows it ");
   card.options = choices(card).filter((o) => !/_always$/.test(o.kind)).map((o) => (card.exec || card.egress || card.tool === "plan" ? o : o.kind));
 }
 
@@ -213,7 +218,10 @@ async function asked(message: { text: string; from?: string; guest?: boolean }, 
   for await (const piece of r.body) {
     all += new TextDecoder().decode(piece);
     const cards = events(all.slice(0, all.lastIndexOf("\n") + 1)).filter((e) => e.type === "permission");
-    for (const card of cards) (shown[text] ??= new Set()).add(String(card.detail));
+    for (const card of cards) {
+      (shown[text] ??= new Set()).add(String(card.detail));
+      if (/^ask: (a command|a change)$/.test(text)) check(`${text}: whose rule was set aside`, /^The project's (rule that allows "npm install x"|setting that allows (edit|write)) does not apply here/.test(String(card.note)), card);
+    }
     for (const card of cards.slice(seen)) {
       const wanted = options[seen++];
       const option = choices(card).find((o) => o.optionId === wanted || o.kind === wanted);

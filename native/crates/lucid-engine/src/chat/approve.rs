@@ -111,6 +111,10 @@ impl Policy for Host {
         (locked(&self.approvals.goal).as_ref()).is_none_or(|goal| !goal.unattended)
     }
 
+    fn set_aside(&self, tool: &str, command: Option<&str>) -> Option<String> {
+        self.launcher.set_aside(tool, command)
+    }
+
     /// A goal is never asked about everything: its dial decides.
     fn asks_all(&self, _: &str) -> bool {
         self.lists().chosen == Chosen::Ask && locked(&self.approvals.goal).is_none()

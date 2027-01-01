@@ -21,6 +21,7 @@
 //! - Nothing LUCID trusts, runs or cleans up lies in omp's own folder.
 
 mod bash_rules;
+pub use bash_rules::TheirRules;
 mod environment;
 mod folder;
 mod models;
@@ -308,9 +309,14 @@ impl std::error::Error for LaunchError {}
 pub struct Checked {
     spawn: AcpSpawn,
     folder: StartFolder,
+    theirs: TheirRules,
 }
 
 impl Checked {
+    /// The user's and the project's rules, which this start sets aside.
+    pub fn their_rules(&self) -> &TheirRules {
+        &self.theirs
+    }
     /// What would run, for the sandbox to wrap. Its folder is there as long as `self` is, and
     /// needs no more than reading.
     pub fn spawn(&self) -> &AcpSpawn {
@@ -495,8 +501,10 @@ impl Launch {
             args.extend(["--config".into(), path.to_string_lossy().into_owned()]);
         };
         // The answer to the user's own allow rules is over their files, and under LUCID's.
+        let mut theirs = TheirRules::default();
         if let Session::Chat { .. } = self.session {
-            let rules = bash_rules::of(&self.base, Path::new(&self.workspace), &folder)?;
+            let rules;
+            (theirs, rules) = bash_rules::of(&self.base, Path::new(&self.workspace), &folder)?;
             config(&folder.write_rules(&rules)?);
         }
         for path in &settings {
@@ -526,7 +534,11 @@ impl Launch {
         spawn.env = environment;
         spawn.inherit_env = false;
         spawn.windows_hide = self.windows_hide;
-        Ok(Checked { spawn, folder })
+        Ok(Checked {
+            spawn,
+            folder,
+            theirs,
+        })
     }
 
     /// The one extension omp gets, and the parts it loads.

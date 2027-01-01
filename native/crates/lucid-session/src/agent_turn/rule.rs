@@ -113,6 +113,10 @@ pub trait Policy: Send + Sync {
     /// Record a decision.
     fn record(&self, decision: &Decision);
 
+    /// Whose rule would have let a call of `tool` through, `command` being that of a shell: a line for its card.
+    fn set_aside(&self, _tool: &str, _command: Option<&str>) -> Option<String> {
+        None
+    }
     /// What the goal that runs in `session` lets the agent do without a person, or none when none runs.
     fn dial(&self, _session: &str) -> Option<LoopDial> {
         None
@@ -803,6 +807,20 @@ impl<P: Policy> Judge for Rules<P> {
     fn denied_now(&self, command: &Command) -> bool {
         let store = self.0.commands();
         command.programs.iter().any(|p| denies(&store, Some(p))) || denies(&store, None)
+    }
+
+    fn note(&self, question: &Question) -> Option<String> {
+        // TypeScript says it for a command and for a tool, not for a site or a folder.
+        if question.site.is_some() || question.grant.is_some() {
+            return None;
+        }
+        let tool = question.tool.as_deref()?;
+        let given = question.arguments.iter().flatten();
+        let command = given
+            .filter(|a| tool == "bash" && a.name == "command")
+            .map(|a| a.value.whole())
+            .next();
+        self.0.set_aside(tool, command)
     }
 
     fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {

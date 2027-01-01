@@ -126,6 +126,8 @@ pub struct PermissionRequest {
     pub reason: Option<String>,
     /// The engine marks the call dangerous.
     pub danger: Option<bool>,
+    /// A line more about why it asks: whose rule would have let the call through.
+    pub note: Option<String>,
 }
 
 /// An open call the engine is waiting on (`pending` lists in snapshots and health).

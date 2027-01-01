@@ -2230,7 +2230,7 @@ class Backend {
       type: "permission", id,
       tool: String(tc.kind ?? tc.title ?? params?.tool ?? "tool"),
       detail: String(params?.detail ?? tc.title ?? tc.rawInput?.command ?? ""),
-      note: [why, setAside(currentWorkspace(), String(params?.tool ?? tc.kind ?? ""), null)].filter(Boolean).join(". ") || undefined,
+      note: [why, setAside(currentWorkspace(), String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), null)].filter(Boolean).join(". ") || undefined,
       options: opts.map((o) => ({ optionId: String(o.optionId ?? o.id ?? ""), name: String(o.name ?? o.optionId ?? "option"), kind: o.kind })),
     });
     return new Promise((resolve) => {

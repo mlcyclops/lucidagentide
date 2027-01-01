@@ -41,7 +41,7 @@ use lucid_models::local_providers::{LocalProviderDef, provider_env_var};
 use lucid_models::model_roles::{HeavyRoleInput, heavy_role_model, write_model_roles_overlay};
 use lucid_models::omp_start::{
     Base, Carries, Checked, ConfigOverlays, Environment, Isolation, Launch, Models, Permitted,
-    Ready, Redact, Sandbox, Session, find_omp,
+    Ready, Redact, Sandbox, Session, TheirRules, find_omp,
 };
 use lucid_models::result_window::{
     chat_model_context_window, parse_result_window_setting, resolve_result_window,
@@ -156,6 +156,8 @@ pub struct Launcher {
     /// The workspace of the last start, and the tool servers for its session.
     last: Mutex<(PathBuf, Value)>,
     checked: Mutex<Checks>,
+    /// The rules of the user and of the project that the last start set aside.
+    theirs: Mutex<TheirRules>,
 }
 
 /// What the check of a container of Windows was about ([`start_facts`]).
@@ -263,6 +265,7 @@ impl Launcher {
             secrets,
             last: Mutex::new((PathBuf::new(), json!([]))),
             checked: Mutex::default(),
+            theirs: Mutex::default(),
         }
     }
 
@@ -334,6 +337,10 @@ impl Launcher {
         let servers = prepared.mcp_servers.clone();
         let launch = self.describe(&now, prepared, &resolution)?;
         let checked = launch.check().map_err(|e| e.to_string())?;
+        self.theirs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone_from(checked.their_rules());
         let sandbox = if isolates(&resolution) {
             let wrapped = self.wrap(&launch, &checked, &workspace, &mut resolution)?;
             Sandbox::Wrapped {
@@ -356,6 +363,12 @@ impl Launcher {
         let ready = checked.contain(sandbox).map_err(|e| e.to_string())?;
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = (now.workspace, servers);
         Ok(ready)
+    }
+
+    /// Whose rule would have let a call through that the card is about (`setAside`).
+    pub(super) fn set_aside(&self, tool: &str, command: Option<&str>) -> Option<String> {
+        let theirs = self.theirs.lock().unwrap_or_else(PoisonError::into_inner);
+        theirs.set_aside(tool, command)
     }
 
     fn now(&self) -> Result<Now, String> {

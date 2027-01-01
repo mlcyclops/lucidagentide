@@ -203,6 +203,8 @@ pub struct Question {
     pub site: Option<Site>,
     /// Set when it is about a folder for good.
     pub grant: Option<Folder>,
+    /// Whose rule would have let the call through ([`Judge::note`](super::Judge::note)).
+    pub note: Option<String>,
     /// What can be answered.
     pub choices: Vec<Choice>,
 }
@@ -229,6 +231,7 @@ impl Question {
             command,
             site,
             grant,
+            note: None,
             choices: Vec::new(),
         }
     }
@@ -381,6 +384,9 @@ impl Question {
                 out["program"] = json!(visible_line(program));
             }
         }
+        if let Some(note) = &self.note {
+            out["note"] = json!(visible_line(note));
+        }
         out
     }
 }
@@ -403,6 +409,9 @@ impl fmt::Display for Question {
                 write!(f, "\nProgram: {}", visible_line(program))?;
             }
             write!(f, "\nAsked because: {}", visible_line(&command.reason))?;
+        }
+        if let Some(note) = &self.note {
+            write!(f, "\n{}", visible_line(note))?;
         }
         Ok(())
     }

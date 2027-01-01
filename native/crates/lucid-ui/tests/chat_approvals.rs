@@ -643,3 +643,36 @@ fn an_open_question_lets_the_window_rest() {
         }
     }
 }
+
+/// Whose rule was set aside stands on the card of a command and of a tool, above its answers. `LUCID_SHOTS=<folder>`
+/// keeps a picture of each.
+#[test]
+fn a_card_says_whose_rule_was_set_aside() {
+    let why = "does not apply here: LUCID decides what runs, so that it can still ask.";
+    let mut command = exec("c", "npm install left-pad");
+    command["program"] = json!("npm");
+    command["reason"] = json!("npm can change files or run code");
+    command["note"] = json!(format!("The project's rule that allows \"npm *\" {why}"));
+    let tool = json!({"type": "permission", "id": "t", "tool": "write", "detail": "path: a.txt\ncontent: hello",
+        "note": format!("Your setting that allows write {why}"),
+        "options": [{"optionId": "ok", "name": "Allow once", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]});
+    for (name, card, answer) in [
+        ("command", command, "Allow once (this command)"),
+        ("tool", tool, "Allow once"),
+    ] {
+        let e = Eng::taking();
+        let mut h = asked(&e, std::slice::from_ref(&card));
+        if let Ok(folder) = std::env::var("LUCID_SHOTS") {
+            let picture = h.render().expect("render");
+            let file = format!("{folder}/rust-{name}.png");
+            picture.save(file).expect("save");
+        }
+        let note = card["note"].as_str().expect("a note");
+        assert!(says(&h, note), "{name}");
+        let of = |label: &str| h.get_by_label_contains(label).rect();
+        assert!(
+            of("does not apply here").bottom() <= of(answer).top(),
+            "{name}"
+        );
+    }
+}

@@ -412,6 +412,9 @@ impl Judge for AskAll {
     fn judge(&self, _: Request<'_>) -> Verdict {
         Verdict::Ask
     }
+    fn denied_now(&self, _: &lucid_session::agent_turn::Command) -> bool {
+        false
+    }
     fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
         Ok(())
     }

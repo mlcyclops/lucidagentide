@@ -320,8 +320,10 @@ pub trait Judge: Send + Sync {
     /// What to do about `request`. Called on the thread that reads omp, so it must not wait.
     fn judge(&self, request: Request<'_>) -> Verdict;
     /// Whether the organization's policy denies a program of `command` as it stands now.
-    fn denied_now(&self, _command: &Command) -> bool {
-        false
+    fn denied_now(&self, command: &Command) -> bool;
+    /// A line for the card of `question`: whose rule would have let the call through.
+    fn note(&self, _question: &Question) -> Option<String> {
+        None
     }
     /// Keep the answer `meaning` to `question`, which counts for longer than the turn. Called on the
     /// thread of the answer, before omp hears of it.
@@ -838,6 +840,7 @@ impl Inner {
                 _,
             ) if answerable => {
                 question.id = next_id();
+                question.note = self.judge.note(&question);
                 live.send(TurnEvent::Question(Box::new(question.clone())));
                 live.parked.push(Parked {
                     question,

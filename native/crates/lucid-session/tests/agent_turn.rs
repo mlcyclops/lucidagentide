@@ -1723,6 +1723,9 @@ impl Judge for Fixed {
         self.1.lock().expect("log").push(format!("{request:?}"));
         self.0.clone()
     }
+    fn denied_now(&self, _: &lucid_session::agent_turn::Command) -> bool {
+        false
+    }
     fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
         Err("the disk is full".to_owned())
     }

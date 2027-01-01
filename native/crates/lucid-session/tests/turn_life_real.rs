@@ -49,6 +49,9 @@ impl Judge for AllowAll {
             reason: "a test".into(),
         }
     }
+    fn denied_now(&self, _: &lucid_session::agent_turn::Command) -> bool {
+        false
+    }
     fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
         Ok(())
     }

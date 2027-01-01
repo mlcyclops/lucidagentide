@@ -142,6 +142,9 @@ impl Judge for Rule {
             }
         }
     }
+    fn denied_now(&self, _: &lucid_session::agent_turn::Command) -> bool {
+        false
+    }
     fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
         Ok(())
     }
