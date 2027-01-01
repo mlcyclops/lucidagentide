@@ -69,6 +69,7 @@ pub mod owner_switch;
 pub mod owners;
 pub mod parent;
 pub mod personal;
+pub mod plugins;
 pub mod preview_files;
 pub mod proof;
 pub mod proxy;
