@@ -452,10 +452,25 @@
       "files": []
     },
     {
+      "name": "preview-files",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/preview/electron-detect",
+        "POST /api/preview/electron-launch",
+        "ANY /api/preview/file",
+        "POST /api/preview/image",
+        "ANY /api/preview/probe"
+      ],
+      "lent": ["GET /api/preview/probe"],
+      "files": []
+    },
+    {
       "name": "network-rules",
       "step": 4,
       "owner": "rust",
       "routes": [
+        "ANY /api/preview/egress-check",
         "ANY /api/whitelist",
         "ANY /api/whitelist/posture",
         "POST /api/whitelist/remove"
@@ -727,16 +742,10 @@
         "POST /api/plugins/stop",
         "POST /api/plugins/uninstall",
         "ANY /api/preview/act",
-        "ANY /api/preview/egress-check",
-        "ANY /api/preview/electron-detect",
-        "POST /api/preview/electron-launch",
-        "ANY /api/preview/file",
-        "POST /api/preview/image",
         "ANY /api/preview/inspect",
         "ANY /api/preview/inspect/next",
         "POST /api/preview/inspect/result",
         "POST /api/preview/open",
-        "ANY /api/preview/probe",
         "ANY /api/preview/serve",
         "ANY /api/preview/shot",
         "POST /api/preview/shot-cache",

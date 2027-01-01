@@ -19,7 +19,7 @@ use lucid_workspace::fsread::read_bytes;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::local::{Asked, Local, Outcome, body_json, js_string, number};
+use crate::local::{Asked, Local, Outcome, body_json, js_string, number, truthy};
 
 /// The editor is for source files.
 const MAX_BYTES: u64 = 5_000_000;
@@ -138,17 +138,6 @@ impl Editor {
 
 fn refused(why: &str) -> Value {
     json!({ "ok": false, "error": why })
-}
-
-/// `!!value`.
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
 }
 
 /// `stat.mtimeMs`.

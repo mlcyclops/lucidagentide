@@ -296,10 +296,24 @@ Differences: a write the system refuses is answered with the system's words, whi
 is answered "That path is not a file." at once, where the TypeScript engine waits for a writer. A body with a lone
 surrogate is no JSON here and gets 500.
 
+## The group `preview-files`
+
+The built-in table gives it to this program. It answers `/api/preview/file`, `/api/preview/probe`,
+`/api/preview/image`, `/api/preview/electron-detect` and `/api/preview/electron-launch` (`src/preview_files.rs`, as
+`desktop/preview_file.ts`, `desktop/preview_electron.ts` and their handlers). A file is read only when its extension is
+one the panel renders, up to 5 MB of text or 25 MB of an image or a PDF, and what is no regular file is refused. An app
+is started only for a folder whose `package.json` names Electron, with this program's environment, not the TypeScript
+engine's, and the start goes into its audit (`/internal/security/event`). `/api/preview/serve`, `shot`, `shot-cache`,
+`open`, `inspect` and `act` stay with the TypeScript engine: the served frame renders markdown with `marked`, and the
+others are the panel's live state.
+
+Differences: a relative target is answered as not found, and holds no app, where the TypeScript engine reads it from its
+own folder. An `https` address of `?remote=1`, and one with a user name, is lent back to the TypeScript engine.
+
 ## The group `network-rules`
 
 The built-in table gives it to this program. It answers `/api/whitelist`, `/api/whitelist/remove` and
-`/api/whitelist/posture` (`src/network_rules.rs`) over `~/.omp/lucid-whitelist.json` with
+`/api/whitelist/posture`, and `/api/preview/egress-check` (`src/network_rules.rs`), over `~/.omp/lucid-whitelist.json` with
 `lucid_policy::network_whitelist`. Several front doors may own the group, and the TypeScript engine writes the file
 too (the entry of a local provider, and the posture when a website question is answered over an unreadable store):
 every writer loads and saves under `lucid-whitelist.json.lock`.
@@ -308,7 +322,8 @@ Differences: `lucid-policy` follows the network rules of a later commit (its `PO
 call budget cannot be read is left out, where `desktop/network_whitelist.ts` of this branch reads it as `always` and
 without a budget. The three answers about a name's address that the later rules add are not taken from a request.
 
-Way back for both: `--owners` with `{"editor": "typescript", "network-rules": "typescript"}`.
+Way back for the three: `--owners` with
+`{"editor": "typescript", "preview-files": "typescript", "network-rules": "typescript"}`.
 
 ## The group `system`
 

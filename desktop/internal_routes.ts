@@ -75,6 +75,13 @@ function reachoutOf(b: Record<string, unknown>): SecurityEventInput | null {
   return { category: "egress", decision: "allow", severity: "info", type, tool, reason };
 }
 
+/** The preview panel of the Rust engine started an app at the user's click. */
+function launchOf(b: Record<string, unknown>): SecurityEventInput | null {
+  const { type, tool, reason } = b;
+  if (type !== "preview_electron_launch" || tool !== "preview" || !isReason(reason)) return null;
+  return { category: "exec", decision: "allow", severity: "info", type, tool, reason };
+}
+
 /** Only the fields that are metadata of a command, never its text. A rejected draft may have no name. */
 /** ADR-0783: the commit panel of the Rust engine decided whether a commit may run the repository's hooks. */
 function commitOf(b: Record<string, unknown>): SecurityEventInput | null {
@@ -112,7 +119,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;
     case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
-    case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body) ?? commitOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
+    case SECURITY_EVENT: run = (body) => { const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case HISTORY_LIVE: run = () => done(calls.liveSessions()); break;

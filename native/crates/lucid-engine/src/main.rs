@@ -59,6 +59,7 @@ use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
+use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
@@ -513,7 +514,12 @@ fn local_groups(
             folder,
             PolicySources::from_process(),
         )),
-        Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
+        Arc::new(GoalReads::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            env.clone(),
+        )),
         Arc::new(CodeGraphs::new(&group.home, folder, settings.clone())),
         Arc::new(GitAi::new(
             &group.home,
@@ -521,14 +527,15 @@ fn local_groups(
             settings.clone(),
             environment(),
             PolicySources::from_process(),
-            commit_audit(calls),
+            commit_audit(calls.clone()),
         )),
         Arc::new(NetworkRules::new(
             &group.home,
             folder,
-            settings,
+            settings.clone(),
             PolicySources::from_process(),
         )),
+        Arc::new(PreviewFiles::new(&group.home, folder, settings, env, calls)),
         Arc::new(Editor::new(
             &group.home,
             folder,

@@ -430,6 +430,22 @@ impl InternalCalls {
         self.record("/internal/security/event", what, &body).await
     }
 
+    /// Puts into the audit that the user started an app from the preview panel; `reason` is cut to 300 characters.
+    /// `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    pub async fn record_launch(&self, reason: &str) -> Result<(), CallError> {
+        let cut: String = reason.chars().take(150).collect();
+        let body = serde_json::json!({
+            "type": "preview_electron_launch",
+            "tool": "preview",
+            "reason": if reason.encode_utf16().count() > 300 { cut.as_str() } else { reason },
+        });
+        let what = "an app launch".into();
+        self.record("/internal/security/event", what, &body).await
+    }
+
     /// Writes down what became of a drafted `/` command. `Ok` as for [`Self::record_block`].
     ///
     /// # Errors

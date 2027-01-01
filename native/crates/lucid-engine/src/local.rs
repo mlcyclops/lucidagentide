@@ -182,6 +182,18 @@ pub fn body_json(body: &[u8]) -> Result<Value, Outcome> {
     serde_json::from_slice(body).map_err(|e| Outcome::failed(&e))
 }
 
+/// `!!value`.
+#[must_use]
+pub fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
 /// `String(value ?? "")` of a value of a body.
 #[must_use]
 pub fn js_string(value: Option<&Value>) -> String {

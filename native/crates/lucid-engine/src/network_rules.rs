@@ -4,16 +4,19 @@
 //! The group `network-rules`: the network whitelist and the posture, the routes of `desktop/dev.ts` over
 //! [`lucid_policy::network_whitelist`]. Every change is made under the lock of the file, which the TypeScript engine
 //! takes too (`editWhitelist` of `desktop/network_whitelist.ts`).
+//! It also answers whether the preview frame may load a remote address, over the same files.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
-use lucid_policy::egress_policy::{clamp_posture, egress_allow_all_managed, load_egress};
+use lucid_policy::egress_policy::{
+    EgressVerdict, clamp_posture, decide_egress, egress_allow_all_managed, load_egress,
+};
 use lucid_policy::managed_config::{ManagedEgressPolicy, PolicySources, load_policy};
 use lucid_policy::network_whitelist::{
-    PartialEgressPosture, WhitelistStore, edit_whitelist, entries_value, load_whitelist,
-    remove_entry, sanitize_store, set_posture, upsert_entry,
+    PartialEgressPosture, WhitelistContext, WhitelistStore, edit_whitelist, entries_value,
+    load_whitelist, remove_entry, sanitize_store, set_posture, upsert_entry,
 };
 use serde_json::{Value, json};
 
@@ -44,6 +47,22 @@ impl NetworkRules {
             policy,
             workspace: Workspace::new(home.to_path_buf(), folder.to_path_buf(), settings),
         }
+    }
+
+    /// Whether a remote address may load in the preview frame without a question.
+    fn egress_check(&self, asked: &Asked<'_>) -> Outcome {
+        let url = asked.param("url").unwrap_or_default();
+        let allow = !url.is_empty()
+            && decide_egress(
+                &url,
+                &WhitelistContext::default(),
+                self.managed().as_ref(),
+                &load_whitelist(&self.whitelist),
+                &load_egress(&self.egress),
+            )
+            .verdict
+                == EgressVerdict::Allow;
+        Outcome::data(&json!({ "allow": allow }))
     }
 
     fn managed(&self) -> Option<ManagedEgressPolicy> {
@@ -186,6 +205,7 @@ impl Local for NetworkRules {
             (_, "/api/whitelist") => Ok(self.list()),
             ("POST", "/api/whitelist/remove") => self.remove(body),
             (method, "/api/whitelist/posture") => self.posture(method, body),
+            (_, "/api/preview/egress-check") => Ok(self.egress_check(asked)),
             _ => Err(Outcome::error(StatusCode::NOT_FOUND, "not found")),
         };
         outcome.unwrap_or_else(|refused| refused)
