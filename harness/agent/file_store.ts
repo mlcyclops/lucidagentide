@@ -15,6 +15,7 @@
 import { readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ensureDir } from "../fs_dirs.ts"; // tolerates Bun-on-Windows EEXIST when the dir already exists
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { validateSpec, type AgentSpec } from "./spec.ts";
 import { assertSecretFree } from "./secret_guard.ts";
 import type { TrustLabel } from "../contracts.ts";
@@ -55,6 +56,7 @@ export function saveSpecFile(root: string, spec: AgentSpec): void {
   assertSecretFree(v.spec!); // P-AGENT.8: never persist a spec that embeds a secret
   const id = safeId(spec.spec_id);
   if (!id) throw new Error(`invalid spec_id: ${String(spec.spec_id)}`);
+  mustOwn("agent-builder");
   ensureDir(agentsDir(root));
   writeFileSync(specFile(root, id), JSON.stringify(spec, null, 2));
   // P-AGENT.17: revision snapshot, keyed by updated_at (the canvas bumps it on every edit — identical
@@ -173,6 +175,7 @@ export function saveSpecTrust(root: string, id: string, trust: SpecTrustRecord):
   const sid = safeId(id);
   if (!sid) throw new Error(`invalid spec_id: ${String(id)}`);
   if (!TRUST_LABELS[trust.trustLabel]) throw new Error(`invalid trust label: ${String(trust.trustLabel)}`);
+  mustOwn("agent-builder");
   ensureDir(agentsDir(root));
   writeFileSync(trustFile(root, sid), JSON.stringify(trust, null, 2));
 }
@@ -204,6 +207,7 @@ export function loadSpecTrust(root: string, id: string): SpecTrustRecord {
 export function deleteSpecFile(root: string, id: string): boolean {
   const sid = safeId(id);
   if (!sid) return false;
+  mustOwn("agent-builder");
   try {
     rmSync(specFile(root, sid));
     try { rmSync(trustFile(root, sid)); } catch { /* no trust sidecar */ }

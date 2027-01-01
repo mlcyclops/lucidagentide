@@ -38,6 +38,7 @@ use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::agents::AgentBuilder;
 use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
@@ -546,6 +547,12 @@ fn local_groups(
             folder,
             settings.clone(),
             PolicySources::from_process(),
+        )),
+        Arc::new(AgentBuilder::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            env.clone(),
         )),
         Arc::new(PreviewFiles::new(&group.home, folder, settings, env, calls)),
         Arc::new(Editor::new(

@@ -18,6 +18,15 @@ with `lucid_media`'s `whisper_*` modules, `src/skills/` the group `skills` with 
 | `desktop/engine_recovery.ts` (the checks of the incident routes) | `781e1d37de8dbd352ff30c1abfdb04554dfb25ee` | `c7fbd4fe` |
 | `desktop/lean_start.ts` (`IdleStop`, `WhisperOnDemand`, the idle times `src/start_line.rs` names) | `15221f0935bc4073c669c736baa454239096122f` | `c7fbd4fe` |
 | `desktop/attachments.ts` (staging, describing, removing, the retention sweep) | `12d96f5d8a2692ece9c7f2e74af3db07119de8b2` | `c99b27f15` with the change of this port |
+| `harness/agent/file_store.ts` | `b895a6a4670c1642d28e4141f4c4015fcf7f9dfb` | `35a74059e` |
+| `harness/agent/spec.ts` (`validateSpec`) | `41333b9dcb7200bc80841fa03db41b63848789c6` | `35a74059e` |
+| `harness/agent/secret_guard.ts` (`assertSecretFree`) | `91d7d138b4b216ab3f8b141e3496ee54b8fb899c` | `35a74059e` |
+| `harness/agent/import_gate.ts` | `6a1c0f400f72040cba06b8d577b55d699d79b6f1` | `35a74059e` |
+| `harness/agent/portable.ts` | `9bfe893aab72cd69c2b73319a41a19e03848c748` | `35a74059e` |
+| `harness/agent/compiler.ts` | `ab8e881e9044ca658f407a88edb92d32b62d3e09` | `35a74059e` |
+| `harness/agent/export.ts` | `198ba3d7487733c0d3b95b1f3465fc9e461faff7` | `35a74059e` |
+| `harness/agent/n8n.ts` | `f371b3ebcebeca78fb19d317dd8ff23cea8acfee` | `35a74059e` |
+| `harness/agent/trace.ts` (`listTraces`, `loadTrace`) | `551ec29df0e3c16a1a8846886dbbc88823c826b0` | `35a74059e` |
 
 Sources that a module header or a file name points to and that this crate does not port:
 
@@ -351,6 +360,30 @@ without a budget. The three answers about a name's address that the later rules 
 
 Way back for the three: `--owners` with
 `{"editor": "typescript", "preview-files": "typescript", "network-rules": "typescript"}`.
+
+## The group `agent-builder`
+
+The built-in table gives it to this program. It answers the file routes of the Agent Builder (`src/agents/`, as
+`harness/agent/file_store.ts`, `spec.ts`, `secret_guard.ts`, `portable.ts`, `compiler.ts`, `export.ts`, `n8n.ts`,
+`import_gate.ts` and their handlers in `desktop/dev.ts`): `/api/agent`, `delete`, `history`, `history/restore`,
+`templates`, `template-use`, `import`, `trust`, `traces`, `trace`, `export`, `share` and `n8n-export`. An imported spec
+is scanned by the Python scanner first, and one it could not look at is saved as quarantined. `/api/agent/run`,
+`run/approve` and `tools` stay with the TypeScript engine (they start omp or ask MCP servers), and so does `n8n-push`,
+which runs the add-on's connector. Every front door on a data folder may own the group at once: each file is written
+beside its place and renamed, and a change holds the lock `agent-builder-write`. The TypeScript engine reads the specs
+to run an agent and writes the run traces.
+
+Differences:
+
+- A spec file that is a link is replaced, not written through.
+- A number too large for a double, or a value nested more than 127 deep, is refused as no JSON. Half an emoji in a
+  text reads as U+FFFD.
+- Export refuses a `spec_id` that is no file name.
+- A trust sidecar that cannot be read or parsed counts as quarantined.
+- An import writes the trust label before the spec, so a spec from outside is never on disk without it.
+- The parameters an n8n import quotes are cut before an emoji, not inside it.
+
+Way back: `--owners` with `{"agent-builder": "typescript"}`. Each engine reads the files the other wrote.
 
 ## The group `system`
 
