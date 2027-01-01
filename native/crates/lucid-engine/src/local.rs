@@ -5,14 +5,18 @@
 //! reads the body, holds the group's guard when it has state files, and runs [`Local::answer`] on a thread that may
 //! block. A group registers itself with `FrontDoor::with_locals`.
 
+use std::convert::Infallible;
 use std::fmt;
+use std::pin::Pin;
 use std::sync::OnceLock;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use hyper::body::Bytes;
+use hyper::body::{Body, Bytes, Frame};
 use hyper::{Method, StatusCode};
 use serde_json::Value;
 use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use crate::reports::{AskEngine, saved_names};
@@ -111,6 +115,70 @@ impl<'a> Asked<'a> {
     }
 }
 
+/// The writing end of a [`Feed`].
+#[derive(Debug, Clone)]
+pub struct Writer(mpsc::UnboundedSender<Bytes>);
+
+impl Writer {
+    /// One line of NDJSON. A window that went away is not an error: the work goes on.
+    pub fn line(&self, event: &Value) {
+        let mut line = event.to_string();
+        line.push('\n');
+        let _ = self.0.send(line.into());
+    }
+
+    /// One that does not keep the stream open.
+    pub(crate) fn weak(&self) -> WeakWriter {
+        WeakWriter(self.0.downgrade())
+    }
+}
+
+/// A [`Writer`] that does not keep its stream open.
+#[derive(Debug)]
+pub(crate) struct WeakWriter(mpsc::WeakUnboundedSender<Bytes>);
+
+impl WeakWriter {
+    /// The writer, while another one is there.
+    pub(crate) fn upgrade(&self) -> Option<Writer> {
+        self.0.upgrade().map(Writer)
+    }
+}
+
+/// A body written while the answer is made. It ends when its last [`Writer`] is gone.
+#[derive(Debug)]
+pub struct Feed(mpsc::UnboundedReceiver<Bytes>);
+
+impl Feed {
+    /// A stream and what writes it.
+    #[must_use]
+    pub fn channel() -> (Writer, Self) {
+        let (to, from) = mpsc::unbounded_channel();
+        (Writer(to), Self(from))
+    }
+}
+
+/// A stream is equal to itself only.
+impl PartialEq for Feed {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for Feed {}
+
+impl Body for Feed {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        let piece = self.0.poll_recv(cx);
+        piece.map(|piece| piece.map(|bytes| Ok(Frame::data(bytes))))
+    }
+}
+
 /// An answer to a request of a group.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -123,6 +191,8 @@ pub enum Outcome {
     Unstored(StatusCode, Bytes),
     /// The TypeScript engine answers: the request goes on with the body it came with. Only for a lent route.
     Pass,
+    /// NDJSON as `ndjsonStream` of `desktop/chat_stream.ts` sends it: 200, never stored.
+    Stream(Feed),
 }
 
 impl Outcome {

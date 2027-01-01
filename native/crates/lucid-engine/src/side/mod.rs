@@ -5,6 +5,7 @@
 //! that asks a model. It has no tools. What only the TypeScript engine holds, the models it offers and what its agents
 //! did, comes from it one view at a time ([`InternalCalls::side_view`]).
 
+mod ask;
 mod assist;
 mod host;
 
@@ -20,11 +21,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::runtime::Handle;
 
+pub use ask::Ask;
 pub use assist::{Assist, Post, Transport};
 pub use host::Config;
 use host::Shared;
 
 use crate::internal::{GateDecision, GateKind, InternalCalls};
+use crate::local::Writer;
 use crate::log::log;
 use crate::settings::SettingsGroup;
 
@@ -203,6 +206,20 @@ impl Side {
         self.shared.runtime.spawn_blocking(move || {
             let _busy = side.begin();
             side.short.warm(model.as_deref());
+        });
+    }
+
+    /// Writes a sign of life every `every` for as long as the stream's own writer is there.
+    fn ping(&self, writer: &Writer, every: Duration) {
+        let writer = writer.weak();
+        self.shared.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(writer) = writer.upgrade() else {
+                    return;
+                };
+                writer.line(&serde_json::json!({ "type": "ping" }));
+            }
         });
     }
 

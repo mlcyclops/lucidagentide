@@ -47,7 +47,7 @@ use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
-use crate::local::{self, Local, Outcome};
+use crate::local::{self, Feed, Local, Outcome};
 use crate::log;
 use crate::owner_switch::{Guard, Guards};
 use crate::owners::{Group, Owner, OwnerTable, engine_path};
@@ -1124,7 +1124,7 @@ impl FrontDoor {
                 }
                 routes::Answer::Stream(lines) => {
                     let mut response = data_reply(Bytes::new());
-                    *response.body_mut() = Either::Right(Either::Right(lines));
+                    *response.body_mut() = Either::Right(Either::Right(Either::Left(lines)));
                     let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
                     response.headers_mut().insert(header::CONTENT_TYPE, kind);
                     response
@@ -1592,6 +1592,13 @@ async fn outcome_reply(
         // `Response.json` of the engine.
         Outcome::Status(status, body) => Ok(reply(status, "application/json;charset=utf-8", body)),
         Outcome::Pass => ask_engine(delivery, parts, sent).await,
+        Outcome::Stream(feed) => {
+            let mut response = data_reply(Bytes::new());
+            *response.body_mut() = Either::Right(Either::Right(Either::Right(feed)));
+            let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
+            response.headers_mut().insert(header::CONTENT_TYPE, kind);
+            Ok(response)
+        }
     }
 }
 
@@ -2458,7 +2465,7 @@ impl Body for Upload {
 }
 
 /// The body of a reply: the front door's own, or the engine's.
-type Reply = Either<Full<Bytes>, Either<Passed, Lines>>;
+type Reply = Either<Full<Bytes>, Either<Passed, Either<Lines, Feed>>>;
 
 /// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]

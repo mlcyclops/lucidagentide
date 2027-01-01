@@ -77,7 +77,7 @@ use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
 use lucid_engine::settings::{self, ModelChoice, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
-use lucid_engine::side::{self, Assist, Side};
+use lucid_engine::side::{self, Ask, Assist, Side};
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::system::System;
@@ -369,7 +369,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(workspaces);
             locals.push(sign_in);
             locals.push(choice);
-            locals.push(Arc::new(Assist::new(beside)));
+            locals.push(Arc::new(Assist::new(Arc::clone(&beside))));
+            locals.push(Arc::new(Ask::new(beside)));
             let local: Arc<dyn Local> = Arc::<Personal>::clone(&store);
             locals.push(local);
             door = door

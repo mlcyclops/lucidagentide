@@ -286,6 +286,18 @@
       "files": []
     },
     {
+      "name": "ask",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "POST /api/ask-lucid",
+        "POST /api/ask-lucid/warm",
+        "POST /api/buddy/suggest"
+      ],
+      "lent": ["POST /api/ask-lucid"],
+      "files": []
+    },
+    {
       "name": "model-choice",
       "step": 4,
       "owner": "rust",
@@ -721,8 +733,6 @@
         "POST /api/agents/folder",
         "POST /api/agents/folder/cancel",
         "ANY /api/agents/folder/progress",
-        "POST /api/ask-lucid",
-        "POST /api/ask-lucid/warm",
         "ANY /api/attention",
         "ANY /api/attention/ack",
         "ANY /api/audit",
@@ -754,7 +764,6 @@
         "ANY /api/browser/status",
         "POST /api/browser/status",
         "POST /api/browser/type",
-        "POST /api/buddy/suggest",
         "ANY /api/build-info",
         "GET /api/chat/file-link",
         "POST /api/chat/file-link",
