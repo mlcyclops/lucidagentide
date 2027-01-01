@@ -40,6 +40,12 @@ impl Say {
         Some(omp.turns)
     }
 
+    /// Whether a turn runs, also while omp does not have its prompt yet.
+    pub fn runs(&self) -> bool {
+        let turn = (self.0.upgrade()).and_then(|chat| locked(&chat.state).turn.clone());
+        turn.is_some_and(|turn| turn.running())
+    }
+
     /// The agent still writes the arguments of a call. False: no turn runs.
     pub fn beat(&self) -> bool {
         let Some(chat) = self.0.upgrade() else {
