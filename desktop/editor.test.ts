@@ -8,12 +8,13 @@
 //     existing file) unless the caller explicitly overwrites.
 // The scanner is injected (deps.scanner) so these run offline without the Python sidecar.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, statSync, symlinkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, linkSync, mkdtempSync, readdirSync, statSync, symlinkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ScannerClient } from "../harness/security/scanner_client.ts";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
+import { replaceFile } from "./atomic_file.ts";
 
 // A temp dir UNDER home, so pathWithin(homedir, …) passes (the GUI file boundary, ADR-0023).
 const root = mkdtempSync(join(homedir(), ".lucid-edit-test-"));
@@ -136,15 +137,14 @@ describe("editor lifecycle (read ↔ save)", () => {
   });
 });
 
-test("a file that is not UTF-8 text is not opened", () => {
-  const p = join(root, "latin1.txt"); writeFileSync(p, Buffer.from([0x63, 0x61, 0x66, 0xe9]));
-  const r = readEditorFile(p);
-  expect(r.ok).toBe(false);
-  expect(r.error).toMatch(/not UTF-8/);
-  expect([...readFileSync(p)]).toEqual([0x63, 0x61, 0x66, 0xe9]);
-});
-
 describe("what a save leaves on disk", () => {
+  test("a file that is not UTF-8 text is not opened", () => {
+    const p = join(root, "latin1.txt"); writeFileSync(p, Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+    const r = readEditorFile(p);
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/not UTF-8/);
+    expect([...readFileSync(p)]).toEqual([0x63, 0x61, 0x66, 0xe9]);
+  });
   test.skipIf(process.platform === "win32")("a new file takes the place of the old one, and its link and mode stay", async () => {
     const dir = join(root, "swap"); mkdirSync(dir);
     const file = join(dir, "run.sh"), link = join(dir, "link.sh");
@@ -166,6 +166,54 @@ describe("what a save leaves on disk", () => {
     try {
       expect((await saveEditorFile({ path: p, content: "two\n", baseSha: sha256("one\n") }, { scanner: cleanScanner })).ok).toBe(true);
       expect(readFileSync(p, "utf8")).toBe("two\n");
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  });
+  test.skipIf(process.platform === "win32")("a link with dots in it is followed from the folder it is in", async () => {
+    const dir = join(root, "dots"); mkdirSync(join(dir, "real", "deep", "dir"), { recursive: true });
+    writeFileSync(join(dir, "real", "deep", "b.txt"), "old\n");
+    writeFileSync(join(dir, "b.txt"), "other\n");
+    symlinkSync("real/deep/dir", join(dir, "short"));
+    symlinkSync("../b.txt", join(dir, "real", "deep", "dir", "a.txt"));
+    const r = await saveEditorFile({ path: join(dir, "short", "a.txt"), content: "mine\n", baseSha: sha256("old\n") }, { scanner: cleanScanner });
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(dir, "real", "deep", "b.txt"), "utf8")).toBe("mine\n");
+    expect(readFileSync(join(dir, "b.txt"), "utf8")).toBe("other\n");
+  });
+  test.skipIf(process.platform !== "linux")("a second name and extended attributes stay", () => {
+    const dir = join(root, "kept"); mkdirSync(dir);
+    const [file, other, marked] = [join(dir, "a.txt"), join(dir, "b.txt"), join(dir, "m.txt")];
+    writeFileSync(file, "one\n"); linkSync(file, other);
+    expect(replaceFile(file, "two\n")).toBe(true);
+    expect(readFileSync(other, "utf8")).toBe("two\n");
+    writeFileSync(marked, "one\n");
+    expect(Bun.spawnSync(["setfattr", "-n", "user.tag", "-v", "x", marked]).exitCode).toBe(0);
+    expect(replaceFile(marked, "two\n")).toBe(true);
+    expect(Bun.spawnSync(["getfattr", "--only-values", "-n", "user.tag", marked]).stdout.toString()).toBe("x");
+    expect(replaceFile(marked, "three\n", () => false)).toBe(false);
+    expect(readFileSync(marked, "utf8")).toBe("two\n");
+  });
+  test.skipIf(process.platform !== "linux")("a default ACL of the folder reaches no saved file", () => {
+    const dir = join(root, "default-acl"); mkdirSync(dir);
+    const file = join(dir, "a.txt"); writeFileSync(file, "one\n");
+    expect(Bun.spawnSync(["setfacl", "-d", "-m", `u:${process.getuid!()}:rwx`, dir]).exitCode).toBe(0);
+    expect(replaceFile(file, "two\n")).toBe(true);
+    expect(Bun.spawnSync(["getfattr", "-m", "-", "-d", file]).stdout.toString()).not.toContain("posix_acl");
+  });
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a file the user may not write stays", async () => {
+    const p = join(root, "read-only.ts"); writeFileSync(p, "one\n"); chmodSync(p, 0o444);
+    const r = await saveEditorFile({ path: p, content: "two\n", baseSha: sha256("one\n") }, { scanner: cleanScanner });
+    expect(r.ok).toBe(false);
+    expect(readFileSync(p, "utf8")).toBe("one\n");
+  });
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a file written where it is keeps a change made meanwhile", () => {
+    const dir = join(root, "closed-meanwhile"); mkdirSync(dir);
+    const p = join(dir, "a.txt"); writeFileSync(p, "theirs\n");
+    chmodSync(dir, 0o555);
+    try {
+      expect(replaceFile(p, "mine\n", () => false)).toBe(false);
+      expect(readFileSync(p, "utf8")).toBe("theirs\n");
     } finally {
       chmodSync(dir, 0o755);
     }

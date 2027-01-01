@@ -131,6 +131,15 @@ impl CredSource for Secrets<'_> {
     }
 }
 
+/// The git token variables of `entries` (`applyVaultEnv` on the clone tokens), without the meeting hub.
+pub fn stored_token_env(entries: &VaultEntries) -> BTreeMap<String, String> {
+    cred_env_plan(&Secrets(entries), None)
+        .iter()
+        .filter(|(name, _)| name.starts_with("LUCID_GIT_"))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
 impl VaultEnv {
     /// `host` is what the process was started with, `models_yaml` omp's provider file, and `settings` reads
     /// the settings of the moment. Nothing is applied before the first [`VaultEnv::refresh`].

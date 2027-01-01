@@ -19,6 +19,7 @@ if [ "$1" = clone ]; then
     cut) mkdir -p "$3/.git"; : > "$3/.git/HEAD"; kill -9 $$ ;;
     intrude) mkdir -p "$(dirname "$3")/tools"; echo mine > "$(dirname "$3")/tools/mine.txt" ;;
     deny) echo "fatal: could not read Password for '$2'" >&2; exit 128 ;;
+    checkout) printf "warning: Clone succeeded, but checkout failed.\\nYou can inspect what was checked out with 'git status'\\nand retry with 'git restore --source=HEAD :/'\\n" >&2; exit 128 ;;
     slow) sleep 0.5 ;;
   esac
 fi
@@ -32,10 +33,12 @@ console.log(JSON.stringify(await Promise.all(calls.map(([url, parent]) => cloneR
 `;
 
 interface Result { ok: boolean; path?: string; error?: string }
+const basic = (pair: string): string => `Authorization: Basic ${Buffer.from(pair).toString("base64")}`;
 
 describe.skipIf(process.platform === "win32" || !Bun.which("git"))("a clone", () => {
   let root = "";
   let env: Record<string, string> = {};
+  let said = "";
 
   const git = (...args: string[]): void => {
     const p = Bun.spawnSync([env.REAL_GIT!, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main", ...args], { cwd: root, env });
@@ -43,10 +46,11 @@ describe.skipIf(process.platform === "win32" || !Bun.which("git"))("a clone", ()
   };
   const clone = async (urls: string[], parent: string, wrap = ""): Promise<Result[]> => {
     const p = Bun.spawn([process.execPath, "-e", CHILD], {
-      cwd: root, stdout: "pipe", stderr: "inherit",
+      cwd: root, stdout: "pipe", stderr: "pipe",
       env: { ...env, WRAP: wrap, MODULE: join(import.meta.dir, "workspace.ts"), CALLS: JSON.stringify(urls.map((u) => [u, parent])) },
     });
-    const out = await new Response(p.stdout).text();
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    said = err;
     expect(await p.exited).toBe(0);
     return JSON.parse(out) as Result[]; // what the child printed
   };
@@ -109,24 +113,83 @@ describe.skipIf(process.platform === "win32" || !Bun.which("git"))("a clone", ()
     expect(other.error).toContain(alice);
     expect(other.error).toContain("https://git.invalid/bob/tools.git");
     expect(other.error).not.toContain("made-up");
+    git("-C", join(parent, "tools"), "config", "--unset", "lucid.clonedFrom");
     git("-C", join(parent, "tools"), "remote", "remove", "origin");
     const none = await one(alice, parent);
     expect(none.ok).toBe(false);
     expect(none.error).toContain("no origin");
   });
 
+  test("uses a folder again for the address it was cloned from, whatever origin says now", async () => {
+    const parent = join(root, "followed");
+    expect((await one("https://me:made-up-pass@git.invalid/alice/tools.git?x=made-up", parent)).ok).toBe(false);
+    expect((await one("https://me:made-up-pass@git.invalid/alice/tools.git", parent)).ok).toBe(true);
+    const config = join(parent, "tools", ".git", "config");
+    expect(readFileSync(config, "utf8")).toContain(`clonedFrom = ${alice}\n`);
+    expect(readFileSync(config, "utf8")).not.toContain("made-up");
+    // As after a move git followed: origin records the new address.
+    git("-C", join(parent, "tools"), "remote", "set-url", "origin", "https://git.invalid/bob/tools.git");
+    expect(await one(alice, parent)).toEqual({ ok: true, path: join(parent, "tools") });
+    expect((await one("https://git.invalid/carol/tools.git", parent)).ok).toBe(false);
+  });
+
+  test("uses the only remote of a folder that has no origin", async () => {
+    const parent = join(root, "renamed");
+    expect((await one(alice, parent)).ok).toBe(true);
+    git("-C", join(parent, "tools"), "config", "--unset", "lucid.clonedFrom");
+    git("-C", join(parent, "tools"), "remote", "rename", "origin", "up.stream");
+    expect(await one(alice, parent)).toEqual({ ok: true, path: join(parent, "tools") });
+    git("-C", join(parent, "tools"), "remote", "add", "second", alice);
+    expect((await one(alice, parent)).error).toContain("no origin");
+  });
+
+  test("does not take the clone of a server on another port", async () => {
+    const parent = join(root, "port");
+    expect((await one(alice, parent)).ok).toBe(true);
+    const other = await one("https://git.invalid:8443/alice/tools.git", parent);
+    expect(other.ok).toBe(false);
+    expect(other.error).toContain("not of https://git.invalid:8443/alice/tools.git");
+    expect(await one("https://git.invalid:443/alice/tools.git", parent)).toEqual({ ok: true, path: join(parent, "tools") });
+  });
+
+  test("gives the new folder the mode of the empty one it replaces", async () => {
+    const parent = join(root, "private");
+    mkdirSync(join(parent, "tools"), { recursive: true });
+    chmodSync(join(parent, "tools"), 0o700);
+    expect((await one(alice, parent)).ok).toBe(true);
+    expect(statSync(join(parent, "tools")).mode & 0o777).toBe(0o700);
+  });
+
+  test("that cannot check out does not point at a folder that is gone", async () => {
+    const r = await one(alice, join(root, "checkout"), "checkout");
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("checkout failed");
+    expect(r.error).not.toContain("git restore");
+    expect(r.error).not.toContain("git status");
+  });
+
+  test("names what a killed clone left beside the folder, once, and leaves it", async () => {
+    const parent = join(root, "leftover");
+    const left = [".tools.clone-0123456789ab", ".tools.clone-ba9876543210"];
+    for (const name of [...left, ".other.clone-0123456789ab", ".tools.clone-notes"]) mkdirSync(join(parent, name), { recursive: true });
+    expect((await one(alice, parent)).ok).toBe(true);
+    const lines = said.split("\n").filter((l) => l.includes(".clone-"));
+    expect(lines).toEqual([`clone: folders of an unfinished clone, not deleted, in ${parent}: ${left.join(", ")}`]);
+    for (const name of left) expect(existsSync(join(parent, name))).toBe(true);
+  });
+
   test.each([
-    ["me:made-up-pass", "made-up-pass"],
-    ["ghp_madeup1234", "ghp_madeup1234"],
+    ["me:made-up-pass", "me:made-up-pass"],
+    ["deploy-1:made%40up", "deploy-1:made@up"],
+    ["ghp_madeup1234", "ghp_madeup1234:"],
     ["org-name", null],
-  ])("keeps the login %s of an address from git and its config", async (login, token) => {
+  ])("sends the login %s of an address as given and keeps it from git's config", async (login, pair) => {
     rmSync(env.LOG!, { force: true });
-    const parent = join(root, `login-${token}`);
+    const parent = join(root, `login-${login}`);
     expect((await one(`https://${login}@git.invalid/alice/tools.git`, parent)).ok).toBe(true);
     expect(readFileSync(join(parent, "tools", ".git", "config"), "utf8")).toContain(`url = ${alice}\n`);
     const ran = readFileSync(env.LOG!, "utf8");
-    const header = token ? `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` : null;
-    if (header) expect(ran).toContain(header);
+    if (pair) expect(ran).toContain(basic(pair));
     else expect(ran).not.toContain("Authorization");
   });
 

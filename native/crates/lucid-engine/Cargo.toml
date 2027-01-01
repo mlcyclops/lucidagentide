@@ -40,6 +40,7 @@ lucid-workspace.workspace = true
 rusqlite.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 getrandom.workspace = true
+uuid.workspace = true
 hmac = "0.12"
 http-body-util = "0.1"
 hyper = { version = "1.13", features = ["client", "http1", "server"] }

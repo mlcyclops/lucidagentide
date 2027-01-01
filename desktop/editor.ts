@@ -23,6 +23,8 @@ import { scanAndDecide } from "../harness/security/gate.ts";
 
 const sha256 = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
 const MAX_BYTES = 5_000_000; // the editor is for source files, not multi-MB blobs
+/** The largest file on disk that a save compares with what the editor opened. */
+const MAX_COMPARED = 32 * 1024 * 1024;
 
 let scanner: ScannerClient | null = null;
 function getScanner(): ScannerClient { if (!scanner) { scanner = new ScannerClient(); scanner.start(); } return scanner; }
@@ -33,9 +35,6 @@ export interface EditorSaveResult {
   path?: string; mtime?: number; sha256?: string; currentSha?: string;
 }
 export interface EditorSaveInput { path: string; content: string; baseSha?: string; overwrite?: boolean }
-
-/** The largest file on disk that a save compares with what the editor opened. */
-const MAX_COMPARED = 32 * 1024 * 1024;
 
 /** Confine a GUI-supplied path to the user's home subtree (the GUI file boundary; null to reject). */
 function safePath(p: string): string | null { return pathWithin(homedir(), String(p ?? "").trim()); }

@@ -62,7 +62,7 @@ export async function lucid(prelude: (root: string) => string) {
     fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
 
   return {
-    root, data, home, ws, ask,
+    root, data, home, ws, ask, port,
     /** A request of a group. The front door sets no date on an answer of its own, the engine does. */
     async reply<T>(path: string, method = "GET", body?: unknown): Promise<Reply<T>> {
       const r = await ask(method, path, body);

@@ -38,10 +38,13 @@ use std::time::Duration;
 
 use lucid_base::build_flavor::{flavor_info, resolve_build_flavor};
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
+use lucid_engine::agents::AgentBuilder;
+use lucid_engine::attachments::{Attachments, SWEEP_EVERY, SWEEP_FIRST};
 use lucid_engine::boards::FleetBoards;
 use lucid_engine::bundled::Bundled;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
+use lucid_engine::editor::Editor;
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::folders::Folders;
 use lucid_engine::git_ai::{self, GitAi};
@@ -53,14 +56,16 @@ use lucid_engine::link::SocketFolder;
 use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
 use lucid_engine::market::Market;
+use lucid_engine::network_rules::NetworkRules;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
+use lucid_engine::preview_files::PreviewFiles;
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
-use lucid_engine::settings::{self, SettingsGroup};
+use lucid_engine::settings::{self, SettingsGroup, SignIn};
 use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::skills::{self, Skills};
 use lucid_engine::start_line::{self, Refused, Told};
@@ -68,6 +73,7 @@ use lucid_engine::system::System;
 use lucid_engine::usage::{Config, Usage};
 use lucid_engine::voice::{self, Voice};
 use lucid_engine::workspace::{Workspace, settings_file};
+use lucid_engine::workspaces::Workspaces;
 use lucid_policy::managed_config::PolicySources;
 use lucid_vault::engine_vault::{EngineVault, VAULT_DIR_ENV, engine_vault_dir};
 use lucid_workspace::report_copy::CLEAN_BUSY;
@@ -288,6 +294,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             );
             let internal = random_hex::<32>()?;
             let calls = InternalCalls::new(state.subscribe(), port, &internal);
+            let attachments = attachments(
+                &group,
+                &command.folder,
+                calls.clone(),
+                served.clone(),
+                switch.guards(),
+            );
             let own = settings_group(&group, &command.folder, &told, calls.clone())?;
             settings = Some(Arc::clone(&own));
             let link = settings_link(&group, &command.folder, &told, state.subscribe())?
@@ -303,20 +316,24 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
-            let reports = reports_group(&group, &command.folder, &told, link, &calls);
+            let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
+            let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
             tokio::spawn(task);
             _unsent = Some(ReportUnsent(calls.clone()));
+            let workspaces =
+                workspace_group(&group, &command.folder, &told, link, calls.clone(), &own);
+            let mut locals =
+                local_groups(&group, &command.folder, calls.clone(), &own, attachments);
+            locals.push(workspaces);
+            locals.push(sign_in);
             door = door
-                .with_internal(calls.clone())
+                .with_internal(calls)
                 .with_settings(Arc::clone(&own))
                 .with_skills(skills)
                 .with_history(history)
                 .with_reports(reports)
-                .with_locals(
-                    told.main_token.clone(),
-                    local_groups(&group, &command.folder, calls, &own),
-                );
+                .with_locals(told.main_token.clone(), locals);
             if std::env::var_os(COMPARE).is_some_and(|v| v == "1") {
                 let report = Box::new(|line: String| log(format_args!("{line}")));
                 match Compare::new(group, folder.join("engine-compare"), report) {
@@ -465,12 +482,36 @@ fn commit_audit(calls: InternalCalls) -> git_ai::Audit {
     })
 }
 
+/// The group `workspace`, over the same settings and vault as the group `settings`.
+fn workspace_group(
+    group: &Config,
+    folder: &Path,
+    told: &Told,
+    link: SettingsLink,
+    calls: InternalCalls,
+    own: &SettingsGroup,
+) -> Arc<dyn Local> {
+    let mut env = group.env.clone();
+    env.extend(told.credentials.clone());
+    let file = settings_file(&group.home, folder, |name| std::env::var_os(name));
+    Arc::new(Workspaces::new(
+        group.home.clone(),
+        folder.to_path_buf(),
+        file,
+        link,
+        calls,
+        own.vault(),
+        env,
+    ))
+}
+
 /// The groups that answer on their own, for the engine installed in `folder`. `own` has the vault.
 fn local_groups(
     group: &Config,
     folder: &Path,
     calls: InternalCalls,
     own: &SettingsGroup,
+    attachments: Arc<Attachments>,
 ) -> Vec<Arc<dyn Local>> {
     let data_root = group.env.get("LUCID_DATA_ROOT").map(String::as_str);
     let env: HashMap<String, String> = group
@@ -486,19 +527,72 @@ fn local_groups(
             folder,
             PolicySources::from_process(),
         )),
-        Arc::new(GoalReads::new(&group.home, folder, settings.clone(), env)),
+        Arc::new(GoalReads::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            env.clone(),
+        )),
         Arc::new(CodeGraphs::new(&group.home, folder, settings.clone())),
         Arc::new(GitAi::new(
             &group.home,
             folder,
-            settings,
+            settings.clone(),
             environment(),
             PolicySources::from_process(),
-            commit_audit(calls),
+            commit_audit(calls.clone()),
+        )),
+        Arc::new(NetworkRules::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            PolicySources::from_process(),
+        )),
+        Arc::new(AgentBuilder::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            env.clone(),
+        )),
+        Arc::new(PreviewFiles::new(&group.home, folder, settings, env, calls)),
+        Arc::new(Editor::new(
+            &group.home,
+            folder,
+            group.env.clone().into_iter().collect(),
         )),
         Arc::new(System::default()),
         Arc::new(Market::new(own.vault())),
+        attachments,
     ]
+}
+
+/// The group `attachments`. A task of its own deletes the expired files whenever this program has the group then.
+fn attachments(
+    group: &Config,
+    folder: &Path,
+    calls: InternalCalls,
+    served: watch::Receiver<OwnerTable>,
+    guards: Guards,
+) -> Arc<Attachments> {
+    let env = group
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let attachments = Arc::new(Attachments::new(
+        &group.home,
+        folder,
+        env,
+        PolicySources::from_process(),
+        calls,
+    ));
+    tokio::spawn(Arc::clone(&attachments).sweep_when_owned(
+        served,
+        guards,
+        SWEEP_FIRST,
+        SWEEP_EVERY,
+    ));
+    attachments
 }
 
 /// The group `incidents`. A task of its own deletes the old incidents whenever `served` gives this program the group, so

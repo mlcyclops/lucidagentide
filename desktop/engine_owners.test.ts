@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_RESTART, BLOCK_RECORD, BUSY, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, HISTORY_LIVE, HISTORY_STEPS, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, SKILLS_DISCOVER } from "./internal_routes.ts";
+import { AGENT_RESTART, BLOCK_RECORD, BUSY, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, HISTORY_LIVE, HISTORY_STEPS, INTERNAL_HEADER, REPO_CLONE, SECURITY_EVENT, SKILLS_DISCOVER, WORKSPACE_CHANGED } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -376,7 +376,7 @@ describe("the real engine", () => {
     }
     expect(wrong).toEqual([]);
     // What it still owns works, and reaches some of the files from its side.
-    for (const p of ["/api/health", "/api/security", "/api/fleet/status", "/api/processes", "/api/workspace", "/api/build-info", "/api/sessions/archive-policy"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
+    for (const p of ["/api/health", "/api/security", "/api/fleet/status", "/api/processes", "/api/repo/context", "/api/build-info", "/api/sessions/archive-policy"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
     // Without a token the answer is the usual one.
     expect((await ask(e, "POST", "/api/skills/remove", {})).status).toBe(403);
     expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"');
@@ -527,7 +527,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, SKILLS_DISCOVER, HISTORY_LIVE, HISTORY_STEPS]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, SKILLS_DISCOVER, HISTORY_LIVE, HISTORY_STEPS, WORKSPACE_CHANGED]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -567,7 +567,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [SKILLS_DISCOVER, { workspace: h.ws }], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [SKILLS_DISCOVER, { workspace: h.ws }], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [WORKSPACE_CHANGED]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -637,6 +637,10 @@ describe("internal calls", () => {
     expect((await call(CREDENTIALS_RELOAD)).json).toEqual({ ok: true, data: null });
     const seen = agents().length;
     expect((await call(AGENT_RESTART)).json).toEqual({ ok: true, data: null });
+    expect((await call(CURRENT_SESSION)).json.data.sessionId).toBeNull();
+    // A switch of the workspace ends the agent program the same way.
+    await chat();
+    expect((await call(WORKSPACE_CHANGED)).json).toEqual({ ok: true, data: null });
     expect((await call(CURRENT_SESSION)).json.data.sessionId).toBeNull();
     await chat();
     const fresh = agents().filter((c) => c.env.ASKSAGE_BASE_URL === "http://127.0.0.1:9/two");

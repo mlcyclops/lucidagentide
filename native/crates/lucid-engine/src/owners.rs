@@ -397,6 +397,11 @@ mod tests {
         let t = OwnerTable::embedded();
         assert!(t.is_lent("GET", "/api/memory"));
         assert!(t.is_lent("POST", "/api/usage/limits/report"));
+        // The TypeScript engine takes any method there: one this program refused on its own would answer 501 where
+        // that engine answers 403 to a wrong token.
+        for path in ["tokens", "datasets", "personas"] {
+            assert!(t.is_lent("POST", &format!("/api/asksage/{path}")), "{path}");
+        }
         for (method, path) in [
             ("POST", "/api/memory"),
             ("GET", "/api/memory/"),

@@ -93,8 +93,8 @@ export function electronLaunchPlan(det: ElectronDetection, pathElectron: string 
   return null;
 }
 
-/** Names that are this engine's own, or that a credential usually has. */
-const NOT_FOR_APPS = /^(LUCID|OMP|PI)_|(^|_)(API_?KEY|KEY|KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|PAT)$|^ELECTRON_RUN_AS_NODE$/i;
+/** Names that are this engine's own, or that a credential often has. A secret under another name still passes. */
+const NOT_FOR_APPS = /^(LUCID|OMP|PI)_|(^|_)(API_?KEY|KEY|KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PASSPHRASE|PAT|ACCESSTOKEN|KEY_BASE|CREDENTIALS|_AUTH)$|^GIT_CONFIG_VALUE_\d+$|^ELECTRON_RUN_AS_NODE$/i;
 
 /** The environment a launched app gets: the engine's, without its own variables, the names of stored keys, and any
  *  variable that holds a stored secret. */

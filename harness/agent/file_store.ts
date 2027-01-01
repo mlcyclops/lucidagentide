@@ -13,8 +13,10 @@
 // skip/return-null on a corrupted file. `spec_id` is sanitized to a safe filename to defeat path traversal.
 
 import { readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ensureDir } from "../fs_dirs.ts"; // tolerates Bun-on-Windows EEXIST when the dir already exists
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { validateSpec, type AgentSpec } from "./spec.ts";
 import { assertSecretFree } from "./secret_guard.ts";
 import type { TrustLabel } from "../contracts.ts";
@@ -54,6 +56,15 @@ export function exportDir(root: string, id: string, target: string): string | nu
   return sid ? join(root, ".omp", "agent-exports", sid, target) : null;
 }
 
+/** The file stem of a share of the spec `id` named `name`: the name, or with a tag of the id when the file of that name
+ *  (`<name><ext>` in `dir`) is another agent's. `mark` is how that file names its agent. */
+export function shareStem(dir: string, name: string, ext: string, id: string, mark: string): string {
+  const base = name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 40) || "agent";
+  let held: string;
+  try { held = readFileSync(join(dir, `${base}${ext}`), "utf8"); } catch { return base; }
+  return held.includes(mark) ? base : `${base}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`;
+}
+
 /** Validate then write a spec to `<root>/.omp/agents/<spec_id>.json`. Throws (fail-closed) if invalid. */
 export function saveSpecFile(root: string, spec: AgentSpec): void {
   const v = validateSpec(spec);
@@ -61,6 +72,7 @@ export function saveSpecFile(root: string, spec: AgentSpec): void {
   assertSecretFree(v.spec!); // P-AGENT.8: never persist a spec that embeds a secret
   const id = safeId(spec.spec_id);
   if (!id) throw new Error(`invalid spec_id: ${String(spec.spec_id)}`);
+  mustOwn("agent-builder");
   ensureDir(agentsDir(root));
   writeFileSync(specFile(root, id), JSON.stringify(spec, null, 2));
   // P-AGENT.17: revision snapshot, keyed by updated_at (the canvas bumps it on every edit — identical
@@ -179,6 +191,7 @@ export function saveSpecTrust(root: string, id: string, trust: SpecTrustRecord):
   const sid = safeId(id);
   if (!sid) throw new Error(`invalid spec_id: ${String(id)}`);
   if (!TRUST_LABELS[trust.trustLabel]) throw new Error(`invalid trust label: ${String(trust.trustLabel)}`);
+  mustOwn("agent-builder");
   ensureDir(agentsDir(root));
   writeFileSync(trustFile(root, sid), JSON.stringify(trust, null, 2));
 }
@@ -211,9 +224,10 @@ export function loadSpecTrust(root: string, id: string): SpecTrustRecord {
 export function deleteSpecFile(root: string, id: string): boolean {
   const sid = safeId(id);
   if (!sid) return false;
+  mustOwn("agent-builder");
   try {
     rmSync(specFile(root, sid));
-    try { rmSync(trustFile(root, sid)); } catch { /* no trust sidecar */ }
+    // The trust note stays: the history can bring the spec back, and it comes back as it was judged.
     return true;
   } catch {
     return false;
