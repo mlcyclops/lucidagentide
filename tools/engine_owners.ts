@@ -23,6 +23,7 @@ export const NOT_OWNING: Record<string, string> = {
   "harness/memory/db.ts": "DuckDB opener; the caller's database",
   "tools/web/data.ts": "opens the database read-only",
   "harness/telemetry/events.ts": "NDJSON sink; the caller's file",
+  "desktop/editor.ts": "saves the user's own project files",
   "desktop/workspace_setup.ts": "scaffolds the user's own project files",
   "desktop/common_lock.ts": "lock files, which stay empty and mean nothing by themselves",
   "desktop/crash_dumps.ts": "only Electron main calls the pruning",
