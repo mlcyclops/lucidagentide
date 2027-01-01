@@ -118,6 +118,8 @@ struct Calls {
     needed: Option<&'static str>,
     /// It keeps the question open, as the real one does for 20 seconds.
     patient: bool,
+    /// The prompt goes to the agent this much later.
+    slow: Duration,
 }
 
 async fn helper(
@@ -140,6 +142,8 @@ async fn helper(
                 "mcpServers": [{ "name": "one" }],
             }),
             "/internal/chat/preamble" => {
+                let slow = calls.lock().expect("not poisoned").slow;
+                tokio::time::sleep(slow).await;
                 json!({ "preamble": format!("<for {}/>\n\n", body["session"]) })
             }
             "/internal/chat/ask" => {
@@ -359,10 +363,18 @@ impl Bench {
         )
     }
 
+    /// The chat's files in the folder of this test. The steps would go into the home folder of whoever runs it.
+    fn files(&self) -> Files {
+        Files {
+            steps: false,
+            ..Files::of_engine(&self.root(), 7)
+        }
+    }
+
     /// A chat in this app.
     fn chat(&mut self) -> Arc<Chat> {
         let host = Host::new(self.launcher.take().expect("one chat"));
-        let files = Files::of_engine(&self.root(), 7);
+        let files = self.files();
         let clocks = Clocks::default();
         let chat = Arc::new(Chat::new(Box::new(host), Arc::new(AskAll), clocks, files));
         let ended = Arc::clone(&chat);
@@ -511,7 +523,7 @@ async fn front(bench: &mut Bench) -> std::net::SocketAddr {
 
 async fn front_with(bench: &mut Bench, clocks: Clocks) -> std::net::SocketAddr {
     let host = Host::new(bench.launcher.take().expect("one chat"));
-    let files = Files::of_engine(&bench.root(), 7);
+    let files = bench.files();
     let token = TOKEN.to_owned();
     let chat = Arc::new(ChatGroup::new(host, clocks, files, token));
     let ended = Arc::clone(&chat);
@@ -1576,6 +1588,8 @@ async fn an_answer_for_good_counts_only_once_it_is_saved() {
 async fn a_call_omp_does_not_ask_about_is_decided_in_the_turn_that_runs() {
     let mut bench = Bench::with(&json!({}), None, that_asks("ls"));
     bench.sites_ask();
+    // The first calls come before the agent has the prompt: they wait for it.
+    bench.calls.lock().expect("not poisoned").slow = Duration::from_millis(400);
     let addr = front(&mut bench).await;
     let mut window = Conn::open(addr).await;
     let wait = json!({ "text": "wait" });

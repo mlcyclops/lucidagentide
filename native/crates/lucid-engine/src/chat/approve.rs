@@ -12,6 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use lucid_base::build_flavor::OmpMode;
 use lucid_policy::egress_policy::{EgressChoice, load_egress, record_egress_at};
@@ -27,6 +28,7 @@ use lucid_session::agent_turn::{
     CONFINED, Decided, Decision, Folder, GoalStop, NOBODY, Network, Policy, Rules, Site, Turns,
     WebRule, WebTarget,
 };
+use lucid_session::turn_life::Say;
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
@@ -37,6 +39,8 @@ use super::host::Host;
 use crate::internal::{CallAnswer, GateDecision, GateKind, Goal};
 use crate::log::log;
 
+/// How often a call looks whether omp has the prompt of the turn.
+const PROMPT_LOOK: Duration = Duration::from_millis(20);
 /// What the agent reads when a call it was asked about may not run.
 const NOT_ANSWERED: &str = "the turn ended before anybody answered";
 
@@ -372,14 +376,18 @@ impl Host {
         });
     }
 
-    /// A call of the agent that omp does not ask about, in the turn of `session` that `turns` has now.
-    pub(super) fn decide(&self, session: &str, turns: Option<Turns>, event: Value) {
+    /// A call of the agent that omp does not ask about, in the turn of `session` that runs.
+    pub(super) fn decide(&self, session: &str, say: Say, event: Value) {
         let id = text(&event, "id").to_owned();
         let (host, session) = (self.clone(), session.to_owned());
         let key = id.clone();
         let mut waiting = locked(&self.approvals.waiting);
         let task = self.launcher.runtime().spawn(async move {
-            let (allow, reason) = match &turns {
+            // What still works from the turn before may ask while omp does not have the new prompt yet.
+            while say.in_omp().is_none() && say.runs() {
+                tokio::time::sleep(PROMPT_LOOK).await;
+            }
+            let (allow, reason) = match &say.in_omp() {
                 None => (false, NOT_ANSWERED.to_owned()),
                 Some(turns) if event["targets"].is_array() => {
                     match host.web_read(&session, turns, &event).await {

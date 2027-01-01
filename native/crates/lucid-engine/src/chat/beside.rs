@@ -147,7 +147,7 @@ impl Host {
                             let taken = match text(&event, "type") {
                                 "beat" => say.beat(),
                                 "decide" => {
-                                    host.decide(&session, say.in_omp(), event);
+                                    host.decide(&session, say.clone(), event);
                                     true
                                 }
                                 "decide-gone" => {
