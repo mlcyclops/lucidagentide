@@ -98,9 +98,9 @@ ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
   app did; a `lucid.cmd` without the marker line stays (`crates/lucid-app/src/cli_forwarder.rs`).
 - **Setup over the old app**: same registry keys, name and shortcuts as electron-builder. It runs the installed version's
   own uninstaller with `--updated`, so data, tasks and shortcuts stay; `--updated /S` from electron-updater ends with
-  the Rust app. An install for all users is removed by its uninstaller with elevation, else Setup stops. An update of
-  the user's own install leaves an install for all users and an MSI as they are. Going back, the old Setup uninstalls
-  the Rust app the same way.
+  the Rust app, and so does 2.8.4's start without `/S`, which shows no pages. An install for all users is removed by its
+  uninstaller with elevation, else Setup stops. An update of the user's own install leaves an install for all users and
+  an MSI as they are. Going back, the old Setup uninstalls the Rust app the same way.
 - **Nothing is lost on a failed update**: Setup unpacks into `<folder>.new`, has the new program compare its files
   (`--check-package`), and only then removes the old one and renames the new folder into its place. A full disk or a
   held file leaves the installed app whole. While the old one is being removed there is none: a copy of Setup is
