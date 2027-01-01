@@ -9,8 +9,10 @@
 #                                                scheduled jobs' tasks, the `lucid` command, links and the browser
 #                                                relay host that lead into the folder, and what an endpoint collector
 #                                                would take for an install. The data stays.
-#   cleanup.ps1 -InstallDir <folder> -From <new> takes away every link in the folder that lies where <new> has a
-#                                                folder, before Setup copies <new> there
+#   cleanup.ps1 -InstallDir <folder> -From <new> moves what is in <new> into the folder, which holds something that is
+#                                                not ours. Every link in the folder that lies where <new> has a
+#                                                folder is taken away first. What cannot be moved stays in <new>, and
+#                                                Setup copies it.
 # It does what it can and never stops an installer.
 param(
   [Parameter(Mandatory = $true)] [string] $InstallDir,
@@ -28,6 +30,22 @@ if ($From) {
     $at = Get-Item -LiteralPath ($dir + $_.FullName.Substring($new.Length)) -Force
     if ($at.Attributes -band [IO.FileAttributes]::ReparsePoint) { $at.Delete() }
   }
+  # A move on one disk is a rename: seconds, where copying the whole app takes minutes. A folder that both have is
+  # gone into; a file takes the place of its namesake, and of a file link itself, not of what the link names.
+  function Move-Into([string] $source, [string] $target) {
+    foreach ($item in Get-ChildItem -LiteralPath $source -Force) {
+      $at = Join-Path $target $item.Name
+      if ($item.PSIsContainer -and (Test-Path -LiteralPath $at -PathType Container)) {
+        Move-Into $item.FullName $at
+        continue
+      }
+      if (-not $item.PSIsContainer -and (Test-Path -LiteralPath $at -PathType Leaf)) { Remove-Item -LiteralPath $at -Force }
+      if (-not (Test-Path -LiteralPath $at)) { Move-Item -LiteralPath $item.FullName -Destination $at }
+    }
+    # Only when nothing is left in it.
+    try { [IO.Directory]::Delete($source) } catch { }
+  }
+  Move-Into $new.TrimEnd('\') $dir.TrimEnd('\')
   exit 0
 }
 

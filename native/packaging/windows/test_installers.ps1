@@ -236,6 +236,9 @@ if (Wanted 'update') {
   $mine = Start-Process -FilePath "$app\mine.exe" -ArgumentList '-n', '3600', '127.0.0.1' -PassThru -WindowStyle Hidden
   Check ((Run $setup '/S') -eq 0) 'Setup installs'
   Check (-not $mine.HasExited) 'the program that is not ours runs on'
+  # Moved in beside it: nothing of the unpacked copy is left.
+  Check (Test-Path -LiteralPath "$app\mine.exe") 'and is still there'
+  Check (-not (Test-Path -LiteralPath "$app.new")) 'the unpacked copy is gone'
   Check-Install $app
 
   Case 'an update writes nothing through a link'

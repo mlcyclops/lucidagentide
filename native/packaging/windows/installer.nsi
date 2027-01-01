@@ -454,7 +454,7 @@ Function Unpack
   SetOutPath "$PLUGINSDIR"
 FunctionEnd
 
-; The new folder takes the install folder's place. When something else is left in it, the files are copied in.
+; The new folder takes the install folder's place. When something else is left in it, the files are moved in.
 Function Swap
   RMDir "$INSTDIR"
   ${IfNot} ${FileExists} "$INSTDIR\*.*"
@@ -473,12 +473,16 @@ Function Swap
   ; Nothing is written through a link that lies where a folder of the app belongs.
   nsExec::ExecToLog '${RUN_SCRIPT} "$PLUGINSDIR\cleanup.ps1" -InstallDir "$INSTDIR" -From "$NewDir"'
   Pop $R0
-  ClearErrors
-  CopyFiles /SILENT "$NewDir\*.*" "$INSTDIR"
-  ${If} ${Errors}
-    !insertmacro Say "Lucid Agent could not be put in its folder. Run this setup again."
-    SetErrorLevel 2
-    Quit
+  ; What could not be moved is copied.
+  ${DirState} "$NewDir" $R0
+  ${If} $R0 == 1
+    ClearErrors
+    CopyFiles /SILENT "$NewDir\*.*" "$INSTDIR"
+    ${If} ${Errors}
+      !insertmacro Say "Lucid Agent could not be put in its folder. Run this setup again."
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
   ${EndIf}
   Call RemoveNewDir
 FunctionEnd
