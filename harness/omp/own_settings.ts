@@ -26,6 +26,8 @@ const PLACES = ["path", "paths", "rename", "file_path", "destination", "file", "
 /** The file a line of patch text names. */
 const PATCH_FILE = /^[^\w\n]{0,16}(?:(?:Add|Update|Delete) File:|Move to:|open )(.*)$|^\s{0,16}[[\u00b6](.*)$/gim;
 const DOT_OMP = /(?:^|\/)\.omp(?:\/|$)/;
+/** What the tool `lsp` does without changing a file. */
+const LSP_READS = /^(?:diagnostics|definition|type_definition|implementation|references|hover|symbols|status|capabilities)$/;
 
 const slashed = (path: string): string => path.replaceAll("\\", "/").replace(/\/(?:\.?\/)+/g, "/").toLowerCase();
 const inside = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}/`);
@@ -86,7 +88,7 @@ function reaches(at: string, own: Places): boolean {
 }
 
 /** Whether one argument of a tool that changes files leads to one of them. */
-function leadsThere(written: string, many: boolean, folder: string, own: Places): boolean {
+function leadsThere(written: string, many: boolean, folder: string, own: Places, moved = false): boolean {
   const plain = written.trim().replace(/^\[(.*?)(?:#[0-9A-Za-z]*)?\]$/, "$1").replace(/^@/, "").replace(/^file:\/\//, "");
   if (plain === "") return false;
   const parts = plain.replaceAll("\\", "/").split("/");
@@ -98,7 +100,7 @@ function leadsThere(written: string, many: boolean, folder: string, own: Places)
   // The plain spelling too, for a scheme that names a file of another machine.
   if (/^[a-z][a-z0-9+.-]+:\/\//i.test(plain) && DOT_OMP.test(slashed(plain)) && OTHERS.test(slashed(plain).split("/").pop()!)) return true;
   if (!many) return false;
-  if (wild < 0) {
+  if (wild < 0 && !moved) {
     try { if (!statSync(full).isDirectory()) return false; } catch { return false; }
   }
   return led.some((p) => reaches(p, own));
@@ -109,13 +111,39 @@ const texts = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(texts) : t
 /** Whether a tool that changes files gets to one of them with these arguments. It works in `folder`. */
 export function changesSettings(input: unknown, folder: string, env: Env = process.env): boolean {
   const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  // A call that only reads the file it names changes nothing.
+  const action = typeof args.action === "string" ? args.action : "";
+  if (LSP_READS.test(action) || (action === "code_actions" && args.apply !== true)) return false;
+  // A folder that is renamed takes what is in it along, and brings it where it goes.
+  const moved = action === "rename_file";
   const named = PLACES.flatMap((k) => texts(args[k]).map((text) => ({ text, many: k === "paths" })));
+  if (moved) {
+    const from = typeof args.file === "string" ? args.file.trim() : "";
+    let folderMoved = false;
+    try { folderMoved = from !== "" && statSync(resolve(folder, from)).isDirectory(); } catch { /* not there */ }
+    if (folderMoved) for (const end of named) end.many = true;
+  }
   for (const patch of [args.input, args._input].flatMap(texts)) {
     for (const m of patch.matchAll(PATCH_FILE)) named.push({ text: (m[1] ?? m[2]!).split("#")[0]!.trim().replace(/\]+\s*$/, ""), many: false });
   }
   if (!named.length) return false;
   const own = places(folder, env);
-  return named.some(({ text, many }) => leadsThere(text, many, folder, own));
+  return named.some(({ text, many }) => leadsThere(text, many, folder, own, moved && many));
+}
+
+/** Whether a word of a command leads into the user's own folder: a path as written, read from the session's folder
+ *  and from every folder the command `cd`s to. A project below the user's folder (a clone) is not the user's. */
+function wordsLeadThere(text: string, folder: string, own: Places): boolean {
+  const here = resolve(folder);
+  // Split as a shell would, near enough: a path holds no quote and no operator.
+  const words = text.replaceAll(/\$\{?PWD\b\}?/g, here).replaceAll(/\$\{?HOME\b\}?/gi, own.home).split(/[\s;&|()<>"'`=,]+/).filter(Boolean).slice(0, 400);
+  const full = (base: string, word: string): string => (word === "~" || word.startsWith("~/") ? join(own.home, word.slice(2)) : resolve(base, word));
+  const bases = [here];
+  words.forEach((word, i) => { if (/^(?:cd|pushd|-C)$/.test(words[i - 1] ?? "")) bases.push(full(bases.at(-1)!, word)); });
+  const home = slashed(own.home).replace(/\/+$/, "");
+  const projects = own.folder.filter((f) => f.replace(/\/+$/, "") !== home && !own.users.includes(f));
+  return words.some((word) => !word.startsWith("-") && bases.some((base) => both(full(base, word)).some((path) =>
+    own.users.some((u) => inside(path, u)) && !projects.some((f) => inside(path, f)))));
 }
 
 /** Whether a call is a person's to decide as a change of the settings: the places it changes, or a command that names
@@ -138,11 +166,11 @@ export function namesSettings(text: string, folder: string, env: Env = process.e
   if (policy && flat.includes(slashed(policy))) return "points";
   const one = /lucid-|gui\.json|settings\.json|config\.ya?ml|mcp\.json|models\.ya?ml|\.env\b/i.test(text);
   // By the folder's own name too: omp's folder need not be called `.omp`.
-  if (one && own.users.some((u) => flat.includes(`${u}/`))) return "points";
+  if (one && (own.users.some((u) => flat.includes(`${u}/`)) || wordsLeadThere(text, folder, own))) return "points";
   const pattern = /\.omp[^\s"']*[*?{]/i.test(text);
   if (!/lucid-(?:exec|egress|whitelist|gui)\.json/i.test(text) && !pattern && !(one && /\.omp/i.test(text))) return null;
   if (own.users.some((u) => flat.includes(`${u}/`))) return "points";
-  const fromHome = /(?:^|[\s"'=:(])~(?=$|[\s"';&|/])|\$\{?HOME\b|USERPROFILE|homedir|expanduser|Path\.home|Dir\.home/.test(text)
+  const fromHome = /(?:^|[\s"'=:(])~(?=$|[\s"';&|/])|\bHOME\b|\bdirname\b|USERPROFILE|homedir|expanduser|Path\.home|Dir\.home/.test(text)
     || own.folder.some((f) => f.replace(/\/+$/, "") === home || own.users.includes(f));
   return fromHome && /\.omp/i.test(text) ? "points" : "doubt";
 }

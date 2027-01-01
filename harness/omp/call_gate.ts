@@ -8,6 +8,7 @@
 // omp still asks for the main agent, by its approval mode, and this part of the security gate asks the engine for a
 // sub-agent. A web search is only reading to omp, so it is asked about here for every agent.
 
+import { unaskable as ompRefuses } from "../../desktop/bash_rules.ts";
 import { askEngine, type Block, engineRoute, type Env } from "./engine_answer.ts";
 import { CHANGES_SETTINGS, changesSettings, namesSettings } from "./own_settings.ts";
 import { isRuled } from "./web_targets.ts";
@@ -19,7 +20,21 @@ const DIALED: ReadonlySet<string> = new Set(["write", "edit", "ast_edit", "task"
 /** The engine's route. The engine passes acp_desktop.yml only together with it (acp_backend.ts askingArgs). */
 export const TOOL_APPROVAL_ENV = "LUCID_TOOL_APPROVAL_URL";
 
-export async function callGate(tool: string, input: unknown, ctx?: { agent?: { kind?: string } }, env: Env = process.env): Promise<Block | undefined> {
+type Agent = { agent?: { kind?: string; id?: string } };
+
+/** A sub-agent's call that omp refuses whatever is answered: said at once, before this gate or the web gate shows a
+ *  person a card. Only with an engine, whose own rules make omp ask (bash_rules.ts). */
+export async function unaskable(tool: string, input: unknown, ctx?: Agent, env: Env = process.env): Promise<Block | undefined> {
+  if (ctx?.agent?.kind !== "sub" || !engineRoute(TOOL_APPROVAL_ENV, env)) return undefined;
+  try {
+    const reason = await ompRefuses(process.cwd(), tool, input);
+    return reason ? { block: true, reason: `Blocked by LUCID: ${reason}.` } : undefined;
+  } catch (e) {
+    return { block: true, reason: `Blocked by LUCID: the rules of this project could not be read (${e instanceof Error ? e.message : String(e)}).` };
+  }
+}
+
+export async function callGate(tool: string, input: unknown, ctx?: Agent, env: Env = process.env): Promise<Block | undefined> {
   const url = engineRoute(TOOL_APPROVAL_ENV, env);
   // A folder grant is for the main agent only: acp_desktop.yml leaves omp's question on, so omp refuses a sub-agent.
   const dialed = DIALED.has(tool) && env.LUCID_INTERJECT_TARGET?.trim() === "master";
@@ -36,7 +51,9 @@ export async function callGate(tool: string, input: unknown, ctx?: { agent?: { k
     if (!settings && !(typeof text === "string" && namesSettings(text, process.cwd(), env) === "points")) return undefined;
   } else if (!(dialed || settings || isRuled(tool, input))) return undefined;
   try {
-    const answer = await askEngine(url, { tool, input, ...(precheck ? { precheck } : {}) }, env);
+    // Which agent asks: what a person allows one of them for the turn is not another's.
+    const agent = ctx?.agent?.kind === "sub" ? ctx.agent.id : undefined;
+    const answer = await askEngine(url, { tool, input, ...(precheck ? { precheck } : {}), ...(agent ? { agent } : {}) }, env);
     return answer.allow ? undefined : { block: true, reason: `Blocked by LUCID: ${answer.reason || "not allowed"}.` };
   } catch (e) {
     return { block: true, reason: `Blocked by LUCID: its rules could not be asked (${e instanceof Error ? e.message : String(e)}).` };

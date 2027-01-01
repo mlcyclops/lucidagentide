@@ -249,6 +249,10 @@ impl Inner {
     pub(super) fn spoken(&self, notes: &[Note]) {
         if notes.iter().any(|note| note.guest) {
             self.app.guest_spoke();
+            let turn = locked(&self.state).turn.clone();
+            if let Some(omp) = turn.and_then(|turn| locked(&turn.in_omp).clone()) {
+                omp.turns.guest_spoke();
+            }
         }
     }
 

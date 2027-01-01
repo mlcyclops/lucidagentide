@@ -126,8 +126,8 @@ enum Granted {
     Programs(HashSet<String>, u8),
     /// This very call again: its programs cannot be told.
     Call(Option<Value>),
-    /// Whatever else is done in the debugger's session: an expression or a breakpoint starts no program.
-    DebugSession,
+    /// Whatever else this agent does in the debugger's session and starts no program, as an expression or a breakpoint.
+    DebugSession(Option<String>),
 }
 
 /// Whether a call of the debugger starts a program under it; `None` for a call of another tool.
@@ -142,6 +142,54 @@ fn starts_debugging(tool: Option<&str>, arguments: Option<&Value>) -> Option<boo
             .iter()
             .any(|start| action().eq_ignore_ascii_case(start))
     })
+}
+
+/// Whether text is run as a program by a debugger: its `shell`, `!`, `|`, `pipe`, `platform shell`, `python` and
+/// other commands that run one or start the debuggee again, and a call that starts one from inside it. Over-asks for a
+/// variable so named. As `DEBUGGER_RUNS` of `desktop/exec_policy.ts`.
+fn runs_a_program(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let command = lower
+        .split(|c: char| c.is_whitespace() || c == ';' || c == '(')
+        .any(|word| {
+            if let Some(rest) = word.strip_prefix(['!', '|']) {
+                return !rest.starts_with('=');
+            }
+            let end = word.find(|c| !part(c)).unwrap_or(word.len());
+            let (name, rest) = word.split_at(end);
+            !rest.starts_with(['.', '[', ']'])
+                && (matches!(
+                    name,
+                    "pi" | "make" | "guile" | "gu" | "platform" | "script" | "source" | "run" | "r"
+                ) || ["she", "pip", "py", "start"]
+                    .iter()
+                    .any(|start| name.starts_with(start))
+                    || word.starts_with("interpreter-exec"))
+        });
+    command
+        || lower.split(|c| !part(c)).any(|name| {
+            matches!(
+                name,
+                "system" | "popen" | "subprocess" | "__import__" | "child_process"
+            ) || ["execl", "execv", "posix_spawn", "spawn"]
+                .iter()
+                .any(|start| name.starts_with(start))
+        })
+}
+
+/// Whether a call in a debugger's session may start a program: it is then asked about, whatever was allowed of the
+/// session. A request of the adapter's own can do anything.
+fn debugger_starts(arguments: Option<&Value>) -> bool {
+    let Some(arguments) = arguments else {
+        return false;
+    };
+    arguments["action"]
+        .as_str()
+        .is_some_and(|action| action.eq_ignore_ascii_case("custom_request"))
+        || ["expression", "condition", "hit_condition"]
+            .iter()
+            .any(|key| arguments[*key].as_str().is_some_and(runs_a_program))
 }
 
 impl Grant {
@@ -161,15 +209,18 @@ impl Grant {
         }
     }
 
-    fn covers(&self, command: &Command, tool: Option<&str>, arguments: Option<&Value>) -> bool {
-        if matches!(self.of, Granted::DebugSession) {
-            return starts_debugging(tool, arguments) == Some(false);
+    fn covers(&self, command: &Command, asked: &Asked) -> bool {
+        let arguments = asked.arguments.as_ref();
+        if let Granted::DebugSession(agent) = &self.of {
+            return *agent == asked.agent
+                && starts_debugging(asked.tool.as_deref(), arguments) == Some(false)
+                && !debugger_starts(arguments);
         }
         if Self::place(arguments) != self.place.each_ref().map(Option::as_ref) {
             return false;
         }
         match &self.of {
-            Granted::DebugSession => true,
+            Granted::DebugSession(_) => true,
             Granted::Programs(programs, reach) => {
                 !command.programs.is_empty()
                     && command.reach <= *reach
@@ -434,17 +485,19 @@ impl Live {
         // A new program under the debugger is a new session: what was allowed of the last one does not cover it.
         if meaning != Meaning::Refuse && debugging == Some(true) {
             self.grants
-                .retain(|g| !matches!(g.of, Granted::DebugSession));
+                .retain(|g| !matches!(g.of, Granted::DebugSession(_)));
         }
         if let (Meaning::Turn, Some(command)) = (meaning, command)
             && !command.always_ask
         {
             self.grants
                 .push(Grant::of(command, asked.arguments.as_ref()));
-            if debugging.is_some() {
+            if debugging == Some(true)
+                || (debugging == Some(false) && !debugger_starts(asked.arguments.as_ref()))
+            {
                 self.grants.push(Grant {
                     place: [None, None],
-                    of: Granted::DebugSession,
+                    of: Granted::DebugSession(asked.agent.clone()),
                 });
             }
         }
@@ -572,17 +625,8 @@ impl Live {
         }
     }
 
-    fn allowed_for_turn(
-        &self,
-        command: &Command,
-        tool: Option<&str>,
-        arguments: Option<&Value>,
-    ) -> bool {
-        !command.always_ask
-            && self
-                .grants
-                .iter()
-                .any(|g| g.covers(command, tool, arguments))
+    fn allowed_for_turn(&self, command: &Command, asked: &Asked) -> bool {
+        !command.always_ask && self.grants.iter().any(|g| g.covers(command, asked))
     }
 
     fn take(&mut self, id: &str) -> Option<Parked> {
@@ -765,11 +809,7 @@ impl Inner {
             (_, Verdict::Refuse { reason }, _) => (Err(refusal), Decided::Rule(reason)),
             (_, Verdict::Allow { reason }, Some(once)) => (Ok(once), Decided::Rule(reason)),
             (Ok(live), Verdict::AskCommand(command), Some(once))
-                if live.allowed_for_turn(
-                    &command,
-                    asked.tool.as_deref(),
-                    asked.arguments.as_ref(),
-                ) =>
+                if live.allowed_for_turn(&command, &asked) =>
             {
                 (Ok(once), Decided::Turn)
             }
@@ -1196,16 +1236,25 @@ impl Turns {
     }
 
     /// Decide about a call that omp does not ask about itself, such as one of a sub-agent: as if omp had asked, in the
-    /// turn of `session`. `done` hears once whether it may run, on any thread and under the lock of these turns, so it
+    /// turn of `session`. `agent` names the sub-agent, if it is one's. `done` hears once whether it may run, on any thread and under the lock of these turns, so it
     /// must not wait or call them. `id`: [`take_back`](Self::take_back) names the call by it.
     pub fn decide(
         &self,
         session: &str,
         id: &str,
-        (tool, arguments): (&str, &Value),
+        agent: Option<&str>,
+        call: (&str, &Value),
         done: impl FnOnce(bool) + Send + 'static,
     ) {
-        self.ask(session, id, (tool, arguments), done, Inner::verdict);
+        self.ask(session, id, agent, call, done, Inner::verdict);
+    }
+
+    /// Words of a guest join the turn: what a person allowed of a debugger for the turn does not carry to them.
+    pub fn guest_spoke(&self) {
+        if let Some(live) = locked(&self.inner.live).as_mut() {
+            live.grants
+                .retain(|g| !matches!(g.of, Granted::DebugSession(_)));
+        }
     }
 
     /// As [`decide`](Self::decide), when the rule was asked before and a person has to answer about `site`.
@@ -1218,7 +1267,7 @@ impl Turns {
         done: impl FnOnce(bool) + Send + 'static,
     ) {
         let arguments = json!({ "url": site.address });
-        self.ask(session, id, (tool, &arguments), done, |_, _, _| {
+        self.ask(session, id, None, (tool, &arguments), done, |_, _, _| {
             Verdict::AskSite {
                 site,
                 confirm: false,
@@ -1230,12 +1279,14 @@ impl Turns {
         &self,
         session: &str,
         id: &str,
+        agent: Option<&str>,
         (tool, arguments): (&str, &Value),
         done: impl FnOnce(bool) + Send + 'static,
         rule: impl FnOnce(&Inner, &str, &Asked) -> Verdict,
     ) {
         let params = json!({
             "sessionId": session,
+            "lucidAgent": agent,
             "toolCall": { "name": tool, "rawInput": arguments },
             "options": [
                 { "optionId": ALLOW, "kind": "allow_once" },

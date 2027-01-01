@@ -116,6 +116,8 @@ pub(super) struct Asked {
     omps_title: bool,
     pub(super) arguments: Option<Value>,
     pub(super) description: Option<String>,
+    /// The sub-agent whose call it is, by its name.
+    pub(super) agent: Option<String>,
 }
 
 /// omp's labels that approve. Whole words, as in `elicitationApproval`; a label that also refuses
@@ -308,6 +310,7 @@ impl Asked {
             title: title.or_else(|| known?.title.clone()),
             arguments,
             description,
+            agent: params["lucidAgent"].as_str().map(str::to_owned),
         })
     }
 
@@ -330,6 +333,7 @@ impl Asked {
                 omps_title: false,
                 arguments: None,
                 description: Some(message.to_owned()),
+                agent: None,
             });
         }
         // Any other form is a question of its own, not an approval.
@@ -367,6 +371,7 @@ impl Asked {
             omps_title: false,
             arguments: call.map(|c| c.arguments.clone()).filter(|a| !a.is_null()),
             description,
+            agent: None,
         })
     }
 

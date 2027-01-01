@@ -7365,3 +7365,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - [CenterEngine t-3] shipped: RevCenter2 fixes in both engines (links with .., second names, ACLs and attributes on save; clone login as typed; credential names kept from launched apps); Preview starts apps again.
 - [CenterEngine t-3] stubbed: macOS ACL check is compiled and linted only, not run.
 - [CenterEngine t-3] next: part 2 on feat/center-engine-2 (agent import history, lent route methods, knowledge, personal, assist and sharing routes).
+- [StagingFixes t-2] shipped: on `fix/app-2701`, feat/center-engine and staging merged; approval and settings fixes reach the routes Rust answers; a failed clone shows its whole message; RevApp's review findings fixed in both engines.
+- [StagingFixes t-2] stubbed: the Rust approval card does not say that a rule was set aside; a sub-agent is refused, not asked, where a user's or project's rule makes omp ask.
+- [StagingFixes t-2] next: the head opens the pull request into `staging/rust-integration`.

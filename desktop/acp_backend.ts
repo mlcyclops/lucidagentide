@@ -123,7 +123,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, allowedForTurn, allowForTurn, debuggerStarts } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationOptions, execStore, execVerdict, recordExec, allowedForTurn, allowForTurn, debuggerEnds } from "./exec_policy.ts";
 import { TOOL_APPROVAL_ENV } from "../harness/omp/call_gate.ts";
 import { CHANGES_SETTINGS, changesSettings, settingsCall } from "../harness/omp/own_settings.ts";
 import { isRuled, type WebTarget } from "../harness/omp/web_targets.ts";
@@ -1121,6 +1121,8 @@ class Backend {
   }
   /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
   guestSpoke(): void {
+    // What a person allowed of a debugger for the turn does not carry to words a guest adds to it.
+    this.endDebuggerAllowance();
     if (loadSettings().guestFullAuto !== false) return;
     // A goal that started in full auto goes on by the dial's defaults (ADR-0866), under the organization's ceiling.
     if (this.fullAuto && this.goalActive && this.loopDial) this.loopDial = this.dialFrom({});
@@ -1171,6 +1173,7 @@ class Backend {
   private execTurn = new Set<string>();
   /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
   private readonly extensionsLeftOut = new Set<string>();
+  private endDebuggerAllowance(): void { debuggerEnds(this.execTurn); }
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
   private loopDial: LoopDial | null = null;
@@ -1841,7 +1844,7 @@ class Backend {
                 emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } }; // blocked by the dial
               }
-              const turnAllowed = interactive && allowedForTurn(this.execTurn, tc, cls, exec.shown);
+              const turnAllowed = interactive && allowedForTurn(this.execTurn, tc, cls, exec.shown, params?.lucidAgent);
               // P-AUTO.FULL2 (ADR-0865): full auto is danger mode for as long as it is on. The organization's policy holds.
               const store = this.fullAuto && dangerModeAllowed("exec") ? { ...execStore(), dangerMode: true } : execStore();
               const verdict = execVerdict(store, cls, { unattended: !interactive, turnAllowed });
@@ -2304,17 +2307,17 @@ class Backend {
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
-  async approveCall(tool: string, input: unknown, mine: boolean, signal?: AbortSignal, fromChat = false): Promise<WebAnswer> {
+  async approveCall(tool: string, input: unknown, mine: boolean, agent?: string, signal?: AbortSignal, fromChat = false): Promise<WebAnswer> {
     // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
     // moment to say no, in Ask mode too.
     const row = dialRow(tool, "", input), settings = row !== "subagent" && changesSettings(input, currentWorkspace());
     if (mine && !settings && !isRuled(tool, input) && (row === "edit" || row === "delete" || row === "subagent")) {
       return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
     }
-    if (fromChat) return this.outside.decide({ tool, input }, signal);
+    if (fromChat) return this.outside.decide({ tool, input, ...(agent ? { agent } : {}) }, signal);
     const ask = mine ? this.acp?.onRequest : undefined;
     const refused = mine ? this.precheckCall(tool, input).reason : "";
-    const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
+    const allow = !!ask && isAllowed(await ask("session/request_permission", { ...questionAbout(tool, input), ...(agent ? { lucidAgent: agent } : {}) }));
     return { allow, reason: allow ? "" : refused || `this ${tool} call was not allowed. Go on without it, or ask the user` };
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
@@ -2419,8 +2422,9 @@ class Backend {
         const refused = denied || lost !== null;
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: refused ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : lost ?? choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         if (refused) { settle(block()); return; }
-        debuggerStarts(this.execTurn, cls);
-        if (choice === "allow-turn") allowForTurn(this.execTurn, params?.toolCall ?? params?.tool_call, cls, command); // in-memory only
+        // A new program under the debugger is a new session: what was allowed of the last one does not cover it.
+        if (cls.debug === "start") this.endDebuggerAllowance();
+        if (choice === "allow-turn") allowForTurn(this.execTurn, params?.toolCall ?? params?.tool_call, cls, command, params?.lucidAgent); // in-memory only
         settle(approve());
       });
       // Shown last, so an answer given while the listener runs finds the ask it answers.

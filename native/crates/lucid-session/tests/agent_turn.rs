@@ -45,6 +45,10 @@ struct Rule {
 }
 
 impl Judge for Rule {
+    fn denied_now(&self, command: &Command) -> bool {
+        command.reason == "forbidden while the card is open"
+    }
+
     fn judge(&self, request: Request<'_>) -> Verdict {
         let allow = || Verdict::Allow {
             reason: "the table".into(),
@@ -783,6 +787,106 @@ fn a_debugger_allowed_for_the_turn_is_asked_about_again_once_it_starts_another_p
         }
     });
     assert_eq!(lines, ["start a", "start b", "evaluate b"]);
+}
+
+#[test]
+fn in_an_allowed_debugger_what_starts_a_program_is_asked_about_each_time() {
+    let debug = |id: &str, line: &str, mut input: Value| {
+        input["command"] = line.into();
+        json!({ "permission": { "toolCallId": id, "title": "debug", "kind": "execute", "toolName": "debug",
+            "rawInput": input } })
+    };
+    let evaluate = |id: &str, line: &str, expression: &str| {
+        debug(
+            id,
+            line,
+            json!({ "action": "evaluate", "expression": expression }),
+        )
+    };
+    let steps = [
+        debug("c1", "start", json!({ "action": "launch" })),
+        evaluate("c2", "compare", "a->b != 1"),
+        evaluate("c3", "shell", "shell touch x"),
+        debug("c4", "own", json!({ "action": "custom_request" })),
+        evaluate("c5", "python", "python import os"),
+        evaluate("c6", "pipe", "pipe p 1 | sh"),
+        evaluate("c7", "member", "c.d"),
+    ];
+    let rule = Rule {
+        judged: json!({}),
+        ..Rule::default()
+    };
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            lines.push(line(question).to_owned());
+            let choice = if lines.len() == 1 {
+                "exec:allow-turn"
+            } else {
+                "exec:allow-once"
+            };
+            assert!(bench.turns.answer(&question.id, Some(choice)));
+        }
+    });
+    assert_eq!(lines, ["start", "shell", "own", "python", "pipe"]);
+}
+
+#[test]
+fn an_allowed_debugger_is_one_agents_and_ends_when_a_guest_speaks() {
+    let call = |id: &str, line: &str, action: &str| {
+        json!({ "permission": { "toolCallId": id, "title": "debug", "kind": "execute", "toolName": "debug",
+            "rawInput": { "action": action, "command": line } } })
+    };
+    let steps = [
+        call("c1", "start", "launch"),
+        call("c2", "main", "evaluate"),
+        json!({ "chunk": "a sub-agent asks" }),
+        call("c3", "main again", "evaluate"),
+        call("c4", "restart", "launch"),
+        call("c5", "after the guest", "evaluate"),
+    ];
+    let rule = Rule {
+        judged: json!({}),
+        ..Rule::default()
+    };
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if matches!(event, TurnEvent::Token(_)) {
+            let of_sub = json!({ "action": "evaluate", "command": "sub" });
+            let done = |allowed: bool| assert!(allowed);
+            (bench.turns).decide("s1", "sub", Some("Doer"), ("debug", &of_sub), done);
+        }
+        let Some(question) = asked(event) else { return };
+        lines.push(line(question).to_owned());
+        if line(question) == "restart" {
+            assert!(bench.turns.answer(&question.id, Some("exec:allow-turn")));
+            bench.turns.guest_spoke();
+        } else {
+            assert!(bench.turns.answer(&question.id, Some("exec:allow-turn")));
+        }
+    });
+    assert_eq!(lines, ["start", "sub", "restart", "after the guest"]);
+}
+
+#[test]
+fn what_the_organization_forbids_while_the_card_is_open_does_not_run() {
+    let rule = Rule {
+        judged: json!({ "make": { "reason": "forbidden while the card is open" } }),
+        ..Rule::default()
+    };
+    let bench = Bench::new(
+        &json!({ "Q": [command("c1", "make")] }),
+        Limits::default(),
+        rule,
+    );
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            assert!(bench.turns.answer(&question.id, Some("exec:allow-once")));
+        }
+    });
+    assert_eq!(bench.replies(), [selected("reject_once")]);
 }
 
 #[test]
@@ -1995,7 +2099,7 @@ fn a_call_omp_does_not_ask_about_is_decided_in_the_turn_that_runs() {
         let call = json!({ "command": line });
         bench
             .turns
-            .decide(session, id, ("bash", &call), move |allowed| {
+            .decide(session, id, None, ("bash", &call), move |allowed| {
                 heard.lock().expect("heard").push((id, allowed));
             });
     };

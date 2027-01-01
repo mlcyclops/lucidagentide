@@ -28,9 +28,9 @@ const turn = async (asks, answers = [], onCard = () => {}) => {
   let reply = "";
   await backend.prompt(asks.map((a) => "[ask " + JSON.stringify(a) + "]").join("\\n"), (e) => {
     if (e.type === "permission") {
-      onCard();
-      const answer = answers[cards.length] ?? null;
-      cards.push({ detail: e.detail, note: e.note ?? "" });
+      const at = cards.length, answer = answers[at] ?? null;
+      cards.push({ detail: e.detail, note: e.note ?? "" }); // before onCard, which may cause the next card
+      onCard(at);
       queueMicrotask(() => backend.resolvePermission(e.id, answer)); // a tool card is shown before it can be answered
     }
     if (e.type === "note") notes.push(e.text);
@@ -57,6 +57,19 @@ const debugAsks = [
   debug({ action: "evaluate", expression: "c" }),
 ];
 out.debugger = await turn(debugAsks, ["exec:allow-turn", "exec:allow-once"]);
+const launch = debug({ action: "launch", program: "/bin/true" });
+const evaluate = (expression) => debug({ action: "evaluate", expression });
+out.programs = await turn([launch, evaluate("a->b != 1"), evaluate("shell touch x"), debug({ action: "custom_request", custom_command: "c" }),
+  evaluate("python import os"), evaluate("pipe p 1 | sh"), evaluate("c.d")], ["exec:allow-turn", "exec:allow-once", "exec:allow-once", "exec:allow-once", "exec:allow-once"]);
+// While the shell's card is open: a sub-agent asks about the same session, and then a guest's words join the turn.
+let sub;
+out.owner = await turn([launch, evaluate("shell ls")], ["exec:allow-turn", "exec:allow-once"], (card) => {
+  if (card === 1) sub = backend.approveCall("debug", { action: "evaluate", expression: "a" }, true, "Doer");
+});
+out.sub = (await sub)?.allow ?? true; // no card of the sub-agent: it rode on the main one
+out.guest = await turn([launch, evaluate("shell ls"), evaluate("a")], ["exec:allow-turn", "exec:allow-once", "exec:allow-once"], (card) => {
+  if (card === 1) backend.guestSpoke();
+});
 await backend.setUiMode("auto");
 out.fullHidden = await turn([hidden]);
 out.fullDoubt = await turn([run("git commit -m 'guard lucid-exec.json'")]);
@@ -72,8 +85,8 @@ process.exit(0);
 
 interface Turn { cards: { detail: string; note: string }[]; notes: string[]; reply: string }
 let root = "";
-let result: Record<"agent" | "own" | "debugger" | "fullHidden" | "fullDoubt" | "fullPoints" | "forbidden", Turn>
-  & { refusals: Record<string, boolean>; precheck: { allow: boolean; reason: string } };
+let result: Record<"agent" | "own" | "debugger" | "programs" | "owner" | "guest" | "fullHidden" | "fullDoubt" | "fullPoints" | "forbidden", Turn>
+  & { sub: boolean; refusals: Record<string, boolean>; precheck: { allow: boolean; reason: string } };
 const onWindows = process.platform === "win32"; // the fake agent is a script with a shebang line
 
 beforeAll(async () => {
@@ -122,10 +135,17 @@ test.skipIf(onWindows)("a goal, an automation and an idle engine may not ask for
   expect(result.refusals).toEqual({ asked: true, goal: false, automation: false, idle: false });
 });
 test.skipIf(onWindows)("a card says that a rule of the user does not apply", () => {
-  expect(result.own.cards.map((c) => c.note.startsWith('Your rule that allows "touch *" does not apply here'))).toEqual([true]);
+  expect(result.own.cards.map((c) => c.note.startsWith('The project\'s rule that allows "touch *" does not apply here'))).toEqual([true]);
 });
 test.skipIf(onWindows)("a debugger allowed for the turn is not asked about again until it starts another program", () => {
   expect(result.debugger.cards.map((c) => c.detail.split("\n")[0])).toEqual(["/bin/true", "/bin/false", "tool: debug"]);
+});
+test.skipIf(onWindows)("in an allowed debugger what starts a program is asked about each time", () => {
+  expect(result.programs.cards.length).toBe(5); // the launch, the shell, the adapter's own request, python and the pipe
+});
+test.skipIf(onWindows)("what one agent was allowed of the debugger is not another's, and ends when a guest's words join", () => {
+  expect([result.owner.cards.length, result.sub]).toEqual([3, false]);
+  expect(result.guest.cards.length).toBe(3);
 });
 test.skipIf(onWindows)("what the organization forbids while the card is open does not run", () => {
   expect(allowed(result.forbidden)).toBe(false);

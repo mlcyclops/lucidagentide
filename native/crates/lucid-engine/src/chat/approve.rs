@@ -416,6 +416,7 @@ impl Host {
         turns.decide(
             session,
             text(event, "id"),
+            event["agent"].as_str(),
             (tool, &event["input"]),
             |allow| {
                 let _ = done.send(allow);

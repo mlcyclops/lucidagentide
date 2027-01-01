@@ -833,6 +833,23 @@ fn the_rules_for_commands_keep_what_the_user_and_the_project_deny() {
         rules(&launch),
         json!({ "bash": { "patterns": kept }, "tools": { "approval": { "write": "lucid" } } })
     );
+    // As omp merges them: the project's `config.yml` over its `settings.json`, and of the user's two files one.
+    bench.write(
+        "ws/.omp/settings.json",
+        r#"{"tools":{"approval":{"write":"prompt"}}}"#,
+    );
+    bench.write(
+        "home/.omp/agent/config.yaml",
+        "tools: { approval: { lsp: prompt } }\n",
+    );
+    bench.write(
+        "home/.omp/agent/config.yml",
+        "tools: { approval: { lsp: allow } }\n",
+    );
+    assert_eq!(
+        rules(&launch)["tools"],
+        json!({ "approval": { "write": "lucid", "lsp": "lucid" } })
+    );
     // The rules of the profile in use.
     bench.write(
         "home/.omp/profiles/work/agent/config.yml",

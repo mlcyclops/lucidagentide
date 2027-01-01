@@ -9,7 +9,8 @@
 // omp takes the first command rule that fits, joins a list that is not empty before the lower ones, and replaces them
 // with an empty one. So without a rule that denies or asks, LUCID's list is empty: nothing of theirs is left, and omp
 // asks about the main agent's commands while a sub-agent's go to the gate. With one, LUCID lists every denial first and
-// then every other rule as one that asks. Nobody can be asked in a sub-agent, so omp refuses it the commands that fit.
+// then every other rule as one that asks. Nobody can be asked in a sub-agent, so omp refuses it the commands that fit,
+// and the gate says so at once (`unaskable`), before anybody sees a card.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -59,17 +60,29 @@ export function toolRules(approvals: readonly unknown[]): Record<string, "lucid"
   return Object.fromEntries(Object.entries(merged).flatMap(([tool, value]) => (said(value) === "allow" ? [[tool, "lucid" as const]] : [])));
 }
 
-/** The rules of the files omp reads them from, in its order; one that is not there or that omp cannot read has none. */
-function theirRules(workspace: string): { patterns: unknown; approval: unknown }[] {
+/** The files omp takes these rules from, lowest first, and who wrote each. In omp 19.8.7: of the user's folder the
+ *  first of `config.yml` and `config.yaml` that is there (config/settings.ts `#loadExistingMainYaml`,
+ *  MAIN_CONFIG_FILENAMES); of the project `.omp/settings.json` and over it `.omp/config.yml` (discovery/builtin.ts
+ *  `loadSettings`); over both the files of `PI_CONFIG_FILES`. bash_rules.test.ts asks omp itself. */
+function theirFiles(workspace: string): { file: string; project: boolean }[] {
   const { agentDir } = ompFolders(), project = join(workspace, ".omp");
+  const user = [join(agentDir, "config.yml"), join(agentDir, "config.yaml")].find((f) => existsSync(f));
   const own = (process.env.PI_CONFIG_FILES ?? "").split(delimiter).filter(Boolean).map((f) => resolve(workspace, f));
-  const files = [join(agentDir, "config.yml"), join(agentDir, "config.yaml"), join(project, "config.yml"), join(project, "settings.json"), ...own];
-  return files.filter((f) => existsSync(f)).map((file) => {
+  return [
+    ...(user ? [{ file: user, project: false }] : []),
+    ...[join(project, "settings.json"), join(project, "config.yml")].map((file) => ({ file, project: true })),
+    ...own.map((file) => ({ file, project: false })),
+  ].filter((f) => existsSync(f.file));
+}
+
+/** The rules of those files; one that omp cannot read has none. */
+export function theirRules(workspace: string): { patterns: unknown; approval: unknown; project: boolean }[] {
+  return theirFiles(workspace).map(({ file, project }) => {
     const text = readFileSync(file, "utf8");
     try {
       const settings = record(Bun.YAML.parse(text));
-      return { patterns: record(settings.bash).patterns, approval: record(settings.tools).approval };
-    } catch { return { patterns: null, approval: null }; } // omp does not read it either
+      return { patterns: record(settings.bash).patterns, approval: record(settings.tools).approval, project };
+    } catch { return { patterns: null, approval: null, project }; } // omp does not read it either
   });
 }
 
@@ -84,20 +97,58 @@ export function writeBashRulesOverlay(workspace: string): string {
   return file;
 }
 
-/** One line for a card: the rule of theirs that would have let this call through unasked, when there is one. */
+/** Whether a rule's `match` fits: anchored, `*` for any run of characters. The pieces between the stars are looked
+ *  for from left to right, as omp does: a regular expression made of a project's text could run for minutes. */
+function fits(match: string, text: string): boolean {
+  const pieces = match.trim().split("*"), first = pieces[0]!;
+  if (pieces.length === 1) return text === first;
+  const last = pieces[pieces.length - 1]!, end = text.length - last.length;
+  if (end < first.length || !text.startsWith(first) || !text.endsWith(last)) return false;
+  let at = first.length;
+  for (const piece of pieces.slice(1, -1)) {
+    const found = text.indexOf(piece, at);
+    if (found < 0 || found + piece.length > end) return false;
+    at = found + piece.length;
+  }
+  return true;
+}
+
+const all = (rules: unknown): Rule[] => entries(rules).flatMap((r) => [r, ...LISTS.flatMap((l) => all(r[l]))]);
+const whose = (project: boolean): string => (project ? "The project's" : "Your");
+/** Who set `tool` to `value`, as the file that wins says it, or null when the tool is not set to that. */
+function setTo(theirs: ReturnType<typeof theirRules>, tool: string, value: string): string | null {
+  const last = theirs.findLast((t) => record(t.approval)[tool] !== undefined);
+  return last && said(record(last.approval)[tool]) === value ? whose(last.project) : null;
+}
+
+/** One line for a card: the rule that would have let this call through unasked, when there is one. */
 export function setAside(workspace: string, tool: string, command: string | null): string | null {
   let theirs: ReturnType<typeof theirRules>;
   try { theirs = theirRules(workspace); } catch { return null; } // a line less on the card
   const why = "does not apply here: LUCID decides what runs, so that it can still ask.";
   if (command !== null) {
     const parts = [command, ...command.split(/&&|\|\||[;|\n]/)].map((p) => p.trim());
-    const fits = (match: string): boolean => {
-      const pattern = new RegExp(`^${match.trim().split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
-      return parts.some((p) => pattern.test(p));
-    };
-    const all = (rules: unknown): Rule[] => entries(rules).flatMap((r) => [r, ...LISTS.flatMap((l) => all(r[l]))]);
-    const rule = theirs.flatMap((t) => all(t.patterns)).find((r) => said(r.approval) === "allow" && typeof r.match === "string" && fits(r.match));
-    if (rule) return `Your rule that allows "${String(rule.match).slice(0, 80)}" ${why}`;
+    for (const t of theirs) {
+      const rule = all(t.patterns).find((r) => said(r.approval) === "allow" && typeof r.match === "string" && parts.some((p) => fits(String(r.match), p)));
+      if (rule) return `${whose(t.project)} rule that allows "${String(rule.match).slice(0, 80)}" ${why}`;
+    }
   }
-  return theirs.some((t) => said(record(t.approval)[tool]) === "allow") ? `Your setting that allows ${tool} ${why}` : null;
+  const allows = setTo(theirs, tool, "allow");
+  return allows ? `${allows} setting that allows ${tool} ${why}` : null;
+}
+
+/** Why omp would refuse a sub-agent this call whatever a person answers, or null. A sub-agent has nobody to ask, so a
+ *  tool or a command that omp asks about is lost to it; a card for it would be a yes that does nothing. omp's own
+ *  reading of a command decides whether a rule fits it. */
+export async function unaskable(workspace: string, tool: string, input: unknown): Promise<string | null> {
+  const theirs = theirRules(workspace), lost = "and a sub-agent has nobody to ask. Run it in the main chat";
+  const asks = setTo(theirs, tool, "prompt");
+  if (asks) return `${asks.toLowerCase()} setting asks before ${tool}, ${lost}`;
+  const command = record(input).command, patterns = bashRules(theirs.map((t) => t.patterns));
+  if (tool !== "bash" || typeof command !== "string" || !patterns.length) return null;
+  const [{ BashTool }, { Settings }] = await Promise.all([import("@oh-my-pi/pi-coding-agent/tools/bash"), import("@oh-my-pi/pi-coding-agent/config/settings")]);
+  const bash = new BashTool({ cwd: workspace, settings: Settings.isolated({ "bash.patterns": patterns }) } as unknown as ConstructorParameters<typeof BashTool>[0]);
+  const decided = bash.approval({ command });
+  // A denial is omp's to say, and it says it before this gate is reached.
+  return typeof decided === "object" && decided.policy === "prompt" ? `a rule for bash of you or of the project makes omp ask about this command, ${lost}` : null;
 }

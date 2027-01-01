@@ -1107,8 +1107,9 @@ export function execVerdict(
   return gate;
 }
 
-/** What allowing any call of the debugger for the turn adds: the rest of its session, in any folder. */
+/** What allowing any call of the debugger for the turn adds: the rest of its session, in any folder, for the agent that asked. */
 const DEBUGGER_SCOPE = "debugger";
+const debugScope = (agent = "main"): string => `${DEBUGGER_SCOPE} ${agent}`;
 /** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program stands
  *  for it, or every command (`EVERY_COMMAND`) for a compound one. */
 const EVERY_COMMAND = "every command";
@@ -1121,14 +1122,22 @@ const folderOf = (toolCall: unknown): string => {
   return JSON.stringify(cwd ?? null);
 };
 /** The answers "allow for the rest of this turn" of one turn, each `<folder> <scope>`. */
-export const allowForTurn = (turn: Set<string>, toolCall: unknown, cls: ExecClass, command: string): void => {
-  turn.add(`${folderOf(toolCall)} ${turnScope(cls, command)}`);
-  if (cls.debug) turn.add(DEBUGGER_SCOPE);
+export const allowForTurn = (turn: Set<string>, toolCall: unknown, cls: ExecClass, command: string, agent?: string): void => {
+  if (cls.debug !== "session") turn.add(`${folderOf(toolCall)} ${turnScope(cls, command)}`);
+  if (cls.debug) turn.add(debugScope(agent));
 };
-export const allowedForTurn = (turn: ReadonlySet<string>, toolCall: unknown, cls: ExecClass, command: string): boolean =>
-  (cls.debug === "session" && turn.has(DEBUGGER_SCOPE)) || [EVERY_COMMAND, turnScope(cls, command)].some((scope) => turn.has(`${folderOf(toolCall)} ${scope}`));
-/** A new program under the debugger is a new session: what was allowed of the last one does not cover it. */
-export const debuggerStarts = (turn: Set<string>, cls: ExecClass): void => { if (cls.debug === "start") turn.delete(DEBUGGER_SCOPE); };
+export const allowedForTurn = (turn: ReadonlySet<string>, toolCall: unknown, cls: ExecClass, command: string, agent?: string): boolean =>
+  (cls.debug === "session" && turn.has(debugScope(agent))) || [EVERY_COMMAND, turnScope(cls, command)].some((scope) => turn.has(`${folderOf(toolCall)} ${scope}`));
+/** What was allowed of the debugger's session ends, for every agent. */
+export const debuggerEnds = (turn: Set<string>): void => { for (const scope of turn) if (scope.startsWith(DEBUGGER_SCOPE)) turn.delete(scope); };
+/** Text a debugger runs as a program: its `shell`, `!`, `|`, `pipe`, `platform shell`, `python` and other commands that
+ *  run one or start the debuggee again, and a call that starts one from inside it. Over-asks for a variable so named. */
+const DEBUGGER_RUNS = /(?:^|[\s;(])(?:[!|](?!=)|(?:she\w*|pip\w*|py\w*|pi|make|guile|gu|platform|script|source|interpreter-exec|run|r|start\w*)(?![\w.\[\]]))|\b(?:system|popen|exec[lv]\w*|posix_spawn\w*|spawn\w*|subprocess|__import__|child_process)\b/i;
+/** Whether a call in a debugger's session may start a program: it is then asked about, whatever was allowed of the
+ *  session. A request of the adapter's own can do anything. */
+const debuggerStarts = (input: Record<string, unknown>): boolean =>
+  String(input.action).toLowerCase() === "custom_request"
+  || [input.expression, input.condition, input.hit_condition].some((v) => typeof v === "string" && DEBUGGER_RUNS.test(v));
 
 /** P-EXEC.1 (ADR-0066): the exec tools omp is told to PROMPT for, by name. A `command` string in the call's
  *  rawInput is the stronger signal (execCommand). */
@@ -1200,7 +1209,7 @@ function classifyStart(tool: string, input: Record<string, unknown>): { cls: Exe
       risk: "risky", tier: fatal ? "T4" : "T3", key: null, alwaysPrompt: fatal !== null,
       reason: fatal ?? (command === null ? `${tool} can start a program` : `${tool} starts a program`),
       programs: [...new Set([tool, ...(inner?.programs ?? []), STARTS[tool]!])],
-      ...(tool === "debug" ? { debug: /^(launch|attach)$/i.test(String(input.action)) ? "start" as const : "session" as const } : {}),
+      ...(tool !== "debug" ? {} : /^(launch|attach)$/i.test(String(input.action)) ? { debug: "start" as const } : debuggerStarts(input) ? {} : { debug: "session" as const }),
     },
     shown,
   };
