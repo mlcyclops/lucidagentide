@@ -85,7 +85,7 @@ impl std::fmt::Debug for Plugins {
 }
 
 impl Plugins {
-    /// Nothing is read or started before a request or [`Plugins::run`].
+    /// Nothing is read or started before a request or `run`.
     #[must_use]
     pub fn new(config: Config, calls: InternalCalls) -> Self {
         let Config {
