@@ -449,6 +449,23 @@ async fn workspace_and_session_mode_answers_are_those_of_typescript() {
         .count();
     assert_eq!(changed, 4);
 
+    // A file is no workspace, in either engine.
+    let readme = notes.join("README.md");
+    let before = front.settings()["workspace"].clone();
+    front
+        .json("POST", "/api/workspace", &json!({ "path": text(&readme) }))
+        .await;
+    assert_eq!(front.settings()["workspace"], before);
+    typescript(
+        &home,
+        &theirs_file,
+        &HashMap::new(),
+        &json!([["set", readme]]),
+    );
+    let theirs: Value =
+        serde_json::from_str(&std::fs::read_to_string(&theirs_file).expect("read")).expect("JSON");
+    assert_eq!(theirs["workspace"], before);
+
     // A body that is no JSON, or `null`, is answered as the engine's thrown handler is.
     for body in ["", "null", "{"] {
         let (status, answer) = front.send("POST", "/api/workspace", TOKEN, body).await;
