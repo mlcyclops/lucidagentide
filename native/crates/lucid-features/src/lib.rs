@@ -15,6 +15,7 @@ pub mod brief;
 pub mod browser_control;
 pub mod browser_snapshot;
 pub mod call_pulse;
+pub mod call_pulse_proc;
 pub mod console_host;
 pub mod eta_backtest;
 pub mod evals;
