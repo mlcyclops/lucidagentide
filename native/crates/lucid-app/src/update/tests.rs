@@ -124,7 +124,7 @@ fn server(answer: impl Fn(&str) -> Vec<u8> + Send + 'static) -> String {
 }
 
 /// The new `AppImage`: a script that leaves a mark beside itself.
-const NEW: &[u8] = b"#!/bin/sh\necho new > \"$0.ran\"\n";
+const NEW: &[u8] = b"#!/bin/sh\n[ \"$1\" = --check-package ] && exit 0\necho new > \"$0.ran\"\n";
 
 struct Rig {
     run: Loop<Agents>,

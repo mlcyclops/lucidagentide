@@ -117,8 +117,8 @@ fn is_version(v: &str) -> bool {
 }
 
 /// Reads the part of YAML electron-builder writes: `version:` and the `files:` list with `url`, `sha512`
-/// and `size`. Every other key, with its indented block (release notes), is passed over. A file without
-/// all three is dropped.
+/// and `size`, and the `appImage:` list of the same form, which the old app does not read. Every other
+/// key, with its indented block (release notes), is passed over. A file without all three is dropped.
 pub(crate) fn parse(text: &str) -> Result<Feed, &'static str> {
     let mut version = None;
     let mut files = Vec::new();
@@ -135,7 +135,7 @@ pub(crate) fn parse(text: &str) -> Result<Feed, &'static str> {
         let indented = line.starts_with([' ', '-']);
         let mut rest = line.trim_start();
         if !indented {
-            in_files = rest.trim_end() == "files:";
+            in_files = matches!(rest.trim_end(), "files:" | "appImage:");
         } else if !in_files {
             continue;
         } else if let Some(next) = rest.strip_prefix("- ") {

@@ -9,7 +9,7 @@ How the Rust app updates itself, and where it differs from the Electron app (`de
 | Install (`resources/install-kind`) | New version |
 | --- | --- |
 | `nsis` | downloads, runs the Setup with `--updated /S --force-run`, comes back |
-| `appimage` | downloads, replaces the file with one rename, starts it; the old file stays as `<name>.previous` until the new one reached its engine |
+| `appimage` | downloads, runs the new file with `--check-package` beside the old one, and only when that passes replaces the file with one rename and starts it; the old file stays as `<name>.previous` until the new one reached its engine |
 | `msi`, `mac-zip`, `deb`, `rpm`, `folder` or no file | a card names the version and how to get it, with "Open download page" |
 | `nsis` on a computer that also has an MSI install | the same card: the Setup would remove the MSI install, so it is not run |
 | a folder LUCID may not write | the same card |

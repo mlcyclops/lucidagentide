@@ -130,6 +130,8 @@ appimage)
     said=$(./app.AppImage --appimage-extract-and-run --check-install) || fail "--check-install: $said"
     echo "$said"
     case $said in *"/resources/runtimes/bun"*) ;; *) fail "the engine is not the image's own" ;; esac
+    # The updater puts a new AppImage in place only when it answers 0 here.
+    said=$(./app.AppImage --appimage-extract-and-run --check-package) || fail "--check-package: $said"
     # And it starts: a screen of its own, an empty home, until its engine answers.
     mkdir home
     HOME="$work/home" LUCID_JOB_OS_TASKS=0 LIBGL_ALWAYS_SOFTWARE=1 \

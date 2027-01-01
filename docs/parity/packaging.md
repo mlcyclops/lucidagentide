@@ -134,6 +134,9 @@ ships `harness/launcher/lucid_acp.ts`, run by the package's Bun.
 ## For the release notes
 
 - Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36).
+- An AppImage of 2.8.4 or older does not update itself to the Rust app: download the new AppImage and start it instead
+  of the old one. The old one offers nothing; a check by hand says the download failed. Its file stays as it is on
+  every system. (`latest-linux.yml` names the AppImage under `appImage`, which only the Rust updater reads.)
 - There is no build for Intel Macs: the Mac update feed lists only arm64, so an Intel Mac reports "ZIP file not
   provided" and keeps the old app.
 - There is no Linux arm64 build and no `latest-linux-arm64.yml`.

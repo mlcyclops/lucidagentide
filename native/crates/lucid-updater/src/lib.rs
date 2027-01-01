@@ -48,6 +48,9 @@ pub enum Error {
         "The downloaded file is not the one the update feed names, so it was deleted. Try again later."
     )]
     Mismatch,
+    /// The new version did not show that it starts, so it took no place.
+    #[error("The new version does not start on this computer ({0}). The version you have stays.")]
+    NoStart(String),
     /// The downloaded file was removed since.
     #[error("The downloaded update is no longer there. Check for updates again to download it.")]
     Gone,

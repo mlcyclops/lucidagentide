@@ -3,6 +3,10 @@
 
 //! The feed files a release holds, in the form electron-updater reads: `latest.yml` (Windows), `latest-mac.yml`,
 //! `latest-linux.yml`.
+//!
+//! The `AppImage` is not among the `files` of `latest-linux.yml` but under `appImage`, a key only the Rust updater
+//! reads. It needs glibc 2.35, the feed cannot say so to the old app, and the old app's `AppImageUpdater` deletes
+//! the running file before the new one has run. So an old `AppImage` gets no file and stays as it is.
 
 use std::fmt::Write as _;
 use std::fs::File;
@@ -24,31 +28,32 @@ pub(super) fn write(work: &Path, files: &[PathBuf], version: &str, now: SystemTi
             .find(|(_, name)| name.ends_with(ends))
     };
     // What each system's updater downloads: never the MSI, never the tar.gz. The first is the one `path` names.
-    for (feed, names) in [
-        ("latest.yml", &["LucidAgent-Setup.exe"][..]),
-        ("latest-mac.yml", &["LucidAgent-mac-arm64.zip"]),
-        ("latest-linux.yml", &[".AppImage", ".deb", ".rpm"]),
+    for (feed, names, apart) in [
+        ("latest.yml", &["LucidAgent-Setup.exe"][..], None),
+        ("latest-mac.yml", &["LucidAgent-mac-arm64.zip"], None),
+        ("latest-linux.yml", &[".deb", ".rpm"], named(".AppImage")),
     ] {
         let listed: Vec<_> = names.iter().filter_map(|n| named(n)).collect();
-        if !listed.is_empty() {
-            let text = render(&listed, version, now)?;
+        if !listed.is_empty() || apart.is_some() {
+            let text = render(&listed, apart, version, now)?;
             std::fs::write(work.join(feed), text).map_err(|e| format!("{feed}: {e}"))?;
         }
     }
     Ok(())
 }
 
-/// The feed file of `listed`, each a file and its name.
-fn render(listed: &[(&PathBuf, &str)], version: &str, now: SystemTime) -> Result<String> {
+/// The feed file of `listed`, each a file and its name, and of the `AppImage` if there is one.
+fn render(
+    listed: &[(&PathBuf, &str)],
+    appimage: Option<(&PathBuf, &str)>,
+    version: &str,
+    now: SystemTime,
+) -> Result<String> {
     let mut text = format!("version: {version}\nfiles:\n");
     let mut first = None;
-    for &(path, name) in listed {
-        let (sha512, size) = hash(path)?;
-        let _ = write!(
-            text,
-            "  - url: {name}\n    sha512: {sha512}\n    size: {size}\n"
-        );
-        first.get_or_insert((name, sha512));
+    for &file in listed {
+        let sha512 = entry(&mut text, file)?;
+        first.get_or_insert((file.1, sha512));
     }
     if let Some((name, sha512)) = first {
         let date = release_date(now);
@@ -57,7 +62,21 @@ fn render(listed: &[(&PathBuf, &str)], version: &str, now: SystemTime) -> Result
             "path: {name}\nsha512: {sha512}\nreleaseDate: '{date}'\n"
         );
     }
+    if let Some(file) = appimage {
+        text.push_str("appImage:\n");
+        entry(&mut text, file)?;
+    }
     Ok(text)
+}
+
+/// Adds one file to a list of the feed, and gives its hash.
+fn entry(text: &mut String, (path, name): (&PathBuf, &str)) -> Result<String> {
+    let (sha512, size) = hash(path)?;
+    let _ = write!(
+        text,
+        "  - url: {name}\n    sha512: {sha512}\n    size: {size}\n"
+    );
+    Ok(sha512)
 }
 
 /// The SHA-512 of the file in base64, and its length.
@@ -155,35 +174,24 @@ mod tests {
         assert_eq!(latest, want, "latest.yml text");
     }
 
+    /// `testdata/latest-linux.yml` is also what `desktop/appimage_feed.test.ts` gives the old app's updater.
     #[test]
-    fn linux_lists_appimage_deb_rpm_and_not_the_tar_gz() {
+    fn linux_lists_deb_and_rpm_and_the_appimage_apart() {
         let dir = temp("linux");
-        let rpm = file(&dir, "LucidAgent.rpm", b"rpm");
-        let deb = file(&dir, "LucidAgent.deb", b"deb");
-        let tgz = file(&dir, "LucidAgent.tar.gz", b"tgz");
-        let app = file(&dir, "LucidAgent.AppImage", b"app");
-        write(&dir, &[rpm, deb, tgz, app], "2.8.4", now()).expect("write");
+        let files = [
+            ("LucidAgent.rpm", "rpm"),
+            ("LucidAgent.deb", "deb"),
+            ("LucidAgent.tar.gz", "tgz"),
+            ("LucidAgent.AppImage", "app"),
+        ]
+        .map(|(name, body)| file(&dir, name, body.as_bytes()));
+        write(&dir, &files, "2.9.0", now()).expect("write");
 
         assert_eq!(feeds(&dir), ["latest-linux.yml"], "no other feed file");
         let latest =
             std::fs::read_to_string(dir.join("latest-linux.yml")).expect("latest-linux.yml");
-        assert!(
-            latest.contains("  - url: LucidAgent.AppImage\n    sha512: 9D95kySif735X2f64LxVszWOdZWgSXUYq64LOZimJhrv/OKa+EamJ0Gx4X4EZm1oHTH8Q8o5ODrkRQ5Zlp5UHg==\n    size: 3\n"),
-            "AppImage first: {latest}"
-        );
-        assert!(
-            latest.contains("  - url: LucidAgent.deb\n    sha512: LHlL7dKoqg98gS2nfQv878dK+UoktbAkm4M20/hoJ2Qr0Kqsa3MSL4VmWy/Lll/MYjQFkpvOxduQ/vswentozA==\n    size: 3\n"),
-            "deb second: {latest}"
-        );
-        assert!(
-            latest.contains("  - url: LucidAgent.rpm\n    sha512: W2U3AUPfVpc0Ia1qX/VJ5+8aW+yOFhysT6ryodo7A6DTZKqL6RYLK53U6ShGx+9f4lb35qtd4tOp5jzJZZdAfQ==\n    size: 3\n"),
-            "rpm third: {latest}"
-        );
-        assert!(!latest.contains("tar.gz"), "tar.gz absent: {latest}");
-        assert!(
-            latest.contains("path: LucidAgent.AppImage\nsha512: 9D95kySif735X2f64LxVszWOdZWgSXUYq64LOZimJhrv/OKa+EamJ0Gx4X4EZm1oHTH8Q8o5ODrkRQ5Zlp5UHg==\n"),
-            "path is the AppImage: {latest}"
-        );
+        let want = include_str!("testdata/latest-linux.yml");
+        assert_eq!(latest, want, "latest-linux.yml text");
     }
 
     #[test]

@@ -612,7 +612,8 @@ fn check_install() -> eframe::Result {
 }
 
 /// `--check-package`: compares the files beside the program with the package's list, and reads and writes nothing of
-/// the user's. The Windows Setup asks a new copy this before it takes the installed one's place.
+/// the user's. The Windows Setup and the `AppImage` updater ask a new copy this before it takes the installed one's
+/// place.
 #[expect(clippy::print_stdout, reason = "its answer goes to stdout")]
 fn check_package() {
     let whole = std::env::current_exe()
