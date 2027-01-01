@@ -44,6 +44,15 @@ pub(super) enum Whose {
 }
 
 impl ChatGroup {
+    /// Whether a turn runs, `None` while another engine has the chat.
+    pub(crate) fn at_work(&self) -> Option<bool> {
+        if !matches!(*locked(&self.whose), Whose::Ours) {
+            return None;
+        }
+        let open = locked(&self.open).clone();
+        Some(open.is_some_and(|chat| chat.status(None, None).is_some_and(|turn| turn.running)))
+    }
+
     /// The TypeScript engine is about to end for a change of owners.
     pub(crate) async fn engine_ends(&self) {
         if !matches!(*locked(&self.whose), Whose::Theirs(_)) {

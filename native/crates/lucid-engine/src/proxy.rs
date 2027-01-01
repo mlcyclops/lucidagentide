@@ -302,9 +302,13 @@ impl FrontDoor {
     }
 
     /// Answers the routes of the group `chat` with `chat` when the table gives the group to this program. Without it they
-    /// are answered with 501.
+    /// are answered with 501. The `skills` of this door, given before, ask it while it has the chat.
     #[must_use]
     pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
+        if let Some(skills) = &self.skills {
+            let chat = Arc::clone(&chat);
+            skills.ask_chat(Box::new(move || chat.at_work()));
+        }
         self.chat = Some(chat);
         self
     }

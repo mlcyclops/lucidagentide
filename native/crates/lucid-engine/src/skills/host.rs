@@ -40,12 +40,17 @@ pub(crate) type ChatStatus = Box<
     dyn Fn() -> Pin<Box<dyn Future<Output = Option<(StatusCode, Bytes)>> + Send>> + Send + Sync,
 >;
 
+/// Whether a turn runs in the chat of this program, `None` while the chat is not its own.
+pub(crate) type AtWork = Box<dyn Fn() -> Option<bool> + Send + Sync>;
+
 /// The engine around the routes.
 pub(crate) struct SkillsHost {
     scanner: Scanner,
     calls: InternalCalls,
     /// Set by the front door that serves the group.
     chat_status: OnceLock<ChatStatus>,
+    /// Asked first.
+    at_work: OnceLock<AtWork>,
 }
 
 /// Without the question, which holds the UI token.
@@ -62,7 +67,13 @@ impl SkillsHost {
             scanner: Scanner::new(env, folder.to_string_lossy(), Limits::default()),
             calls,
             chat_status: OnceLock::new(),
+            at_work: OnceLock::new(),
         }
+    }
+
+    /// Whom to ask whether a turn runs before the engine. The first one given stays.
+    pub(crate) fn ask_chat(&self, at_work: AtWork) {
+        let _ = self.at_work.set(at_work);
     }
 
     /// How [`lucid_skills::host::SkillsHost::turn_running`] asks. The first one given stays.
@@ -234,6 +245,9 @@ impl lucid_skills::host::SkillsHost for RequestHost {
     }
 
     fn turn_running(&self) -> bool {
+        if let Some(runs) = self.engine.at_work.get().and_then(|ask| ask()) {
+            return runs;
+        }
         let answer = self
             .engine
             .chat_status

@@ -6998,7 +6998,7 @@ return Bun.serve({
         const b = await readBody<{ overrides?: unknown }>(req);
         const overrides = normalizeBuiltinSkillOverrides(b.overrides);
         if (JSON.stringify(overrides) === JSON.stringify(builtinSkillOverrides())) return json({ ok: true, data: { changed: false } });
-        if (backend.turnStatus()?.running) return Response.json({ ok: false, error: "Stop the active turn before changing native skills." }, { status: 409 });
+        if (backend.elsewhere ? await backend.elsewhere.running() : backend.turnStatus()?.running) return Response.json({ ok: false, error: "Stop the active turn before changing native skills." }, { status: 409 });
         const changed = setBuiltinSkillOverrides(overrides);
         if (changed) backend.restart(); // next master/util spawn reloads native discovery
         return json({ ok: true, data: { changed } });

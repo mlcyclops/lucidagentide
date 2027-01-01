@@ -39,7 +39,7 @@ use crate::internal::InternalCalls;
 use crate::log::log;
 use crate::workspace::Workspace;
 
-pub(crate) use host::ChatStatus;
+pub(crate) use host::{AtWork, ChatStatus};
 
 /// What the group is given at the start.
 #[derive(Clone)]
@@ -269,6 +269,10 @@ impl Skills {
     }
 
     /// How the group asks whether a chat turn runs. Without it every turn counts as running.
+    pub(crate) fn ask_chat(&self, at_work: AtWork) {
+        self.host.ask_chat(at_work);
+    }
+
     pub(crate) fn ask_with(&self, chat_status: ChatStatus) {
         self.host.ask_with(chat_status);
     }

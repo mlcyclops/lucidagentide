@@ -4,6 +4,7 @@
 // What the real_*.ts programs of a group in Rust share: a LUCID of temporary folders (home, data root, workspace) with
 // the house fake agent, and front doors on it before the REAL engine (desktop/dev.ts).
 
+import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
@@ -37,6 +38,29 @@ export function asPackage(root: string): string {
   renameSync(shim, join(dist, "cli.js"));
   symlinkSync(join(dist, "cli.js"), shim);
   return join(root, "trace");
+}
+
+/** A keyring of the system in `root`, kept in files. */
+export function asKeyring(root: string): void {
+  const ring = join(root, "keyring");
+  writeFileSync(join(root, "bin", "secret-tool"), `#!/bin/sh
+for last; do :; done
+case "$1" in
+  store) cat > "${ring}-$last" ;;
+  lookup) cat "${ring}-$last" 2>/dev/null ;;
+  search) [ ! -f "${ring}-$last" ] || cat "${ring}-$last" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+}
+
+/** omp's store of sign-ins, as omp makes it, with the rows `sql` puts in. */
+export function withStore(home: string, sql = ""): void {
+  mkdirSync(join(home, ".omp", "agent"), { recursive: true });
+  const db = new Database(join(home, ".omp", "agent", "agent.db"));
+  db.exec("create table auth_credentials (id integer primary key autoincrement, provider text not null, credential_type text not null, data text not null default '{}', disabled_cause text, identity_key text, created_at integer not null default 0, updated_at integer not null default 0)");
+  if (sql) db.exec(sql);
+  db.close();
 }
 
 export type Door = Bun.Subprocess<"pipe", "ignore", Bun.BunFile>;

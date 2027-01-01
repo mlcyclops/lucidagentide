@@ -8,26 +8,16 @@
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 600 bun native/crates/lucid-engine/tests/real_signin.ts BINARY'
 
-import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, lucid, until } from "./real_common.ts";
+import { asKeyring, check, lucid, until, withStore } from "./real_common.ts";
 
 process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=/nonexistent"; // no keyring of this computer
 delete process.env.ANTHROPIC_API_KEY;
 process.env.GROQ_API_KEY = "made-up-from-the-shell-7777";
 
 const L = await lucid((root) => {
-  const ring = join(root, "keyring");
-  writeFileSync(join(root, "bin", "secret-tool"), `#!/bin/sh
-for last; do :; done
-case "$1" in
-  store) cat > "${ring}-$last" ;;
-  lookup) cat "${ring}-$last" 2>/dev/null ;;
-  search) [ ! -f "${ring}-$last" ] || cat "${ring}-$last" ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o755 });
+  asKeyring(root);
   // Each start of the agent notes the ends of the keys it was given.
   return `require("node:fs").appendFileSync(${JSON.stringify(join(root, "agent-keys"))}, String(process.env.ANTHROPIC_API_KEY ?? "").slice(-4) + "\\n");`;
 });
@@ -41,11 +31,7 @@ type Accounts = Record<string, Account[]>;
 const row = (auth: Auth, id: string): Row => [...auth.majors, ...auth.others].find((p) => p.id === id)!;
 
 await L.run(async () => {
-  mkdirSync(join(home, ".omp", "agent"), { recursive: true });
-  const db = new Database(join(home, ".omp", "agent", "agent.db"));
-  db.exec("create table auth_credentials (id integer primary key autoincrement, provider text not null, credential_type text not null, data text not null default '{}', disabled_cause text, identity_key text, created_at integer not null default 0, updated_at integer not null default 0)");
-  db.exec("insert into auth_credentials (provider, credential_type, identity_key) values ('openai-codex', 'oauth', 'email:made-up@example.test')");
-  db.close();
+  withStore(home, "insert into auth_credentials (provider, credential_type, identity_key) values ('openai-codex', 'oauth', 'email:made-up@example.test')");
   const door = await L.start();
 
   const keyed = await reply<Auth>("/api/auth/key", "POST", { env: "ANTHROPIC_API_KEY", key: "sk-made-up-real-1111" });
