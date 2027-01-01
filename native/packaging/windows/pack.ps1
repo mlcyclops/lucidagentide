@@ -7,6 +7,8 @@
 #   -UninstallerOut <file>    writes only the Setup's uninstaller there, to be signed
 #   -SignedUninstaller <file> puts that one into the Setup instead of its own
 # -Record first writes the sizes and hashes of the programs as they are now into resources\parts.json.
+# LUCID_PACK_FAST=1 packs with a fast, weaker compression, for installers that are never shipped (a trial run, the
+# unsigned ones of the package job).
 param(
   [Parameter(Mandatory = $true)] [string] $App,
   [Parameter(Mandatory = $true)] [string] $Out,
@@ -120,6 +122,9 @@ if ($UninstallerOut) {
   $values.UNINSTALLER_ONLY = '1'
 }
 if ($SignedUninstaller) { $values.SIGNED_UNINSTALLER = Full $SignedUninstaller }
+$fast = $env:LUCID_PACK_FAST -eq '1'
+if ($fast) { $values.PACK_FAST = '1' }
+$compression = if ($fast) { 'low' } else { 'high' }
 $defines = New-Object Text.StringBuilder
 foreach ($name in $values.Keys) { [void] $defines.AppendLine("!define $name `"$(Nsis $values[$name])`"") }
 $defined = Join-Path $Tools 'defines.nsh'
@@ -149,7 +154,8 @@ Invoke-Wix 'heat.exe' @('dir', $App, '-nologo', '-cg', 'AppFiles', '-dr', 'INSTA
 $objects = Join-Path $Tools 'wix-objects'
 if (Test-Path -LiteralPath $objects) { Remove-Item -LiteralPath $objects -Recurse -Force }
 Invoke-Wix 'candle.exe' @('-nologo', '-arch', 'x64', '-ext', 'WixUtilExtension', "-dVersion=$version", "-dSource=$App",
-  "-dIcon=$Icon", '-out', "$objects\", "$PSScriptRoot\installer.wxs", $list)
+  "-dIcon=$Icon",
+  "-dCompression=$compression", '-out', "$objects\", "$PSScriptRoot\installer.wxs", $list)
 # ICE61: an upgrade over the same version is wanted. ICE43, ICE57, ICE69: the shortcuts are for every user.
 Invoke-Wix 'light.exe' @('-nologo', '-ext', 'WixUtilExtension', '-sice:ICE61', '-sice:ICE43', '-sice:ICE57', '-sice:ICE69',
   '-out', (Join-Path $Out "LucidAgent-$version-x64.msi"), "$objects\installer.wixobj", "$objects\files.wixobj")

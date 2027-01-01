@@ -1141,14 +1141,17 @@ impl Installer {
                 format!("\"{id}\" is not an add-on this build offers"),
             );
             return Err(self.refuse_private(
-                &dir.join(ADDONS_INDEX),
+                &dir.join(ADDONS_INDEX).components().collect::<PathBuf>(),
                 Instant::now(),
                 "install-offered",
                 refusal,
             ));
         };
+        // Rebuilt from its parts, as `path.join` of the TypeScript engine writes it: one kind of separator on Windows,
+        // however the folder was named.
+        let file: PathBuf = dir.join(&entry.file).components().collect();
         self.install_file(
-            &dir.join(&entry.file),
+            &file,
             &Confirm {
                 sha256: entry.sha256,
                 accept_unsigned: false,

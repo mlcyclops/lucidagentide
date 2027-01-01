@@ -308,7 +308,9 @@ fn a_review_reads_as_typescript_reads_it() {
         ]
     );
     let lane = theirs[0]["review"]["files"].as_array().expect("files");
-    assert!(lane.len() >= 13, "{lane:?}");
+    // The two links of the worktree are made where a link needs no right: not on Windows.
+    let fewest = if cfg!(unix) { 14 } else { 12 };
+    assert!(lane.len() >= fewest, "{lane:?}");
     assert!(!theirs[0].to_string().contains("OUTSIDE THE WORKTREE"));
     assert!(!marker.exists(), "a filter of the submodule ran");
 }

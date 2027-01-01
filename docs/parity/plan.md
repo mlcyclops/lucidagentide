@@ -207,6 +207,7 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 
 ## Where the Rust code differs
 
+- The TypeScript app gives up a session start after 38 s (`SESSION_START_MS`). On a heavily loaded machine a start that slow may name no part of omp as the cause; that is accepted.
 - A sub-agent's shell command. The TypeScript engine's security gate sends it to the engine, which asks the user. The
   chat of the Rust engine has the same route. An agent card (lane) that Rust starts has none yet, and omp, which can ask
   nobody in a sub-agent, refuses the command. What
