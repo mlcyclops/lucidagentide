@@ -80,7 +80,6 @@ pub(super) fn installers(staged: &Staged<'_>) -> Result<Vec<PathBuf>> {
         .map_err(|e| format!("{}: {e}", programs.display()))?;
     let icon = staged.work.join("app.ico");
     std::fs::write(&icon, icons::ico(staged.repo)?).map_err(|e| format!("app.ico: {e}"))?;
-    staged.mark("installers")?;
     // Downloaded tools are kept beside the work folder, which each build empties.
     run(Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive"])

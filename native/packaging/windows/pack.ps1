@@ -26,6 +26,9 @@ $Out = Full $Out
 $Icon = Full $Icon
 $Tools = Full $Tools
 New-Item -ItemType Directory -Force $Out, $Tools | Out-Null
+# The one word the updater reads: each kind of package says what it is before it is packed.
+function Set-Kind([string] $kind) { [IO.File]::WriteAllText("$App\resources\install-kind", "$kind`n") }
+Set-Kind 'nsis'
 
 $version = (Get-Item -LiteralPath "$App\LucidAgentIDE.exe").VersionInfo.ProductVersion
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "LucidAgentIDE.exe has the version '$version', not one like 1.2.3" }
@@ -44,23 +47,28 @@ if ($Record) {
 
 $files = @(Get-ChildItem -LiteralPath $App -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($App.Length + 1) })
 [Array]::Sort($files, [StringComparer]::OrdinalIgnoreCase)
+$folders = @(Get-ChildItem -LiteralPath $App -Recurse -Directory -Force | ForEach-Object { $_.FullName.Substring($App.Length + 1) })
 
 # In a NSIS string `$` starts a variable.
 function Nsis([string] $text) { $text.Replace('$', '$$') }
 
 # The files as a tree: what the uninstaller removes, folder by folder, so that it never goes through a link.
-$tree = @{ Files = New-Object Collections.Generic.List[string]; Folders = [ordered] @{} }
+function New-Node { @{ Files = New-Object Collections.Generic.List[string]; Folders = [ordered] @{} } }
+$tree = New-Node
+function Get-Node([string[]] $names) {
+  $node = $tree
+  foreach ($name in $names) {
+    if (-not $node.Folders.Contains($name)) { $node.Folders[$name] = New-Node }
+    $node = $node.Folders[$name]
+  }
+  $node
+}
 foreach ($file in $files) {
   $names = $file.Split('\')
-  $node = $tree
-  for ($i = 0; $i -lt $names.Length - 1; $i++) {
-    if (-not $node.Folders.Contains($names[$i])) {
-      $node.Folders[$names[$i]] = @{ Files = New-Object Collections.Generic.List[string]; Folders = [ordered] @{} }
-    }
-    $node = $node.Folders[$names[$i]]
-  }
-  $node.Files.Add($names[-1])
+  (Get-Node @($names | Select-Object -SkipLast 1)).Files.Add($names[-1])
 }
+# An empty folder too: left behind, it would keep every folder above it.
+foreach ($folder in $folders) { [void] (Get-Node $folder.Split('\')) }
 
 $removal = New-Object Text.StringBuilder
 function Add-Line([string] $line) { [void] $removal.AppendLine($line) }
@@ -133,6 +141,7 @@ function Invoke-Wix([string] $tool, [string[]] $arguments) {
   & "$wix\$tool" @arguments
   if ($LASTEXITCODE -ne 0) { throw "$tool failed" }
 }
+Set-Kind 'msi'
 $list = Join-Path $Tools 'files.wxs'
 Invoke-Wix 'heat.exe' @('dir', $App, '-nologo', '-cg', 'AppFiles', '-dr', 'INSTALLFOLDER', '-ag', '-srd', '-sfrag',
   '-sreg', '-scom', '-var', 'var.Source', '-out', $list)

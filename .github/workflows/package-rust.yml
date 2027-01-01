@@ -266,7 +266,8 @@ jobs:
     needs: [package, sign-windows]
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, windows, r630-win]
-    timeout-minutes: 45
+    # Each of its Setup runs unpacks the whole app; each case has a limit of its own.
+    timeout-minutes: 90
     # It installs for real on a machine that stays: one such test at a time.
     concurrency:
       group: package-rust-windows-install
