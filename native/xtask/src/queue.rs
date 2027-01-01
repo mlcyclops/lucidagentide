@@ -93,15 +93,25 @@ fn read(path: &Path) -> Result<Job, String> {
 }
 
 /// The slowest test programs, slowest first (`package`, name): started first, none of them is the one
-/// the others end up waiting for. A name that no longer exists is skipped.
-const SLOWEST: [(&str, &str); 7] = [
+/// the others end up waiting for. A name that no longer exists is skipped. By the longer of their times
+/// on the Linux and the Windows runners.
+const SLOWEST: [(&str, &str); 16] = [
+    ("lucid-ui", "chat_goal"),
+    ("lucid-jobs", "report_store"),
+    ("lucid-vault", "personal_bun"),
     ("lucid-jobs", "goal_memory_races"),
+    ("lucid-engine", "lucid_engine"),
+    ("lucid-ui", "chat_agent_browser"),
+    ("lucid-engine", "personal_door"),
+    ("lucid-ui", "onboarding"),
+    ("lucid-engine", "owners"),
+    ("lucid-vault", "personal"),
+    ("lucid-settings", "two_languages"),
+    ("lucid-base", "common_lock"),
+    ("lucid-ui", "remote_sessions"),
+    ("lucid-ui", "first_keys"),
     ("lucid-relay-client", "differential"),
     ("lucid-ui", "ide_view"),
-    ("lucid-ui", "fleet_dock"),
-    ("lucid-ui", "repo_git_switch"),
-    ("lucid-ui", "settings_mount_states"),
-    ("lucid-ui", "knowledge_flat"),
 ];
 
 /// Where `job` stands in [`SLOWEST`]; all others come after.
