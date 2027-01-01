@@ -158,13 +158,20 @@ export function mustOwn(group: string): void {
   if (!owns(group)) throw new NotOwner(group, part!.lost.get(group) ?? "rust");
 }
 
+/** Whether a lent list holds the request. The other methods of a lent path go with it: this engine answers them as it
+ *  did while it owned the group. */
+function isLent(lent: readonly string[], method: string, path: string): boolean {
+  if (method === "GET" || method === "POST") return lent.includes(`${method} ${path}`);
+  return lent.some((l) => l.slice(l.indexOf(" ") + 1) === path);
+}
+
 /** The refusal of a request that belongs to a group another engine owns, or null. `byOwner`: the request came with the
  *  token of the Rust engine, which may still ask for the routes the table lends it. */
 export function refusedRequest(method: string, path: string, byOwner = false): NotOwner | null {
   if (!part?.lost.size) return null;
   const group = ownerOf(part.table, method, path);
   const owner = group && part.lost.get(group.name);
-  if (owner && byOwner && group.lent?.includes(`${method} ${path}`)) return null;
+  if (owner && byOwner && isLent(group.lent ?? [], method, path)) return null;
   return owner ? new NotOwner(group.name, owner) : null;
 }
 
