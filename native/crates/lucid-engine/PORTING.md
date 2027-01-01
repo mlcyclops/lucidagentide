@@ -911,3 +911,10 @@ whichever program owns the group.
 Differences: `config.yml` is read as a stream of events, so an alias is never unfolded; of its types only the string
 matters, and the two YAML readers differ on some files that are broken. The folders are searched one after another, each with its own 3 s. A file that is no plain file is not opened.
 
+## `/api/secret/manager`, in the group `settings`
+
+The dialog's question about another secrets manager (`src/settings/manager_question.rs`). It is of the group `settings`
+because a manager named with the enterprise add-on becomes a vault destination in the settings file. The other
+`/api/secret/*` routes stay with the TypeScript engine: a question that waits is held in its memory, the chat's turn
+shows the dialog, and the agent's request token is made by that engine when it starts the agent.
+

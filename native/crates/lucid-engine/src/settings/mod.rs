@@ -15,6 +15,7 @@ mod differential;
 mod gateway;
 mod host_name;
 mod judgment;
+mod manager_question;
 mod policy;
 mod profile;
 mod providers;
@@ -470,6 +471,7 @@ impl SettingsGroup {
             ("POST", "/api/auth/logout-all") => sign_in::logout_all,
             ("POST", "/api/auth/relogin-restored") => sign_in::relogin_restored,
             (_, "/api/judgment") => judgment::judgment,
+            (_, "/api/secret/manager") => manager_question::manager,
             ("POST", "/api/judgment/bans/reset") => judgment::reset_bans,
             (_, "/api/per-call-model") => judgment::per_call_model,
             (_, "/api/vault/list") => vault::all,
