@@ -497,9 +497,11 @@ async fn every_route_answers_as_typescript_does() {
             step["method"].as_str().expect("a method"),
             step["path"].as_str().expect("a path"),
         );
+        // The home goes into JSON text, so it is written as JSON writes it: a Windows path has backslashes.
+        let quoted = Value::from(home).to_string();
         let body = with_ids(&step["body"], &graph)
             .to_string()
-            .replace("$HOME", home);
+            .replace("$HOME", quoted.trim_matches('"'));
         let body = serde_json::from_str(&body).expect("JSON");
         let mut got = front.ask(method, path, &body).await;
         let want = expected[i].clone();
