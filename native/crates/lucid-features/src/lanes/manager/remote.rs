@@ -69,7 +69,7 @@ pub(super) fn judge(
         // The request as it came: its `locations` name paths its arguments may not, and a kind it does not say
         // is not taken from the announcement.
         let call = request.call.unwrap_or(&Value::Null);
-        let kind = call["kind"].as_str().or(request.tool).unwrap_or("action");
+        let kind = call["kind"].as_str().unwrap_or("action");
         Judged {
             kind: head16(kind, 80).to_owned(),
             input: canonical(arguments),

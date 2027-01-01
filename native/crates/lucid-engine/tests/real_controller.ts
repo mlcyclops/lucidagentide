@@ -18,12 +18,18 @@ import { asPackage, check, lucid, REPO, until, WINDOWS } from "./real_common.ts"
 type Owner = "rust" | "typescript";
 const groups = (by: Owner) => ({ fleet: by, "fleet-goal": by, jobs: by, controller: by });
 
+const announced = (toolCallId: string) => ({ update: { sessionUpdate: "tool_call", toolCallId, name: "edit", title: "edit a.txt", kind: "edit", status: "pending", rawInput: { path: "a.txt" } } });
+
 const STEPS = {
   chat: true,
   models: { offered: ["anthropic/fake-haiku", "anthropic/fake-1"] },
   prompts: {
     say: [{ chunk: "Hello " }, { chunk: "there." }],
     server: [{ permission: { name: "mcp__notes__add", kind: "other", rawInput: { text: "a" } } }, { chunk: "Noted." }],
+    // What omp asks for an edit that moves or deletes: no kind of its own, the targets in `locations`.
+    moves: [announced("m1"), { permission: { toolCallId: "m1", title: "Move a.txt", rawInput: { path: "a.txt" }, locations: [{ path: "a.txt" }, { path: "/srv/elsewhere/x" }] } }],
+    removes: [announced("d1"), { permission: { toolCallId: "d1", title: "Delete a.txt", rawInput: { path: "a.txt" }, locations: [{ path: "a.txt" }] } }],
+    reads: [{ permission: { title: "Read notes.txt", kind: "read", rawInput: { path: "notes.txt" }, locations: [{ path: "/srv/elsewhere/y" }] } }],
   },
 };
 
@@ -154,6 +160,15 @@ async function run(by: Owner): Promise<Seen[]> {
     await atRest(mine, p);
     await ask("cancel at rest", "POST", "cancel", p, { laneId: mine });
 
+    // The request itself is classified, whatever the call was announced as.
+    for (const text of ["moves", "removes", "reads"]) {
+      await ask(`a turn that ${text}`, "POST", "prompt", p, { laneId: mine, text });
+      const waiting = await parked(mine, p);
+      await ask(`the ask when it ${text}`, "GET", `ask?laneId=${mine}`, p);
+      await ask(`denied when it ${text}`, "POST", "deny", p, { laneId: mine, askId: waiting.id });
+      await atRest(mine, p);
+    }
+
     await ask("a third ask", "POST", "prompt", p, { laneId: mine, text: "server" });
     await parked(mine, p);
     await ask("closed while it waits", "POST", "close", p, { laneId: mine });
@@ -209,18 +224,34 @@ async function change(): Promise<void> {
       const allowed = await ask(`allowed ${when}`, "POST", "decide", token, decisionFor(lane, waiting, true));
       check(`the decision lands ${when}`, allowed.status === 200, allowed);
     };
+    const stored = (): { inFlight?: unknown; transcript: unknown[] } => {
+      const file = JSON.parse(readFileSync(join(L.data, "controller-lanes.json"), "utf8")) as { lanes: { id: string; inFlight?: unknown; transcript: unknown[] }[] };
+      return file.lanes.find((l) => l.id === lane)!;
+    };
+    /** How long the record's transcript was when the turn that waits now was sent. */
+    let sent = 0;
+    const asks = async (what: string): Promise<void> => {
+      sent = stored().transcript.length;
+      await ask(what, "POST", "prompt", token, { laneId: lane, text: "server" });
+    };
+    const marked = (when: string): void => {
+      const record = stored();
+      check(`the record keeps the turn ${when}`, record.inFlight && record.transcript.length === sent, record);
+    };
     const ended = async (when: string): Promise<void> => {
       await atRest(lane, token);
+      await until(`the record of the turn ${when}`, async () => !stored().inFlight && stored().transcript.length > sent);
       const turns = (await ask(`its result ${when}`, "GET", `result?laneId=${lane}`, token)).data.data!.turns!;
       check(`the turn ran to its end ${when}`, turns.at(-1)?.text.includes("Noted."), turns);
     };
 
     for (const to of ["rust", "typescript"] as const) {
-      await ask(`a turn that asks before ${to}`, "POST", "prompt", token, { laneId: lane, text: "server" });
+      await asks(`a turn that asks before ${to}`);
       const waiting = await parked(lane, token);
       await L.give(door, groups(to));
       await Bun.sleep(3000);
       check(`no change to ${to} while a question waits`, (await owner()) === by, by);
+      marked(`while a change to ${to} waits`);
       await allow(`before the change to ${to}`, waiting);
       await until(`the group at ${to}`, async () => (await owner()) === to);
       by = to;
@@ -229,9 +260,10 @@ async function change(): Promise<void> {
     }
 
     for (const to of ["rust", "typescript"] as const) {
-      await ask(`a turn that asks over a restart to ${to}`, "POST", "prompt", token, { laneId: lane, text: "server" });
+      await asks(`a turn that asks over a restart to ${to}`);
       await parked(lane, token);
       await L.stop(door);
+      marked(`after an end in the middle of it, before ${to}`);
       door = await L.start(groups(to), {}, held);
       by = to;
       await there(`after a restart into ${to}`);
