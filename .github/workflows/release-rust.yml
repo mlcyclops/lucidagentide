@@ -1,0 +1,478 @@
+name: Release the Rust app
+
+# Builds the release of the Rust app from one commit, signs it, tries the installers and checks the set of files.
+# Only with dry_run off it puts them into a DRAFT release; it publishes nothing, the owner does (docs/RUST-RELEASE.md).
+# By hand only, and only once this file is on master:
+#   gh workflow run release-rust.yml --ref master -f sha=<commit> [-f dry_run=false]
+# tools/release_gate.ts says first whether the commit may be released at all.
+#
+# The build, signing and install test steps are those of package-rust.yml: change them in both.
+#
+# Where Windows files are signed is one repository variable, WINDOWS_SIGNING: the runner's labels and the
+# environment that holds the Azure secrets. Unset, it is the line under runs-on of sign-windows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to release, all 40 characters
+        type: string
+        required: true
+      dry_run:
+        description: Build, sign, try and check only. Off, also make the draft release
+        type: boolean
+        default: true
+      allow_unsigned_windows:
+        description: Go on without the signing certificate. 2.8.4 on Windows refuses such an update
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rust
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUSTUP_TOOLCHAIN: "1.100"
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+  # The last release of the Electron app, which the installers have to replace.
+  ELECTRON_RELEASED: "2.8.4"
+
+jobs:
+  gate:
+    name: may this commit be released
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bun, the version the package holds
+        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' native/packaging/scripts/fetch-runtimes.ts)" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - name: A higher version, green checks, and for a draft a commit of master
+        id: gate
+        env:
+          SHA: ${{ inputs.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun tools/release_gate.ts
+
+  package:
+    name: ${{ matrix.system }}
+    needs: gate
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runs-on: [self-hosted, Linux, X64] }
+          - { system: macos, runs-on: [self-hosted, macOS, ARM64] }
+          - { system: windows, runs-on: [self-hosted, windows, r630-win] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: own CARGO_HOME (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      - name: Bun, the version the package holds
+        shell: bash
+        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' native/packaging/scripts/fetch-runtimes.ts)" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - name: CMake for the speech-to-text build (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v cmake >/dev/null && exit 0
+          archive="$RUNNER_TEMP/cmake.tar.gz"
+          curl -fsSL -o "$archive" https://github.com/Kitware/CMake/releases/download/v3.31.9/cmake-3.31.9-macos-universal.tar.gz
+          echo "eb9d0b2b6a5b900e2f5811326a86ea393a146e4cb2384d15512c226e9c98f8bf  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cmake-3.31.9-macos-universal/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+      - name: WebKitGTK, ALSA headers, and a screen to start the app on (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy file binutils
+      - name: Ubuntu 22.04's libraries to link against, the oldest system the packages run on (Linux)
+        if: runner.os == 'Linux'
+        run: sh native/packaging/linux/jammy_sysroot.sh "$RUNNER_TEMP/jammy" >> "$GITHUB_ENV"
+      # The Mac has no install test of its own, so the app is started here, as a preview: a release on this
+      # machine would take the data folder and port of the app its owner uses.
+      - name: Start the preview and wait for its engine (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          set -euo pipefail
+          (cd native && cargo xtask package macos)
+          tools/package_start.sh native/target/package
+      - name: Build the release
+        shell: bash
+        working-directory: native
+        run: |
+          set -o pipefail
+          cargo xtask package ${{ matrix.system }} --release | tee release.log
+          { echo "### ${{ matrix.system }}, release"; sed -n '/^| part/,$p' release.log; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The program says the release's version
+        shell: bash
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux) program=LucidAgentIDE/lucidagentide-desktop ;;
+            macOS) program=LucidAgentIDE.app/Contents/MacOS/LucidAgentIDE ;;
+            Windows) program=LucidAgentIDE/LucidAgentIDE.exe ;;
+          esac
+          said=$("native/target/package/$program" --version | tr -d '\r')
+          [[ $said == "$VERSION" ]] || { echo "::error::$program says '$said', not $VERSION"; exit 1; }
+      - name: The Mac app keeps the released app's identity and starts its own programs (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          ditto -x -k native/target/package/LucidAgent-mac-arm64.zip "$work"
+          app="$work/LucidAgentIDE.app"
+          codesign --verify --deep --strict "$app"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = com.lucidagentide.desktop ]
+          [ "$(cat "$app/Contents/Resources/install-kind")" = mac-zip ]
+          env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/MacOS/LucidAgentIDE" --check-install
+          env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/Resources/repo/bin/lucid" --no-engine --version
+      # For the signing job: the app's folder, and the unsigned installers for a release without a certificate.
+      - name: The app's folder and installers (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: native/target/package
+        run: tar -cf ../unsigned.tar LucidAgentIDE app.ico latest.yml LucidAgent-Setup.exe LucidAgent-*-x64.msi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os == 'Windows'
+        with:
+          name: release-rust-unsigned-windows
+          path: native/target/unsigned.tar
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os != 'Windows'
+        with:
+          name: release-rust-${{ matrix.system }}
+          path: |
+            native/target/package/LucidAgent-mac-arm64.zip
+            native/target/package/LucidAgent-x86_64.AppImage
+            native/target/package/lucidagentide-desktop_*.deb
+            native/target/package/lucidagentide-desktop-*.rpm
+            native/target/package/latest*.yml
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: delete the build (macOS, Windows)
+        if: always() && runner.os != 'Linux'
+        shell: bash
+        run: rm -rf native/target
+
+  sign-windows:
+    name: sign the Windows release
+    needs: package
+    runs-on: ${{ fromJSON(vars.WINDOWS_SIGNING || '{"runner":["self-hosted","windows","r630-win"],"environment":"signing"}').runner }}
+    environment: ${{ fromJSON(vars.WINDOWS_SIGNING || '{"runner":["self-hosted","windows","r630-win"],"environment":"signing"}').environment }}
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.cert.outputs.signed }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: sign
+    env:
+      PS: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    steps:
+      - name: an empty folder for this run
+        working-directory: .
+        run: |
+          rm -rf sign
+          echo "TOOLS=$RUNNER_TEMP/lucid-sign-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: sign
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rust-unsigned-windows
+          path: sign/in
+      - name: Unpack the app's folder
+        run: mkdir out && tar -xf in/unsigned.tar -C in && rm in/unsigned.tar
+      - name: Is the certificate there
+        id: cert
+        env:
+          HAVE: ${{ secrets.AZURE_CLIENT_ID != '' && '1' || '' }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned_windows }}
+        run: |
+          if [[ -n "$HAVE" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$ALLOW_UNSIGNED" == true ]]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Not signed::the Windows release is not signed; 2.8.4 will not install it as an update"
+          else
+            echo "::error::no signing certificate, and allow_unsigned_windows is off"; exit 1
+          fi
+      - name: Take the unsigned installers
+        if: steps.cert.outputs.signed == 'false'
+        run: cp in/LucidAgent-Setup.exe in/LucidAgent-*-x64.msi in/latest.yml out/
+      - name: Download the signing tools
+        if: steps.cert.outputs.signed == 'true'
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Stage
+      - name: Sign the programs
+        if: steps.cert.outputs.signed == 'true'
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder in/LucidAgentIDE
+      - name: Record the signed programs, and write the uninstaller to sign it
+        if: steps.cert.outputs.signed == 'true'
+        run: >-
+          $PS -File native/packaging/windows/pack.ps1 -App in/LucidAgentIDE -Out out -Icon in/app.ico
+          -Tools "$TOOLS/pack" -Record -UninstallerOut "$TOOLS/uninstaller/uninstaller.exe"
+      - name: Sign the uninstaller
+        if: steps.cert.outputs.signed == 'true'
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder "$TOOLS/uninstaller"
+      - name: Pack the installers
+        if: steps.cert.outputs.signed == 'true'
+        run: >-
+          $PS -File native/packaging/windows/pack.ps1 -App in/LucidAgentIDE -Out out -Icon in/app.ico
+          -Tools "$TOOLS/pack" -SignedUninstaller "$TOOLS/uninstaller/uninstaller.exe"
+      - name: Sign the installers
+        if: steps.cert.outputs.signed == 'true'
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder out
+      - name: The feed names the signed Setup
+        if: steps.cert.outputs.signed == 'true'
+        run: |
+          cp in/latest.yml out/latest.yml
+          $PS -File native/packaging/windows/feed.ps1 -Feed out/latest.yml -Setup out/LucidAgent-Setup.exe
+      - name: Check the Authenticode signatures
+        if: steps.cert.outputs.signed == 'true'
+        run: >-
+          $PS -Command "& ./native/packaging/windows/verify-win-signatures.ps1 -ReleaseDir out
+          -InstallerExtensions '.exe','.msi' -UnpackedDir in/LucidAgentIDE -MoreExtensions '.ps1'"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-rust-windows
+          path: |
+            sign/out/LucidAgent-Setup.exe
+            sign/out/LucidAgent-*-x64.msi
+            sign/out/latest.yml
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: delete this run's files
+        if: always()
+        working-directory: .
+        run: rm -rf sign "$TOOLS"
+
+  installers-windows:
+    name: try the Windows installers
+    needs: sign-windows
+    runs-on: [self-hosted, windows, r630-win]
+    timeout-minutes: 150
+    # The same group as package-rust.yml: it installs for real on a machine that stays.
+    concurrency:
+      group: package-rust-windows-install
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rust-windows
+          path: release
+      - name: Remove what an earlier test may have left
+        shell: powershell
+        run: ./native/packaging/windows/test_remove.ps1
+      - name: Install, update, uninstall
+        shell: powershell
+        run: ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED
+      - name: Remove everything the test installed
+        if: always()
+        shell: powershell
+        run: ./native/packaging/windows/test_remove.ps1
+      - name: delete the downloaded installers
+        if: always()
+        shell: bash
+        run: rm -rf release
+
+  installers-linux:
+    name: try the ${{ matrix.kind }}
+    needs: package
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: deb, old: "lucidagentide-desktop_2.8.4_amd64.deb" }
+          - { kind: deb-22.04, old: "lucidagentide-desktop_2.8.4_amd64.deb" }
+          - { kind: rpm, old: "lucidagentide-desktop-2.8.4.x86_64.rpm" }
+          - { kind: appimage, old: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rust-linux
+          path: release
+      - name: The released package, to upgrade from
+        if: matrix.old != ''
+        env:
+          OLD: ${{ matrix.old }}
+        run: |
+          mkdir -p old
+          curl -fsSL -o "old/$OLD" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$ELECTRON_RELEASED/$OLD"
+      - name: Install, upgrade over the released package, remove (deb)
+        if: matrix.kind == 'deb'
+        run: |
+          sudo sh native/packaging/linux/test_deb_update.sh release "old/${{ matrix.old }}"
+          sudo sh native/packaging/linux/test_packages.sh release deb "old/${{ matrix.old }}"
+      - name: Update as the released app does it, then install, upgrade, remove (deb, on Ubuntu 22.04 by chroot)
+        if: matrix.kind == 'deb-22.04'
+        run: |
+          root="$RUNNER_TEMP/jammy"
+          sudo sh native/packaging/linux/jammy_root.sh "$root"
+          sudo mkdir "$root/work"
+          sudo cp -a release old native/packaging/linux/test_deb_update.sh native/packaging/linux/test_packages.sh "$root/work"
+          sudo chroot "$root" /bin/sh -c 'cd /work && sh test_deb_update.sh release "old/${{ matrix.old }}" && sh test_packages.sh release deb "old/${{ matrix.old }}"'
+      - name: Install, upgrade over the released package, remove (rpm, in an unpacked Fedora)
+        if: matrix.kind == 'rpm'
+        run: |
+          sudo apt-get update && sudo apt-get install -y jq
+          root="$RUNNER_TEMP/fedora"
+          sh native/packaging/linux/fedora_root.sh "$root"
+          mkdir "$root/work"
+          cp -a release old native/packaging/linux/test_packages.sh "$root/work"
+          sudo chroot "$root" /bin/sh -c 'cd /work && sh test_packages.sh release rpm "old/${{ matrix.old }}"'
+      - name: Start it (AppImage)
+        if: matrix.kind == 'appimage'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libgl1 libegl1 libasound2t64
+          sudo sh native/packaging/linux/test_packages.sh release appimage
+
+  # Everything above passed. The files of the three systems come together, get their sums and are checked as one.
+  files:
+    name: check the release's files
+    needs: [gate, package, sign-windows, installers-windows, installers-linux]
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rust-linux
+          path: set
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rust-macos
+          path: set
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rust-windows
+          path: set
+      - name: bsdtar, to look into the packages
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+      - name: Sums of the files
+        working-directory: set
+        run: |
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt"
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" .
+      - name: Names, sizes, sums, feed files, versions, signatures
+        working-directory: native
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          UNSIGNED: ${{ needs.sign-windows.outputs.signed == 'false' && '--unsigned-windows' || '' }}
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xtask release:: -- --include-ignored
+          cargo xtask release-check ../set "$VERSION" $UNSIGNED
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-rust-files
+          path: set
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  draft:
+    name: draft release
+    needs: [gate, files]
+    if: ${{ !inputs.dry_run }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rust-files
+          path: set
+      - name: gh
+        run: command -v gh >/dev/null || { sudo apt-get update && sudo apt-get install -y gh; }
+      - name: A draft with the files; publishing it is the owner's step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Drafts are listed only for a token that may write, so the gate could not see one.
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName -q '.[].tagName')
+          if grep -qxF "v$VERSION" <<< "$releases"; then
+            echo "::error::a release or draft v$VERSION is there already; delete the draft to make it again"; exit 1
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --target "$SHA" \
+            --title "LUCID v$VERSION" --notes-file docs/RUST-RELEASE-NOTES.md set/*
