@@ -7437,3 +7437,6 @@ next: the Windows run and pull request of the share groups; then the three route
 shipped: share-engine: a Rust share stays responsive under a loud relay, keeps guests over a reconnect, ends with a reason when its relay is gone, and the join panel says when it is dialing again.
 stubbed: no Windows or macOS run; no demo_*.mjs or box audit for the join panel notice; redial screenshots in the dark theme at one size only.
 next: pull request of the share groups with the UX review; then the three routes left in sharing.
+shipped: share-engine round 3: /api/subagents and the account switch and remove routes are answered by Rust; the agent restarts in its chat after a change of account.
+stubbed: no Windows or macOS run; attention waits for the fleet group, the rest of the list for the chat switch or stays (plan in the agent's out/plan-rest.md).
+next: the head merges feat/rest-engine into the engine batch; attention once the fleet has its watch.

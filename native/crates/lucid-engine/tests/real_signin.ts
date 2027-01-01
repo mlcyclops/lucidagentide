@@ -64,13 +64,13 @@ await L.run(async () => {
   const offer = await reply<{ to: { id: string } }>("/api/accounts/after-limit", "POST", { providerId: "anthropic" });
   check("it is offered after a limit", offer.by === "rust" && offer.data.to.id === second.id, offer);
   const switched = await reply<Accounts>("/api/accounts/switch", "POST", { providerId: "anthropic", accountId: second.id });
-  check("the engine switches to it", switched.by === "typescript" && switched.data.anthropic!.find((a) => a.id === second.id)!.active, switched);
+  check("Rust switches to it", switched.by === "rust" && switched.data.anthropic!.find((a) => a.id === second.id)!.active, switched);
   const listed = await reply<Accounts>("/api/accounts");
   check("Rust lists the same", listed.by === "rust" && JSON.stringify(listed.data) === JSON.stringify(switched.data), listed);
   const renamed = await reply<Accounts>("/api/accounts/rename", "POST", { providerId: "anthropic", accountId: second.id, name: "Renamed" });
   check("Rust renames it", renamed.by === "rust" && renamed.data.anthropic!.some((a) => a.name === "Renamed" && a.active), renamed);
   const removed = await reply<Accounts>("/api/accounts/remove", "POST", { providerId: "anthropic", accountId: second.id });
-  check("the engine removes it", removed.by === "typescript" && !removed.data.anthropic!.some((a) => a.id === second.id), removed);
+  check("Rust removes it", removed.by === "rust" && !removed.data.anthropic!.some((a) => a.id === second.id), removed);
 
   const restored = await reply<boolean>("/api/auth/relogin-restored", "POST", { oauthId: "openai-codex" });
   check("Rust notes a model put back", restored.by === "rust" && restored.data, restored);
