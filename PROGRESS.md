@@ -7425,3 +7425,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.10): job routes run one at a time, a change of owner waits for a running job and re-reads the Rust agents, cut-off runs end "interrupted", more places a secret is written are masked, and a refused OS task removal is tried again; both engines where they share the behaviour.
 - Stubbed: a job at a skipped or repeated local time on a clock change behaves as before (docs/parity/plan.md); automations and checkout/check-in stay TypeScript.
 - Next: the controller round (plan written), then owner switch for the fleet groups.
+- Shipped (P-FLEET-RS.11): the group `controller` in the Rust engine, built and switched off: the routes with the TypeScript refusals, shared pairing and lane files, restore after a restart, and a live comparison with no differences.
+- Stubbed: a change of owner does not wait for a Rust lane's turn; Rust lanes in live tests start only as root of a user namespace (`bun tools/live_tests.ts` fails those programs).
+- Next: owner switch for the fleet groups.
