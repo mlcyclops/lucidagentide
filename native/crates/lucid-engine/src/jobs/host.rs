@@ -281,7 +281,7 @@ impl Host for EngineHost {
     }
 
     fn session_elsewhere(&self, session_id: &str) -> bool {
-        crate::jobs::open_elsewhere(&self.home, session_id)
+        crate::jobs::listed_elsewhere(&self.home, session_id)
     }
 
     fn recorded(&self, lane_id: Option<&str>, name: &str, cwd: &str) -> Option<Recorded> {

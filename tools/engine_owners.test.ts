@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { check, closure, compareFiles, compareGuards, compareRoutes, compareTogether, dataNames, firstWrite, ownerOf, parseTable, readRoutes, TABLE, tokens, type Table } from "./engine_owners.ts";
+import { check, closure, compareFiles, compareGuards, compareNeeds, compareRoutes, compareTogether, dataNames, firstWrite, ownerOf, parseTable, readRoutes, TABLE, tokens, type Table } from "./engine_owners.ts";
 
 const repo = join(import.meta.dir, "..");
 const made: string[] = [];
@@ -255,6 +255,13 @@ describe("table", () => {
     const rust = { ...group("b"), owner: "rust" as const };
     expect(compareTogether(table([group("a"), rust]), pair)).toHaveLength(1);
     expect(compareTogether(table([group("a")]), pair)).toHaveLength(1);
+  });
+
+  test("a group the Rust engine may own only with another is reported without it", () => {
+    const rust = (name: string) => ({ ...group(name), owner: "rust" as const });
+    const needs = [["a", "b"]] as const;
+    for (const fine of [[group("a"), group("b")], [rust("a"), rust("b")], [group("a"), rust("b")]]) expect(compareNeeds(table(fine), needs)).toEqual([]);
+    expect(compareNeeds(table([rust("a"), group("b")]), needs)).toHaveLength(1);
   });
 
   test("a route in two groups, or one the engine does not have, is reported", () => {

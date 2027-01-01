@@ -614,6 +614,15 @@ export function compareGuards(table: Table, sources: Sources, notAsking = NOT_AS
 /** Groups that share a process's memory, so one program must own them all: the fleet goal's agents are the lanes, and
  *  scheduled jobs run on them. */
 export const TOGETHER: readonly (readonly string[])[] = [["fleet", "fleet-goal", "jobs"]];
+/** Groups the Rust engine may own only when it also owns another: [the one, what it needs]. A share hosted by the
+ *  TypeScript engine cannot act on lanes the Rust engine has. */
+export const NEEDS: readonly (readonly [string, string])[] = [["fleet", "share-host"]];
+
+export function compareNeeds(table: Table, needs = NEEDS): string[] {
+  const owner = new Map(table.groups.map((g) => [g.name, g.owner]));
+  return needs.flatMap(([one, other]) => owner.get(one) !== "rust" || owner.get(other) === "rust" ? []
+    : [`group "${one}" cannot be rust while "${other}" is not; change ${TABLE}`]);
+}
 
 export function compareTogether(table: Table, together = TOGETHER): string[] {
   const owner = new Map(table.groups.map((g) => [g.name, g.owner]));
@@ -631,7 +640,7 @@ export function check(root: string): string[] {
   if (!table) return problems;
   const sources = closure(root);
   const read = readRoutes(root, sources);
-  return [...read.problems, ...compareTogether(table), ...compareRoutes(table, read.routes), ...compareFiles(table, sources), ...compareGuards(table, sources)];
+  return [...read.problems, ...compareTogether(table), ...compareNeeds(table), ...compareRoutes(table, read.routes), ...compareFiles(table, sources), ...compareGuards(table, sources)];
 }
 
 if (import.meta.main) {

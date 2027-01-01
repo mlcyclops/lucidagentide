@@ -21,7 +21,7 @@ use lucid_policy::egress_policy::{
     full_auto_egress, is_local_file_target, load_egress, record_egress,
 };
 use lucid_policy::exec_policy::{
-    DialType, ExecOpts, ExecRisk, ExecStore, ExecVerdict, LoopDial, UNKNOWN_PROGRAM,
+    DialType, ExecAsk, ExecOpts, ExecRisk, ExecStore, ExecVerdict, LoopDial, UNKNOWN_PROGRAM,
     classify_exec_ask, default_exec_path, denies, exec_store, exec_verdict, managed_denied,
     starts_a_program, update_exec,
 };
@@ -431,11 +431,7 @@ impl<P: Policy> Rules<P> {
             return unrated("omp does not give the command, so it cannot be rated");
         };
         let name = request.tool.unwrap_or("execute");
-        let call = Rated::Object(vec![
-            ("kind".to_owned(), Rated::String(name.to_owned())),
-            ("rawInput".to_owned(), rated(arguments)),
-        ]);
-        let Some(ask) = classify_exec_ask(&call, name) else {
+        let Some(ask) = rated_ask(name, arguments) else {
             return unrated("the call carries no command that can be rated");
         };
         let class = ask.cls;
@@ -830,6 +826,24 @@ impl<P: Policy> Judge for Rules<P> {
     fn record(&self, decision: &Decision) {
         self.0.record(decision);
     }
+}
+
+/// The call `name` with `arguments`, as the command classifier reads it.
+fn rated_ask(name: &str, arguments: &Value) -> Option<ExecAsk> {
+    let call = Rated::Object(vec![
+        ("kind".to_owned(), Rated::String(name.to_owned())),
+        ("rawInput".to_owned(), rated(arguments)),
+    ]);
+    classify_exec_ask(&call, name)
+}
+
+/// Whether full auto-mode refuses this call as a change of the settings (`settingsCall` with full auto on).
+pub fn settings_refused(tool: &str, arguments: &Value, folder: &Path) -> bool {
+    own_settings::changed_by(Some(tool), arguments, folder)
+        || rated_ask(tool, arguments).is_some_and(|ask| {
+            ask.cls.risk != ExecRisk::Safe
+                && own_settings::named_in(&ask.shown, folder) == Some(Named::Points)
+        })
 }
 
 #[cfg(test)]

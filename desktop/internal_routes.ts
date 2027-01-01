@@ -46,6 +46,9 @@ export const CHAT_SYNC = "/internal/chat/sync";
 export const CHAT_HELD = "/internal/chat/held";
 export const CHAT_NEEDED = "/internal/chat/needed";
 export const CHAT_NOTE = "/internal/chat/note";
+/** The lanes of the Rust engine (the group "fleet"): how they are, and what they need of this one. */
+export const FLEET_STATE = "/internal/fleet/state";
+export const LANES_HOST = "/internal/lanes/host";
 export const CHAT_FOLDERS = "/internal/chat/folders";
 export const CHAT_FOLDER_GRANTED = "/internal/chat/folder-granted";
 export const CHAT_HANDOFF = "/internal/chat/handoff";
@@ -194,9 +197,14 @@ export interface InternalCalls {
   shareTaps(gone: AbortSignal): Promise<string[]>;
   shareContext(favModels: string[]): ShareContext;
   /** What was said in the lane so far. Its events are tapped from then on. */
-  shareLane(laneId: string): CollabTranscriptTurn[];
+  shareLane(laneId: string): CollabTranscriptTurn[] | Promise<CollabTranscriptTurn[]>;
   /** What a guest asked for, or why it was refused. */
-  shareAct(act: ShareAct): string | null;
+  shareAct(act: ShareAct): string | null | Promise<string | null>;
+  /** How the lanes of the Rust engine are, and what happened in them. False: this engine has the lanes itself, or it
+   *  is no such state. */
+  fleetState(state: Record<string, unknown>): boolean;
+  /** What a lane of the Rust engine needs of this one; null: not something it asks. */
+  laneHost(ask: Record<string, unknown>): object | null | Promise<object | null>;
   /** The words of a voice clip, "" when it cannot be transcribed. */
   transcribe(clip: Uint8Array, mime: string): Promise<string>;
   /** Audits what happened to the share or a guest of it (collab/collab_audit.ts). False: no such action. */
@@ -434,8 +442,10 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     // The taps are JSON already: the answer of `done` around them, without reading them again.
     case SHARE_TAPS: run = async () => new Response(`{"ok":true,"data":{"taps":[${(await calls.shareTaps(req.signal)).join(",")}]}}`, { headers: { "content-type": "application/json;charset=utf-8" } }); break;
     case SHARE_CONTEXT: run = ({ favModels }) => isTexts(favModels) ? done(calls.shareContext(favModels)) : bad("no models"); break;
-    case SHARE_LANE: run = ({ laneId }) => typeof laneId === "string" && laneId ? done({ turns: calls.shareLane(laneId) }) : bad("no lane"); break;
-    case SHARE_ACT: run = (body) => { const a = shareActOf(body); return a ? done({ refused: calls.shareAct(a) }) : bad("not an act"); }; break;
+    case SHARE_LANE: run = async ({ laneId }) => typeof laneId === "string" && laneId ? done({ turns: await calls.shareLane(laneId) }) : bad("no lane"); break;
+    case SHARE_ACT: run = async (body) => { const a = shareActOf(body); return a ? done({ refused: await calls.shareAct(a) }) : bad("not an act"); }; break;
+    case FLEET_STATE: run = (state) => calls.fleetState(state) ? done() : bad("not a state of the lanes"); break;
+    case LANES_HOST: run = async (ask) => { const said = await calls.laneHost(ask); return said ? done(said) : bad("not a lane's question"); }; break;
     case SHARE_TRANSCRIBE: run = async ({ data, mime }) => {
       const clip = { b64: data, mime };
       return validPromptAudio(clip) ? done({ text: await calls.transcribe(Buffer.from(clip.b64, "base64"), clip.mime) }) : bad("not a clip");
@@ -450,7 +460,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
   try {
     const text = await req.text();
     // A guest's words are cut to their length by this engine, not refused for it: as much as a whole turn.
-    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === SHARE_TRANSCRIBE ? CLIP_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE || path === SECURITY_EVENT || path === SHARE_ACT ? TURN_MAX : BODY_MAX)) return bad("too long");
+    if (text.length > (path === PDF_TEXT ? PDF_BODY_MAX : path === MODEL_COMPLETE ? COMPLETE_BODY_MAX : path === BROWSER_SAID ? BROWSER_BODY_MAX : path === SHARE_TRANSCRIBE ? CLIP_BODY_MAX : path === CHAT_ENDED || path === CHAT_ASK || path === CHAT_MODEL || path === CHAT_HANDOFF || path === PLUGIN_STATE || path === SECURITY_EVENT || path === SHARE_ACT || path === FLEET_STATE || path === LANES_HOST ? TURN_MAX : BODY_MAX)) return bad("too long");
     body = JSON.parse(text);
   } catch { return bad("not JSON"); }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return bad("not an object");

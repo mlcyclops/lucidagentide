@@ -436,11 +436,17 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 launcher,
                 Arc::clone(&history),
                 Arc::clone(&workspaces),
+                port,
             );
             _lanes = Some(StopFleet(Arc::clone(&fleet)));
             // Kept lanes would not see what the TypeScript engine does with them meanwhile.
             let kept = Arc::clone(&fleet);
             switch.on_leave("fleet", move || kept.shut_down());
+            tokio::spawn(Arc::clone(&fleet).open_when_up(served.clone()));
+            let working = Arc::clone(&fleet);
+            switch
+                .guards()
+                .also_busy(move || working.busy().map(ToOwned::to_owned));
             let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
             let jobs_config = jobs_config(&group, &command, &told);
             let jobs = JobsGroup::new(
@@ -459,7 +465,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             jobs.start();
             door = door
                 .with_calls_back(&internal, Arc::clone(&told_to_end))
-                .with_jobs_back(Arc::clone(&jobs));
+                .with_jobs_back(Arc::clone(&jobs))
+                .with_fleet_back(Arc::clone(&fleet));
             locals.push(jobs);
             locals.push(Arc::new(goal));
             locals.push(fleet);
@@ -980,6 +987,7 @@ fn fleet_group(
     launcher: Arc<Launcher>,
     history: Arc<History>,
     workspaces: Arc<Workspaces>,
+    port: u16,
 ) -> Arc<FleetGroup> {
     let mut env = group.env.clone();
     env.extend(told.credentials.clone());
@@ -987,6 +995,8 @@ fn fleet_group(
         home: group.home.clone(),
         folder: folder.to_path_buf(),
         env,
+        port,
+        has_main: !told.main_token.is_empty(),
     };
     Arc::new(FleetGroup::new(config, launcher, history, workspaces))
 }

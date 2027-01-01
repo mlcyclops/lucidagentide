@@ -1880,6 +1880,8 @@ async fn fleet_door(bench: &mut Bench) -> (std::net::SocketAddr, Arc<FleetGroup>
         home: root.clone(),
         folder: root,
         env,
+        port: 1,
+        has_main: false,
     };
     let launcher = Arc::new(bench.launcher.take().expect("there"));
     let group = Arc::new(FleetGroup::new(

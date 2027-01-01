@@ -78,7 +78,7 @@ fn file_name(key: &str, rules: PathRules) -> String {
 }
 
 /// A session that writes files.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[expect(clippy::exhaustive_structs, reason = "a plain record")]
 pub struct Claimant {
     /// Session id.
@@ -88,7 +88,7 @@ pub struct Claimant {
 }
 
 /// What a waiting worker is told.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[expect(clippy::exhaustive_structs, reason = "a plain record")]
 pub struct WaitView {
     /// The session holding the file.

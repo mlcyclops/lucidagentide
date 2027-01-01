@@ -139,7 +139,7 @@ import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityS
 import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, NotTaken, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, type LastSession, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
-import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
+import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type AnswerResult, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
 import { heldLaneAlive, heldSessionIn, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { endpointPath, namesAnotherEngine } from "../harness/omp/engine_endpoint.ts";
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
@@ -666,6 +666,7 @@ import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readO
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { OutsideChat } from "./outside_chat.ts";
 import { AGENT_HEADER, handleInternal, INTERNAL_HEADER, type BrokerPlan, type ChatAsk, type InternalCalls, type SideView } from "./internal_routes.ts";
+import { RustLanes } from "./rust_lanes.ts"; // the group "fleet" in the Rust engine
 import { OutsideShare, type ShareAct } from "./outside_share.ts";
 import { takePersonalDoor } from "./personal_door.ts";
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
@@ -809,7 +810,7 @@ onSettingsChanged((effects) => {
     if (effects.has("credentials")) applyVaultEnv();
     if (effects.has("archive")) scheduleAutoArchive();
     if (effects.has("developer")) { if (s.developerMode) startNetdiagWatch(); else stopNetdiagWatch(); }
-    if (effects.has("fleet")) { if (s.fleetAutoApprove) fleet.setAutoDefault(true); else fleet.setAutoAll(false); }
+    if (effects.has("fleet")) { if (s.fleetAutoApprove) (rustLanes ?? fleet).setAutoDefault(true); else (rustLanes ?? fleet).setAutoAll(false); }
     if (effects.has("headroom")) { if (s.headroomEnabled) startHeadroom(); else stopHeadroom(); }
     if (effects.has("personal")) void lockUnused();
     if (effects.has("wake")) applyJobsExternalWake(s.jobsExternalWake === true);
@@ -1076,6 +1077,7 @@ function guestFleetPrompt(laneId: string, text: string): void {
   const clipped = String(text).slice(0, 20_000);
   // Queue-if-busy: run the turn NOW when the lane is idle; a mid-turn lane stages it on the existing
   // P-FLEET.L3 queue instead (drained FIFO when the lane goes idle), so the guest's prompt never drops.
+  if (rustLanes) return rustLanes.guestPrompt(laneId, clipped);
   let busy = false;
   void fleet
     .prompt(laneId, clipped, (e) => { if (e.type === "error" && e.message.includes("busy")) busy = true; })
@@ -1084,10 +1086,13 @@ function guestFleetPrompt(laneId: string, text: string): void {
 }
 /** Why the answer was not taken, or undefined. */
 function guestFleetAnswer(laneId: string, askId: string, allow: boolean, scope: "once" | "session" | undefined, guest: string): string | undefined {
-  const answered = fleet.answer(laneId, askId, allow, scope);
+  return guestAnswered(fleet.answer(laneId, askId, allow, scope), laneId, allow, scope, guest);
+}
+/** Writes down what a guest's answer did; why it was not taken, or undefined. */
+function guestAnswered(answered: AnswerResult, laneId: string, allow: boolean, scope: "once" | "session" | undefined, guest: string): string | undefined {
   if (answered.changed) return ASK_CHANGED;
   if (answered.ok) {
-    const lane = fleet.owners().find((o) => o.id === laneId), by = `guest ${guest.slice(0, 48)}`;
+    const lane = (rustLanes ?? fleet).owners().find((o) => o.id === laneId), by = `guest ${guest.slice(0, 48)}`;
     emitSecurityEvent({ category: "approval", type: "lane_approval", decision: allow ? "allow" : "block", severity: "medium", tool: "fleet_agent", reason: `${by} answered a request of ${lane?.name ?? laneId}${allow && scope === "session" ? " for its session" : ""}`.slice(0, 200), sessionId: lane?.sessionId ?? undefined, identity: by });
   }
   return undefined;
@@ -1109,25 +1114,40 @@ function guestInterject(target: string, text: string): void {
 // P-REMOTE.16 (ADR-0431): the replay is RICH (thinking / tool records with code + diffstat / error) at
 // fleet-lane parity, and the lane's IN-FLIGHT turn rides last as `live: true` so a guest that taps a
 // working lane sees the work so far. The host bounds the whole replay under the relay frame budget.
+function replayTurn(t: CollabTranscriptTurn): CollabTranscriptTurn {
+  const turn: CollabTranscriptTurn = { role: t.role, text: t.text };
+  if (t.thinking !== undefined) turn.thinking = t.thinking;
+  if (t.tools) turn.tools = t.tools;
+  if (t.error !== undefined) turn.error = t.error;
+  return turn;
+}
 function laneReplay(laneId: string): CollabTranscriptTurn[] {
-  const turns: CollabTranscriptTurn[] = fleet.laneTranscript(laneId).map((t) => {
-    const turn: CollabTranscriptTurn = { role: t.role, text: t.text };
-    if (t.thinking !== undefined) turn.thinking = t.thinking;
-    if (t.tools) turn.tools = t.tools;
-    if (t.error !== undefined) turn.error = t.error;
-    return turn;
-  });
+  const turns = fleet.laneTranscript(laneId).map(replayTurn);
   const live = fleet.laneLiveTurn(laneId);
   if (live) turns.push(live);
   return turns;
 }
+/** The same replay of a lane of the Rust engine. */
+async function rustReplay(lanes: RustLanes, laneId: string): Promise<CollabTranscriptTurn[]> {
+  const { turns, live } = await lanes.transcript(laneId);
+  return [...turns.map(replayTurn), ...(live ? [live] : [])];
+}
+/** The lanes' turns, for a helper that reads them without waiting. */
+async function laneTurns(): Promise<(laneId: string) => unknown> {
+  const rust = rustLanes;
+  if (!rust) return (laneId) => fleet.laneTranscript(laneId);
+  const all = new Map(await Promise.all(rust.laneViews().map(async (l) => [l.id, (await rust.transcript(l.id)).turns] as const)));
+  return (laneId) => all.get(laneId) ?? [];
+}
 /** An act a guest of the Rust engine's share asked for; why it was refused, or null. */
-function shareAct(act: ShareAct): string | null {
+function shareAct(act: ShareAct): string | null | Promise<string | null> {
   switch (act.action) {
     case "interject": guestInterject(act.target, act.text); return null;
     case "fleet-prompt": guestFleetPrompt(act.laneId, act.text); return null;
-    case "fleet-stop": fleet.stop(act.laneId); return null;
-    case "fleet-answer": return guestFleetAnswer(act.laneId, act.askId, act.allow, act.scope, act.guest) ?? null;
+    case "fleet-stop": (rustLanes ?? fleet).stop(act.laneId); return null;
+    case "fleet-answer": return rustLanes
+      ? rustLanes.answer(act.laneId, act.askId, act.allow, act.scope).then((a) => guestAnswered(a, act.laneId, act.allow, act.scope, act.guest) ?? null)
+      : guestFleetAnswer(act.laneId, act.askId, act.allow, act.scope, act.guest) ?? null;
   }
 }
 
@@ -1209,7 +1229,7 @@ setInterval(() => {
   void (async () => {
     const count = runningShare().status().participantCount;
     try {
-      const lanes = (await fleet.status()).lanes.map((l) => ({
+      const lanes = (await (rustLanes ?? fleet).status()).lanes.map((l) => ({
         id: l.id, name: l.name, status: l.status as string, cwd: basename(l.cwd), turns: l.turns,
         lastActivityAt: l.lastActivityAt,
         ...(l.pendingApproval ? { pendingApproval: l.pendingApproval } : {}),
@@ -2109,7 +2129,7 @@ const CHANNEL_AUTH_ROUTES: ReadonlySet<string> = new Set(Object.keys(CHANNEL_ROU
 const checkouts: CheckoutRegistry = new CheckoutRegistry({
   sessions: (): CheckoutSession[] => [
     { id: "master", name: "main composer", cwd: currentWorkspace(), task: backend.currentTask(), running: backend.midTurn().busy },
-    ...fleet.sessionsView(),
+    ...(rustLanes ?? fleet).sessionsView(),
   ],
   gitStatus: async (root) => gitDirtyPaths(root), // async: no git installed (gitExe throws in hostGit) reads as a rejection
 });
@@ -2137,7 +2157,7 @@ async function shareTurnThere(): Promise<void> {
     });
   } catch (e) { console.error(`[collab] the guests lost sight of a turn: ${e instanceof Error ? e.message : String(e)}`); }
 }
-backend.writeClaims.isRunning = (id) => id === "master" ? backend.midTurn().busy : fleet.sessionsView().some((s) => s.id === id && s.running);
+backend.writeClaims.isRunning = (id) => id === "master" ? backend.midTurn().busy : (rustLanes ?? fleet).sessionsView().some((s) => s.id === id && s.running);
 backend.checkoutBriefing = () => checkouts.briefingFor("master", currentWorkspace());
 // P-PROGRESS.1: the estimate's history starts from the latency ledger's tail (every past chat turn's
 // length, per model), then grows live from master and lane turns alike. Fail-quiet: an unreadable ledger
@@ -2164,7 +2184,7 @@ const CLI_SPAWNED = (process.env.LUCID_CLI_SPAWNED === "1" || process.env.LUCID_
 delete process.env.LUCID_CLI_SPAWNED;
 delete process.env.LUCID_TUI_SPAWNED;
 const wakeHolderDir = WAKE_SPAWNED && process.env.LUCID_DATA_ROOT ? join(process.env.LUCID_DATA_ROOT, "lane-holders") : null;
-const holdersOff = CLI_SPAWNED ? "the lucid CLI started this engine" : process.env.LUCID_LANE_HOLDERS === "0" ? "LUCID_LANE_HOLDERS=0"
+const holdersOff = !owns("fleet") ? "the lanes are the Rust engine's" : CLI_SPAWNED ? "the lucid CLI started this engine" : process.env.LUCID_LANE_HOLDERS === "0" ? "LUCID_LANE_HOLDERS=0"
   : wakeHolderDir && (heldSessionIn(wakeHolderDir, otherEnginesSessions()) || await namesAnotherEngine(endpointPath(wakeHolderDir), pidAlive)) ? "another engine runs the held lanes" : null;
 const laneHolders = holdersOff ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : `[fleet] lane holders off (${holdersOff ?? "no holder binary or no data folder"}): lanes end with this engine`);
@@ -2195,6 +2215,24 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   // Throws when the line cannot be written; the fleet then refuses the action instead of running it unaudited.
   remoteAudit: (laneId, v) => auditTierVerdict(controllerDeps, laneId, v),
 });
+/** The group "fleet" is the Rust engine's: it has the lanes and `fleet` stays empty. What this engine still shows,
+ *  counts and asks of the lanes goes through here. */
+const rustLanes = owns("fleet") ? null : new RustLanes(async (body, waits) => {
+  const said = await callRust("/internal/fleet/ask", JSON.stringify(body), waits ? waits.signal : AbortSignal.timeout(30_000));
+  if (said.error !== null) throw new Error(said.error);
+  return said.data;
+}, () => fleetRestored());
+/** What a lane of the Rust engine needs of this one, as `fleet`'s own hooks give it. Null: this asks nothing. */
+function rustLaneHost({ op, laneId, name, cwd, path, text }: Record<string, unknown>): object | null | Promise<object> {
+  if (op === "session") return { id: backend.currentSessionId() };
+  if (typeof laneId !== "string" || !laneId) return null;
+  if (op === "carried") return { text: carryPendingNotes(laneId) };
+  if (op === "interject" && typeof text === "string") { addInterject(laneId, text); return {}; }
+  if (typeof name !== "string" || typeof cwd !== "string") return null;
+  if (op === "preface") return checkouts.briefingFor(laneId, cwd).then((said) => ({ text: said }));
+  if (op === "write" && typeof path === "string") { checkouts.recordWrite({ id: laneId, name }, path, cwd); return {}; }
+  return null;
+}
 // P-TUI.1: an attached lucid CLI is a channel client of fleet.channels (cli-<random>), alive while its pid is.
 // Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
 const CLI_FIRST_ATTACH_MS = 60_000;
@@ -2237,7 +2275,7 @@ setInterval(() => {
 if (CLI_SPAWNED) setTimeout(() => stopCliSpawned("no lucid CLI attached"), CLI_FIRST_ATTACH_MS).unref();
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
-fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
+if (!rustLanes) fleet.setAutoDefault(!!loadSettings().fleetAutoApprove); // the Rust engine reads it when it opens its lanes
 backend.restoreFullAuto(loadSettings().mainFullAuto === true && fullAutoAllowed()); // P-AUTO.FULL2 (ADR-0865)
 // P-FLEET-BOARDS.1 (ADR-0601): boards live in the engine, in fleet-boards.json under the data root, so every
 // window of this engine shows the same boards.
@@ -2405,19 +2443,23 @@ const folderChanges = new FolderChanges();
 /** A call back to the Rust engine in front of this one, with the token the two share. Null once it has done it, else why
  *  not. */
 function askRust(path: string, body: string): Promise<string | null> {
+  return callRust(path, body, AbortSignal.timeout(30_000)).then((said) => said.error);
+}
+/** `askRust` with what it answers; no `signal`: it may wait for a person. */
+function callRust(path: string, body: string, signal: AbortSignal | undefined): Promise<{ data?: unknown; error: string | null }> {
   const port = HANDOFF?.publicPort, token = INTERNAL_CALLS?.token;
-  if (!port || !token) return Promise.resolve("the engine that owns them cannot be reached");
-  const { promise, resolve } = Promise.withResolvers<string | null>();
-  const call = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers: { [INTERNAL_HEADER]: token, "content-type": "application/json", "content-length": Buffer.byteLength(body) }, signal: AbortSignal.timeout(30_000) }, (res) => {
+  if (!port || !token) return Promise.resolve({ error: "the engine that owns them cannot be reached" });
+  const { promise, resolve } = Promise.withResolvers<{ data?: unknown; error: string | null }>();
+  const call = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers: { [INTERNAL_HEADER]: token, "content-type": "application/json", "content-length": Buffer.byteLength(body) }, signal }, (res) => {
     let text = "";
     res.setEncoding("utf8").on("data", (d) => { text += d; });
     res.on("end", () => {
-      let said: { ok?: unknown; error?: unknown } = {};
+      let said: { ok?: unknown; error?: unknown; data?: unknown } = {};
       try { said = JSON.parse(text); } catch { /* not its answer */ }
-      resolve(res.statusCode === 200 && said.ok === true ? null : typeof said.error === "string" ? said.error : "the engine that owns them did not move them");
+      resolve(res.statusCode === 200 && said.ok === true ? { data: said.data, error: null } : { error: typeof said.error === "string" ? said.error : "the engine that owns them did not move them" });
     });
   });
-  call.on("error", () => resolve("the engine that owns them cannot be reached"));
+  call.on("error", () => resolve({ error: "the engine that owns them cannot be reached" }));
   call.end(body);
   return promise;
 }
@@ -2426,7 +2468,7 @@ function askRust(path: string, body: string): Promise<string | null> {
 const rustJobs = (moves: { id: string; from: string; to: string }[]): Promise<string | null> =>
   askRust("/internal/jobs/retarget", JSON.stringify({ moves }));
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
-  lanes: async () => (await fleet.status()).lanes,
+  lanes: async () => (await (rustLanes ?? fleet).status()).lanes,
   main: {
     folder: currentWorkspace,
     busy: () => backend.folderBusy(),
@@ -2657,7 +2699,7 @@ function spokeHolding(id: string): SessionLiveSpoke | null {
   // Holders off: the lane whose agent another engine's holder still runs on this session, which `fleet` does not list.
   // A lane is on the session of its newest ledger line.
   const held = heldElsewhere && [...new Map(readLaneLedger().map((l) => [l.laneId, l])).values()].find((l) => l.sessionId === id && heldElsewhere(l.laneId));
-  const live = sessionLive(id, { sessionId: null, busy: false }, held ? [...fleet.owners(), { id: held.laneId, name: held.name, sessionId: id, status: "working" }] : fleet.owners());
+  const live = sessionLive(id, { sessionId: null, busy: false }, held ? [...(rustLanes ?? fleet).owners(), { id: held.laneId, name: held.name, sessionId: id, status: "working" }] : (rustLanes ?? fleet).owners());
   return live?.where === "spoke" ? live : null;
 }
 // P-LEGIBLE.1 (ADR-0384): publish the metadata-only local-agent manifest into this install's userData, so
@@ -2752,7 +2794,7 @@ if (HANDOFF?.ompIdleMs) backend.startLean({
 // The laneWatched() guard comes FIRST on purpose: a fleet grinding through turns with no phone attached
 // must do ZERO per-event work - no translation, no allocation, no frame - so the guard has to precede the
 // adapter, not follow it. It is false whenever the share is inactive, so the common case is one map lookup.
-fleet.observe((laneId, e) => {
+(rustLanes ?? fleet).observe((laneId, e) => {
   if (!runningShare().laneWatched(laneId)) return; // nobody is looking at this lane
   const ev = laneEventToChatEvent(e);
   if (!ev) return; // deliberately untranslatable (permission/status already ride the lane card)
@@ -2761,13 +2803,13 @@ fleet.observe((laneId, e) => {
 // P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
 // P-PERSIST.1 (ADR-0796): saved under the data root, so open items survive a restart.
 const attention = new AttentionCenter({ file: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), ATTENTION_FILE) });
-attention.start(() => fleet.laneViews());
+attention.start(() => (rustLanes ?? fleet).laneViews());
 /** P-PERSIST.1 (ADR-0796): true until the lanes of the previous engine run are back (held lanes reattached, controller
  *  lanes restored). /api/fleet/status carries it so the renderer drops review notes only of lanes that are truly gone. */
 let fleetRestoring = true;
 function fleetRestored(): void {
   fleetRestoring = false;
-  attention.fleetLoaded(fleet.laneViews()); // restored items of lanes that did not come back end
+  attention.fleetLoaded((rustLanes ?? fleet).laneViews()); // restored items of lanes that did not come back end
 }
 
 // P-INTERJECT.1: the unified Processes list - everything "running" in this app right now, assembled
@@ -2781,7 +2823,7 @@ async function buildProcessViews(): Promise<ProcessView[]> {
     if (mt.busy) processes.push({ id: "master-turn", kind: "master-turn", label: "Master chat turn", status: "running", startedAt: mt.startedAt, lastActivityAt: null, detail: backend.activeModelName() });
   } catch { /* backend not up yet - no master entry */ }
   try {
-    for (const lane of (await fleet.status()).lanes) {
+    for (const lane of (await (rustLanes ?? fleet).status()).lanes) {
       if (lane.status === "stopped") continue;
       processes.push({ id: `lane:${lane.id}`, kind: "lane", label: lane.name, status: lane.status, startedAt: lane.createdAt, lastActivityAt: lane.lastActivityAt, detail: basename(lane.cwd) });
     }
@@ -3088,7 +3130,7 @@ const gitAiDeps: GitAiDeps = {
     if (d.block) recordBlock({ tool: "git_ai", severity: "high", findings: String(d.findings.length), reason: `Commit help blocked: ${d.reason}`.slice(0, 200) });
     return { block: d.block, reason: d.reason };
   },
-  laneCwd: async (laneId) => fleet.laneViews().find((l) => l.id === laneId)?.cwd ?? null,
+  laneCwd: async (laneId) => (rustLanes ?? fleet).laneViews().find((l) => l.id === laneId)?.cwd ?? null,
   isolationRequired: () => managedRequireIsolation(managedConfig().config),
   policyDamaged: managedPolicyDamaged,
   refused: (reason) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: "medium", tool: "git_ai.commit", reason: reason.slice(0, 200) }),
@@ -3488,13 +3530,13 @@ async function sideView(view: SideView, arg: string): Promise<unknown> {
       const info = backend.checkerModelInfo();
       return { ...info, buddy: recommendBuddyModel(info.options, info.current)?.value ?? "", restarts: backend.restartCount };
     }
-    case "status": return fleet.status();
+    case "status": return (rustLanes ?? fleet).status();
     case "goal": return fleetGoal.snapshot();
     case "knowledge": return (await retrieveKnowledge({ query: arg, mode: "compiled", k: 4, compiled: { store: await kbStore() } })).items;
     case "sessions": return (await listSessions(undefined, undefined, { spokes: laneSessionNames(), show: true })).sessions;
     case "tail": return sessionMessages(arg, 8);
     case "buddy-tail": return sessionMessages(arg, 6);
-    case "transcript": return fleet.laneTranscript(arg);
+    case "transcript": return rustLanes ? (await rustLanes.transcript(arg)).turns : fleet.laneTranscript(arg);
     case "work": return gatherWorkDigest(arg === "today" ? "today" : "week");
     // The block of a question's attached files, or why the question is refused: built and scanned here.
     case "attached": {
@@ -3509,7 +3551,7 @@ async function laneOf(req: Request, url: URL): Promise<ChannelRequest | null> {
   return channel && cliClients.isCli(channel.laneId) && !cliClients.alive(channel.laneId) ? null : channel;
 }
 const laneMayOpen = (channel: ChannelRequest | null, url: URL): boolean =>
-  channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
+  channel !== null && channelAdmits(channel, url, (laneId) => (rustLanes ?? fleet).owners().find((o) => o.id === laneId)?.sessionId ?? null);
 
 /** Lane requests that the Rust engine answers and still has to have proven, by MAC. */
 const proofsOwed = new Map<string, ChannelRequest>();
@@ -3614,8 +3656,10 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     return { session: shareSessionInfo(), posture: sharePosture(), options, workspacePaths: collabWsById };
   },
   // Watched before it is read, with no await between: no event of the lane falls in between.
-  shareLane: (laneId) => { outsideShare.watch(laneId); return laneReplay(laneId); },
+  shareLane: (laneId) => { outsideShare.watch(laneId); return rustLanes ? rustReplay(rustLanes, laneId) : laneReplay(laneId); },
   shareAct,
+  fleetState: (state) => rustLanes?.take(state) ?? false,
+  laneHost: rustLaneHost,
   transcribe: async (clip, mime) => { try { return (await transcribeClip(clip, mime)).text; } catch { return ""; } },
   shareAudit: recordCollabAudit,
   chatFolders: (given) => {
@@ -3635,8 +3679,8 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     appVersion: APP_VERSION,
     sessionId: backend.currentSessionId() ?? null,
     busy: backend.switchBlocker() !== null,
-    driven: fleet.promotedLane()?.sessionId ?? null,
-    lanes: fleet.owners().map(({ id, name, sessionId, status }) => ({ id, name, sessionId, status })),
+    driven: (rustLanes ?? fleet).promotedLane()?.sessionId ?? null,
+    lanes: (rustLanes ?? fleet).owners().map(({ id, name, sessionId, status }) => ({ id, name, sessionId, status })),
   }),
   heldSessions: async (id, release) => {
     const holder = (id && spokeHolding(id)?.name) || null;
@@ -3652,7 +3696,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   },
   sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()
-    ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
+    ?? ((rustLanes ?? fleet).sessionsView().some((l) => l.running) ? "an agent is working" : null)
     ?? (jobScheduler.running().length ? "a scheduled job is running" : null)
     ?? (relayInstallRunning() ? "the browser relay is being installed" : null)
     ?? (importJobStatus()?.state === "running" || kbIngestJobStatus()?.state === "running" ? "an import is running" : null)
@@ -3765,17 +3809,17 @@ return Bun.serve({
       const sx = await handleSessionTransferRoutes(req, p, {
         uiToken: TOKEN,
         holdOpen: (r) => srv.timeout(r, 0), // scanning a whole project's history can outlast the idle timeout
-        lanes: () => fleet.owners(),
+        lanes: () => (rustLanes ?? fleet).owners(),
         laneSessionIds: (laneId) => {
           const ids = new Set(readLaneLedger().filter((r) => r.laneId === laneId).map((r) => r.sessionId));
-          const held = fleet.owners().find((l) => l.id === laneId)?.sessionId;
+          const held = (rustLanes ?? fleet).owners().find((l) => l.id === laneId)?.sessionId;
           if (held) ids.add(held);
           return [...ids];
         },
       });
       if (sx) return sx;
       const ma = await handleMarketAuthRoutes(req, p, { uiToken: TOKEN }); if (ma) return ma; // P-MARKET.AUTH2 (ADR-0684)
-      const attnr = await handleAttentionRoutes(req, p, { uiToken: TOKEN, center: attention, viewing: () => fleet.promotedLane()?.id ?? null, prefs: () => uiPrefs()[ATTENTION_PREFS_KEY] }); if (attnr) return attnr; // P-ATTN.1 (ADR-0781)
+      const attnr = await handleAttentionRoutes(req, p, { uiToken: TOKEN, center: attention, viewing: () => (rustLanes ?? fleet).promotedLane()?.id ?? null, prefs: () => uiPrefs()[ATTENTION_PREFS_KEY] }); if (attnr) return attnr; // P-ATTN.1 (ADR-0781)
       const sr = await handleSecretRoutes(req, p, { uiToken: TOKEN, srv, emit: (r) => backend.requestSecretDialog(r), destinations: { upsert: upsertVaultDestination } }); if (sr) return sr; // P-SECRET-INTAKE.1 (ADR-0476)
       if (p === "/app.js") {
         const { js } = await bundleApp();
@@ -3895,7 +3939,8 @@ return Bun.serve({
         // lane's own folder, the one its sandbox grants, not to the main workspace. Amendment 3: and to the worktree the
         // engine created for it; a call with the agent token that names a lane as its target is refused.
         const gitCwd = String(b.cwd ?? "");
-        const scope = brokerScope({ laneId: channel?.laneId ?? null, target: gateTarget, cwd: gitCwd }, (laneId) => fleet.laneGitScope(laneId), currentWorkspace());
+        const speaker = channel?.laneId ?? gateTarget, theirs = rustLanes ? await rustLanes.gitScope(speaker) : null;
+        const scope = brokerScope({ laneId: channel?.laneId ?? null, target: gateTarget, cwd: gitCwd }, (laneId) => !rustLanes ? fleet.laneGitScope(laneId) : laneId === speaker ? theirs : null, currentWorkspace());
         const r = !scope.ok ? refusedGitCall(args, scope.reason) : await runBrokeredGit({ args, cwd: gitCwd }, {
           workspace: scope.workspace, worktree: scope.worktree, gitExe: cmdDir ? join(cmdDir, "git.exe") : null, proxyUrl: runningEgressProxyUrl(),
           sweepGate: async (command, cwd) => { const d = await checkouts.gate(gateTarget, cwd, command); return d.block ? d.reason ?? "refused by the checkout gate" : null; },
@@ -4922,7 +4967,7 @@ return Bun.serve({
         const targets = parseWebTargets(b.targets);
         if (!targets) return json({ ok: false, error: "no web address given" });
         const lane = target !== "" && target !== "master";
-        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal, fromChat)) });
+        return json({ ok: true, data: await (lane ? (rustLanes ?? fleet).webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal, fromChat)) });
       }
       // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
       if (p === "/api/agent/tool-approval" && req.method === "POST") {
@@ -4930,8 +4975,8 @@ return Bun.serve({
         const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown; precheck?: unknown; agent?: unknown }>(req);
         const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
         const lane = target !== "" && target !== "master";
-        if (b.precheck === true) return json({ ok: true, data: lane ? fleet.precheckCall(target, tool, b.input) : backend.precheckCall(tool, b.input) });
-        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master", typeof b.agent === "string" ? b.agent : undefined, req.signal, fromChat)) });
+        if (b.precheck === true) return json({ ok: true, data: lane ? await (rustLanes ?? fleet).precheckCall(target, tool, b.input) : backend.precheckCall(tool, b.input) });
+        return json({ ok: true, data: await (lane ? rustLanes ? rustLanes.approveCall(target, tool, b.input, req.signal) : fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master", typeof b.agent === "string" ? b.agent : undefined, req.signal, fromChat)) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
@@ -5295,7 +5340,7 @@ return Bun.serve({
       if (p === "/api/agent/beat" && req.method === "POST") {
         const b = await readBody<{ session?: unknown }>(req);
         const session = typeof b.session === "string" ? b.session.trim() : "";
-        const noted = backend.noteStreaming(session) || fleet.noteStreaming(session);
+        const noted = backend.noteStreaming(session) || (rustLanes ? await rustLanes.noteStreaming(session) : fleet.noteStreaming(session));
         return json({ ok: true, data: { noted } });
       }
       // docs/parity/lean-start.md: open_work_extension posts { spawn, session, open } from the chat's omp. The idle stop
@@ -5534,7 +5579,7 @@ return Bun.serve({
       // background, so only their transcripts say when each subagent ends). Same read-only path, same gate.
       if (p === "/api/subagents") {
         const laneId = url.searchParams.get("laneId");
-        try { return json({ ok: true, data: { runs: listSubagentRuns(sessionPathById(laneId ? fleet.laneSessionId(laneId) : backend.currentSessionId())) } }); }
+        try { return json({ ok: true, data: { runs: listSubagentRuns(sessionPathById(laneId ? (rustLanes ?? fleet).laneSessionId(laneId) : backend.currentSessionId())) } }); }
         catch { return json({ ok: true, data: { runs: [] } }); }
       }
       // P-SYSRES.1 (ADR-0182): system resource profile + guard verdict + top processes. Read-only
@@ -6497,12 +6542,12 @@ return Bun.serve({
         // state), so the sidebar shows what is running before anyone clicks.
 
         const main = { sessionId: backend.currentSessionId(), busy: backend.switchBlocker() !== null };
-        const lanes = fleet.owners();
+        const lanes = (rustLanes ?? fleet).owners();
         // P-SESS-SEARCH.1 (ADR-0515): sessions a fleet lane ran are hidden unless `spokes=1`; the session
         // Main holds and the lane the main composer is driving stay listed either way.
         const keep = new Set<string>();
         if (main.sessionId) keep.add(main.sessionId);
-        const driven = fleet.promotedLane()?.sessionId;
+        const driven = (rustLanes ?? fleet).promotedLane()?.sessionId;
         if (driven) keep.add(driven);
         const filter: SpokeFilter = { spokes: laneSessionNames(), show: url.searchParams.get("spokes") === "1", keep };
         if (p === "/api/sessions/search") {
@@ -6599,7 +6644,7 @@ return Bun.serve({
       if (p === "/api/repo/choices") {
         const s = loadSettings();
         const ws = currentWorkspace();
-        const lanes = (await fleet.status()).lanes;
+        const lanes = (await (rustLanes ?? fleet).status()).lanes;
         const seeds: { path: string; source: RepoChoiceSource }[] = [
           { path: ws, source: "workspace" },
           ...lanes.map((l) => ({ path: l.cwd, source: "lane" as const })),
@@ -7133,7 +7178,7 @@ return Bun.serve({
       // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use: Main's folder for the Skills view, and a note
       // for each folder with an agent whose set of files the user was not told about. POST: the user saw the note.
       if (p === "/api/left-out") {
-        const folders = [...new Set([currentWorkspace(), ...(await fleet.status()).lanes.map((l) => l.cwd)])];
+        const folders = [...new Set([currentWorkspace(), ...(await (rustLanes ?? fleet).status()).lanes.map((l) => l.cwd)])];
         const found = await Promise.all(folders.map((f) => findLeftOut(f)));
         if (req.method === "POST") { for (const items of found) if (items.length) await leftOutMemory.told(items); return json({ ok: true, data: {} }); }
         const fresh = new Map<string, LeftOut>();
@@ -7861,7 +7906,7 @@ return Bun.serve({
       if ((p === "/api/chat/file-link" && req.method === "POST") || (p === "/api/chat/media" && req.method === "GET")) {
         const body = req.method === "POST" ? await readBody<{ href?: unknown; laneId?: unknown }>(req) : null;
         const laneId = body ? body.laneId : url.searchParams.get("laneId") ?? undefined;
-        const root = laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === laneId)?.cwd;
+        const root = laneId === undefined ? currentWorkspace() : (rustLanes ?? fleet).sessionsView().find(s => s.id === laneId)?.cwd;
         if (!body) return chatMediaResponse(root, url, req.headers.get("range"));
         return json({ ok: true, data: await resolveChatLink(root, String(body.href ?? "")) });
       }
@@ -8242,11 +8287,11 @@ return Bun.serve({
         // P-ASKLUCID.SPEED1: with `stream: true` the answer arrives as NDJSON: `phase` lines while Lucid works (reading,
         // scanning, asking + model, queued, starting, writing), then one `reply` line. The panel shows the phase and
         // a timer instead of sitting silent for the whole answer.
-        const modelInfo = backend.checkerModelInfo();
+        const modelInfo = backend.checkerModelInfo(), turnsOf = await laneTurns();
         let ranOn: string | undefined;
         const answer = (phase?: (e: { type: "phase"; phase: string; model?: string }) => void) => answerAskLucid(q.text, sanitizeHistory(b.history), {
           onPhase: (p, model) => phase?.({ type: "phase", phase: p, ...(model ? { model } : {}) }),
-          fleetStatus: () => fleet.status(),
+          fleetStatus: () => (rustLanes ?? fleet).status(),
           orbit: () => fleetGoal.snapshot(),
           knowledge: async (query) => (await retrieveKnowledge({ query, mode: "compiled", k: 4, compiled: { store: await kbStore() } })).items,
           scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
@@ -8266,7 +8311,7 @@ return Bun.serve({
           noteVisionRefused: (model) => { askLucidNoPictures.add(model ?? ""); },
           onLockdownBlock: (reason) => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "ask-lucid-lockdown", reason: reason.slice(0, 200), sessionId: backend.currentSessionId() ?? undefined }),
           // P-ASKLUCID.4 (ADR-0585): reads only. Lane conversations and stored sessions, for a briefing.
-          laneTranscript: (laneId) => fleet.laneTranscript(laneId),
+          laneTranscript: turnsOf,
           sessions: async () => (await listSessions(undefined, undefined, { spokes: laneSessionNames(), show: true })).sessions,
           sessionTail: (id) => sessionMessages(id, 8),
           currentSessionId: () => backend.currentSessionId(),
@@ -8305,16 +8350,16 @@ return Bun.serve({
         if (!hit) {
           hit = {
             at: now,
-            reply: suggestForBuddy(parsed.req, {
-              fleetStatus: () => fleet.status(),
-              laneTranscript: (laneId) => fleet.laneTranscript(laneId),
+            reply: laneTurns().then((turnsOf) => suggestForBuddy(parsed.req, {
+              fleetStatus: () => (rustLanes ?? fleet).status(),
+              laneTranscript: turnsOf,
               currentSessionId: () => backend.currentSessionId(),
               sessionTail: (id) => sessionMessages(id, 6),
               scan: async (text) => { const d = await scanAndDecide(agentScanner(), text); return { block: d.block, reason: d.reason }; },
               pinModel: () => { const info = backend.checkerModelInfo(); return backend.completionModel(recommendBuddyModel(info.options, info.current)?.value); },
               complete: (system, user, model) => backend.complete(system, user, { model, idleMs: 45_000, noMcp: true }), // P-ASKLUCID.SPEED1: text only
               now: () => Date.now(),
-            }),
+            })),
           };
           buddyCache.set(key, hit);
         }
@@ -8327,11 +8372,11 @@ return Bun.serve({
       if (p === "/api/agent-talk" && req.method === "POST") {
         const parsed = parseTalkRequest(await readBody<unknown>(req));
         if (!parsed.ok) return json({ ok: false, error: parsed.error, data: { ok: false, error: parsed.error, actions: [], actionsDropped: 0, withheld: false } });
-        const talkSession = (id: string) => sessionPathById(id === "main" ? backend.currentSessionId() : fleet.laneSessionId(id));
-        const modelInfo = backend.checkerModelInfo();
+        const talkSession = (id: string) => sessionPathById(id === "main" ? backend.currentSessionId() : (rustLanes ?? fleet).laneSessionId(id));
+        const modelInfo = backend.checkerModelInfo(), turnsOf = await laneTurns();
         const reply = await answerAgentTalk(parsed.req, {
-          fleetStatus: () => fleet.status(),
-          laneTranscript: (laneId) => fleet.laneTranscript(laneId),
+          fleetStatus: () => (rustLanes ?? fleet).status(),
+          laneTranscript: turnsOf,
           subagentRuns: (laneId) => { try { return listSubagentRuns(talkSession(laneId)); } catch { return []; } },
           subagentResult: (laneId, runName) => { try { return readSubagentResult(talkSession(laneId), runName, 4000); } catch { return null; } },
           currentSessionId: () => backend.currentSessionId(),
@@ -8668,9 +8713,9 @@ return Bun.serve({
       // foreign process squatting the engine port has to be detectable before anything is authenticated.
       // Reusing it would have both shadowed this route (the guard is registered first and wins) and hung
       // session telemetry off an unauthenticated path.
-      if (p === "/api/session-health" && req.method === "GET") return json({ ok: true, data: { master: backend.healthStatus(), lanes: fleet.healthReport(), progress: backend.progressView() } }); // P-PROGRESS.1: progress rides along
+      if (p === "/api/session-health" && req.method === "GET") return json({ ok: true, data: { master: backend.healthStatus(), lanes: await (rustLanes ?? fleet).healthReport(), progress: backend.progressView() } }); // P-PROGRESS.1: progress rides along
       if (p === "/api/session-health/tick" && req.method === "POST") {
-        const [master, lanes] = await Promise.all([backend.healthTick(), fleet.healthTick()]);
+        const [master, lanes] = await Promise.all([backend.healthTick(), (rustLanes ?? fleet).healthTick()]);
         return json({ ok: true, data: { master, lanes } });
       }
       // P-NETSTAT.1 (ADR-0423): the network indicator's feed. `model` only SELECTS a row of the fixed
@@ -8732,7 +8777,7 @@ return Bun.serve({
       if (p === "/api/interject" && req.method === "POST") {
         const b = await readBody<{ target?: unknown; text?: unknown; live?: unknown; guest?: unknown }>(req);
         const target = String(b.target ?? "").trim();
-        const running = target === "master" ? backend.turnStatus()?.running === true : fleet.laneRunning(target);
+        const running = target === "master" ? backend.turnStatus()?.running === true : (rustLanes ?? fleet).laneRunning(target);
         if (b.guest === true && target === "master" && running) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
         const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true }, b.guest === true);
         return r.ok ? json({ ok: true, data: { pending: pendingInterjectCount(target) } }) : json({ ok: false, code: r.code, error: r.reason });
@@ -8744,7 +8789,7 @@ return Bun.serve({
         const b = await readBody<{ target?: unknown }>(req);
         const target = String(b.target ?? "").trim();
         if (!target) return json({ ok: false, error: "target required" });
-        const r = target === "master" ? await backend.stopOpenCall() : await fleet.stopOpenCall(target);
+        const r = target === "master" ? await backend.stopOpenCall() : await (rustLanes ?? fleet).stopOpenCall(target);
         return json({ ok: true, data: r });
       }
       if (p === "/api/interject/pending" && req.method === "GET") {
@@ -8762,6 +8807,7 @@ return Bun.serve({
         const target = String(url.searchParams.get("target") ?? "").trim();
         const cwd = String(url.searchParams.get("cwd") ?? "").trim() || currentWorkspace();
         if (!target) return json({ ok: false, error: "target required" });
+        await rustLanes?.refresh();
         return json({ ok: true, data: await checkouts.peers(target, cwd) });
       }
       // POST { command }. GET with &command= is what a held lane started before that sends.
@@ -8770,6 +8816,7 @@ return Bun.serve({
         const cwd = String(url.searchParams.get("cwd") ?? "").trim() || currentWorkspace();
         const command = String((req.method === "POST" ? (await readBody<{ command?: unknown }>(req)).command : url.searchParams.get("command")) ?? "");
         if (!target) return json({ ok: false, error: "target required" });
+        await rustLanes?.refresh();
         const d = await checkouts.gate(target, cwd, command);
         if (d.block) emitSecurityEvent({ category: "exec", type: "checkout_gate", decision: "block", severity: "low", tool: "git", reason: (d.reason ?? "").slice(0, 200) });
         return json({ ok: true, data: d });
@@ -8784,10 +8831,11 @@ return Bun.serve({
         const paths = url.searchParams.getAll("path").map((s) => s.trim()).filter(Boolean);
         const waitMs = Math.min(WRITE_WAIT_MAX_MS, Math.max(0, Number(url.searchParams.get("waitMs")) || 0));
         if (!target || paths.length === 0) return json({ ok: false, error: "target and path required" });
-        const lane = target === "master" ? null : fleet.sessionsView().find((s) => s.id === target);
+        if (target !== "master") await rustLanes?.refresh();
+        const lane = target === "master" ? null : (rustLanes ?? fleet).sessionsView().find((s) => s.id === target);
         if (target !== "master" && !lane) return json({ ok: true, data: { block: false } });
         const me = lane ? { id: lane.id, name: lane.name } : { id: "master", name: "Main" };
-        const onWait = (w: WaitView | null) => { if (lane) fleet.noteWriteWait(lane.id, w); else backend.noteWriteWait(w); };
+        const onWait = (w: WaitView | null) => { if (lane) (rustLanes ?? fleet).noteWriteWait(lane.id, w); else backend.noteWriteWait(w); };
         const startedAt = Date.now();
         const v = await backend.writeClaims.acquire(me, paths, cwd, { waitMs, onWait });
         return json({ ok: true, data: v.held ? { block: true, reason: writeRefusal(v, Date.now() - startedAt) } : { block: false } });
@@ -8796,7 +8844,7 @@ return Bun.serve({
         const b = await readBody<{ from?: unknown; to?: unknown; text?: unknown }>(req);
         const from = String(b.from ?? "").trim();
         const to = String(b.to ?? "").trim();
-        const known = [{ id: "master", name: "main composer" }, ...fleet.sessionsView()];
+        const known = [{ id: "master", name: "main composer" }, ...(rustLanes ?? fleet).sessionsView()];
         const sender = known.find((s) => s.id === from);
         if (!sender) return json({ ok: true, data: { ok: false, reason: `unknown sender "${from}"` } });
         if (!known.some((s) => s.id === to)) return json({ ok: true, data: { ok: false, reason: `unknown session "${to}" - call checkin_peers for the live ids` } });
@@ -9434,7 +9482,8 @@ async function reattachHeldLanes(which: HeldLanes): Promise<void> {
 // counts as the second one, which brings no lane back and starts none (a lock that cannot be asked for included).
 controllerDeps.lanesElsewhere = true;
 let firstAsk = true;
-const restoreOwnControllerLanes = (): Promise<string[]> => ownControllerLanes(controllerDeps, async () => {
+// A controller's lanes are `fleet`'s: where the Rust engine has the lanes, this one starts none (`lanesElsewhere` stays).
+const restoreOwnControllerLanes = (): Promise<string[]> => rustLanes ? Promise.resolve([]) : ownControllerLanes(controllerDeps, async () => {
   const wait = firstAsk ? 2000 : 0;
   firstAsk = false;
   return (await groupLock(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "controller-lanes", wait)) !== null;
@@ -9442,7 +9491,7 @@ const restoreOwnControllerLanes = (): Promise<string[]> => ownControllerLanes(co
 void restoreOwnControllerLanes().then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
-).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });
+).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); if (!rustLanes) fleetRestored(); }); // else with the Rust engine's first rows
 
 console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${ENGINE_PORT}\n`);
 if (PUBLIC_PORT !== null && !SOCKET) console.log(`[engine] listening on private port ${server.port}, given out as ${PUBLIC_PORT}`);

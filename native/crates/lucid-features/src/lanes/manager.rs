@@ -34,7 +34,7 @@
     reason = "the switches and the allow or refuse of the routes, as the TypeScript carries them"
 )]
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -55,7 +55,7 @@ use lucid_relay_client::answer_chips::{ChipCode, ToolOutcome, tool_chip};
 use lucid_relay_client::linediff::DiffStat;
 use lucid_session::agent_turn::{
     CHANGES_SETTINGS, Command, Decision, Judge, Limits, MAY_CHANGE_SETTINGS, Meaning, Prompt,
-    Question, Request, TurnEvent, Turns, Verdict,
+    Question, Request, TurnEvent, Turns, Verdict, WebRule, WebTarget,
 };
 use lucid_session::session_owner::{OwnerLane, lane_holds_session};
 use lucid_session::tool_code::ToolCode;
@@ -102,8 +102,10 @@ const STAGE_IDS_KEPT: usize = 64;
 const WRITES_KEPT: usize = 256;
 
 mod health;
+mod outside;
 
 pub use health::{HealthActed, LaneHealth, OpenCallView, PulseTarget, StoppedCommand};
+pub use outside::{WebAnswer, WebSearch};
 
 const BUSY: &str = "agent is busy - one turn at a time per agent";
 
@@ -235,6 +237,18 @@ pub trait LaneHost: Send + Sync {
     /// The standing checkout briefing that opens every prompt of this lane; empty when it is alone.
     fn preface(&self, _lane: &LaneRef) -> String {
         String::new()
+    }
+    /// Whether a web search of a lane in this session runs, is asked about or does not run.
+    fn web_search(&self, _session_id: Option<&str>) -> WebSearch {
+        WebSearch::Ask
+    }
+    /// What the rules say about an address the lane opens without its browser. A host that does not say opens none.
+    fn web_rule(&self, _lane: &LaneRef, _session_id: &str, _target: WebTarget<'_>) -> WebRule {
+        WebRule::Refuse("this engine decides no web read of a lane".into())
+    }
+    /// Whether nothing but the lane's own mode keeps a site closed in this session.
+    fn any_site(&self, _session_id: &str) -> bool {
+        false
     }
     /// A write of this lane to `path` completed.
     fn on_write(&self, _lane: &LaneRef, _path: &str) {}
@@ -614,6 +628,10 @@ struct Lane {
     sending: Mutex<()>,
     /// Held while one of the lane's records is written or removed.
     records: Mutex<()>,
+    /// The addresses a person allowed in this turn.
+    opened: Mutex<BTreeSet<String>>,
+    /// Held while a person is asked about an address.
+    asking: Mutex<()>,
 }
 
 impl Lane {
@@ -985,6 +1003,8 @@ impl Inner {
             recovered: Condvar::new(),
             sending: Mutex::new(()),
             records: Mutex::new(()),
+            opened: Mutex::default(),
+            asking: Mutex::new(()),
         });
         let _ = lane
             .flags
@@ -1341,6 +1361,7 @@ impl Inner {
                 return false;
             }
             state.busy = true;
+            locked(&lane.opened).clear();
             state.idle_mark += 1;
             state.sinks.extend(sink);
             state.last_prompt = Some(text.to_owned());

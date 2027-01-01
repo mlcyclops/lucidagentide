@@ -44,6 +44,7 @@ use crate::chat::stream::Lines;
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
 use crate::file_body::{Pieces, Slice};
+use crate::fleet::{self, FleetGroup};
 use crate::history::{self, History};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
@@ -201,6 +202,8 @@ pub struct FrontDoor {
     end: Arc<Notify>,
     /// The group `jobs`, which the TypeScript engine asks to move jobs.
     jobs_back: Option<Arc<JobsGroup>>,
+    /// The group `fleet`, which the TypeScript engine asks about its lanes.
+    fleet_back: Option<Arc<FleetGroup>>,
     /// The group `personal`, whose door the TypeScript engine comes in by.
     personal: Option<Arc<Personal>>,
     /// Opens the routes of `locals`.
@@ -242,6 +245,7 @@ impl FrontDoor {
             back: Box::default(),
             end: Arc::default(),
             jobs_back: None,
+            fleet_back: None,
             personal: None,
             ui_token: String::new(),
             compare: None,
@@ -382,6 +386,13 @@ impl FrontDoor {
     #[must_use]
     pub fn with_jobs_back(mut self, jobs: Arc<JobsGroup>) -> Self {
         self.jobs_back = Some(jobs);
+        self
+    }
+
+    /// Takes the TypeScript engine's questions about the lanes of `fleet`.
+    #[must_use]
+    pub fn with_fleet_back(mut self, fleet: Arc<FleetGroup>) -> Self {
+        self.fleet_back = Some(fleet);
         self
     }
 
@@ -1375,6 +1386,9 @@ impl FrontDoor {
         if path == jobs::RETARGET_PATH {
             return self.start_retarget(request);
         }
+        if path == fleet::ASK_PATH {
+            return self.start_lanes_ask(request);
+        }
         if path != ROUTE || !self.owners.borrow().is_ours("settings") {
             return Err(Refusal::Forbidden);
         }
@@ -1435,6 +1449,38 @@ impl FrontDoor {
             return Err(Refusal::Forbidden);
         }
         let jobs = Arc::clone(jobs);
+        Ok(
+            self.answer_back(request, move |body| match jobs.retarget(body) {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            }),
+        )
+    }
+
+    /// The TypeScript engine asks the lanes while this program has them. An answer may wait for a person.
+    fn start_lanes_ask(&self, request: Request<Incoming>) -> Result<Started, Refusal> {
+        self.called_back(&request)?;
+        let fleet = self.fleet_back.as_ref().ok_or(Refusal::Forbidden)?;
+        if !self.owners.borrow().is_ours("fleet") {
+            return Err(Refusal::Forbidden);
+        }
+        let fleet = Arc::clone(fleet);
+        Ok(self.answer_back(request, move |body| {
+            let asked = serde_json::from_slice(body).map_err(|e| e.to_string());
+            match asked.and_then(|asked| fleet.asked(&asked)) {
+                Ok(data) => serde_json::json!({ "ok": true, "data": data }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            }
+        }))
+    }
+
+    /// Reads the body of the TypeScript engine's `request` and answers with what `done` makes of it, on a thread
+    /// that may block.
+    fn answer_back(
+        &self,
+        request: Request<Incoming>,
+        done: impl FnOnce(&[u8]) -> serde_json::Value + Send + 'static,
+    ) -> Started {
         let body = request.into_body();
         let upload = Upload {
             sent: Arc::new(Sent::new(&body)),
@@ -1442,22 +1488,18 @@ impl FrontDoor {
             wait: self.limits.body_wait,
             pause: None,
         };
-        Ok(Started::Own(tokio::spawn(async move {
+        Started::Own(tokio::spawn(async move {
             let limit = u64::try_from(MAX_BODY).unwrap_or(u64::MAX);
             let body = upload.collect().await;
             let body = body.map_err(|e| upload_refusal(&*e, limit))?.to_bytes();
-            let done = tokio::task::spawn_blocking(move || jobs.retarget(&body));
-            let done = done.await.map_err(|e| Refusal::Broken(e.to_string()))?;
-            let answer = match done {
-                Ok(()) => serde_json::json!({ "ok": true }),
-                Err(error) => serde_json::json!({ "ok": false, "error": error }),
-            };
+            let answer = tokio::task::spawn_blocking(move || done(&body));
+            let answer = answer.await.map_err(|e| Refusal::Broken(e.to_string()))?;
             Ok(reply(
                 StatusCode::OK,
                 "application/json",
                 answer.to_string(),
             ))
-        })))
+        }))
     }
 
     fn start_door(&self, request: Request<Incoming>, path: &str) -> Result<Started, Refusal> {

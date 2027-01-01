@@ -373,13 +373,7 @@ impl FleetGroup {
                 };
                 let question = body.get("askId").and_then(Value::as_str).unwrap_or("");
                 let allow = body.get("allow") == Some(&Value::Bool(true));
-                match lanes.answer(&id, question, allow, scope) {
-                    Answered::Sent => done(true),
-                    Answered::Changed(pending) => Outcome::data(
-                        &json!({ "ok": false, "changed": true, "pendingApproval": pending }),
-                    ),
-                    _ => done(false),
-                }
+                Outcome::data(&answered(lanes.answer(&id, question, allow, scope)))
             }
             "auto" => self.auto(&lanes, body),
             "cancel" => done(lanes.cancel(&id)),
@@ -663,5 +657,16 @@ fn item(found: Result<StagedPrompt, String>) -> Outcome {
             Outcome::data(&json!({ "ok": true, "item": item }))
         }
         Err(reason) => refused(reason),
+    }
+}
+
+/// What an answer to a lane's question did, as the window and the TypeScript engine read it.
+pub(super) fn answered(what: Answered) -> Value {
+    match what {
+        Answered::Sent => json!({ "ok": true }),
+        Answered::Changed(pending) => {
+            json!({ "ok": false, "changed": true, "pendingApproval": pending })
+        }
+        _ => json!({ "ok": false }),
     }
 }

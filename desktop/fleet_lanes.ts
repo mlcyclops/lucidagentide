@@ -83,6 +83,7 @@ const ASK_SETTLE_MS = 500;
 export interface PendingApproval { id: string; summary: string; kind: string }
 /** `changed`: the answer named another request than the open one, `pendingApproval`; nothing was answered. */
 export interface AnswerResult { ok: boolean; changed?: true; pendingApproval?: PendingApproval }
+export interface LaneHealth { laneId: string; action: string; silentMs: number; reason: string; openCalls: PendingView[] }
 
 export interface LaneView {
   id: string;
@@ -1568,7 +1569,7 @@ export class FleetLaneManager {
    *  stopped lanes on purpose (the user stopped it; the harness does not overrule a human), and a row
    *  that said "recovering" about a lane nothing will touch would be the UI lying about what happens
    *  next. The report must describe the action that will ACTUALLY be taken, not the ladder in isolation. */
-  healthReport(): { laneId: string; action: string; silentMs: number; reason: string; openCalls: PendingView[] }[] {
+  healthReport(): LaneHealth[] {
     const now = this.#deps.now();
     return [...this.#lanes.values()].map((lane) => {
       if (lane.status === "stopped") {

@@ -78,7 +78,7 @@ impl std::fmt::Debug for JobsGroup {
 }
 
 /// Whether another running engine says that it has this session open (`desktop/live_sessions.ts`).
-fn open_elsewhere(home: &Path, session_id: &str) -> bool {
+pub(crate) fn listed_elsewhere(home: &Path, session_id: &str) -> bool {
     let folder = home.join(".omp/agent/lucid-live-sessions");
     let Ok(entries) = std::fs::read_dir(folder) else {
         return false;

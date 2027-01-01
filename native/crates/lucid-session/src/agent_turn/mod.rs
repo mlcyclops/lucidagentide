@@ -51,7 +51,7 @@ pub use dial::{GoalStop, StopRule};
 pub use event::{TurnEvent, Usage};
 pub use own_settings::{CHANGES_SETTINGS, MAY_CHANGE_SETTINGS};
 pub use question::{Argument, Choice, Command, Folder, Meaning, Question, Site};
-pub use rule::{CONFINED, NOBODY, Network, Policy, Rules, WebRule, WebTarget};
+pub use rule::{CONFINED, NOBODY, Network, Policy, Rules, WebRule, WebTarget, settings_refused};
 pub use text::Text;
 
 use crate::turn_pending::{

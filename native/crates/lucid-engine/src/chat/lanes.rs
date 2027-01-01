@@ -12,18 +12,20 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lucid_features::lanes::manager::{LaneHost, LaneRef};
+use lucid_features::lanes::manager::{LaneHost, LaneRef, WebSearch};
 use lucid_features::lanes::view::LaneSessionRecord;
 use lucid_models::omp_start::Ready;
 use lucid_policy::egress_policy::EgressChoice;
 use lucid_policy::exec_policy::ExecStore;
 use lucid_policy::managed_config::managed_fleet_max_lanes;
 use lucid_policy::network_whitelist::WhitelistContext;
-use lucid_session::agent_turn::{Decision, Judge, Network, Policy, Rules, Site};
+use lucid_session::agent_turn::{
+    Decision, Judge, Network, Policy, Rules, Site, WebRule, WebTarget,
+};
 use lucid_workspace::fleet_resources::{PressureSample, pressure_of};
 use lucid_workspace::repo_fs::global_config_paths;
 use lucid_workspace::repo_tracker::RepoTracker;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::approve;
 use super::launch::Launcher;
@@ -51,6 +53,35 @@ impl Lanes {
             pressure: Arc::default(),
         }
     }
+
+    fn rules(&self, folder: &str) -> Rules<Lane> {
+        Rules(Lane {
+            launcher: Arc::clone(&self.launcher),
+            folder: folder.to_owned(),
+        })
+    }
+
+    /// What the TypeScript engine says to `ask`; null when it does not answer. Blocks.
+    fn engine(&self, ask: &Value) -> Value {
+        let calls = self.launcher.calls();
+        let answer = self.launcher.runtime().block_on(calls.lane_host(ask));
+        answer.unwrap_or_else(|e| {
+            log(format_args!("fleet: the engine did not answer a lane: {e}"));
+            Value::Null
+        })
+    }
+
+    /// Tells the TypeScript engine, and does not wait.
+    fn tell_engine(&self, what: Value) {
+        let calls = self.launcher.calls().clone();
+        self.launcher.runtime().spawn(async move {
+            if let Err(e) = calls.lane_host(&what).await {
+                log(format_args!(
+                    "fleet: the engine did not hear of a lane: {e}"
+                ));
+            }
+        });
+    }
 }
 
 /// Never two readings of the machine closer than this: a status poll rides the last one.
@@ -62,10 +93,55 @@ impl LaneHost for Lanes {
     }
 
     fn judge(&self, lane: &LaneRef) -> Box<dyn Judge> {
-        Box::new(Rules(Lane {
-            launcher: Arc::clone(&self.launcher),
-            folder: lane.cwd.clone(),
-        }))
+        Box::new(self.rules(&lane.cwd))
+    }
+
+    fn master_session_id(&self) -> Option<String> {
+        let answer = self.engine(&json!({ "op": "session" }));
+        answer["id"].as_str().map(ToOwned::to_owned)
+    }
+
+    fn preface(&self, lane: &LaneRef) -> String {
+        let ask = json!({ "op": "preface", "laneId": lane.id, "name": lane.name, "cwd": lane.cwd });
+        self.engine(&ask)["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn on_write(&self, lane: &LaneRef, path: &str) {
+        self.tell_engine(
+            json!({ "op": "write", "laneId": lane.id, "name": lane.name, "cwd": lane.cwd, "path": path }),
+        );
+    }
+
+    fn interject(&self, lane_id: &str, note: &str) {
+        self.tell_engine(json!({ "op": "interject", "laneId": lane_id, "text": note }));
+    }
+
+    fn carried_notes(&self, lane_id: &str) -> String {
+        let answer = self.engine(&json!({ "op": "carried", "laneId": lane_id }));
+        answer["text"].as_str().unwrap_or_default().to_owned()
+    }
+
+    fn web_search(&self, session_id: Option<&str>) -> WebSearch {
+        let rules = self.rules("");
+        if rules.0.confined(session_id.unwrap_or_default()).is_some() {
+            WebSearch::Block
+        } else if rules.0.network().whitelist.posture.allow_web_search {
+            WebSearch::Allow
+        } else {
+            WebSearch::Ask
+        }
+    }
+
+    fn web_rule(&self, lane: &LaneRef, session_id: &str, target: WebTarget<'_>) -> WebRule {
+        self.rules(&lane.cwd).web_read(session_id, target)
+    }
+
+    fn any_site(&self, session_id: &str) -> bool {
+        let rules = self.rules("");
+        rules.0.confined(session_id).is_none() && rules.0.network().managed.is_none()
     }
 
     fn master_model(&self) -> String {

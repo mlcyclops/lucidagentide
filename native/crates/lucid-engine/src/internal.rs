@@ -1553,6 +1553,22 @@ impl InternalCalls {
         self.done("/internal/lanes/channel", key).await
     }
 
+    /// What a lane of this program needs of the TypeScript engine: its checkout briefing, the operator's notes,
+    /// the session the main chat holds.
+    pub(crate) async fn lane_host(
+        &self,
+        ask: &serde_json::Value,
+    ) -> Result<serde_json::Value, CallError> {
+        let answer = self.data("/internal/lanes/host", ask, ANSWER_MAX).await?;
+        answer.ok_or_else(no_data)
+    }
+
+    /// The lanes of this program, for what the TypeScript engine shows and counts of them, and what happened in
+    /// them since the last call.
+    pub(crate) async fn fleet_state(&self, state: &serde_json::Value) -> Result<(), CallError> {
+        self.done("/internal/fleet/state", state).await
+    }
+
     /// Changes each time the engine goes or comes back.
     pub(crate) fn engine_starts(&self) -> watch::Receiver<EngineState> {
         let mut starts = self.engine.clone();

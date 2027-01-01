@@ -137,6 +137,13 @@ pub enum LaneEvent {
     },
     /// One of the lane's writes waits for a file another worker is editing.
     Waiting(WaitView),
+    /// The rules kept a call from running.
+    Blocked {
+        /// What it was about.
+        summary: String,
+        /// Why.
+        reason: String,
+    },
     /// A question waits for a person.
     Permission {
         /// The question's id, for an answer by its options.
@@ -200,6 +207,7 @@ fn code_json(code: &ToolCode) -> Value {
 impl LaneEvent {
     /// The event as the window's stream carries it, with the fields in the order the TypeScript
     /// engine writes them.
+    #[expect(clippy::too_many_lines, reason = "one arm for each event")]
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
         let mut put = |key: &str, value: Value| {
@@ -252,6 +260,13 @@ impl LaneEvent {
             Self::Waiting(wait) => {
                 put("type", json!("waiting"));
                 put("wait", json!(wait));
+            }
+            Self::Blocked { summary, reason } => {
+                put("type", json!("policy"));
+                put("verdict", json!("blocked"));
+                put("summary", json!(summary));
+                put("tier", json!("T2"));
+                put("reason", json!(reason));
             }
             Self::Permission { id, summary, kind } => {
                 put("type", json!("permission"));
