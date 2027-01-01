@@ -22,6 +22,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/eval_metrics_log.ts` | `037ed091abf1e61d615bf2b35b6cab26335fd695` | `c7fbd4fe54` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+| `desktop/lane_review.ts` | `dbd39876bffe359eb9594221717aa4304ea483be` | `28d76640b6` |
 | `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
 | `desktop/lane_channel.ts` | `4dcb71a1f505063105873a09f990b5c0a33488ab` | `c7fbd4fe54` |
 | `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
@@ -230,8 +231,9 @@ The lanes of the Fleet: open, prompt, watch, stop, close, promote and demote, an
 | `channel.rs` | `harness/omp/engine_channel.ts` (the engine's half), `harness/omp/engine_endpoint.ts`, `desktop/lane_channel.ts` |
 | `holder.rs` | `desktop/lane_holder.ts`: the link, the process identity, the records, the launch |
 | `manager.rs`, `view.rs` | `FleetLaneManager` of `desktop/fleet_lanes.ts`; of `desktop/tool_approval.ts`, `shownPart` |
+| `review.rs` | `desktop/lane_review.ts`: what a lane changed, and the prompt its review notes become |
 
-Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`.
+Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`, `tests/lane_review.rs` (`review.rs` against the TypeScript module on made-up repositories; needs Bun and git).
 
 ### Design
 
@@ -288,7 +290,8 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - A lane without `started` in its holder record is started again at its next prompt; this engine does not write `started`.
 - Not ported: the card does not follow a model omp moves to by itself (`config_option_update`), and a lane has no `webRead`: the route `/api/agent/web-read` is admitted on the channel and its host has to answer it.
 - Not ported: `heldLaneAlive` and `processStartIdAsync` of `lane_holder.ts`; `remoteRequest`, `planApproval` and `ASK_ALL_ARGS` of `tool_approval.ts` (the last belongs to omp's start, not to the lanes).
-- Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `desktop/lane_worktree.ts`, `desktop/lane_review.ts`, and the routes of `desktop/dev.ts`.
+- Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `desktop/lane_worktree.ts`, `sendReviewNotes` of `desktop/lane_review.ts` (scan and stage), and the routes of `desktop/dev.ts`.
+- Review changes: an untracked file that cannot be read is named with this program's error text, not Node's.
 - Windows: the link to a holder is a named pipe opened with `interprocess`; it is compiled and checked there, and run only on unix. A link that is let go of on Windows ends when its peer or the engine does.
 
 ### TypeScript tests
