@@ -52,7 +52,9 @@ export function readEditorFile(pathArg: string): EditorReadResult {
     const buf = Buffer.allocUnsafe(st.size);
     let off = 0;
     while (off < st.size) { const n = readSync(fd, buf, off, st.size - off, off); if (n <= 0) break; off += n; }
-    const content = buf.subarray(0, off).toString("utf8");
+    let content: string;
+    // Text read with stand-ins for its bytes would be saved with them.
+    try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf.subarray(0, off)); } catch { return { ok: false, error: "This file is not UTF-8 text, so the editor does not open it: saving it would damage it." }; }
     return { ok: true, path: safe, content, mtime: st.mtimeMs, sha256: sha256(content) };
   } catch (e) {
     return { ok: false, error: (e as { code?: string })?.code === "ENOENT" ? "That file doesn't exist." : "Couldn't read that file." };

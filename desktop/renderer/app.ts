@@ -13886,7 +13886,7 @@ async function openCodeFile(id: string): Promise<void> {
   const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
   const r = await bridge.editorRead(abs).catch(() => null);
   if (r?.ok && typeof r.content === "string") { await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime }); return; }
-  showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
+  showToast({ tone: "warn", title: "Couldn't open the file", desc: r?.error ?? `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
 // Validates (non-empty), warns on Caps Lock, and has a show/hide toggle. On success the graph mounts.

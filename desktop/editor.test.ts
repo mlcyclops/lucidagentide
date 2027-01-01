@@ -135,3 +135,11 @@ describe("editor lifecycle (read ↔ save)", () => {
     expect(readFileSync(p, "utf8")).toBe("b\n");
   });
 });
+
+test("a file that is not UTF-8 text is not opened", () => {
+  const p = join(root, "latin1.txt"); writeFileSync(p, Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+  const r = readEditorFile(p);
+  expect(r.ok).toBe(false);
+  expect(r.error).toMatch(/not UTF-8/);
+  expect([...readFileSync(p)]).toEqual([0x63, 0x61, 0x66, 0xe9]);
+});
