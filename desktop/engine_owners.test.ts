@@ -705,29 +705,31 @@ describe("internal calls", () => {
     expect((await call(CHAT_LIMIT, { error: "You have hit your usage limit" })).json.data).toEqual({ limited: true });
     expect((await call(CHAT_LIMIT, { error: "no route to host" })).json.data).toEqual({ limited: false });
     // What the agent's tools tell this engine goes to the turn there, in its order, and to nobody when none runs.
-    for (const bad of [{}, { session: "" }]) expect((await call(CHAT_EVENTS, bad)).status).toBe(400);
+    for (const bad of [{}, { session: "", got: 0 }, { session: "rust-1" }]) expect((await call(CHAT_EVENTS, bad)).status).toBe(400);
+    let got = 0; // what arrived last, so that it does not come again
+    const events = async (session: string): Promise<unknown[]> => { const { n, events } = (await call(CHAT_EVENTS, { session, got })).json.data; got = n; return events; };
     const named = (id: string): Promise<{ status: number }> => ui(e, "POST", "/api/tool/meta", { id, name: "own" });
-    const turn = call(CHAT_EVENTS, { session: "rust-1" });
+    const turn = events("rust-1");
     await Bun.sleep(100);
-    const over = call(CHAT_EVENTS, { session: "rust-1" }); // the next question ends the one before
-    expect((await turn).json.data.events).toEqual([]);
+    const over = events("rust-1"); // the next question ends the one before
+    expect(await turn).toEqual([]);
     await named("c1");
     await ui(e, "POST", "/api/agent/beat", { session: "rust-1" });
     await ui(e, "POST", "/api/agent/beat", { session: "another" });
-    const came = [...(await over).json.data.events, ...(await call(CHAT_EVENTS, { session: "rust-1" })).json.data.events];
+    const came = [...(await over), ...(await events("rust-1"))];
     expect(came).toEqual([{ type: "tool-meta", id: "c1", name: "own" }, { type: "beat" }]);
     await named("c2");
-    const other = call(CHAT_EVENTS, { session: "rust-2" });
+    const other = events("rust-2");
     await Bun.sleep(100);
     await named("c3");
-    expect((await other).json.data.events).toEqual([{ type: "tool-meta", id: "c3", name: "own" }]);
+    expect(await other).toEqual([{ type: "tool-meta", id: "c3", name: "own" }]);
     // A call the agent asks about waits for the answer of that turn, and is a no when the turn is over.
     for (const bad of [{}, { id: "i", allow: 1, reason: "" }]) expect((await call(CHAT_ANSWER, bad)).status).toBe(400);
     expect((await call(CHAT_ANSWER, { id: "none", allow: true, reason: "" })).json.data).toEqual({ taken: false });
     const agent = (path: string, body: object): Promise<{ json: any }> => ask(e, "POST", `${path}?t=its-own`, { [INTERNAL_HEADER]: e.internal, [AGENT_HEADER]: "chat" }, { target: "master", ...body });
     // That header alone, or beside that token on another route, opens nothing.
     for (const [path, headers] of [["/api/agent/web-read?t=its-own", { [AGENT_HEADER]: "chat" }], ["/api/agent/web-read?t=its-own", { [INTERNAL_HEADER]: e.internal }], ["/api/security?t=its-own", { [INTERNAL_HEADER]: e.internal, [AGENT_HEADER]: "chat" }], ["/api/agent/web-read", { [INTERNAL_HEADER]: e.internal, [AGENT_HEADER]: "chat" }]] as [string, Record<string, string>][]) expect(`${path} ${(await ask(e, "POST", path, headers, {})).status}`).toBe(`${path} 403`);
-    const next = async (session = "rust-2"): Promise<any> => (await call(CHAT_EVENTS, { session })).json.data.events[0];
+    const next = async (session = "rust-2"): Promise<any> => (await events(session))[0];
     expect((await agent("/api/agent/tool-approval", { tool: "write", input: { path: "a" } })).json.data).toEqual({ allow: true, reason: "" });
     const search = agent("/api/agent/tool-approval", { tool: "web_search", input: { query: "q" } });
     const wanted = await next();
@@ -737,7 +739,7 @@ describe("internal calls", () => {
     expect((await search).json.data).toEqual({ allow: true, reason: "" });
     const read = agent("/api/agent/web-read", { tool: "read", targets: [{ url: "https://a.example/" }] });
     expect(await next()).toMatchObject({ type: "decide", targets: [{ url: "https://a.example/", direct: false }] });
-    const after = call(CHAT_EVENTS, { session: "rust-3" });
+    const after = events("rust-3");
     expect((await read).json.data).toMatchObject({ allow: false });
     await named("c4");
     await after;
