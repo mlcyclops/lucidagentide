@@ -82,6 +82,8 @@ const PROMPTS: &str = r#"{
   "again": [{ "chunk": "back" }],
   "twice": [{ "ask": "first" }, { "chunk": "a " }, { "file": "go" }, { "ask": "second" }, { "chunk": "b" }],
   "hang": [{ "hang": true }],
+  "compact": [{ "notify": "_omp/compaction/start" }, { "hang": true }],
+  "call": [{ "update": { "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "sleep 600", "kind": "execute", "status": "pending" } }, { "hang": true }],
   "bash": [{ "permission": { "name": "bash", "kind": "execute", "rawInput": { "command": "ls" } } }],
   "eval": [{ "permission": { "name": "eval", "kind": "execute", "rawInput": { "code": "1" } } }],
   "server": [{ "permission": { "name": "mcp__notes__add", "kind": "other", "rawInput": { "text": "a" } } }],
@@ -158,6 +160,9 @@ struct Host {
     no_new_start: AtomicBool,
     main_session: Mutex<Option<String>>,
     ledger: Mutex<Vec<LaneSessionRecord>>,
+    /// How far this host's clock is ahead.
+    ahead_ms: AtomicUsize,
+    notes: Mutex<Vec<String>>,
 }
 
 impl Host {
@@ -170,6 +175,8 @@ impl Host {
             cap: None,
             no_new_start: AtomicBool::new(false),
             main_session: Mutex::new(None),
+            ahead_ms: AtomicUsize::new(0),
+            notes: Mutex::default(),
             ledger: Mutex::new(Vec::new()),
         })
     }
@@ -220,6 +227,17 @@ impl LaneHost for Host {
     }
     fn record_lane_session(&self, record: &LaneSessionRecord) {
         self.ledger.lock().expect("ledger").push(record.clone());
+    }
+    fn interject(&self, _lane_id: &str, note: &str) {
+        self.notes.lock().expect("notes").push(note.to_owned());
+    }
+    fn now(&self) -> i64 {
+        let real = std::time::UNIX_EPOCH
+            .elapsed()
+            .expect("a clock")
+            .as_millis();
+        let ahead = self.ahead_ms.load(Ordering::SeqCst);
+        i64::try_from(real).expect("fits") + i64::try_from(ahead).expect("fits")
     }
 }
 
@@ -1656,4 +1674,115 @@ fn twelve_lanes_survive_an_engine_that_is_killed() {
         ready["ms"], restored["ms"], removed["ms"]
     );
     let _ = fs::remove_dir_all(&root);
+}
+
+/// The lane has sent its prompt `n` to omp.
+fn prompted(fleet: &Fleet, n: usize) {
+    until("the prompt", || {
+        let trace = fs::read_to_string(fleet.root.join("trace")).unwrap_or_default();
+        trace.matches("\"session/prompt\"").count() >= n
+    });
+}
+
+fn later(fleet: &Fleet, seconds: usize) {
+    fleet.host.ahead_ms.store(seconds * 1000, Ordering::SeqCst);
+}
+
+#[test]
+fn a_silent_turn_is_asked_and_then_gets_a_fresh_omp() {
+    let fleet = fleet("stall", false);
+    let id = fleet.open();
+    let (turn, heard) = start(&fleet, &id, "hang");
+    prompted(&fleet, 1);
+    assert!(fleet.manager.health_tick().is_empty(), "nothing is silent");
+
+    later(&fleet, 200);
+    let acted = fleet.manager.health_tick();
+    assert_eq!(acted.len(), 1);
+    assert_eq!(acted[0].action, "probe");
+    assert_eq!(
+        *fleet.host.notes.lock().expect("notes"),
+        [lucid_base::health_watch::HEALTH_PROBE_NOTE]
+    );
+    assert!(fleet.manager.health_tick().is_empty(), "just acted");
+
+    later(&fleet, 500);
+    assert_eq!(fleet.manager.health_tick()[0].action, "recover");
+    turn.join().expect("the turn ends");
+    let heard = heard.lock().expect("heard").clone();
+    let asks_the_user = |e: &&LaneEvent| {
+        matches!(
+            e,
+            LaneEvent::Health {
+                needs_user: true,
+                ..
+            }
+        )
+    };
+    assert_eq!(heard.iter().filter(asks_the_user).count(), 1, "{heard:?}");
+    assert!(
+        !heard.iter().any(|e| matches!(e, LaneEvent::Error(_))),
+        "{heard:?}"
+    );
+    let view = fleet.manager.lane_views().remove(0);
+    assert_eq!(view.respawns, 1);
+    assert_eq!(view.last_health.expect("what was done").action, "recover");
+    let ledger = fleet.host.ledger.lock().expect("ledger");
+    let events: Vec<_> = ledger.iter().map(|r| r.event).collect();
+    assert!(
+        events.contains(&"probe") && events.contains(&"recover"),
+        "{events:?}"
+    );
+    drop(ledger);
+    assert_eq!(text_of(&say(&fleet, &id, "hello")), "hi");
+    fleet.manager.shutdown();
+}
+
+#[test]
+fn a_compaction_and_an_open_call_hold_the_ladder_off() {
+    let fleet = fleet("held-off", false);
+    let (compacting, calling) = (fleet.open(), fleet.open());
+    let (first, _) = start(&fleet, &compacting, "compact");
+    prompted(&fleet, 1);
+    let (second, _) = start(&fleet, &calling, "call");
+    prompted(&fleet, 2);
+    until("the call", || {
+        fleet.manager.lane_views().iter().any(|v| v.open_calls == 1)
+    });
+
+    later(&fleet, 500);
+    assert_eq!(fleet.manager.health_tick().len(), 0);
+    let report = fleet.manager.health_report();
+    let of = |id: &str| report.iter().find(|l| l.lane_id == id).expect("the lane");
+    assert!(of(&compacting).reason.contains("compacting"), "{report:?}");
+    assert_eq!(of(&calling).action, "quiet", "{report:?}");
+    assert_eq!(of(&calling).open_calls.len(), 1, "{report:?}");
+
+    // Only the lane with a call is watched, and a call with no process of its own has nothing to stop.
+    let watched = fleet.manager.pulse_targets();
+    assert_eq!(watched.len(), 1, "{watched:?}");
+    assert_eq!(watched[0].lane_id, calling);
+    let platform = if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let mut ops = lucid_base::leftover_reaper::SystemProcesses::new();
+    let stopped = fleet.manager.stop_open_call(&calling, &mut ops, platform);
+    assert!(!stopped.ok, "{stopped:?}");
+    assert!(
+        stopped.reason.contains("no process of its own"),
+        "{stopped:?}"
+    );
+    let idle = fleet
+        .manager
+        .stop_open_call("lane-00000000", &mut ops, platform);
+    assert!(idle.reason.starts_with("No tool call"), "{idle:?}");
+
+    assert!(fleet.manager.cancel(&compacting));
+    assert!(fleet.manager.cancel(&calling));
+    first.join().expect("the turn ends");
+    second.join().expect("the turn ends");
+    assert_eq!(fleet.manager.pulse_targets().len(), 0);
+    fleet.manager.shutdown();
 }

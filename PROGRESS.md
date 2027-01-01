@@ -7386,3 +7386,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (P-FLEET-RS.3): the engine can host Rust lanes (a lane start in its sandbox with the lane's parts, the chat's rules over its folder, ledger), and lane worktrees and the remote lane policy are ported and compared with the TypeScript modules.
 - Stubbed: no lane route; the host gives no operator notes, checkout briefing, repository context or pressure readings, and a lane still has the chat's agent token.
 - Next (P-FLEET-RS.4): lane health (stall ladder, open call watch), then the lane routes behind the owner table.
+- Shipped (P-FLEET-RS.4): the Rust lanes have the stall ladder, the health report and the watch over a call with no sign of life (with "Stop command"); the card says what was done last.
+- Stubbed: no route and no timer calls them yet; no progress ticker.
+- Next (P-FLEET-RS.5): lane routes in the engine behind the owner table, starting with the reads.

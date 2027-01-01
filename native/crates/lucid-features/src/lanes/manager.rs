@@ -44,6 +44,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use lucid_base::health_watch::{
+    CompactionWatch, HealthAction, HealthEpisode, new_episode, on_activity,
+};
 use lucid_models::acp::{AcpClient, AcpError, HeldIo, Pending, RequestOpts, Trim};
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready, remove_held_folder};
@@ -68,12 +71,13 @@ use super::holder::{
     holder_identity, holder_process_alive,
 };
 use super::view::{
-    Answered, ApprovalScope, FleetStatus, LaneEvent, LaneImage, LaneSession, LaneSessionRecord,
-    LaneStatus, LaneView, LiveTurn, PendingApproval, Promoted, QueuedView, Resources, Staged,
-    StagedPrompt, ToolStatus, UsageView,
+    Answered, ApprovalScope, FleetStatus, HealthMark, LaneEvent, LaneImage, LaneSession,
+    LaneSessionRecord, LaneStatus, LaneView, LiveTurn, PendingApproval, Promoted, QueuedView,
+    Resources, Staged, StagedPrompt, ToolStatus, UsageView,
 };
 use crate::aos::AosLaneInput;
-use crate::turn_progress::{DurationHistory, ProgressInput, progress_view};
+use crate::call_pulse::PulseTracker;
+use crate::turn_progress::{DurationHistory, LastHealth, ProgressInput, progress_view};
 
 /// A question nobody answered is refused after this long.
 const APPROVAL_TIMEOUT: Duration = Duration::from_mins(10);
@@ -96,6 +100,10 @@ const QUEUE_MAX: usize = 8;
 const STAGE_IDS_KEPT: usize = 64;
 /// Writes that wait for their call to end, per lane.
 const WRITES_KEPT: usize = 256;
+
+mod health;
+
+pub use health::{HealthActed, LaneHealth, OpenCallView, PulseTarget, StoppedCommand};
 
 const BUSY: &str = "agent is busy - one turn at a time per agent";
 
@@ -128,6 +136,23 @@ fn clipped(text: &str, max: usize) -> String {
 /// `text.replace(/\s+/g, " ").trim()`.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Anything omp says of the lane's session is a sign of life; its compaction notices hold the ladder off.
+fn heard(state: &mut State, method: &str, params: &Value, now: i64) {
+    let Some(session) = params["sessionId"].as_str() else {
+        return;
+    };
+    if state.session_id.as_deref() != Some(session) {
+        return;
+    }
+    if method == "session/update" {
+        state.last_activity_at = now;
+        state.episode = on_activity(&state.episode, ms_f64(now));
+    } else {
+        let owner = state.session_id.clone();
+        state.compaction.observe(method, session, owner.as_deref());
+    }
 }
 
 fn says_cancel(text: &str) -> bool {
@@ -200,6 +225,9 @@ pub trait LaneHost: Send + Sync {
     }
     /// Append a line to the durable ledger of lane sessions. Must not fail the lane.
     fn record_lane_session(&self, _record: &LaneSessionRecord) {}
+    /// Hand the running turn of a lane an operator note. Without it a silent lane is not asked, and is restarted as the
+    /// ladder says.
+    fn interject(&self, _lane_id: &str, _note: &str) {}
     /// The operator notes still waiting for this lane; they open its next prompt.
     fn carried_notes(&self, _lane_id: &str) -> String {
         String::new()
@@ -555,6 +583,16 @@ struct State {
     worktree: Option<Value>,
     recovering: bool,
     last_recovery: Result<(), String>,
+    /// The stall episode of the turn: how often it was asked and restarted.
+    episode: HealthEpisode,
+    /// The compaction omp says it is in, which holds the ladder off.
+    compaction: CompactionWatch,
+    /// What the ladder did last: how, why and when.
+    last_health: Option<(HealthAction, String, i64)>,
+    /// The ladder ended the omp of the turn that runs.
+    restarted: bool,
+    /// The watch over the oldest open call.
+    pulse: PulseTracker,
     /// Changes whenever the lane is used; a park that was planned for another value is void.
     idle_mark: u64,
     parked: bool,
@@ -973,6 +1011,14 @@ impl Inner {
             state.generation
         };
         let mut handlers = lane.turns.handlers();
+        let (turns_notify, weak) = (handlers.on_notify, Arc::downgrade(lane));
+        let host = Arc::clone(&self.host);
+        handlers.on_notify = Box::new(move |method, params| {
+            if let Some(lane) = weak.upgrade() {
+                heard(&mut lane.state(), method, params, host.now());
+            }
+            turns_notify(method, params);
+        });
         let (inner, weak) = (Arc::downgrade(self), Arc::downgrade(lane));
         handlers.on_exit = Box::new(move |_| {
             if let (Some(inner), Some(lane)) = (inner.upgrade(), weak.upgrade()) {
@@ -1286,6 +1332,8 @@ impl Inner {
             state.open_calls = 0;
             state.steps_done = 0;
             state.writes.clear();
+            state.episode = new_episode(ms_f64(self.host.now()));
+            state.restarted = false;
             state.turn_started_at = Some(self.host.now());
             if record_user {
                 let said = match images.len() {
@@ -1352,6 +1400,8 @@ impl Inner {
             state.turn_started_at = None;
             state.open_calls = 0;
             state.writes.clear();
+            state.compaction.reset();
+            state.pulse.reset();
             state.idle_mark += 1;
             if let Some(id) = sink_id {
                 state.sinks.retain(|(known, _)| *known != id);
@@ -1453,15 +1503,20 @@ impl Inner {
         end: Option<&lucid_session::agent_turn::TurnEnd>,
         model: &str,
     ) {
-        let (recovering, stopped) = {
-            let state = lane.state();
-            (state.recovering, state.status == LaneStatus::Stopped)
+        let (recovering, stopped, restarted) = {
+            let mut state = lane.state();
+            let restarted = std::mem::take(&mut state.restarted);
+            (
+                state.recovering,
+                state.status == LaneStatus::Stopped,
+                restarted,
+            )
         };
         let failure = match &end {
             None => Some("The agent stopped before the message could be sent.".to_owned()),
             Some(end) => end.error.as_ref().map(ToString::to_string),
         };
-        if failure.is_some() && (recovering || stopped) {
+        if restarted || (failure.is_some() && (recovering || stopped)) {
             // A replacement or a Stop ended the old omp on purpose: report its outcome, not the
             // teardown of the old connection.
             fold_live(&mut lane.state(), None);
@@ -1821,18 +1876,24 @@ impl Inner {
             let history = locked(&self.history);
             progress_view(&ProgressInput {
                 busy: true,
-                compacting: false,
-                dead: false,
+                compacting: state.compaction.active(),
+                dead: state.omp.as_ref().is_some_and(|omp| omp.client().is_dead()),
                 started_at: state.turn_started_at.map(ms_f64),
                 last_activity_at: ms_f64(state.last_activity_at),
                 steps_done: f64::from(state.steps_done),
                 steps_open: &steps_open,
-                last_health: None,
+                last_health: state
+                    .last_health
+                    .as_ref()
+                    .map(|(action, _, at)| LastHealth {
+                        action: *action,
+                        at: ms_f64(*at),
+                    }),
                 model: &state.model,
                 scope: Some(state.session_id.as_deref().unwrap_or("")),
                 history: &history,
                 tool_name_of: None,
-                pulse: None,
+                pulse: state.pulse.evidence().filter(|_| state.open_calls > 0),
                 now: ms_f64(self.host.now()),
             })
         });
@@ -1879,6 +1940,14 @@ impl Inner {
             },
             promoted: state.promoted,
             open_calls: state.open_calls,
+            last_health: state
+                .last_health
+                .as_ref()
+                .map(|(action, reason, at)| HealthMark {
+                    action: action.as_str(),
+                    reason: reason.clone(),
+                    at: *at,
+                }),
             repo,
             progress,
             usage: state.last_usage.clone(),
@@ -2107,6 +2176,7 @@ impl LaneManager {
     }
 
     fn blank(&self, name: String, model: String, now: i64) -> State {
+        let clock = Arc::clone(&self.inner.host);
         State {
             name,
             model,
@@ -2149,6 +2219,11 @@ impl LaneManager {
             worktree: None,
             recovering: false,
             last_recovery: Ok(()),
+            episode: new_episode(ms_f64(now)),
+            compaction: CompactionWatch::new(move || ms_f64(clock.now())),
+            last_health: None,
+            restarted: false,
+            pulse: PulseTracker::default(),
             idle_mark: 0,
             parked: false,
             parking: false,
