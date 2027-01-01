@@ -1,16 +1,16 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/build/compile-sep.ts - build the macOS Secure Enclave helper (tools/macsep/lucid_sep.swift) into
+// native/packaging/scripts/compile-sep.ts - build the macOS Secure Enclave helper (tools/macsep/lucid_sep.swift) into
 // bin/lucid-sep for the knowledge graph's `sep` protector (P-KGBIO.1, ADR-0454; spec §4.4).
 //
 // A universal binary (arm64 + x86_64, macOS 13+), so the one copy in bin/ serves both mac apps (the per-arch
-// binaries come from bin-darwin-<arch>/, build/stage-mac-arch.ts, #614). bin/** ships as resources/repo/bin,
+// binaries come from bin-darwin-<arch>/, desktop/build/stage-mac-arch.ts, #614). bin/** ships as resources/repo/bin,
 // where main.ts looks for it. swiftc ad-hoc signs its output on Apple
 // Silicon; the helper needs no entitlement (CryptoKit Secure Enclave keys are not stored in the keychain).
 // On any other platform this is a no-op, so every dist:* chain can call it unconditionally.
 //
-//   bun run build/compile-sep.ts
+//   bun run ../native/packaging/scripts/compile-sep.ts
 
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ if (process.platform !== "darwin") {
   console.log("compile-sep: not macOS, nothing to build");
   process.exit(0);
 }
-const root = join(import.meta.dir, "..", "..");
+const root = join(import.meta.dir, "..", "..", "..");
 const src = join(root, "tools", "macsep", "lucid_sep.swift");
 const out = join(root, "bin", "lucid-sep");
 mkdirSync(join(root, "bin"), { recursive: true });

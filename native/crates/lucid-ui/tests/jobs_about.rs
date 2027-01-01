@@ -102,7 +102,7 @@ fn harness(theme_id: &str, size: Vec2, setup: impl FnOnce(&mut State)) -> Harnes
                 s.card.ui(ui, &ctx, &s.shell.avoid);
             }
             s.shell.checks += usize::from(s.about.take_check_for_updates());
-            s.shell.choices.extend(s.card.take_choice());
+            s.shell.choices.extend(s.card.take_choice().map(|(_, i)| i));
             s.shell.opened.extend(s.requests.take_open());
             s.shell.external.extend(s.requests.take_external());
             s.shell.toasts.extend(s.requests.take_toasts());

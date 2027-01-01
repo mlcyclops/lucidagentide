@@ -39,6 +39,7 @@ use lucid_base::leftover_reaper::{
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
+use lucid_base::version::APP_VERSION;
 use lucid_policy::incident_report::{
     IncidentEvent, IncidentInput, IncidentKind, IncidentLog, IncidentOutcome, IncidentProcess,
     IncidentProcessAction, to_iso_string,
@@ -56,6 +57,7 @@ use lucid_shell::engine::supervisor::{
     START_BUDGET, ServerWait, StdSpawner, Supervisor, append_log, pick_free_loopback_port,
     port_accepting,
 };
+use lucid_shell::os::deep_link;
 use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
 };
@@ -93,6 +95,21 @@ fn app_data(home: &Path) -> PathBuf {
         "darwin" => home.join("Library").join("Application Support"),
         _ => env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")),
     }
+}
+
+/// The data folder of an installed app whose package cannot be used, for which there is no [`Launch`]; `None` in a
+/// source checkout. It is a release's folder, for only a release updates itself.
+pub(crate) fn damaged_install_data() -> Option<PathBuf> {
+    packaged::find(&std::env::current_exe().ok()?, platform()).err()?;
+    let flavor = flavor_info(resolve_build_flavor(None, Some("agent")));
+    let port = std::env::var("LUCID_PORT").ok();
+    let port = port.as_deref().filter(|p| !p.trim().is_empty());
+    let base = app_data(&std::env::home_dir()?).join(flavor.product_name);
+    Some(user_data_dir(
+        &base,
+        identity_port(port, flavor.default_port),
+        flavor.default_port,
+    ))
 }
 
 /// `resolveBun` (`desktop/runtime.ts:89`) minus the bundled copy: `~/.bun/bin`, the system bins,
@@ -197,8 +214,11 @@ impl Launch {
         ));
         let lucid_port = get("LUCID_PORT").filter(|v| package.is_none() || !v.trim().is_empty());
         let named = lucid_port.as_deref();
+        let preview = package
+            .as_ref()
+            .filter(|p| p.channel == packaged::Channel::Preview);
         let identity = identity_port(
-            named.or(package.as_ref().map(|_| packaged::PORT)),
+            named.or(preview.map(|_| packaged::PORT)),
             flavor.default_port,
         );
         // Number -> port without a cast: "5319" parses, NaN, fractions and 0 do not.
@@ -262,6 +282,14 @@ impl Launch {
         })
     }
 
+    /// Whether this app registers `lucid://` as its own: a release on the released app's port (`claimsProtocol`).
+    pub(crate) fn claims_links(&self) -> bool {
+        self.package
+            .as_ref()
+            .is_some_and(|p| p.channel == packaged::Channel::Release)
+            && deep_link::claims_protocol(self.identity_port, self.flavor.default_port)
+    }
+
     /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
     pub(crate) fn runtime_env(&self) -> Vec<(String, String)> {
         let mut env = self.programs_env();
@@ -277,7 +305,7 @@ impl Launch {
         let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
         if let Some(package) = &self.package {
             let mut env = package.env(inherited_path.as_deref(), p);
-            env.extend(packaged::beside_env(&self.user_data));
+            env.extend(packaged::own_env(&self.user_data, package.channel));
             return env;
         }
         let omp_global = self.user_data.join("runtimes").join("bun-global");
@@ -569,7 +597,7 @@ fn incident(found: &Recovery, l: &Launch, log: String) -> IncidentInput {
         },
         outcome: IncidentOutcome::Pending,
         product: product.to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: APP_VERSION.to_owned(),
         platform: platform().to_owned(),
         // `process.arch`.
         arch: match std::env::consts::ARCH {
@@ -925,7 +953,7 @@ impl EngineRun {
         );
         let notice = left_running_notice(l.flavor.product_name, found.left.iter(), found.unchecked);
         sup.carry(found.earlier, child_records(found.left));
-        let mut ledger = RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION"));
+        let mut ledger = RunLedger::fresh(self_pid, epoch_ms(), port, APP_VERSION);
         ledger.main_start_ticks = own_start_ticks();
         let mut book = Book {
             ledger,
@@ -1261,7 +1289,7 @@ pub(crate) const OBSERVE_EVERY: Duration = Duration::from_secs(if cfg!(windows) 
 pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::process::Command;
 
     use lucid_base::leftover_reaper::engine_record_from_probe;
@@ -1624,7 +1652,7 @@ mod tests {
     }
 
     /// A launch under `root` whose engine program does not exist.
-    fn no_engine(root: &Path) -> Launch {
+    pub(crate) fn no_engine(root: &Path) -> Launch {
         let _ = std::fs::remove_dir_all(root);
         let mut l = Launch {
             repo: root.join("repo"),

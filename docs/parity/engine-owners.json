@@ -640,7 +640,16 @@
         "ANY /api/market/auth/renew",
         "ANY /api/market/receipts"
       ],
-      "lent": ["POST /api/market/auth/renew"],
+      "files": []
+    },
+    {
+      "name": "net-status",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/net-status"
+      ],
+      "lent": ["GET /api/net-status"],
       "files": []
     },
     {
@@ -839,7 +848,6 @@
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "POST /api/agent/open-work",
-        "ANY /api/net-status",
         "GET /api/plugins",
         "GET /api/plugins/health",
         "POST /api/plugins/inspect-file",

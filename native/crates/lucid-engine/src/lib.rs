@@ -61,6 +61,7 @@ pub mod local;
 pub mod log;
 pub mod market;
 pub mod meetings;
+pub mod netstat;
 pub mod network_rules;
 pub mod old_engine;
 pub mod owner_switch;

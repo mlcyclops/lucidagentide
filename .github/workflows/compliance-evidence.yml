@@ -50,7 +50,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.4" # desktop/build/fetch-runtimes.ts BUN_VERSION
+          bun-version: "1.4.4" # native/packaging/scripts/fetch-runtimes.ts BUN_VERSION
 
       # cdxgen is run with npx.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

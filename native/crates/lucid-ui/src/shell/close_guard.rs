@@ -114,6 +114,8 @@ pub(super) enum CloseGuard {
     /// A close goes through when nothing is at risk.
     #[default]
     Watching,
+    /// The user answered "Stay", and nobody has been told yet; else as `Watching`.
+    Stayed,
     /// The question is up.
     Asking(Question),
     /// The user chose, or the app closes itself: the next close goes through.
@@ -123,6 +125,15 @@ pub(super) enum CloseGuard {
 impl CloseGuard {
     pub(super) fn is_asking(&self) -> bool {
         matches!(self, Self::Asking(_))
+    }
+
+    /// Whether the user answered "Stay" since this was last asked.
+    pub(super) fn take_stayed(&mut self) -> bool {
+        let stayed = matches!(self, Self::Stayed);
+        if stayed {
+            *self = Self::Watching;
+        }
+        stayed
     }
 
     pub(super) fn allow(&mut self) {
@@ -196,7 +207,7 @@ impl CloseGuard {
     }
 
     fn stay(&mut self, ui: &Ui, opener: Option<Id>) {
-        *self = Self::Watching;
+        *self = Self::Stayed;
         if let Some(id) = opener {
             ui.data_mut(|d| d.insert_temp(give_back_id(), (id, GIVE_BACK_PASSES)));
         }

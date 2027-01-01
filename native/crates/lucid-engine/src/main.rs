@@ -66,6 +66,7 @@ use lucid_engine::local::Local;
 use lucid_engine::log::{self, log};
 use lucid_engine::market::Market;
 use lucid_engine::meetings::Meetings;
+use lucid_engine::netstat::{NetStatus, system_web};
 use lucid_engine::network_rules::NetworkRules;
 use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owner_switch::{Guards, OwnerSwitch};
@@ -656,6 +657,7 @@ fn local_groups(
         Arc::new(KgwReads::new(&group.home)),
         Arc::new(CreatorReads::new(&group.home, folder, &env)),
         Arc::new(Meetings::new(own.vault(), &group.home, &env, hub_token)),
+        Arc::new(NetStatus::new(&env, settings.clone(), system_web)),
         Arc::new(PreviewFiles::new(&group.home, folder, settings, env, calls)),
         Arc::new(Editor::new(
             &group.home,

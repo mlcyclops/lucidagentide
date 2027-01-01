@@ -1,7 +1,7 @@
 # Copyright (c) 2026 TechLead 187 LLC
 # SPDX-License-Identifier: BUSL-1.1
 
-# desktop/build/stage-trusted-signing.ps1 - P-RELEASE.6 (ADR-0447). Runs on a windows-latest runner BEFORE
+# native/packaging/windows/stage-trusted-signing.ps1 - P-RELEASE.6 (ADR-0447). Runs on a windows-latest runner BEFORE
 # electron-builder, only when Azure Artifact Signing is switched on.
 #
 # Why: electron-builder signs four files at once, and each Invoke-TrustedSigning (TrustedSigning 0.4.1)
