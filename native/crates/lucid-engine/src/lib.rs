@@ -71,6 +71,7 @@ pub mod owners;
 pub mod parent;
 pub mod personal;
 pub mod preview_files;
+pub mod preview_relay;
 pub mod proof;
 pub mod proxy;
 pub mod reports;

@@ -868,3 +868,19 @@ Differences:
 - The image editor follows no redirect, refuses a linked image folder and reads no file over the output limit.
 - The short-answer process is started by code that repeats `src/chat/launch.rs`. To be shared.
 
+
+## The group `browser`
+
+`src/browser.rs` is the mailbox of `desktop/browser_control.ts` and the fifteen `/api/browser/*` routes. The window
+side was already ported (`lucid-app/src/agent_browser.rs`). Who sent a tool's request only the TypeScript engine
+knows for its own agents and held lanes, so `src/agent_sender.rs` asks it (`/internal/browser`, `sender`) and has it
+prove the answer to a lane (`prove`); the chat of this program is named by the front door. The list of processes stays
+there, so each change of the window's status is sent over (`status`). A `close` stays queued until the window takes it.
+Checked by `tests/real_browser.ts`.
+
+## The group `preview-relay`
+
+`src/preview_relay.rs` holds an agent's `preview_inspect`, `preview_act` and `preview_screenshot` for the window.
+The glow of the panel belongs to the chat of the TypeScript engine, which is told (`activity`). `preview/open` stays
+there, since it speaks into that chat and reads the file with `preview_inline.ts`; `preview/serve` stays until the frame
+rules (CSP, shim, inlining) are ported. Checked by `tests/real_preview_relay.ts`.

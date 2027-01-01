@@ -3401,8 +3401,8 @@ const laneMayOpen = (channel: ChannelRequest | null, url: URL): boolean =>
 /** Lane requests that the Rust engine answers and still has to have proven, by MAC. */
 const proofsOwed = new Map<string, ChannelRequest>();
 /** For the browser and preview groups of the Rust engine: whether an agent's tool sent a request, by the same tokens
- *  and lane channels as a request here (the keys stay here), the proof of its answer to a lane, and the browser
- *  window's state for the list of processes. */
+ *  and lane channels as a request here (the keys stay here), the proof of its answer to a lane, the browser
+ *  window's state for the list of processes, and the glow of the preview panel. */
 async function browserAndPreview(said: Record<string, unknown>): Promise<unknown> {
   switch (said.op) {
     case "sender": {
@@ -3423,6 +3423,10 @@ async function browserAndPreview(said: Record<string, unknown>): Promise<unknown
       const lane = proofsOwed.get(mac);
       proofsOwed.delete(mac);
       return { proof: lane ? channelProofOfDigest(lane.key, lane.mac, status, Buffer.from(digest, "hex")) : null };
+    }
+    case "activity": {
+      if (said.kind === "inspect" || said.kind === "act" || said.kind === "screenshot") backend.notePreviewActivity(said.kind);
+      return null;
     }
     case "status": {
       const s = (said.status ?? {}) as Record<string, unknown>;

@@ -75,6 +75,7 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
 use lucid_engine::personal::{self, Personal};
 use lucid_engine::preview_files::PreviewFiles;
+use lucid_engine::preview_relay::{self, PreviewRelay};
 use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
@@ -374,6 +375,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             locals.push(choice);
             let senders = Senders::new(calls.clone(), tokio::runtime::Handle::current());
             locals.push(Arc::new(Browser::new(senders, Holds::default())));
+            let senders = Senders::new(calls.clone(), tokio::runtime::Handle::current());
+            locals.push(Arc::new(PreviewRelay::new(senders, preview_relay::HOLD)));
             locals.push(Arc::new(Assist::new(Arc::clone(&beside))));
             locals.push(Arc::new(Ask::new(beside)));
             let mut env: HashMap<String, String> = group.env.clone().into_iter().collect();

@@ -750,6 +750,20 @@
       "files": []
     },
     {
+      "name": "preview-relay",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "ANY /api/preview/act",
+        "ANY /api/preview/inspect",
+        "ANY /api/preview/inspect/next",
+        "POST /api/preview/inspect/result",
+        "ANY /api/preview/shot",
+        "POST /api/preview/shot-cache"
+      ],
+      "files": []
+    },
+    {
       "name": "center",
       "step": 4,
       "owner": "typescript",
@@ -877,14 +891,8 @@
         "POST /api/plugins/start",
         "POST /api/plugins/stop",
         "POST /api/plugins/uninstall",
-        "ANY /api/preview/act",
-        "ANY /api/preview/inspect",
-        "ANY /api/preview/inspect/next",
-        "POST /api/preview/inspect/result",
         "POST /api/preview/open",
         "ANY /api/preview/serve",
-        "ANY /api/preview/shot",
-        "POST /api/preview/shot-cache",
         "ANY /api/processes",
         "GET /api/release-cleanup",
         "POST /api/release-cleanup/ack",
