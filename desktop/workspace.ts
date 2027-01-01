@@ -10,7 +10,7 @@
 // in the GUI settings store.
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { groupLock } from "./common_lock.ts";
@@ -177,20 +177,39 @@ export function typedCloneToken(url: string, pat?: string, patHost?: string): { 
   return { token };
 }
 
-/** An http(s) address without its user and password, which git never sees, and the token they held: the
- *  password, or a user name that is itself a token (Azure and Bitbucket put a plain user name in their clone
- *  address). Other addresses come back as they are: ssh needs its user. */
-export function addressLogin(url: string): { url: string; token: string | null } {
+/** A user and password as a clone address held them. */
+export interface Login { user: string; password: string }
+/** What a clone authenticates with: a token (typed, saved or from the environment), or the login of the address. */
+export type CloneAuth = string | Login;
+
+/** True for a user name that is itself a token, which an address carries without a password. */
+function isTokenName(user: string): boolean {
+  return /^(?:gh[pousr]_|github_pat_|glpat-)/.test(user) || user.length >= 40;
+}
+
+/** An http(s) address without its user and password, which git never sees, and the login they held. A user name
+ *  alone counts only when it is a token: Azure and Bitbucket put a plain user name in their clone address. Other
+ *  addresses come back as they are: ssh needs its user. */
+export function addressLogin(url: string): { url: string; login: Login | null } {
   const m = /^(https?:\/\/)([^/?#]*)@([^/?#@]*)([/?#].*)?$/i.exec(url);
   // With a backslash or white space the host could read differently; the address is refused as it stands.
-  if (!m || /[\\\s\x00-\x1f\x7f]/.test(url)) return { url, token: null };
+  if (!m || /[\\\s\x00-\x1f\x7f]/.test(url)) return { url, login: null };
   const decode = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
-  const [, scheme, login = "", host, rest = ""] = m;
-  const colon = login.indexOf(":");
-  const user = decode(colon < 0 ? login : login.slice(0, colon));
-  const password = colon < 0 ? "" : decode(login.slice(colon + 1));
-  const token = (password || (/^(?:gh[pousr]_|github_pat_|glpat-)/.test(user) || user.length >= 40 ? user : "")).trim();
-  return { url: `${scheme}${host}${rest}`, token: token || null };
+  const [, scheme, given = "", host, rest = ""] = m;
+  const colon = given.indexOf(":");
+  const user = decode(colon < 0 ? given : given.slice(0, colon));
+  const password = colon < 0 ? "" : decode(given.slice(colon + 1));
+  return { url: `${scheme}${host}${rest}`, login: password || isTokenName(user) ? { user, password } : null };
+}
+
+/** The Basic credential. A token goes with a user name every host accepts beside one. */
+function basicOf(auth: CloneAuth): string {
+  return Buffer.from(typeof auth === "string" ? `x-access-token:${auth}` : `${auth.user}:${auth.password}`).toString("base64");
+}
+/** The parts of `auth` that no message may show. */
+function secretsOf(auth: CloneAuth): string[] {
+  if (typeof auth === "string") return [auth];
+  return [auth.password, isTokenName(auth.user) ? auth.user : ""].filter(Boolean);
 }
 
 /** An address as a message shows it: without a password, a query or, over http(s), a user. */
@@ -200,19 +219,22 @@ function shownAddress(url: string): string {
 }
 
 /** True when both addresses name one repository: host, owner and name, whatever the case, `.git` and scheme.
- *  An address the parser cannot read is compared as written. */
+ *  Between http(s) addresses the port counts too: another port is another server. An address the parser cannot
+ *  read is compared as written. */
 function sameRepository(origin: string, asked: string): boolean {
+  const place = (url: string): string => (/^https?:\/\//i.test(url) ? namedHost(url) : "");
+  if (place(origin) && place(asked) && place(origin) !== place(asked)) return false;
   const name = (url: string): string | null => { const r = parseGitRemote(url); return r ? `${r.host}/${r.owner}/${r.repo}`.toLowerCase() : null; };
   const a = name(origin), b = name(asked);
   return a && b ? a === b : addressLogin(origin).url === asked;
 }
 
-/** The token to authenticate a clone with. An explicit override - a freshly-entered PAT passed inline from the
+/** What to authenticate a clone with. An explicit override - a freshly-entered PAT passed inline from the
  *  UI so it works THIS session without waiting for the next-launch env injection - is the freshest signal and
  *  wins; otherwise fall back to the environment/vault-injected host token. Only https URLs get a token (ssh/
  *  git@ authenticate with keys), so an override on a non-https URL is ignored. Exported for tests. */
-export function resolveCloneToken(url: string, override?: string | null, env: Record<string, string | undefined> = process.env): string | null {
-  const ov = typeof override === "string" ? override.trim() : "";
+export function resolveCloneToken(url: string, override?: CloneAuth | null, env: Record<string, string | undefined> = process.env): CloneAuth | null {
+  const ov = typeof override === "string" ? override.trim() : override;
   if (ov && /^https:\/\//i.test(url)) return ov;
   return hostTokenForUrl(url, env);
 }
@@ -222,15 +244,15 @@ function originOf(url: string): string {
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.origin.toLowerCase() : ""; } catch { return ""; }
 }
 
-/** The `git clone` command. When a token applies, the auth header (HTTP Basic, `x-access-token:<token>`) reaches
+/** The `git clone` command. When a token or login applies, the auth header (HTTP Basic) reaches
  *  git through GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n in its environment, never its argv
  *  (which other local users can read) and never the cloned repo's config. P-FLEET.L21 (ADR-0846): the header is
  *  scoped to the address's own origin and redirects are off; a renamed repo on the same host is followed by
  *  `followSameOrigin` instead. Entries already in `base` keep their numbers. Exported for tests. */
-export function cloneCommand(url: string, dest: string, token: string | null, base: Record<string, string | undefined> = process.env): { argv: string[]; env: Record<string, string> } {
+export function cloneCommand(url: string, dest: string, auth: CloneAuth | null, base: Record<string, string | undefined> = process.env): { argv: string[]; env: Record<string, string> } {
   const argv = ["clone", url, dest];
-  if (!token) return { argv, env: {} };
-  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  if (!auth) return { argv, env: {} };
+  const basic = basicOf(auth);
   const n = Math.max(0, parseInt(base.GIT_CONFIG_COUNT ?? "0", 10) || 0);
   return {
     argv,
@@ -254,18 +276,19 @@ export function gitSawRedirect(stderr: string): boolean {
   return /The requested URL returned error: 30[1278]\b|unable to update url base from redirection/i.test(stderr);
 }
 
-/** Every spelling of a token that can show up in a URL, a header or a message. */
-function tokenForms(token: string): string[] {
+/** Every spelling of a token or login that can show up in a URL, a header or a message. */
+function authForms(auth: CloneAuth): string[] {
+  // The header first: the encoding of a secret alone can be the end of it.
   return [
-    token, encodeURIComponent(token), Buffer.from(token).toString("hex"),
-    Buffer.from(`x-access-token:${token}`).toString("base64"), Buffer.from(token).toString("base64"),
-  ].filter(Boolean);
+    basicOf(auth),
+    ...secretsOf(auth).flatMap((s) => [s, encodeURIComponent(s), Buffer.from(s).toString("hex"), Buffer.from(s).toString("base64")]),
+  ];
 }
-function holdsToken(text: string, token: string): boolean {
+function holdsAuth(text: string, auth: CloneAuth): boolean {
   // A host name holds only some of a token's characters, so a long run of them counts too.
   const t = text.toLowerCase();
-  const pieces = token.toLowerCase().split(/[^a-z0-9_-]+/).filter((p) => p.length >= 6);
-  return [...tokenForms(token), ...pieces].some((f) => t.includes(f.toLowerCase()));
+  const pieces = secretsOf(auth).flatMap((s) => s.toLowerCase().split(/[^a-z0-9_-]+/)).filter((p) => p.length >= 6);
+  return [...authForms(auth), ...pieces].some((f) => t.includes(f.toLowerCase()));
 }
 
 /** How a message names where an address points: its origin, or its scheme when it has no host. */
@@ -276,29 +299,29 @@ function placeOf(u: URL): string {
 /** P-FLEET.L21: the final address of a repo the server redirects (a rename), asked with the token only on the
  *  address's own origin: at most 4 redirects and the final answer. Returns the new clone address, or an error
  *  naming the other place unless that name holds the token. A final address holding the token is refused. */
-export async function followSameOrigin(url: string, token: string): Promise<{ url?: string; error?: string }> {
+export async function followSameOrigin(url: string, auth: CloneAuth): Promise<{ url?: string; error?: string }> {
   const origin = originOf(url);
-  const auth = `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  const header = `Basic ${basicOf(auth)}`;
   const cannot = { error: "The server moved this repository to an address git cannot clone." };
   let at = `${url.replace(/\/+$/, "")}/info/refs?service=git-upload-pack`;
   for (let step = 0; step < 5; step++) {
     let res: Response;
     try {
-      res = await fetch(at, { redirect: "manual", headers: { Authorization: auth }, signal: AbortSignal.timeout(10_000) });
+      res = await fetch(at, { redirect: "manual", headers: { Authorization: header }, signal: AbortSignal.timeout(10_000) });
     } catch (e) {
-      return { error: redact(`Could not reach ${origin} to follow the move: ${e instanceof Error ? e.message : String(e)}. If the repository moved, paste its new address directly.`, token) };
+      return { error: redact(`Could not reach ${origin} to follow the move: ${e instanceof Error ? e.message : String(e)}. If the repository moved, paste its new address directly.`, auth) };
     }
     const loc = res.headers.get("location");
     if (res.status < 300 || res.status >= 400 || !loc) {
       if (step === 0) return {}; // not a redirect after all: git's own error stands
       const final = at.replace(/\/info\/refs(?:\?.*)?$/, "");
-      return final === at || holdsToken(final, token) ? cannot : { url: final };
+      return final === at || holdsAuth(final, auth) ? cannot : { url: final };
     }
     let next: URL;
     try { next = new URL(loc, at); } catch { return cannot; }
     if (originOf(next.toString()) !== origin) {
       const place = placeOf(next);
-      return { error: holdsToken(place, token)
+      return { error: holdsAuth(place, auth)
         ? "The server sends this repository to another host than the one the token is for."
         : `The server sends this repository to ${place}, another place than the one the token is for. Clone that address directly if you trust it.` };
     }
@@ -307,11 +330,11 @@ export async function followSameOrigin(url: string, token: string): Promise<{ ur
   return { error: "The server redirected this repository too many times." };
 }
 
-/** Never let a token, in any spelling a URL or header gives it, survive into a surfaced/logged error string. */
-function redact(text: string, token: string | null): string {
-  if (!token) return text;
+/** Never let a token or login, in any spelling a URL or header gives it, survive into a surfaced/logged error string. */
+function redact(text: string, auth: CloneAuth | null): string {
+  if (!auth) return text;
   let out = text;
-  for (const f of tokenForms(token)) out = out.replace(new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "***");
+  for (const f of authForms(auth)) out = out.replace(new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "***");
   return out;
 }
 
@@ -320,7 +343,8 @@ function redact(text: string, token: string | null): string {
  *  a DIFFERENT fix (a key, not a token), so it gets its own line - telling someone to set GITHUB_TOKEN for a
  *  `git@` URL sends them to fix something git will never read. */
 export function cloneErrorHint(stderr: string, hadToken: boolean, ssh = false): string {
-  const s = stderr.trim();
+  // git's advice for a failed checkout names a folder that is removed with the failed clone.
+  const s = stderr.replace(/^You can inspect what was checked out.*\r?\n(?:and retry.*\r?\n?)?/m, "").trim();
   const auth = /authentication failed|could not read (?:username|password)|terminal prompts disabled|invalid username or password|403|permission denied|repository not found|fatal: could not read/i.test(s);
   const keyTrouble = ssh && /host key verification failed|permission denied \(publickey|no such identity|could not resolve hostname|passphrase|batch mode/i.test(s);
   if (keyTrouble || (ssh && auth)) {
@@ -357,17 +381,17 @@ export async function cloneRepo(url: string, tokenOverride?: string, parentDir?:
   const address = addressLogin(String(url || "").trim());
   const typed = typedCloneToken(address.url, tokenOverride, patHost);
   if (typed.refuse) return { ok: false, error: typed.refuse };
-  // A token typed in the form wins over one in the address.
-  const r = await cloneWithToken(address.url, typed.token ?? address.token ?? undefined, parentDir);
+  // A token typed in the form wins over the login of the address.
+  const r = await cloneWithToken(address.url, typed.token ?? address.login ?? undefined, parentDir);
   return !r.ok && typed.note ? { ...r, error: `${typed.note} ${r.error ?? ""}`.trim() } : r;
 }
 
 /** Clone with a token the ENGINE chose for this address (a host-bound sign-in, the general token on its public
  *  host), or with the environment's host token when `token` is absent. Typed tokens go through cloneRepo. */
-export async function cloneWithToken(url: string, tokenOverride?: string, parentDir?: string): Promise<CloneResult> {
+export async function cloneWithToken(url: string, tokenOverride?: CloneAuth, parentDir?: string): Promise<CloneResult> {
   const address = addressLogin(String(url || "").trim());
   url = address.url;
-  tokenOverride = address.token ?? tokenOverride;
+  tokenOverride = address.login ?? tokenOverride;
   if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(url)) return { ok: false, error: /^-/.test(url) ? "A repository address or host cannot start with \"-\"." : "Enter an https:// or git@ repo URL." };
   // P-FLEET.L21 (ADR-0846): one host decision for every token. An http(s) address, where a token can be sent, is
   // refused before anything runs unless the parser reads it as one plain remote; an ssh address or host that
@@ -381,6 +405,7 @@ export async function cloneWithToken(url: string, tokenOverride?: string, parent
   const lock = await groupLock(join(homedir(), ".omp"), cloneLockName(dest), CLONE_WAIT_MS);
   if (!lock) return { ok: false, error: "Another clone into this folder is still running. Try again when it has finished." };
   try {
+    noteLeftovers(dest);
     if (existsSync(join(dest, ".git"))) return await reuseClone(dest, url);
     // What holds something and is no repository may be the user's: a clone never removes it.
     if (!isFree(dest)) return taken(dest);
@@ -400,25 +425,52 @@ function taken(dest: string): CloneResult {
   return { ok: false, error: `This folder already exists and is not a git repository, so a clone does not replace it: ${dest}. Move or delete it, then clone again.` };
 }
 
-/** A repository already in `dest` is used again only when its origin is the repository asked for. */
+/** A killed clone leaves its folder behind. It is named in the log and left for the user to delete. */
+function noteLeftovers(dest: string): void {
+  const prefix = `.${basename(dest)}.clone-`;
+  let left: string[] = [];
+  try { left = readdirSync(dirname(dest)).filter((n) => n.startsWith(prefix) && /^[0-9a-f]{12}$/.test(n.slice(prefix.length))).sort(); }
+  catch { /* no folder, nothing left in it */ }
+  if (left.length) console.warn(`clone: folders of an unfinished clone, not deleted, in ${dirname(dest)}: ${left.join(", ")}`);
+}
+
+/** A repository already in `dest` is used again only when it is the repository asked for: by its origin (or its
+ *  only remote, which git may name otherwise), or by the address recorded when it was cloned, which still
+ *  matches after git followed a move. */
 async function reuseClone(dest: string, url: string): Promise<CloneResult> {
-  const proc = Bun.spawn([gitExe(), "--git-dir", join(dest, ".git"), "config", "--local", "--get", "remote.origin.url"], { stdout: "pipe", stderr: "ignore", env: process.env });
-  const origin = (await new Response(proc.stdout).text()).trim();
-  const found = (await proc.exited) === 0 && origin !== "";
-  if (found && sameRepository(origin, url)) return { ok: true, path: dest };
-  const holds = found
+  const proc = Bun.spawn([gitExe(), "--git-dir", join(dest, ".git"), "config", "--local", "--get-regexp", "^(remote\\..*\\.url|lucid\\.clonedfrom)$"], { stdout: "pipe", stderr: "ignore", env: process.env });
+  const out = await new Response(proc.stdout).text();
+  const set = new Map<string, string>();
+  if ((await proc.exited) === 0) {
+    for (const line of out.split("\n")) {
+      const at = line.indexOf(" ");
+      if (at > 0) set.set(line.slice(0, at), line.slice(at + 1).trim());
+    }
+  }
+  const clonedFrom = set.get("lucid.clonedfrom");
+  set.delete("lucid.clonedfrom");
+  const origin = set.get("remote.origin.url") ?? (set.size === 1 ? [...set.values()][0] : undefined);
+  if ([origin, clonedFrom].some((had) => had && sameRepository(had, url))) return { ok: true, path: dest };
+  const holds = origin
     ? `This folder already holds a clone of ${shownAddress(origin)}, not of ${shownAddress(url)}`
     : `This folder already holds a git repository with no origin, so it is not taken as a clone of ${shownAddress(url)}`;
   return { ok: false, error: `${holds}: ${dest}. Move or delete it, then clone again.` };
 }
 
+/** The permission bits of the empty folder a clone replaces, if there is one. */
+function heldMode(path: string): number | undefined {
+  try { const s = lstatSync(path); return s.isDirectory() ? s.mode & 0o7777 : undefined; } catch { return undefined; }
+}
+
 /** Puts a finished clone in place. Only an empty folder is removed for it. Windows can refuse for a moment
  *  (a virus scanner has a file open), so it is tried a few times. */
 async function moveInto(from: string, dest: string): Promise<CloneResult> {
+  const mode = heldMode(dest);
   for (let attempt = 1; ; attempt++) {
     try {
       if (existsSync(dest)) rmdirSync(dest);
       renameSync(from, dest);
+      if (mode !== undefined) chmodSync(dest, mode);
       return { ok: true, path: dest };
     } catch (e) {
       if (!isFree(dest)) return taken(dest);
@@ -438,7 +490,7 @@ function cloneLockName(dest: string): string {
   return `clone-${createHash("sha256").update(join(parent, basename(dest)).toLowerCase()).digest("hex").slice(0, 16)}`;
 }
 
-async function spawnClone(url: string, dest: string, token: string | null, moved: boolean): Promise<CloneResult> {
+async function spawnClone(url: string, dest: string, auth: CloneAuth | null, moved: boolean, asked = url): Promise<CloneResult> {
   const ssh = !/^https?:\/\//i.test(url);
   // GIT_TERMINAL_PROMPT=0: never hang waiting on a username/password we can't answer (piped, no tty). GCM
   // still resolves cached credentials, so this preserves the agent's working path while adding token auth.
@@ -447,9 +499,14 @@ async function spawnClone(url: string, dest: string, token: string | null, moved
   // git works in a folder of this call, beside `dest`: a clone cut short is never taken for a finished one,
   // and `dest` is not touched until git has succeeded. mkdir, not mkdtemp, keeps the usual folder mode.
   const work = join(dirname(dest), `.${basename(dest)}.clone-${randomBytes(6).toString("hex")}`);
-  try { mkdirSync(work); } catch (e) { return { ok: false, error: `The folder for this clone cannot be made: ${e instanceof Error ? e.message : String(e)}` }; }
   try {
-    const cmd = cloneCommand(url, work, token);
+    mkdirSync(work);
+    // A private folder stays private while git fills its replacement; git needs the owner's rights.
+    const mode = heldMode(dest);
+    if (mode !== undefined) chmodSync(work, mode | 0o700);
+  } catch (e) { return { ok: false, error: `The folder for this clone cannot be made: ${e instanceof Error ? e.message : String(e)}` }; }
+  try {
+    const cmd = cloneCommand(url, work, auth);
     const proc = Bun.spawn([gitExe(), ...cmd.argv], {
       stdout: "pipe", stderr: "pipe",
       env: {
@@ -461,23 +518,25 @@ async function spawnClone(url: string, dest: string, token: string | null, moved
     });
     const code = await proc.exited;
     if (code !== 0) {
-      const stderr = redact((await new Response(proc.stderr).text()).replaceAll(work, dest), token);
+      const stderr = redact((await new Response(proc.stderr).text()).replaceAll(work, dest), auth);
       // P-FLEET.L21: with a token attached git does not follow redirects. A renamed repo on the same host is
       // asked for its final address once and cloned there; a move to another host fails naming that host.
-      if (token && !moved && gitSawRedirect(stderr)) {
+      if (auth && !moved && gitSawRedirect(stderr)) {
         // An address without ".git" that the server sends to its ".git" form: git itself tries that first, with
         // the same header and settings (a private certificate authority included).
         if (!/\.git\/?$/i.test(url)) {
           const dotGit = `${url.replace(/\/+$/, "")}.git`;
-          const again = await spawnClone(dotGit, dest, token, true);
+          const again = await spawnClone(dotGit, dest, auth, true, asked);
           if (again.ok) return again;
         }
-        const f = await followSameOrigin(url, token);
-        if (f.url) return spawnClone(f.url, dest, token, true);
-        if (f.error) return { ok: false, error: redact(f.error, token) };
+        const f = await followSameOrigin(url, auth);
+        if (f.url) return spawnClone(f.url, dest, auth, true, asked);
+        if (f.error) return { ok: false, error: redact(f.error, auth) };
       }
-      return { ok: false, error: cloneErrorHint(stderr, token != null, ssh) };
+      return { ok: false, error: cloneErrorHint(stderr, auth != null, ssh) };
     }
+    // For reuseClone. Without it the folder is still reused by its origin, so a failure here is not one of the clone.
+    await Bun.spawn([gitExe(), "--git-dir", join(work, ".git"), "config", "--local", "lucid.clonedFrom", shownAddress(asked)], { stdout: "ignore", stderr: "ignore", env: process.env }).exited;
     return await moveInto(work, dest);
   } finally {
     // Gone already when it was moved into place.

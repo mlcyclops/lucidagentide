@@ -5,6 +5,7 @@
 //! is decided before ([`lucid_workspace::clone_token::clone_plan`]).
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::Permissions;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -13,11 +14,12 @@ use std::time::Duration;
 use lucid_base::common_lock::group_lock;
 use lucid_workspace::agent_folder::real_path;
 use lucid_workspace::clone_token::{
-    ClonePlan, clone_command, clone_error_hint, git_saw_redirect, redact, repo_name_from_url,
-    same_repository, shown_address,
+    ClonePlan, Login, clone_command, clone_error_hint, git_saw_redirect, leftovers_note, redact,
+    repo_name_from_url, same_repository, shown_address,
 };
 use sha2::{Digest as _, Sha256};
 
+use crate::log::log;
 use crate::usage::git_exe;
 
 /// How long a clone into a folder waits for another one into it (`CLONE_WAIT_MS`).
@@ -38,9 +40,11 @@ struct Git<'a> {
     program: String,
     env: &'a HashMap<String, String>,
     base: BTreeMap<String, String>,
-    token: Option<&'a str>,
+    login: Option<&'a Login>,
     folder: &'a Path,
     dest: &'a str,
+    /// The address asked for, as the clone's own config records it.
+    asked: &'a str,
 }
 
 /// How one run of git ended.
@@ -81,6 +85,13 @@ impl Git<'_> {
                 "The folder for this clone cannot be made: {e}"
             )));
         }
+        // A private folder stays private while git fills its replacement; git needs the owner's rights.
+        #[cfg(unix)]
+        if let Some(mut held) = held(self.folder) {
+            use std::os::unix::fs::PermissionsExt as _;
+            held.set_mode(held.mode() | 0o700);
+            let _ = std::fs::set_permissions(&work, held);
+        }
         let ran = self.clone_in(url, &work);
         // Gone already when it was moved into place.
         let _ = std::fs::remove_dir_all(&work);
@@ -91,7 +102,7 @@ impl Git<'_> {
         let into = work
             .to_str()
             .ok_or("the folder for clones has no name in UTF-8")?;
-        let (args, added) = clone_command(url, into, self.token, &self.base);
+        let (args, added) = clone_command(url, into, self.login, &self.base);
         let mut git = self.command();
         git.args(args)
             .envs(added)
@@ -104,15 +115,27 @@ impl Git<'_> {
             .output()
             .map_err(|e| format!("git did not start: {e}"))?;
         if ran.status.success() {
+            // For `reuse`. Without it the folder is still reused by its origin, so a failure here is not one of
+            // the clone.
+            let _ = self
+                .command()
+                .arg("--git-dir")
+                .arg(work.join(".git"))
+                .args(["config", "--local", "lucid.clonedFrom"])
+                .arg(shown_address(self.asked))
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
             return Ok(self.move_into(work));
         }
         let said = String::from_utf8_lossy(&ran.stderr).replace(into, self.dest);
-        Ok(Ran::Said(redact(&said, self.token)))
+        Ok(Ran::Said(redact(&said, self.login)))
     }
 
     /// Puts a finished clone in place. Only an empty folder is removed for it. Windows can refuse for a moment (a
     /// virus scanner has a file open), so it is tried a few times.
     fn move_into(&self, work: &Path) -> Ran {
+        let mode = held(self.folder);
         let mut attempt = 1;
         loop {
             let emptied = if self.folder.exists() {
@@ -121,6 +144,9 @@ impl Git<'_> {
                 Ok(())
             };
             let Err(e) = emptied.and_then(|()| std::fs::rename(work, self.folder)) else {
+                if let Some(mode) = mode {
+                    let _ = std::fs::set_permissions(self.folder, mode);
+                }
                 return Ran::Done;
             };
             if !is_free(self.folder) {
@@ -137,19 +163,38 @@ impl Git<'_> {
         }
     }
 
-    /// A repository already in the folder is used again only when its origin is the repository asked for.
+    /// A repository already in the folder is used again only when it is the repository asked for: by its origin (or
+    /// its only remote, which git may name otherwise), or by the address recorded when it was cloned, which still
+    /// matches after git followed a move.
     fn reuse(&self, url: &str) -> Result<Cloned, String> {
         let ran = self
             .command()
             .arg("--git-dir")
             .arg(self.folder.join(".git"))
-            .args(["config", "--local", "--get", "remote.origin.url"])
+            .args(["config", "--local", "--get-regexp"])
+            .arg(r"^(remote\..*\.url|lucid\.clonedfrom)$")
             .stderr(Stdio::null())
             .output()
             .map_err(|e| format!("git did not start: {e}"))?;
-        let origin = String::from_utf8_lossy(&ran.stdout);
-        let origin = Some(origin.trim()).filter(|o| ran.status.success() && !o.is_empty());
-        if origin.is_some_and(|origin| same_repository(origin, url)) {
+        let out = String::from_utf8_lossy(&ran.stdout);
+        let mut set: BTreeMap<&str, &str> = out
+            .lines()
+            .filter(|_| ran.status.success())
+            .filter_map(|line| line.split_once(' '))
+            .map(|(key, value)| (key, value.trim()))
+            .collect();
+        let cloned_from = set.remove("lucid.clonedfrom");
+        let only = (set.len() == 1).then(|| set.values().next()).flatten();
+        let origin = set
+            .get("remote.origin.url")
+            .or(only)
+            .copied()
+            .filter(|o| !o.is_empty());
+        if [origin, cloned_from]
+            .into_iter()
+            .flatten()
+            .any(|had| same_repository(had, url))
+        {
             return Ok(Cloned::Folder(self.dest.to_owned()));
         }
         let asked = shown_address(url);
@@ -167,6 +212,12 @@ impl Git<'_> {
             self.dest
         )))
     }
+}
+
+/// The permissions of the empty folder a clone replaces, if there is one.
+fn held(folder: &Path) -> Option<Permissions> {
+    let found = folder.symlink_metadata().ok()?;
+    found.is_dir().then(|| found.permissions())
 }
 
 fn is_web(url: &str) -> bool {
@@ -227,14 +278,19 @@ pub(super) fn run(
             "Another clone into this folder is still running. Try again when it has finished.";
         return Ok(Cloned::Failed(busy.to_owned()));
     };
-    let token = plan.token.token.as_deref();
+    // Under the lock, so no folder of this name belongs to a clone that is still running.
+    if let Some(note) = leftovers_note(&folder) {
+        log(format_args!("{note}"));
+    }
+    let login = plan.token.login.as_ref();
     let git = Git {
         program: git_exe::find(env).ok_or("git is not installed")?,
         env,
         base: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-        token,
+        login,
         folder: &folder,
         dest,
+        asked: &plan.url,
     };
     if folder.join(".git").exists() {
         return git.reuse(&plan.url);
@@ -255,7 +311,7 @@ pub(super) fn run(
         Ran::Said(said) => said,
     };
     // With a token attached git does not follow redirects.
-    if token.is_some() && git_saw_redirect(&said) {
+    if login.is_some() && git_saw_redirect(&said) {
         // An address without ".git" that the server sends to its ".git" form: git itself tries that first.
         let lower = plan.url.to_ascii_lowercase();
         let end = lower.strip_suffix('/').unwrap_or(&lower);
@@ -269,7 +325,7 @@ pub(super) fn run(
     }
     Ok(noted(clone_error_hint(
         &said,
-        token.is_some(),
+        login.is_some(),
         !is_web(&plan.url),
     )))
 }

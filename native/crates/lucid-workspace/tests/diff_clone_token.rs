@@ -60,12 +60,11 @@ fn diff_clone_token_which_token_the_environment_gives() {
 #[test]
 fn diff_clone_token_clone_command() {
     replay(FIXTURE, "commands", 300, |i| {
-        let (argv, env) = clone_command(
-            text(&i["url"]),
-            "/dst",
-            i["token"].as_str(),
-            &map(&i["base"]),
-        );
+        let login = i["token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(Login::token);
+        let (argv, env) = clone_command(text(&i["url"]), "/dst", login.as_ref(), &map(&i["base"]));
         json!({ "argv": argv, "env": env })
     });
 }

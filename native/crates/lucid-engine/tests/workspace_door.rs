@@ -862,7 +862,8 @@ async fn two_clones_into_one_folder_both_find_it_whole() {
 }
 
 /// A git that, on a clone, logs its environment and does what the file `wrap` beside it says: `cut` (killed in the
-/// middle), `intrude` (the user writes into the folder meanwhile) or `deny` (it names the address it was given).
+/// middle), `intrude` (the user writes into the folder meanwhile), `deny` (it names the address it was given) or
+/// `checkout` (it cannot check out).
 const WRAPPER: &str = r#"#!/bin/sh
 if [ "$1" = clone ]; then
   env >> "$BIN/env.log"
@@ -870,10 +871,15 @@ if [ "$1" = clone ]; then
     cut) mkdir -p "$3/.git"; : > "$3/.git/HEAD"; kill -9 $$ ;;
     intrude) mkdir -p "$(dirname "$3")/tools"; echo mine > "$(dirname "$3")/tools/mine.txt" ;;
     deny) echo "fatal: could not read Password for '$2'" >&2; exit 128 ;;
+    checkout) printf "warning: Clone succeeded, but checkout failed.\nYou can inspect what was checked out with 'git status'\nand retry with 'git restore --source=HEAD :/'\n" >&2; exit 128 ;;
   esac
 fi
 exec "$REAL_GIT" "$@"
 "#;
+
+fn text_of(file: &Path) -> String {
+    std::fs::read_to_string(file).expect("read")
+}
 
 #[tokio::test]
 #[expect(
@@ -977,22 +983,78 @@ async fn a_clone_keeps_what_it_did_not_make_and_takes_no_login_from_an_address()
         "{error}"
     );
     assert!(!error.contains("made-up"), "{error}");
+
+    // Another port is another server.
+    let port = "https://git.invalid:8443/alice/tools.git";
+    let (ok, error, _) = clone("", port).await;
+    assert!(!ok && error.contains(&format!("not of {port}")), "{error}");
+
+    // The address asked for is recorded: it finds the clone after origin records a followed move.
     for dest in &dests {
-        git(dest, &["remote", "remove", "origin"]);
+        let config = text_of(&dest.join(".git").join("config"));
+        assert!(
+            config.contains(&format!("clonedFrom = {alice}\n")),
+            "{config}"
+        );
+        git(
+            dest,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://git.invalid/bob/tools.git",
+            ],
+        );
+    }
+    assert!(clone("", alice).await.0);
+    // A folder with no origin is judged by its only remote.
+    for dest in &dests {
+        git(dest, &["config", "--unset", "lucid.clonedFrom"]);
+        git(dest, &["remote", "set-url", "origin", alice]);
+        git(dest, &["remote", "rename", "origin", "up.stream"]);
+    }
+    assert!(clone("", alice).await.0);
+    for dest in &dests {
+        git(dest, &["remote", "add", "second", alice]);
     }
     let (ok, error, _) = clone("", alice).await;
     assert!(!ok && error.contains("no origin"), "{error}");
 
-    // A login in the address: a token is sent as one, a plain user name is dropped, neither is kept.
+    // A killed clone's folder is left for the user.
+    let leftovers = dests
+        .each_ref()
+        .map(|dest| dest.with_file_name(".tools.clone-0123456789ab"));
+    clear();
+    for left in &leftovers {
+        std::fs::create_dir_all(left).expect("made");
+    }
+    // The new folder gets the mode of the empty one it replaces.
+    for dest in &dests {
+        std::fs::create_dir_all(dest).expect("made");
+        std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o700)).expect("private");
+    }
+    assert!(clone("", alice).await.0);
+    for dest in &dests {
+        let mode = dest.metadata().expect("there").permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    assert!(leftovers.iter().all(|left| left.exists()));
+
+    // A failed checkout does not point at a folder that is gone.
+    clear();
+    let (ok, error, _) = clone("checkout", alice).await;
+    assert!(!ok && error.contains("checkout failed"), "{error}");
+    assert!(
+        !error.contains("git restore") && !error.contains("git status"),
+        "{error}"
+    );
+
+    // A login in the address is sent as given, a plain user name alone is dropped, neither is kept.
     for (login, sent) in [
-        (
-            "me:made-up-pass",
-            Some("eC1hY2Nlc3MtdG9rZW46bWFkZS11cC1wYXNz"),
-        ),
-        (
-            "ghp_madeup1234",
-            Some("eC1hY2Nlc3MtdG9rZW46Z2hwX21hZGV1cDEyMzQ="),
-        ),
+        // "me:made-up-pass", "deploy-1:made@up" and "ghp_madeup1234:"
+        ("me:made-up-pass", Some("bWU6bWFkZS11cC1wYXNz")),
+        ("deploy-1:made%40up", Some("ZGVwbG95LTE6bWFkZUB1cA==")),
+        ("ghp_madeup1234", Some("Z2hwX21hZGV1cDEyMzQ6")),
         ("org-name", None),
     ] {
         clear();
@@ -1004,8 +1066,9 @@ async fn a_clone_keeps_what_it_did_not_make_and_takes_no_login_from_an_address()
             None => assert!(!ran.contains("Authorization"), "{login}"),
         }
         for dest in &dests {
-            let config = std::fs::read_to_string(dest.join(".git").join("config")).expect("read");
+            let config = text_of(&dest.join(".git").join("config"));
             assert!(config.contains(&format!("url = {alice}\n")), "{config}");
+            assert!(!config.contains("made"), "{config}");
         }
     }
     clear();

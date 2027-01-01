@@ -6,7 +6,7 @@
 // other host never sees the token. The general token goes only to the public hosts by their exact name.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cloneCommand, cloneWithToken, followSameOrigin, generalTokenHost, hostTokenForUrl, typedCloneToken } from "./workspace.ts";
@@ -121,6 +121,17 @@ describe("a clone with a token on a server that redirects", () => {
     expect(r.error).toBeUndefined();
     expect(r.ok).toBe(true);
     expect(existsSync(join(r.path!, ".git"))).toBe(true);
+    // The address asked for is recorded, so asking for it again finds this clone.
+    expect(readFileSync(join(r.path!, ".git", "config"), "utf8")).toContain(`clonedFrom = https://127.0.0.1:${first!.port}/old.git\n`);
+    expect(await cloneWithToken(`https://127.0.0.1:${first!.port}/old.git`, "tok1", join(root, "a"))).toEqual(r);
+  }, 30_000);
+
+  test.skipIf(!tools)("a login from the address is sent as given, on the move too", async () => {
+    const from = seen.length;
+    const r = await cloneWithToken(`https://deploy-1:made-up@127.0.0.1:${first!.port}/old.git`, undefined, join(root, "f"));
+    expect(r.error).toBeUndefined();
+    const sent = new Set(seen.slice(from).map((s) => s.auth));
+    expect([...sent]).toEqual([`Basic ${Buffer.from("deploy-1:made-up").toString("base64")}`]);
   }, 30_000);
 
   test.skipIf(!tools)("an address without .git is tried again by git with .git, before any other request", async () => {
