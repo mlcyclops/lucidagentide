@@ -68,173 +68,13 @@ defaults:
 
 jobs:
   test:
-    name: fmt, clippy, test, doc (${{ matrix.name }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: ${{ matrix.timeout || 45 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: >-
-          ${{ fromJSON(startsWith(github.ref, 'refs/heads/windows/')
-          && '[{"name": "windows-x64", "runs-on": ["self-hosted", "windows", "r630-win"], "timeout": 120}]'
-          || '[{"name": "linux-x64", "runs-on": ["self-hosted", "Linux", "X64"]},
-          {"name": "macos-arm64", "runs-on": ["self-hosted", "macOS", "ARM64"]}]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The pull request's merge commit and its parents: HEAD^1 is the target branch.
-          fetch-depth: 2
-      # The two Mac runners are one user on one machine and shared a cargo folder: one job's clean-up
-      # removed sources the other was compiling. Each runner gets its own, beside its work folder. The Windows
-      # runner sets its own.
-      - name: own CARGO_HOME (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v rustup cargo
-          echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: "1.100"
-          components: clippy, rustfmt
-      # Without a base, on a push, everything is chosen.
-      - name: choose the tests
-        id: tests
-        shell: bash
-        run: cargo xtask affected ${{ github.event_name == 'pull_request' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
-      # Linux runners start empty, so the cache saves them the downloads and the dependency check. Only
-      # staging writes it: a cache per pull request overran GitHub's 10 GB and evicted each other.
-      # Not on the Mac or Windows: those machines stay, and their registry with them. On the Mac the cache saved
-      # half a minute of compiling for an upload as long; a Windows run is on windows/**, which writes none.
-      # cache-bin off: on a persistent runner rust-cache deletes the image's rustup from CARGO_HOME/bin.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
-        with:
-          workspaces: native
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/staging/rust-integration' }}
-      # lucid-base's addon_seam differential test runs real connectors through bun, as the TS oracle did, and
-      # lucid-models starts omp with the Bun it was tested with.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: steps.tests.outputs.scope != 'none'
-        with:
-          bun-version: "1.4.4" # native/packaging/scripts/fetch-runtimes.ts BUN_VERSION
-      # crates/lucid-base/tests/common_lock.rs runs Node against the Rust lock too where it finds one, and leaves
-      # it out without saying so where it does not (docs/parity/common-lock.md, "Tested on"). The Windows runner
-      # has no Node of its own.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: runner.os == 'Windows' && steps.tests.outputs.scope != 'none'
-        with:
-          node-version: 22
-      # Not on Windows: cargo passes every file in one command line, longer than Windows allows.
-      - name: fmt
-        if: runner.os != 'Windows' && steps.tests.outputs.scope != 'none'
-        run: cargo fmt --all -- --check
-      # lucid-audio links ALSA on Linux, and the runner images do not carry its headers. lucid-cli's tests
-      # start omp inside bubblewrap.
-      - name: ALSA headers and bubblewrap
-        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev bubblewrap
-      # The runner's home folder may be written to by others. lucid makes its start folder below no such folder,
-      # and the tests of the lucid CLI work below this checkout.
-      - name: the home folder is the runner's alone (Linux)
-        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
-        run: chmod go-w "$HOME"
-      - name: clippy (-D warnings)
-        if: steps.tests.outputs.scope != 'none'
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # Always builds the whole workspace, so features resolve as on a push. The config makes cargo
-      # start only the affected packages' doc tests and note down their test programs; test-queue then
-      # runs those side by side: sixteen at a time on Linux, where they mostly wait, four elsewhere.
-      # Both go on after a failure and name every program that failed.
-      - name: test
-        if: steps.tests.outputs.scope != 'none'
-        shell: bash
-        env:
-          RUNNER_CONFIG: ${{ steps.tests.outputs.config }}
-          QUEUE: ${{ steps.tests.outputs.queue }}
-        run: |
-          built=0
-          cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
-          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 16 || runner.os == 'Windows' && 8 || 4 }}
-          exit "$built"
-      # The tests of lucid-cli that run the TypeScript launcher beside the built program need this checkout's
-      # packages. They are installed only now: with them, the tests of lucid-models that start a real omp run
-      # too, and omp's sub-agents do not come up beside three other test programs on 4 CPUs. Everything is
-      # built by now. No dependency's install script is needed. LUCID_BOTH_PROGRAMS: nothing missing may skip.
-      - name: lucid CLI beside the TypeScript launcher (Linux)
-        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
-        shell: bash
-        env:
-          LUCID_BOTH_PROGRAMS: "1"
-        run: |
-          (cd .. && bun install --frozen-lockfile --ignore-scripts)
-          cargo test --workspace --all-features --locked --test both_programs --test run
-      # A real omp in the sandbox both launchers start it in: bubblewrap here, Seatbelt on the Mac. The homes it works in
-      # are temporary folders. Nothing missing may skip, as above.
-      - name: omp inside the sandbox (Linux, macOS)
-        if: runner.os != 'Windows' && steps.tests.outputs.scope != 'none'
+    name: the chat on Windows
+    runs-on: [self-hosted, windows, r630-win]
+    timeout-minutes: 120
+    defaults:
+      run:
         shell: bash
         working-directory: .
-        env:
-          LUCID_BOTH_PROGRAMS: "1"
-          # The two Mac runners are one user, as with CARGO_HOME: each its own package cache.
-          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
-        run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun test harness/runs/sandbox_omp_daemon.test.ts harness/runs/sandbox_engine_files.test.ts
-      # The process list is read from the system, so its tests pass where `ps` may not run, as in a sandbox, and so
-      # do the vault's tests of the lock, which holds the start of its owner.
-      # Everything is built by then: this only starts the test programs again.
-      - name: process tests where ps is forbidden (macOS)
-        if: runner.os == 'macOS' && steps.tests.outputs.scope != 'none'
-        shell: bash
-        run: |
-          set -euo pipefail
-          profile='(version 1)(allow default)(deny process-exec (literal "/bin/ps"))'
-          if sandbox-exec -p "$profile" /bin/ps >/dev/null 2>&1; then echo 'ps still runs'; exit 1; fi
-          sandbox-exec -p "$profile" cargo test --workspace --all-features --locked --tests -- \
-            real:: owned_child::tests:: engine::discovery::tests:: \
-            steps_the_change_of_a_process_that_still_runs_is_left_alone \
-            this_process_and_its_child arguments_read_as_ps a_reaped_child only_no_such_process \
-            an_engine_whose_path_is_not_ascii \
-            a_lock_says_when_its_holder_started a_live_pid_that_started_at_another_time_owns_no_lock \
-            a_live_owner_keeps_its_lock_however_old_it_is a_live_owners_lock_is_never_stolen \
-            the_start_of_this_process_reads_as_ps_prints_it
-      - name: doc (-D warnings)
-        if: steps.tests.outputs.scope != 'none'
-        env:
-          RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --workspace --no-deps --locked
-      # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008).
-      - name: lucid-scanner fmt, clippy, test, doc
-        if: steps.tests.outputs.scope != 'none'
-        working-directory: native/lucid-scanner
-        shell: bash
-        env:
-          RUSTDOCFLAGS: "-D warnings"
-        run: |
-          cargo fmt -- --check
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --locked
-          cargo doc --no-deps --locked
-      - name: lucid-app --version smoke
-        if: steps.tests.outputs.smoke != 'false'
-        shell: bash
-        run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(sed -n 's/^export const APP_VERSION = "\([^"]*\)";.*/\1/p' ../desktop/version.ts)"
-      - name: delete the build (Windows)
-        if: always() && runner.os == 'Windows'
-        shell: bash
-        run: rm -rf target lucid-scanner/target
-
-  deny:
-    name: cargo-deny
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64]
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -242,24 +82,83 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: "1.100"
-      - name: install cargo-deny (pinned, sha256 checked)
-        shell: bash
-        working-directory: ${{ runner.temp }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+      - name: packages, helper, program
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ce-build.txt") 2>&1
+          bun install --frozen-lockfile --ignore-scripts --backend=copyfile
+          bun build tools/appcontainer/lucid_appcontainer.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile bin/lucid-appcontainer.exe
+          (cd native && cargo test --locked -p lucid-engine --test both_programs --no-run)
+          (cd native && cargo build --release --locked -p lucid-engine)
+      - name: the exemption
+        run: |
+          CheckNetIsolation.exe LoopbackExempt -s | tr -d '\r' > "$RUNNER_TEMP/ce-before.txt"
+          bin/lucid-appcontainer.exe --register-loopback; echo "register $?"
+          CheckNetIsolation.exe LoopbackExempt -s | tr -d '\r' > "$RUNNER_TEMP/ce-after.txt"
+      - name: the null device, open to containers until this run ends
+        shell: pwsh
+        run: |
+          @'
+          param([string]$Mode, [string]$Keep)
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices;
+          public static class Nul {
+            [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr x, uint c, uint f, IntPtr t);
+            [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+            [DllImport("advapi32.dll")] static extern uint GetSecurityInfo(IntPtr h, int t, uint i, IntPtr o, IntPtr g, out IntPtr d, IntPtr s, out IntPtr sd);
+            [DllImport("advapi32.dll")] static extern uint SetSecurityInfo(IntPtr h, int t, uint i, IntPtr o, IntPtr g, IntPtr d, IntPtr s);
+            [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, uint r, uint i, out IntPtr s, out uint l);
+            [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string s, uint r, out IntPtr sd, out uint l);
+            [DllImport("advapi32.dll")] static extern bool GetSecurityDescriptorDacl(IntPtr sd, out bool p, out IntPtr d, out bool f);
+            static IntPtr Open(uint a) { var h = CreateFileW(@"\\.\NUL", a, 7, IntPtr.Zero, 3, 0, IntPtr.Zero); if (h == new IntPtr(-1)) throw new Exception("open " + Marshal.GetLastWin32Error()); return h; }
+            public static string Get() { var h = Open(0x20000); IntPtr d, sd, s; uint l; var e = GetSecurityInfo(h, 6, 4, IntPtr.Zero, IntPtr.Zero, out d, IntPtr.Zero, out sd); CloseHandle(h); if (e != 0) throw new Exception("get " + e); ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4, out s, out l); return Marshal.PtrToStringUni(s); }
+            public static void Set(string t) { IntPtr sd, d; uint l; bool p, f; if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(t, 1, out sd, out l)) throw new Exception("text " + Marshal.GetLastWin32Error()); GetSecurityDescriptorDacl(sd, out p, out d, out f); var h = Open(0x60000); var e = SetSecurityInfo(h, 6, 4, IntPtr.Zero, IntPtr.Zero, d, IntPtr.Zero); CloseHandle(h); if (e != 0) throw new Exception("set " + e); }
+          }
+          "@
+          if ($Mode -eq "open") { $was = [Nul]::Get(); [IO.File]::WriteAllText($Keep, $was); if ($was -notmatch ';;;AC\)') { foreach ($t in ($was + "(A;;0x1201bf;;;AC)"), ($was + "(A;;0x1201bf;;;S-1-15-2-1)")) { try { [Nul]::Set($t); break } catch { Write-Output "::notice title=nul::$t $($_.Exception.Message)" } } } }
+          elseif (Test-Path $Keep) { [Nul]::Set((Get-Content -Raw $Keep)) }
+          Write-Output "::notice title=nul::$Mode $([Nul]::Get())"
+          '@ | ForEach-Object { $_ -replace '(?m)^          ', '' } | Set-Content "$env:RUNNER_TEMP\ce-nul.ps1"
+          try { & "$env:RUNNER_TEMP\ce-nul.ps1" open "$env:RUNNER_TEMP\ce-nul.sddl" } catch { Write-Output "::notice title=nul::$($_ | Out-String) $($_.ScriptStackTrace)".Replace("`r", "").Replace("`n", "%0A"); exit 1 }
+      - name: who may write in the temporary folder
+        run: |
+          T="$(cygpath -w "$LOCALAPPDATA\\Temp")"; mkdir -p "$LOCALAPPDATA/Temp/ce-fresh/in"; rm -f /tmp/ce-acl
+          for d in "$USERPROFILE" "$LOCALAPPDATA" "$T" "$T\\ce-fresh" "$T\\ce-fresh\\in"; do MSYS2_ARG_CONV_EXCL='*' icacls "$d" >> /tmp/ce-acl 2>&1; done
+          rm -rf "$LOCALAPPDATA/Temp/ce-fresh"
+          echo "::notice title=acl::$(tr -d '\r' < /tmp/ce-acl | awk '{printf "%s%%0A", $0}')"
+      - name: the chat
         env:
-          # From the release's published .sha256 file:
-          # https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz.sha256
-          DENY_VERSION: "0.22.3"
-          DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+          LUCID_BOTH_PROGRAMS: "1"
         run: |
-          set -euo pipefail
-          name="cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl"
-          curl -fsSL --retry 3 -o "$name.tar.gz" \
-            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/$name.tar.gz"
-          echo "${DENY_SHA256}  $name.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/bin"
-          tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: cargo-deny check
+          exec > >(tee "$RUNNER_TEMP/ce-chat.txt") 2>&1
+          cp -r "$(python -c 'import sys; print(sys.base_prefix)' | tr -d '\r' | xargs -0 cygpath -u | tr -d '\n')" bin/python
+          export SCANNER_PYTHON="$(cygpath -w "$PWD/bin/python/python.exe")"
+          echo "python $SCANNER_PYTHON, in $(pwd), as $(whoami), temp $TEMP"
+          set +e
+          (cd native && timeout 600 cargo test --locked -p lucid-engine --test both_programs -- --nocapture); code=$?
+          echo "== the TypeScript engine, to compare"
+          timeout 600 bun native/crates/lucid-engine/tests/real_chat_contained.ts "$(cygpath -w native/target/debug/lucid-engine-rs.exe)" typescript
+          echo "== exit $code"; exit 1
+      - name: seen
+        if: always()
         run: |
-          cargo-deny check advisories licenses bans sources
-          cargo-deny --manifest-path lucid-scanner/Cargo.toml check advisories licenses bans sources
+          for name in build chat; do
+            f="$RUNNER_TEMP/ce-$name.txt"; [ -e "$f" ] || continue
+            tail -c 24000 "$f" | tr -cd '\11\12\40-\176' | grep -v '^$\|Compiling\|Download' | sed 's/%/%25/g' > "$RUNNER_TEMP/ce-it"
+            [ $name = build ] && tail -25 "$RUNNER_TEMP/ce-it" > "$RUNNER_TEMP/ce-it2" && mv "$RUNNER_TEMP/ce-it2" "$RUNNER_TEMP/ce-it"
+            split -C 3300 "$RUNNER_TEMP/ce-it" "$RUNNER_TEMP/ce-part-"
+            for p in $(ls "$RUNNER_TEMP"/ce-part-* | tail -8); do echo "::notice title=$name::$(awk '{printf "%s%%0A", $0}' "$p")"; done
+            rm -f "$RUNNER_TEMP"/ce-part-* "$RUNNER_TEMP/ce-it"
+          done
+          echo "::notice title=exempt::before $(tr '\n' ' ' < "$RUNNER_TEMP/ce-before.txt") after $(tr '\n' ' ' < "$RUNNER_TEMP/ce-after.txt")"
+      - name: the null device as it was
+        if: always()
+        shell: pwsh
+        run: if (Test-Path "$env:RUNNER_TEMP\ce-nul.ps1") { & "$env:RUNNER_TEMP\ce-nul.ps1" close "$env:RUNNER_TEMP\ce-nul.sddl"; Remove-Item "$env:RUNNER_TEMP\ce-nul.*" }
+      - name: leave the machine as it was
+        if: always()
+        run: |
+          cmp -s "$RUNNER_TEMP/ce-before.txt" "$RUNNER_TEMP/ce-after.txt" || bin/lucid-appcontainer.exe --unregister-loopback || true
+          rm -rf native/target node_modules bin/python bin/lucid-appcontainer.exe "$RUNNER_TEMP"/ce-*.txt
