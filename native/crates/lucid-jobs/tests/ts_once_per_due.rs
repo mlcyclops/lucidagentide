@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -68,6 +69,8 @@ struct Held {
 }
 
 struct Fake {
+    /// Set while the list is another program's.
+    lost: Arc<AtomicBool>,
     folder: String,
     runs: Arc<Mutex<u32>>,
     held: Arc<Mutex<Held>>,
@@ -77,7 +80,7 @@ impl Host for Fake {
     type Hold = ();
 
     fn hold(&self) -> Option<()> {
-        Some(())
+        (!self.lost.load(Ordering::SeqCst)).then_some(())
     }
 
     fn log(&self, line: &str) {
@@ -238,6 +241,80 @@ fn due_job(folder: &str) -> Job {
         .expect("random bytes")
 }
 
+/// The one row of the history, as `(outcome, note, ended)`.
+fn row_of(store: &Store) -> (String, String, bool) {
+    let jobs = store.load();
+    let history = jobs[0].history();
+    assert_eq!(history.len(), 1, "{history:?}");
+    let said = |key: &str| history[0][key].as_str().unwrap_or_default().to_owned();
+    (
+        said("outcome"),
+        said("note"),
+        history[0].get("endedAt").is_some(),
+    )
+}
+
+#[test]
+fn a_run_whose_end_cannot_be_recorded_is_closed_by_whoever_has_the_list_then() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("lucid-cut-off-{}", std::process::id()));
+    let folder = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir.join(".omp")).expect("a test folder");
+    let store = Store::new(dir.join(".omp/lucid-scheduled-jobs.json"));
+    let lost = Arc::new(AtomicBool::new(false));
+    let held = Arc::new(Mutex::new(Held::default()));
+    let scheduler = Scheduler::new(
+        Store::new(store.file().to_path_buf()),
+        Fake {
+            lost: Arc::clone(&lost),
+            folder: folder.clone(),
+            runs: Arc::default(),
+            held: Arc::clone(&held),
+        },
+    );
+    let mut ts = Ts::start(&dir);
+    let going = ("ok".to_owned(), "running".to_owned(), false);
+    let cut = (
+        "error".to_owned(),
+        "the run's end was not recorded: LUCID was restarted or the job changed hands while it ran"
+            .to_owned(),
+        true,
+    );
+
+    // The list becomes TypeScript's while this program runs the job.
+    store.save(&[due_job(&folder)]).expect("the list");
+    let (running, began) = mpsc::channel();
+    let (go, wait) = mpsc::channel();
+    *held.lock().expect("held") = Held {
+        running: Some(running),
+        go: Some(wait),
+    };
+    thread::scope(|s| {
+        s.spawn(|| scheduler.tick());
+        began.recv().expect("the run begins");
+        lost.store(true, Ordering::SeqCst);
+        ts.tick();
+        assert_eq!(row_of(&store), going, "the run is on: its claim is held");
+        go.send(()).expect("the run goes on");
+    });
+    assert_eq!(row_of(&store), going, "not this program's to write");
+    ts.tick();
+    assert_eq!(row_of(&store), cut);
+    assert_eq!(store.load()[0].text("lastOutcome"), "error");
+
+    // The TypeScript engine is ended in the middle of a run, and the list is this program's.
+    lost.store(false, Ordering::SeqCst);
+    store.save(&[due_job(&folder)]).expect("the list");
+    ts.say("hold");
+    ts.say("tick");
+    assert_eq!(ts.hear(), "running");
+    scheduler.tick();
+    assert_eq!(row_of(&store), going, "the run is on: its claim is held");
+    drop(ts);
+    scheduler.tick();
+    assert_eq!(row_of(&store), cut);
+    fs::remove_dir_all(dir).expect("removed");
+}
+
 #[test]
 fn a_due_job_runs_once_across_a_change_of_owner() {
     let dir: PathBuf =
@@ -250,6 +327,7 @@ fn a_due_job_runs_once_across_a_change_of_owner() {
     let scheduler = Scheduler::new(
         Store::new(store.file().to_path_buf()),
         Fake {
+            lost: Arc::default(),
             folder: folder.clone(),
             runs: Arc::clone(&runs),
             held: Arc::clone(&held),

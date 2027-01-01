@@ -23,6 +23,15 @@ use super::store::{Due, FireClaim, HISTORY_MAX, Job, Store, due_verdict, local};
 /// How often the list is looked at.
 pub const JOB_TICK: Duration = Duration::from_secs(30);
 
+/// The note of a run whose end was never recorded, as `desktop/job_scheduler.ts` writes it.
+const CUT_OFF: &str =
+    "the run's end was not recorded: LUCID was restarted or the job changed hands while it ran";
+
+/// A history row of a run that is on, or was when its engine last wrote it.
+fn unended(row: &Value) -> bool {
+    row["note"] == "running" && row.get("endedAt").is_none()
+}
+
 /// What managed policy allows now.
 #[derive(Debug, Clone, Copy)]
 #[expect(clippy::exhaustive_structs, reason = "the caller fills every input")]
@@ -316,10 +325,51 @@ impl<H: Host> Scheduler<H> {
         });
     }
 
+    /// Closes the runs whose end was never recorded: their engine went, or the list changed hands under them. Nobody
+    /// holds the claim of such a run.
+    fn close_cut_off(&self) {
+        for job in self.0.store.load() {
+            let id = job.id();
+            if !job.history().iter().any(unended) || self.busy().firing.contains(id) {
+                continue;
+            }
+            let Some(claim) = self.0.store.claim_fire(id) else {
+                continue;
+            };
+            let now = self.0.host.now();
+            let mut closed = false;
+            self.patch(id, |j| {
+                let mut history = j.history().to_vec();
+                if history.first().is_some_and(unended) {
+                    j.set("lastOutcome", "error");
+                }
+                for row in &mut history {
+                    if unended(row)
+                        && let Value::Object(row) = row
+                    {
+                        row.insert("endedAt".to_owned(), now.into());
+                        row.insert("outcome".to_owned(), "error".into());
+                        row.insert("note".to_owned(), CUT_OFF.into());
+                        closed = true;
+                    }
+                }
+                j.set("history", history);
+            });
+            if closed {
+                self.audit(&job, "error", None, Some(CUT_OFF));
+            }
+            drop(claim);
+        }
+    }
+
     /// One look at the list: every job that is due is fired, one after the other.
     pub fn tick(&self) {
         let host = &self.0.host;
-        if !self.owned() || !host.allowed().enabled {
+        if !self.owned() {
+            return;
+        }
+        self.close_cut_off();
+        if !host.allowed().enabled {
             return;
         }
         if self.0.ticking.swap(true, Ordering::SeqCst) {

@@ -76,6 +76,10 @@ export interface JobSchedulerDeps {
 }
 
 export const JOB_TICK_MS = 30_000;
+/** The note of a run whose end was never recorded (lucid-jobs `scheduler.rs` writes the same). */
+const CUT_OFF = "the run's end was not recorded: LUCID was restarted or the job changed hands while it ran";
+/** A history row of a run that is on, or was when its engine last wrote it. */
+const unended = (h: JobRun): boolean => h.note === "running" && h.endedAt === undefined;
 
 interface InFlight { jobId: string; laneId: string; startedAt: number; fireAt: number; restoreAuto: boolean | null; timer: Timer }
 
@@ -138,7 +142,9 @@ export class JobScheduler {
   }
   /** One tick: fire every job that is due. Overlapping ticks are refused, never queued. */
   async tick(now = this.#now()): Promise<void> {
-    if (this.#ticking || !owns("jobs") || this.deps.enabled?.() === false) return;
+    if (this.#ticking || !owns("jobs")) return;
+    this.#closeCutOff(now);
+    if (this.deps.enabled?.() === false) return;
     this.#ticking = true;
     try {
       const jobs = this.#load();
@@ -170,6 +176,30 @@ export class JobScheduler {
         await this.fire(job, v.fireAt, now);
       }
     } finally { this.#ticking = false; }
+  }
+
+  /** Closes the runs whose end was never recorded: their engine went, or the list changed hands under them. Nobody
+   *  holds the claim of such a run. */
+  #closeCutOff(now: number): void {
+    if (!this.#claim) return;
+    for (const job of this.#load().filter((j) => j.history.some(unended))) {
+      if (this.#firing.has(job.id) || this.#inFlight.has(job.id)) continue;
+      const release = this.#claim(job.id);
+      if (!release) continue;
+      let closed = false;
+      try {
+        this.#patch(job.id, (j) => ({
+          ...j,
+          ...(j.history[0] && unended(j.history[0]) ? { lastOutcome: "error" as const } : {}),
+          history: j.history.map((h) => {
+            if (!unended(h)) return h;
+            closed = true;
+            return { ...h, endedAt: now, outcome: "error" as const, note: CUT_OFF };
+          }),
+        }));
+      } finally { release(); }
+      if (closed) this.deps.audit({ jobId: job.id, name: job.name, outcome: "error", note: CUT_OFF });
+    }
   }
 
   /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). A job already firing is a no-op. */
