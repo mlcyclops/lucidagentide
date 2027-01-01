@@ -340,6 +340,23 @@ impl FleetGroup {
         }
     }
 
+    fn remove(&self, lanes: &LaneManager, id: &str, body: &Value) -> Outcome {
+        let force = if body.get("force") == Some(&Value::Bool(true)) {
+            Force::Yes
+        } else {
+            Force::No
+        };
+        let existed = lanes.lane_running(id).is_some();
+        match lanes.remove(id, force) {
+            // A controller's lane that was dismissed is over for its controller too.
+            Ok(()) => match existed.then(|| self.dismissed(id)) {
+                Some(Err(why)) => Outcome::failed(&why),
+                _ => done(true),
+            },
+            Err(why) => refused(why),
+        }
+    }
+
     fn post(&self, path: &str, body: &Value) -> Result<Outcome, Outcome> {
         let lanes = self.lanes();
         let id = lane_id(body);
@@ -384,17 +401,7 @@ impl FleetGroup {
             "auto" => self.auto(&lanes, body),
             "cancel" => done(lanes.cancel(&id)),
             "stop" => done(lanes.stop(&id)),
-            "remove" => {
-                let force = if body.get("force") == Some(&Value::Bool(true)) {
-                    Force::Yes
-                } else {
-                    Force::No
-                };
-                match lanes.remove(&id, force) {
-                    Ok(()) => done(true),
-                    Err(why) => refused(why),
-                }
-            }
+            "remove" => self.remove(&lanes, &id, body),
             "model" => match lanes.set_model(&id, &js_string(body.get("model"))) {
                 Ok(model) => Outcome::data(&json!({ "ok": true, "model": model })),
                 Err(why) => refused(why),

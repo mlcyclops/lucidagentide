@@ -48,6 +48,7 @@ use lucid_engine::chat::launch::{self, Launcher};
 use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
+use lucid_engine::controller::ControllerGroup;
 use lucid_engine::creator_reads::CreatorReads;
 use lucid_engine::design_doc::DesignDoc;
 use lucid_engine::editor::Editor;
@@ -383,6 +384,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let kept = Arc::clone(&fleet);
             switch.on_leave("fleet", move || kept.shut_down());
             let goal = FleetGoalGroup::new(Arc::clone(&fleet), &group.home);
+            let mut env = group.env.clone();
+            env.extend(told.credentials.clone());
+            let controller =
+                ControllerGroup::new(Arc::clone(&fleet), &group.home, &command.folder, env);
+            let dismissing = Arc::clone(&controller);
+            fleet.on_dismiss(move |lane| dismissing.forget(lane));
+            let left = Arc::clone(&controller);
+            switch.on_leave("controller", move || left.release());
+            controller.start(served.clone());
             let jobs_config = jobs_config(&group, &command, &told);
             let jobs = JobsGroup::new(
                 jobs_config,
@@ -402,6 +412,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 .with_calls_back(&internal, Arc::clone(&told_to_end))
                 .with_jobs_back(Arc::clone(&jobs));
             locals.push(jobs);
+            locals.push(controller);
             locals.push(Arc::new(goal));
             locals.push(fleet);
             locals.push(workspaces);

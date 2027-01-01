@@ -3423,7 +3423,7 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   securityEvent: emitSecurityEvent,
   goalBlocked: (b) => backend.goalBlocked(b),
   pdfText: pdfTextReply,
-  complete: (system, user, signal) => backend.complete(system, user, { signal }),
+  complete: (system, user, signal, model) => backend.complete(system, user, { signal, ...(model ? { model } : {}) }),
   commandEvent: emitCommandEvent,
   discoverSkills: discoverRaw,
   skillNames: skillNamesInUse,

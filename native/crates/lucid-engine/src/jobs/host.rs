@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jiff::tz::TimeZone;
-use lucid_base::processes::pid_alive;
 use lucid_features::lanes::manager::Sink;
 use lucid_features::lanes::view::{LaneEvent, LaneStatus};
 use lucid_jobs::scheduled::arm::ArmKey;
@@ -265,19 +264,7 @@ impl Host for EngineHost {
     }
 
     fn held_elsewhere(&self, lane_id: &str) -> bool {
-        let root = self.env.get("LUCID_DATA_ROOT").filter(|r| !r.is_empty());
-        let (Some(root), None) = (root, self.fleet.lanes().holders()) else {
-            return false;
-        };
-        let record = Path::new(root).join(format!("lane-holders/{lane_id}.lane.json"));
-        let Some(record) = fs::read_to_string(record)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        else {
-            return false;
-        };
-        let alive = |key: &str| record[key].as_i64().is_some_and(pid_alive);
-        alive("pid") || (!cfg!(windows) && alive("childPid"))
+        self.fleet.held_elsewhere(lane_id)
     }
 
     fn session_elsewhere(&self, session_id: &str) -> bool {

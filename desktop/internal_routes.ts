@@ -133,7 +133,7 @@ export interface InternalCalls {
   pdfText(data: Uint8Array): Promise<PdfTextReply>;
   /** One completion of the model, under the same pin, lockdown and fallbacks as this engine's own. "" on any failure.
    *  `signal` aborts it: the caller closed the connection. */
-  complete(system: string, user: string, signal: AbortSignal): Promise<string>;
+  complete(system: string, user: string, signal: AbortSignal, model?: string): Promise<string>;
 }
 export interface InternalLive { appVersion: string; sessionId: string | null; busy: boolean; driven: string | null; lanes: { id: string; name: string; sessionId: string | null; status: string }[] }
 
@@ -289,7 +289,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
     case SECURITY_EVENT: run = (body) => { const stopped = body.type === "loop_block" ? goalBlockOf(body) : null; if (stopped) { calls.goalBlocked(stopped); return done(); } const e = reachoutOf(body) ?? commitOf(body) ?? launchOf(body) ?? jobOf(body) ?? attachBlockOf(body, calls.currentSession().sessionId); if (!e) return bad("not a security event"); calls.securityEvent(e); return done(); }; break;
     case PDF_TEXT: run = async ({ data }) => (typeof data === "string" ? done(await calls.pdfText(Buffer.from(data, "base64"))) : bad("no data")); break;
-    case MODEL_COMPLETE: run = async ({ system, user }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal) }) : bad("no prompt")); break;
+    case MODEL_COMPLETE: run = async ({ system, user, model }) => (typeof system === "string" && typeof user === "string" ? done({ text: await calls.complete(system, user, req.signal, typeof model === "string" ? model : undefined) }) : bad("no prompt")); break;
     case COMMAND_EVENT: run = (body) => commandEvent(calls, body); break;
     case SKILLS_DISCOVER: run = (body) => discover(calls, body); break;
     case AGENT_PREPARE: run = (body) => prepare(calls, body); break;

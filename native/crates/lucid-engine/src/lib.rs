@@ -39,6 +39,7 @@ pub mod bundled;
 pub mod chat;
 pub mod codegraph;
 pub mod compare;
+pub mod controller;
 pub mod creator_reads;
 pub mod design_doc;
 pub mod editor;

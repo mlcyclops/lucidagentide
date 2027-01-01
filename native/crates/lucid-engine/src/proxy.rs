@@ -1021,11 +1021,16 @@ impl FrontDoor {
         if group.engine_token(&asked) {
             return self.pass_on(request, &path, label, talk);
         }
-        if !token_valid(ui_token(request.headers()), &self.ui_token) {
-            return Err(Refusal::Unauthorized);
-        }
+        // A token that is not the UI's goes on only to a route whose group says it checks it.
+        let token = ui_token(request.headers());
+        let other = if token_valid(token, &self.ui_token) {
+            None
+        } else {
+            let token = token.filter(|_| group.opens_to_others(&asked));
+            Some(token.ok_or(Refusal::Unauthorized)?.to_owned())
+        };
         if group.takes(&asked) {
-            self.start_local(group, request, path, label)
+            self.start_local(group, request, path, label, other)
                 .map(Started::Own)
         } else {
             self.pass_on(request, &path, label, talk)
@@ -1038,6 +1043,7 @@ impl FrontDoor {
         request: Request<Incoming>,
         path: String,
         label: &Arc<str>,
+        other: Option<String>,
     ) -> Result<Own, Refusal> {
         if group.needs_workspace()
             && let EngineState::Down(reason) = &*self.engine.borrow()
@@ -1105,7 +1111,7 @@ impl FrontDoor {
                 let asked = local::Asked::new(method.as_str(), &path, query.as_deref());
                 match group.lines(&asked, &body) {
                     Some(lines) => Err(lines),
-                    None => Ok(group.answer(&asked, &body)),
+                    None => Ok(group.answer_for(&asked, &body, other.as_deref())),
                 }
             })
             .await
@@ -1698,6 +1704,9 @@ async fn outcome_reply(
         }
         // `Response.json` of the engine.
         Outcome::Status(status, body) => Ok(reply(status, "application/json;charset=utf-8", body)),
+        Outcome::Text(status, body) => {
+            Ok(reply(status, "text/plain;charset=utf-8", body.to_owned()))
+        }
         Outcome::Pass => ask_engine(delivery, parts, sent).await,
     }
 }

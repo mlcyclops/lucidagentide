@@ -122,6 +122,8 @@ pub enum Outcome {
     Status(StatusCode, String),
     /// What its `json(value, status)` sends: never stored, with this status.
     Unstored(StatusCode, Bytes),
+    /// What its `new Response(text, { status })` sends.
+    Text(StatusCode, &'static str),
     /// The TypeScript engine answers: the request goes on with the body it came with. Only for a lent route.
     Pass,
 }
@@ -175,6 +177,12 @@ pub trait Local: Send + Sync + fmt::Debug {
         false
     }
 
+    /// Whether this route is also opened by a token that is not the UI's, which the group checks itself
+    /// ([`answer_for`](Self::answer_for)).
+    fn opens_to_others(&self, _asked: &Asked<'_>) -> bool {
+        false
+    }
+
     /// The group whose state this one writes although it has no files of its own: that group's guard is held over each
     /// request, so that no change of its owner is made in the middle of one.
     fn writes(&self) -> Option<&'static str> {
@@ -205,6 +213,15 @@ pub trait Local: Send + Sync + fmt::Debug {
 
     /// The answer. Blocks.
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome;
+
+    /// The answer to a request that came with `other`, a token that is not the UI's, on a route that
+    /// [`opens_to_others`](Self::opens_to_others). Blocks.
+    fn answer_for(&self, asked: &Asked<'_>, body: &[u8], other: Option<&str>) -> Outcome {
+        match other {
+            None => self.answer(asked, body),
+            Some(_) => Outcome::Text(StatusCode::FORBIDDEN, "forbidden"),
+        }
+    }
 }
 
 /// The body as `await req.json()` gives it, or the answer to one that is no JSON.

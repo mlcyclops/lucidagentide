@@ -691,12 +691,31 @@ impl InternalCalls {
     /// # Errors
     /// See [`CallError`].
     pub async fn complete(&self, system: &str, user: &str) -> Result<String, CallError> {
+        self.complete_as(None, system, user).await
+    }
+
+    /// [`complete`](Self::complete) by `model`, or by the engine's own choice.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn complete_as(
+        &self,
+        model: Option<&str>,
+        system: &str,
+        user: &str,
+    ) -> Result<String, CallError> {
         #[derive(Serialize)]
         struct Prompt<'a> {
             system: &'a str,
             user: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            model: Option<&'a str>,
         }
-        let prompt = Prompt { system, user };
+        let prompt = Prompt {
+            system,
+            user,
+            model,
+        };
         let answer = self.ask("/internal/complete", &prompt, None, COMPLETE_MAX);
         let completion: Option<Completion> = taken(answer.await?)?;
         Ok(completion.ok_or_else(no_data)?.text)

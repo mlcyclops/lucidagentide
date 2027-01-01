@@ -11,13 +11,19 @@ use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use lucid_features::controller::audit::Audit;
+use lucid_features::controller::pairings::Pairings;
 use lucid_features::lanes::manager::{LaneHost, LaneRef};
+use lucid_features::lanes::remote_policy::{
+    OFF_TASK_SYSTEM, OffTask, off_task_prompt, parse_off_task,
+};
 use lucid_features::lanes::view::LaneSessionRecord;
 use lucid_models::omp_start::Ready;
 use lucid_policy::egress_policy::EgressChoice;
 use lucid_policy::exec_policy::ExecStore;
-use lucid_policy::managed_config::managed_fleet_max_lanes;
+use lucid_policy::managed_config::{RiskTier, managed_fleet_max_lanes};
 use lucid_policy::network_whitelist::WhitelistContext;
 use lucid_session::agent_turn::{Decision, Judge, Network, Policy, Rules, Site};
 use lucid_workspace::fleet_resources::{PressureSample, pressure_of};
@@ -29,6 +35,9 @@ use super::approve;
 use super::launch::Launcher;
 use crate::log::log;
 
+/// How long a model has to say whether an action belongs to the lane's task.
+const OFF_TASK_WAIT: Duration = Duration::from_secs(30);
+
 /// The lanes of one engine.
 #[derive(Debug, Clone)]
 pub struct Lanes {
@@ -37,6 +46,8 @@ pub struct Lanes {
     repos: Arc<RepoTracker>,
     /// The last reading of the machine.
     pressure: Arc<Mutex<Option<PressureSample>>>,
+    /// Where a remote lane's verdicts are written, under which pairing. None: no remote lane is let do anything.
+    controller: Option<(Audit, Pairings)>,
 }
 
 impl Lanes {
@@ -49,7 +60,15 @@ impl Lanes {
             launcher,
             repos,
             pressure: Arc::default(),
+            controller: None,
         }
+    }
+
+    /// With the controller's event log and pairings, without which a remote lane is let do nothing.
+    #[must_use]
+    pub fn with_controller(mut self, audit: Audit, pairings: Pairings) -> Self {
+        self.controller = Some((audit, pairings));
+        self
     }
 }
 
@@ -70,6 +89,35 @@ impl LaneHost for Lanes {
 
     fn master_model(&self) -> String {
         self.launcher.last_model()
+    }
+
+    fn remote_verdict(
+        &self,
+        lane_id: &str,
+        ruling: &str,
+        tier: RiskTier,
+        reason: &str,
+    ) -> Result<(), String> {
+        let Some((audit, pairings)) = &self.controller else {
+            return Err("no controller is connected to these lanes".to_owned());
+        };
+        audit.tier_verdict(pairings, lane_id, ruling, tier.as_str(), reason)
+    }
+
+    /// An answer that does not come is not a yes: the call then waits for a decision.
+    fn off_task(&self, model: &str, assignment: &str, action: &str) -> OffTask {
+        let prompt = off_task_prompt(assignment, action);
+        let calls = self.launcher.calls();
+        let model = (!model.is_empty()).then_some(model);
+        let asked = calls.complete_as(model, OFF_TASK_SYSTEM, &prompt);
+        let answer = self
+            .launcher
+            .runtime()
+            .block_on(async { tokio::time::timeout(OFF_TASK_WAIT, asked).await });
+        match answer {
+            Ok(Ok(text)) => parse_off_task(&text),
+            _ => OffTask::Unknown,
+        }
     }
 
     fn max_lanes(&self) -> Option<usize> {

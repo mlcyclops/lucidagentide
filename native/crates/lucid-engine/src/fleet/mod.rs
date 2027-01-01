@@ -15,13 +15,16 @@ mod sessions;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use lucid_base::leftover_reaper::{ProcessOps as _, QUERY_LIMIT, SystemProcesses, list_until};
+use lucid_base::processes::pid_alive;
 use lucid_cli::sandbox::host_platform;
 use lucid_features::call_pulse::SubagentSignal;
+use lucid_features::controller::audit::Audit;
+use lucid_features::controller::pairings::Pairings;
 use lucid_features::lanes::holder::HolderPool;
 use lucid_features::lanes::manager::{LaneConfig, LaneManager};
 use lucid_features::turn_progress::DurationHistory;
@@ -69,7 +72,11 @@ pub struct FleetGroup {
     provider: Workspace,
     asker: Asker,
     open: Mutex<Option<Open>>,
+    /// Told a lane a person dismissed, for the controller whose lane it may have been.
+    dismissed: OnceLock<Dismissed>,
 }
+
+type Dismissed = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 impl fmt::Debug for FleetGroup {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -101,7 +108,39 @@ impl FleetGroup {
             workspaces,
             asker: Asker::default(),
             open: Mutex::new(None),
+            dismissed: OnceLock::new(),
         }
+    }
+
+    /// Tells `hook` every lane a person dismisses, once.
+    pub fn on_dismiss(&self, hook: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static) {
+        let _ = self.dismissed.set(Box::new(hook));
+    }
+
+    /// A person dismissed a lane that was there.
+    pub(crate) fn dismissed(&self, lane_id: &str) -> Result<(), String> {
+        self.dismissed.get().map_or(Ok(()), |hook| hook(lane_id))
+    }
+
+    /// Whether a holder that this engine does not take back still runs the lane's agent.
+    pub(crate) fn held_elsewhere(&self, lane_id: &str) -> bool {
+        let root = self
+            .config
+            .env
+            .get("LUCID_DATA_ROOT")
+            .filter(|r| !r.is_empty());
+        let (Some(root), None) = (root, self.lanes().holders()) else {
+            return false;
+        };
+        let record = Path::new(root).join(format!("lane-holders/{lane_id}.lane.json"));
+        let Some(record) = std::fs::read_to_string(record)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        else {
+            return false;
+        };
+        let alive = |key: &str| record[key].as_i64().is_some_and(pid_alive);
+        alive("pid") || (!cfg!(windows) && alive("childPid"))
     }
 
     /// Lets go of the lanes: held ones run on for the next engine, the others end. Blocks.
@@ -137,14 +176,19 @@ impl FleetGroup {
             Arc::new(WriteClaims::new()),
             Arc::new(Mutex::new(DurationHistory::default())),
         );
-        let manager = LaneManager::new(Arc::new(Lanes::new(Arc::clone(&self.launcher))), config);
+        let host = Lanes::new(Arc::clone(&self.launcher)).with_controller(
+            Audit::new(self.config.home.join(".omp/lucid-events.ndjson")),
+            Pairings::new(self.data_root().join("controller-pairings.json")),
+        );
+        let manager = LaneManager::new(Arc::new(host), config);
         // Before the first lane: one whose key the other engine does not take does not start.
         let (calls, runtime) = (self.launcher.calls(), self.launcher.runtime());
         channels::mirror(manager.channels(), calls, runtime);
         if let Ok(values) = self.launcher.values() {
             manager.set_auto_default(values.get("fleetAutoApprove") == Some(&true.into()));
         }
-        for (id, back) in manager.restore() {
+        // A controller's lanes come back with the controller, under their pairing's policy.
+        for (id, back) in manager.restore_unsupervised() {
             if let Err(why) = back {
                 log(format_args!("fleet: {id} did not come back: {why}"));
             }
@@ -180,7 +224,7 @@ impl FleetGroup {
         }
     }
 
-    fn data_root(&self) -> PathBuf {
+    pub(crate) fn data_root(&self) -> PathBuf {
         let named = self.config.env.get("LUCID_DATA_ROOT");
         named.filter(|root| !root.is_empty()).map_or_else(
             || self.config.home.join(".omp"),
@@ -189,7 +233,7 @@ impl FleetGroup {
     }
 
     /// git as the engine runs it on a repository of the user's.
-    fn git(&self) -> HostGit {
+    pub(crate) fn git(&self) -> HostGit {
         let names = self.asker.saved_key_names().and_then(|saved| {
             self.provider
                 .provider_names(saved)
