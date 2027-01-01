@@ -144,7 +144,7 @@ mod tests {
     fn windows_lists_only_the_setup_exe() {
         let dir = temp("win");
         let exe = file(&dir, "LucidAgent-Setup.exe", b"abc");
-        let msi = file(&dir, "LucidAgent-win-x64.msi", b"abc");
+        let msi = file(&dir, "LucidAgent-2.9.0-x64.msi", b"abc");
         write(&dir, &[exe, msi], "2.8.4", now()).expect("write");
 
         assert_eq!(feeds(&dir), ["latest.yml"], "no other feed file");

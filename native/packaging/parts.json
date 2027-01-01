@@ -1,5 +1,5 @@
 {
-  "//": "What a package of the Rust app holds beside the program itself; the only list. `cargo xtask package` reads it. The app's own files are those desktop/package.json ships in `repo`, less `drop`. A TypeScript file of the old window goes in only when `run` imports it; `bundle` packs the rest into one file. From node_modules come the packages that `run` imports, less `drop`. Everything else is in `parts`. `license` names the notice files of a part, or `own` for what LUCID made; crates and npm packages are found by the build, and `vendored` is for what others made that lies in our folders. A part, crate, package or font without a notice stops the build. {os} and {arch} are Node's names, {exe} is .exe on Windows.",
+  "//": "What a package of the Rust app holds beside the program itself; the only list. `cargo xtask package` reads it. The app's own files are those desktop/package.json ships in `repo`, less `drop`. A TypeScript file of the old window goes in only when `run` imports it; `bundle` packs the rest into one file. From node_modules come the packages that `run` imports, less `drop`. Everything else is in `parts`. `needs` names the file or files of a part that must be there at each start. The build also reads the paths the engine names in its sources: a file of the repository that is named and not packed stops the build, unless `opened_elsewhere` says why. `license` names the notice files of a part, or `own` for what LUCID made; crates and npm packages are found by the build, and `vendored` is for what others made that lies in our folders. A part, crate, package or font without a notice stops the build. {os} and {arch} are Node's names, {exe} is .exe on Windows.",
   "run": [
     "desktop/dev.ts",
     "harness/omp/*.ts",
@@ -32,12 +32,21 @@
       "needs": { "win32": "python.exe", "*": "bin/python3" }, "strip": "bin/python3",
       "license": ["native/packaging/licenses/python-3.12.16.txt"],
       "drop": [
-        "bin/2to3*", "bin/idle*", "bin/pip*", "bin/pydoc*", "bin/*-config", "bin/python", "bin/python3.*", "include/**", "share/**", "Scripts/**", "libs/**", "tcl/**",
+        "bin/2to3*", "bin/idle*", "bin/pip*", "bin/pydoc*", "bin/*-config", "bin/python", "bin/python3.*", "share/**", "Scripts/**", "tcl/**",
         "lib/libpython*", "lib/libtcl*", "lib/tcl*/**", "lib/tk*/**", "lib/itcl*/**", "lib/thread*/**", "lib/pkgconfig/**",
-        "**/__pycache__/**", "**/site-packages/**", "**/ensurepip/**", "**/idlelib/**", "**/tkinter/**", "**/turtledemo/**", "**/lib2to3/**",
+        "**/__pycache__/**", "**/idlelib/**", "**/tkinter/**", "**/turtledemo/**", "**/lib2to3/**",
         "**/pydoc_data/**", "**/_tkinter*", "**/config-3*/**", "**/*.pdb", "DLLs/tcl*", "DLLs/tk*", "DLLs/_test*"
       ]
     },
+    {
+      "name": "speech to text (whisper.cpp)", "script": ["run", "desktop/build/fetch-whisper.ts"], "from": "desktop/whisper", "to": "whisper", "drop": [".gitkeep"],
+      "needs": { "win32": "whisper-server.exe", "*": "whisper-server" }, "license": ["native/packaging/licenses/whisper.cpp-1.9.1.txt"]
+    },
+    {
+      "name": "speech model and its engine (Whistle and Needle, Cactus Compute, Apache-2.0)", "script": ["run", "desktop/build/fetch-whistle.ts"], "from": "desktop/whistle", "to": "whistle", "drop": [".gitkeep", "README.md"],
+      "needs": { "*": ["needle.js", "needle.wasm", "whistle.cact"] }, "license": ["native/packaging/licenses/text/Apache-2.0.txt"]
+    },
+    { "name": "add-ons the app offers to install", "script": ["run", "tools/build_addons.ts"], "from": "desktop/addons", "to": "addons", "needs": { "*": "index.json" }, "license": "own" },
     { "name": "omp's native part", "from": "node_modules/@oh-my-pi/pi-natives-{os}-{arch}", "to": "repo/node_modules/@oh-my-pi/pi-natives-{os}-{arch}", "needs": { "*": "package.json" }, "license": ["node_modules/@oh-my-pi/pi-natives-{os}-{arch}/LICENSE", "node_modules/@oh-my-pi/pi-natives-{os}-{arch}/THIRD-PARTY-NOTICES.txt"] },
     { "name": "DuckDB", "from": "node_modules/@duckdb/node-bindings-{os}-{arch}", "to": "repo/node_modules/@duckdb/node-bindings-{os}-{arch}", "needs": { "*": "duckdb.node" }, "license": ["node_modules/@duckdb/node-bindings-{os}-{arch}/LICENSE"] },
     { "name": "old window, for what is not ported", "bundle": "desktop/renderer/app.ts", "to": "repo/desktop/renderer/app.bundle.js" },
@@ -58,6 +67,14 @@
   ],
   "vendored": {
     "repo/desktop/renderer/vendor/katex/": ["node_modules/katex/LICENSE"]
+  },
+  "opened_elsewhere": {
+    "files the engine reads or writes in the user's folder or its own data folder, not LUCID's": [".agents/README.md", ".agents/skills", ".agents/skills/SOURCES.md", ".gitignore", ".omp/commands", "tsconfig.json", "desktop/tsconfig.json"],
+    "a package has these in resources/, beside repo/": ["desktop/addons", "desktop/mxc", "desktop/runtimes", "desktop/whistle"],
+    "the old window's sources, read only when its bundle is missing": ["desktop/renderer/app.ts", "desktop/renderer/design_worker.ts"],
+    "Electron's files": ["resources/app", "resources/app.asar"],
+    "scripts that only the Rust engine's tests start": ["desktop/scripts/settings_no_key_store.ts"],
+    "Windows only; `needs` holds it there": ["resources/mxc"]
   },
   "needs": {
     "repo/desktop/dev.ts": "the engine",

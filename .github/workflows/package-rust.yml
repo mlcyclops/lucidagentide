@@ -69,6 +69,18 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
+      # whisper.cpp is built from source there. One of our Macs is somebody's own: nothing is installed on it.
+      - name: CMake for the speech-to-text build (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v cmake >/dev/null && exit 0
+          archive="$RUNNER_TEMP/cmake.tar.gz"
+          curl -fsSL -o "$archive" https://github.com/Kitware/CMake/releases/download/v3.31.9/cmake-3.31.9-macos-universal.tar.gz
+          echo "eb9d0b2b6a5b900e2f5811326a86ea393a146e4cb2384d15512c226e9c98f8bf  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cmake-3.31.9-macos-universal/CMake.app/Contents/bin" >> "$GITHUB_PATH"
       - name: WebKitGTK, ALSA headers, and a screen to start the app on (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy file binutils
@@ -86,7 +98,11 @@ jobs:
           { echo "### ${{ matrix.system }}, preview"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Start it, wait for its engine, and run its lucid
         shell: bash
-        run: tools/package_start.sh native/target/package
+        # Windows: in the job's own temp folder. Our runners stay between jobs, and what one of them left on the
+        # user's temp folder (a sandbox's right to change it) makes `lucid` refuse a package there.
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then export TMPDIR; TMPDIR=$(cygpath -u "$RUNNER_TEMP"); fi
+          tools/package_start.sh native/target/package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lucid-agent-rust-${{ matrix.system }}
@@ -95,44 +111,20 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Sign, when this is a signing branch and the secrets are there (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          ASKED: ${{ startsWith(github.ref, 'refs/heads/package/sign-') && '1' || '' }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-        run: |
-          if [[ -n "$ASKED" && -n "$AZURE_CLIENT_ID" ]]; then
-            echo "LUCID_WIN_AZURE_SIGN=1" >> "$GITHUB_ENV"
-          else
-            echo "::notice title=Unsigned::the Windows installers of this run are NOT signed"
-          fi
-      - name: Stage Azure Artifact Signing tools (Windows)
-        if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
-        shell: pwsh
-        run: ./native/packaging/windows/stage-trusted-signing.ps1
       - name: Build the release
         shell: bash
         working-directory: native
-        env:
-          # Read by the signing module only, and only when LUCID_WIN_AZURE_SIGN is 1.
-          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1' && secrets.AZURE_TENANT_ID || '' }}
-          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1' && secrets.AZURE_CLIENT_ID || '' }}
-          AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1' && secrets.AZURE_CLIENT_SECRET || '' }}
         run: |
           set -o pipefail
           cargo xtask package ${{ matrix.system }} --release | tee release.log
           { echo "### ${{ matrix.system }}, release"; sed -n '/^| part/,$p' release.log; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Check the Authenticode signatures (Windows)
-        if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
-        shell: pwsh
-        run: ./native/packaging/windows/verify-win-signatures.ps1 -ReleaseDir native/target/package -UnpackedDir native/target/package/LucidAgentIDE
       - name: The Mac app keeps the released app's identity and starts its own programs (macOS)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
           work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
           ditto -x -k native/target/package/LucidAgent-mac-arm64.zip "$work"
           app="$work/LucidAgentIDE.app"
           codesign --verify --deep --strict "$app"
@@ -140,13 +132,24 @@ jobs:
           [ "$(cat "$app/Contents/Resources/install-kind")" = mac-zip ]
           env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/MacOS/LucidAgentIDE" --check-install
           env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/Resources/repo/bin/lucid" --no-engine --version
-          rm -rf "$work"
+      # The Windows installers of the release come from the signing job, which takes the app's folder.
+      - name: The app's folder for the signing job (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: tar -cf native/target/unsigned.tar -C native/target/package LucidAgentIDE app.ico latest.yml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os == 'Windows'
+        with:
+          name: lucid-agent-unsigned-windows
+          path: native/target/unsigned.tar
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os != 'Windows'
         with:
           name: lucid-agent-release-${{ matrix.system }}
           path: |
-            native/target/package/LucidAgent-Setup.exe
-            native/target/package/LucidAgent-win-x64.msi
             native/target/package/LucidAgent-mac-arm64.zip
             native/target/package/LucidAgent-x86_64.AppImage
             native/target/package/lucidagentide-desktop_*.deb
@@ -177,12 +180,110 @@ jobs:
         shell: bash
         run: rm -rf native/target
 
-  installers-windows:
-    name: try the Windows installers
+  # Signs the Windows release in a job of its own: it builds nothing and runs no build script, downloads its tools
+  # anew and checks them against pins, and only the steps that sign see the secrets. On a package/sign-* branch with
+  # the secrets it signs with Azure Artifact Signing; else with a certificate made for the run, so that every run
+  # goes the same way.
+  sign-windows:
+    name: sign the Windows release
     needs: package
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, windows, r630-win]
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: sign
+    env:
+      PS: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    steps:
+      - name: an empty folder for this run
+        working-directory: .
+        run: |
+          rm -rf sign
+          echo "TOOLS=$RUNNER_TEMP/lucid-sign-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: sign
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lucid-agent-unsigned-windows
+          path: sign/in
+      - name: Unpack the app's folder
+        run: tar -xf in/unsigned.tar -C in && rm in/unsigned.tar
+      - name: Which certificate
+        env:
+          ASKED: ${{ startsWith(github.ref, 'refs/heads/package/sign-') && '1' || '' }}
+          HAVE: ${{ secrets.AZURE_CLIENT_ID != '' && '1' || '' }}
+        run: |
+          if [[ -n "$ASKED" && -n "$HAVE" ]]; then
+            echo "THROWAWAY=" >> "$GITHUB_ENV"
+          elif [[ "${LUCID_RELEASE_RUN:-}" == 1 ]]; then
+            echo "::error::a release run without the signing secrets"; exit 1
+          else
+            echo "THROWAWAY=-Throwaway" >> "$GITHUB_ENV"
+            echo "::notice title=Not signed::this run signs the Windows release with a certificate of its own"
+          fi
+      - name: Download the signing tools
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Stage
+      - name: Sign the programs
+        env:
+          AZURE_TENANT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder in/LucidAgentIDE $THROWAWAY
+      - name: Record the signed programs, and write the uninstaller to sign it
+        run: >-
+          $PS -File native/packaging/windows/pack.ps1 -App in/LucidAgentIDE -Out out -Icon in/app.ico
+          -Tools "$TOOLS/pack" -Record -UninstallerOut "$TOOLS/uninstaller/uninstaller.exe"
+      - name: Sign the uninstaller
+        env:
+          AZURE_TENANT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder "$TOOLS/uninstaller" $THROWAWAY
+      - name: Pack the installers
+        run: >-
+          $PS -File native/packaging/windows/pack.ps1 -App in/LucidAgentIDE -Out out -Icon in/app.ico
+          -Tools "$TOOLS/pack" -SignedUninstaller "$TOOLS/uninstaller/uninstaller.exe"
+      - name: Sign the installers
+        env:
+          AZURE_TENANT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder out $THROWAWAY
+      - name: The feed names the signed Setup
+        run: |
+          cp in/latest.yml out/latest.yml
+          $PS -File native/packaging/windows/feed.ps1 -Feed out/latest.yml -Setup out/LucidAgent-Setup.exe
+      - name: Check the Authenticode signatures
+        if: env.THROWAWAY == ''
+        run: >-
+          $PS -Command "& ./native/packaging/windows/verify-win-signatures.ps1 -ReleaseDir out
+          -InstallerExtensions '.exe','.msi' -UnpackedDir in/LucidAgentIDE -MoreExtensions '.ps1'"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lucid-agent-release-windows
+          path: |
+            sign/out/LucidAgent-Setup.exe
+            sign/out/LucidAgent-*-x64.msi
+            sign/out/latest.yml
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: delete this run's files
+        if: always()
+        working-directory: .
+        run: rm -rf sign "$TOOLS"
+
+  installers-windows:
+    name: try the Windows installers
+    needs: [package, sign-windows]
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, windows, r630-win]
+    # Each of its Setup runs unpacks the whole app; each case has a limit of its own.
+    timeout-minutes: 90
     # It installs for real on a machine that stays: one such test at a time.
     concurrency:
       group: package-rust-windows-install

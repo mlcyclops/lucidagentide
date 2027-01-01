@@ -125,6 +125,7 @@
           "node_modules/**/*",
           "package.json",
           "docs/parity/engine-owners.json",
+          "templates/**/*",
           "!desktop/node_modules/**",
           "desktop/node_modules/monaco-editor/min/**/*",
           "!desktop/release/**",

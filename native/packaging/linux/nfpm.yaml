@@ -63,6 +63,8 @@ overrides:
     depends:
       - libc6 (>= 2.35)
       - libgcc-s1
+      # whisper-server (speech to text)
+      - libgomp1
       - libstdc++6
       - libasound2t64 | libasound2
       - libfontconfig1
@@ -96,6 +98,7 @@ overrides:
     depends:
       - glibc >= 2.35
       - libgcc
+      - libgomp
       - libstdc++
       - alsa-lib
       - fontconfig

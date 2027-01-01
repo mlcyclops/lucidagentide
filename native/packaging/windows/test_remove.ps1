@@ -28,10 +28,19 @@ if (Test-Path $uninstaller) {
 }
 Stop-Installed
 
+# The small disk of the full-disk test.
+$work = Join-Path $env:RUNNER_TEMP 'lucid-installers'
+if (Test-Path -LiteralPath "$work\disk.vhd") {
+  Set-Content -LiteralPath "$work\disk.txt" "select vdisk file=`"$work\disk.vhd`"", 'detach vdisk' -Encoding Ascii
+  diskpart /s "$work\disk.txt" | Out-Null
+}
+
+Remove-Item -LiteralPath 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\06dfb053-4084-54aa-85ca-1f4e4d9425da' -Recurse -Force
+
 $command = "$env:LOCALAPPDATA\Microsoft\WindowsApps\lucid.cmd"
 if ((Get-Content -LiteralPath $command -Raw) -like "*$app*") { Remove-Item -LiteralPath $command -Force }
 Get-ScheduledTask -TaskName 'LUCID Job *' | Unregister-ScheduledTask -Confirm:$false
-Remove-Item -LiteralPath $app, $all -Recurse -Force
+Remove-Item -LiteralPath $app, $all, "$app.new" -Recurse -Force
 foreach ($folder in 'Desktop', 'Programs', 'CommonDesktopDirectory', 'CommonPrograms') {
   Remove-Item -LiteralPath "$([Environment]::GetFolderPath($folder))\Lucid Agent.lnk" -Force
 }

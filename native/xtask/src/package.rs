@@ -16,7 +16,7 @@ mod fetch;
 mod glibc;
 mod icons;
 mod linux;
-mod sign;
+mod opens;
 mod windows;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,8 +185,9 @@ fn check_no_builder(folder: &Path) -> Result<()> {
     let mut files = Vec::new();
     walk(folder, "", &|_| false, &mut files)?;
     for f in files {
-        // What others built names their machines, not ours.
-        if f.contains("node_modules/") {
+        // What others built names their machines, not ours: npm packages, and whisper.cpp's own release (GitHub's
+        // runners have the same home as ours). macOS builds it here, and holds it under `Contents/Resources`.
+        if f.contains("node_modules/") || f.starts_with("resources/whisper/") {
             continue;
         }
         let bytes = fs::read(folder.join(&f)).map_err(|e| format!("{f}: {e}"))?;
@@ -387,6 +388,25 @@ fn plain_mode(path: &Path) -> std::io::Result<()> {
     let runs = fs::metadata(path)?.permissions().mode() & 0o111 != 0;
     let mode = if runs { 0o755 } else { 0o644 };
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+/// The links of `from` that lead to a file beside them: the version names of shared libraries
+/// (`libwhisper.so.1` to `libwhisper.so.1.9.1`), without which a program does not find them.
+#[cfg(unix)]
+fn links(from: &Path, to: &Path, keep: &dyn Fn(&str) -> bool) -> Result<()> {
+    let failed = |e: std::io::Error| format!("{}: {e}", from.display());
+    for entry in fs::read_dir(from).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let name = entry.file_name();
+        if !entry.file_type().map_err(failed)?.is_symlink() || !name.to_str().is_some_and(keep) {
+            continue;
+        }
+        let target = fs::read_link(entry.path()).map_err(failed)?;
+        if target.components().count() == 1 {
+            std::os::unix::fs::symlink(&target, to.join(&name)).map_err(failed)?;
+        }
+    }
+    Ok(())
 }
 
 /// Runs `cmd` and shows its output; an error names the program and how it ended.
@@ -611,6 +631,8 @@ impl Build {
                 copy(&from.join(f), &dest.join(f))?;
                 size += len(&dest.join(f));
             }
+            #[cfg(unix)]
+            links(from, &dest, keep)?;
         } else {
             copy(from, &dest)?;
             size += len(&dest);
@@ -687,16 +709,29 @@ impl Build {
             }
         }
         let needs = &part["needs"];
-        let inside = needs[self.target.os]
-            .as_str()
-            .or_else(|| needs["*"].as_str());
-        let need = inside.map_or(to.clone(), |f| format!("{to}/{f}"));
-        self.needs.insert(need, name.clone());
+        match needs.get(self.target.os).or_else(|| needs.get("*")) {
+            // One file or a list of them.
+            Some(inside) => {
+                let one = inside.as_str().map(str::to_owned);
+                for file in one.map_or_else(|| strings(inside), |f| vec![f]) {
+                    self.needs.insert(format!("{to}/{file}"), name.clone());
+                }
+            }
+            None => {
+                self.needs.insert(to.clone(), name.clone());
+            }
+        }
         let mut files = Vec::new();
         if self.resources.join(&to).is_dir() {
             walk(&self.resources.join(&to), "", &|_| false, &mut files)?;
         }
-        let loaded = ["**/*.node", "**/*.so", "**/*.dylib", "**/*.dll"];
+        let loaded = [
+            "**/*.node",
+            "**/*.so",
+            "**/*.so.*",
+            "**/*.dylib",
+            "**/*.dll",
+        ];
         for f in files.iter().filter(|f| loaded.iter().any(|p| glob(p, f))) {
             self.needs.insert(format!("{to}/{f}"), name.clone());
         }
@@ -837,10 +872,70 @@ impl Build {
             .current_dir(self.resources.join("repo/scanner-sidecar")))
     }
 
-    /// Starts what the package holds, with nothing else to fall back on.
-    fn check(&self, start: &[String]) -> Result<()> {
+    /// Follows the imports of each program the package holds, and holds the package to every file that they and the
+    /// Rust engine open by name ([`opens`]). A TypeScript file started by its name is a program too.
+    fn check_opened(&self, list: &Value, start: &[String]) -> Result<()> {
         let repo = self.resources.join("repo");
-        trace(&self.bun_inside(), &repo, start, &self.scratch)?;
+        let mut start = start.to_vec();
+        let mut read = BTreeSet::new();
+        let git = Command::new("git")
+            .args(["ls-files", "-z"])
+            .current_dir(&self.repo)
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !git.status.success() {
+            return Err(format!("git ls-files ended with {}", git.status));
+        }
+        let files = String::from_utf8_lossy(&git.stdout);
+        let mut opened =
+            opens::Opened::new(files.split_terminator('\0').map(str::to_owned).collect());
+        loop {
+            let traced = trace(&self.bun_inside(), &repo, &start, &self.scratch)?;
+            let new: Vec<String> = traced
+                .files
+                .into_iter()
+                .filter(|f| !f.contains("node_modules/") && !read.contains(f))
+                .collect();
+            opened.read_files(&repo, &new)?;
+            read.extend(new);
+            let named: Vec<String> = opened
+                .paths
+                .keys()
+                .filter(|p| Path::new(p).extension().is_some_and(|e| e == "ts"))
+                .filter(|p| !read.contains(*p) && !start.contains(p) && repo.join(p).is_file())
+                .cloned()
+                .collect();
+            if named.is_empty() {
+                break;
+            }
+            start.extend(named);
+        }
+        let mut rust = Vec::new();
+        walk(
+            &self.repo,
+            "native/crates",
+            &|f| f.ends_with("/target") || f.ends_with("/tests"),
+            &mut rust,
+        )?;
+        rust.retain(|f| f.contains("/src/") && Path::new(f).extension().is_some_and(|e| e == "rs"));
+        rust.retain(|f| !f.ends_with("/tests.rs"));
+        opened.read_files(&self.repo, &rust)?;
+        let mut elsewhere: BTreeSet<String> = list["opened_elsewhere"]
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.values().flat_map(strings))
+            .collect();
+        if self.channel == Channel::Preview {
+            // What only a release runs.
+            elsewhere.extend(strings(&list["release"]["run"]));
+        }
+        opened.check(&self.resources, &elsewhere)
+    }
+
+    /// Starts what the package holds, with nothing else to fall back on.
+    fn check(&self, list: &Value, start: &[String]) -> Result<()> {
+        let repo = self.resources.join("repo");
+        self.check_opened(list, start)?;
         for (path, what) in &self.needs {
             if !self.resources.join(path).exists() {
                 return Err(format!("{what} is missing: {path}"));
@@ -1212,18 +1307,14 @@ fn build(target: Target, channel: Channel) -> Result<()> {
     }
     b.omp_start()?;
     b.compile_scanner()?;
-    // Before the hashes are taken: signing changes the files.
-    if target.os == "win32" {
-        if channel == Channel::Release {
-            windows::brand(&b.repo, &b.scratch, &program)?;
-        }
-        sign::tree(&b.repo, &folder)?;
+    if target.os == "win32" && channel == Channel::Release {
+        windows::brand(&b.repo, &b.scratch, &program)?;
     }
     for (path, what) in list["needs"].as_object().into_iter().flatten() {
         let what = what.as_str().unwrap_or_default().to_owned();
         b.needs.insert(target.fill(path), what);
     }
-    b.check(&start)?;
+    b.check(&list, &start)?;
     let omp = omp_version(&b.resources.join("repo"))?;
     // The program, from `resources`: the packaged `lucid` starts it.
     let beside = if target.os == "darwin" {
@@ -1364,7 +1455,12 @@ mod tests {
             .expect("pins");
         let list =
             fs::read_to_string(repo.join("native/packaging/parts.json")).expect("parts.json");
-        for (pin, before) in [("BUN_VERSION", "bun-"), ("PY_VERSION", "python-")] {
+        let whisper = fs::read_to_string(repo.join("desktop/whisper_binaries.ts")).expect("pins");
+        for (pins, pin, before) in [
+            (&pins, "BUN_VERSION", "bun-"),
+            (&pins, "PY_VERSION", "python-"),
+            (&whisper, "WHISPER_VERSION", "whisper.cpp-"),
+        ] {
             let pinned = pins
                 .split_once(&format!("const {pin} = \""))
                 .and_then(|(_, r)| r.split_once('"'))
@@ -1578,6 +1674,9 @@ mod tests {
             }
             let source = ["from", "bin", "lib", "bundle"];
             assert!(source.iter().any(|k| part[k].is_string()), "{name}");
+            if let Some(script) = part["script"][1].as_str() {
+                assert!(native.join("..").join(script).is_file(), "{name}: {script}");
+            }
             if let Some(dir) = part["cargo"].as_str() {
                 assert!(
                     native.join("..").join(dir).join("Cargo.toml").is_file(),
