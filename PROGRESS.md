@@ -7395,3 +7395,6 @@ next: pull request of personal; release note: quit the old version before starti
 - Shipped (fix/lane-worktree-files, both languages): closing a lane's worktree asks git for untracked files whatever the user set, and removes the folder only while it is still that worktree on its branch.
 - Stubbed: ignored files are still deleted with the folder, without a word to the user.
 - Next (P-FLEET-RS.6): the lanes' channel keys registered with the TypeScript engine.
+- Shipped (P-FLEET-RS.6): the Rust lanes' channel keys are registered with the TypeScript engine over the internal link; a lane whose key is not taken does not start; child lanes get a key and no agent token.
+- Stubbed: the TypeScript engine still knows no folder, card or session of a Rust lane (with F8).
+- Next: each lane route under both owners with the scripted omp.

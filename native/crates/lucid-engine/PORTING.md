@@ -279,9 +279,16 @@ The lane routes of `desktop/dev.ts` over `lucid_features::lanes`: `status`, `spa
 `model`, `promote`, `demote`, `promoted`, `transcript`, `update-check`, `stop-for-update`, `commit-install`. The
 owner table gives the group to the TypeScript engine. The goal routes and `/api/session-health` are not in it.
 
-Not in the group yet, so it must not be switched: the lanes' channel at the front door and its endpoint file, write
-claims shared with `/api/checkout/write`, the lane writes of the TypeScript engine's own tools, goal, jobs and
-controller as requests to these routes, and the state files' claims in the owner table.
+The lanes' calls (their channel routes) stay with the TypeScript engine, so it has their keys: this program
+registers each over `/internal/lanes/channel` before the lane starts (no answer, no lane), takes it back when the lane
+goes, and registers all again after that engine started again. A lane that is this program's own child gets a key the
+same way and no agent token.
+
+Not in the group yet, so it must not be switched: write claims shared with `/api/checkout/write`, the lane writes of
+the TypeScript engine's own tools, goal, jobs and controller as requests to these routes, the lane's card, folder and
+session for the channel routes that name them (`/api/agent/beat`, `tool-approval`, `web-read`, `/api/git/exec`: the
+TypeScript engine refuses all but the first for a lane it does not run, and the beat does not reach the stall ladder),
+and the state files' claims in the owner table.
 
 Where this differs:
 
