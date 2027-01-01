@@ -1175,6 +1175,22 @@ impl InternalCalls {
         live.ok_or_else(no_data)
     }
 
+    /// Which sessions are held, and by which agent `id` is. With `release`, the main chat, if it holds `id` and no
+    /// agent does, opens a new session first, which can take as long as starting an agent.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn held_sessions(&self, id: &str, release: bool) -> Result<Held, CallError> {
+        let asked = AskHeld { id, release };
+        let answer = self.ask(
+            "/internal/history/held",
+            &asked,
+            Some(FILES_WAIT),
+            SKILLS_MAX,
+        );
+        taken(answer.await?)?.ok_or_else(no_data)
+    }
+
     /// The activity recorded beside a session, after the recorder of the chat counts on from `user_total`, the user
     /// messages of its transcript.
     ///
@@ -1542,6 +1558,26 @@ fn no_data() -> CallError {
 fn encoded(body: &impl Serialize) -> Result<Bytes, CallError> {
     let body = serde_json::to_vec(body).map_err(|e| CallError::NotSent(e.to_string()))?;
     Ok(body.into())
+}
+
+#[derive(Serialize)]
+struct AskHeld<'a> {
+    id: &'a str,
+    release: bool,
+}
+
+/// The sessions that must stay where they are.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Held {
+    /// The name of the agent that runs the session asked about.
+    pub holder: Option<String>,
+    /// What this app's main chat and agents hold.
+    pub own: Vec<String>,
+    /// What other LUCID windows hold.
+    pub elsewhere: Vec<String>,
+    /// Every session an agent ran.
+    pub spokes: Vec<String>,
 }
 
 /// The data of an answer that says yes.

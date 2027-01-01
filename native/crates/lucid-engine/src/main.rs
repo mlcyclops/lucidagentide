@@ -46,6 +46,7 @@ use lucid_engine::bundled::Bundled;
 use lucid_engine::chat::host::Host;
 use lucid_engine::chat::launch::{self, Launcher};
 use lucid_engine::chat::routes::ChatGroup;
+use lucid_engine::chat_files::ChatFiles;
 use lucid_engine::codegraph::CodeGraphs;
 use lucid_engine::compare::Compare;
 use lucid_engine::creator_reads::CreatorReads;
@@ -343,7 +344,13 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             let skills = skills_group(&group, &command.folder, &told.main_token, calls.clone());
             let chat = chat_group(&group, &told, port, Arc::clone(&own), calls.clone());
             agent = Some(StopChat(Arc::clone(&chat)));
-            let history = history_group(&group, &command.folder, &told.main_token, calls.clone());
+            let history = history_group(
+                &group,
+                &command.folder,
+                &told.main_token,
+                calls.clone(),
+                link.clone(),
+            );
             let reports = reports_group(&group, &command.folder, &told, link.clone(), &calls);
             let sign_in = Arc::new(SignIn::new(Arc::clone(&own), served.clone()));
             let task = Arc::clone(&reports).clean_when_owned(served, switch.guards(), CLEAN_BUSY);
@@ -604,6 +611,7 @@ fn local_groups(
         .map_or("", String::as_str);
     vec![
         Arc::new(FleetBoards::new(&group.home, folder, data_root)),
+        Arc::new(ChatFiles::new(&group.home, folder, settings.clone())),
         Arc::new(Folders::new(
             group.home.clone(),
             folder,
@@ -810,6 +818,7 @@ fn history_group(
     folder: &Path,
     ui_token: &str,
     calls: InternalCalls,
+    link: SettingsLink,
 ) -> Arc<History> {
     let config = history::Config {
         env: group.env.clone(),
@@ -818,7 +827,7 @@ fn history_group(
         settings: settings_file(&group.home, folder, |name| std::env::var_os(name)),
         ui_token: ui_token.to_owned(),
     };
-    Arc::new(History::new(config, calls))
+    Arc::new(History::new(config, calls).with_settings(link))
 }
 
 /// The group `skills`, for the engine installed in `folder`.

@@ -42,6 +42,7 @@ use crate::chat::routes::{self, ChatGroup};
 use crate::chat::stream::Lines;
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT, OVERDUE};
+use crate::file_body::{Pieces, Slice};
 use crate::history::{self, History};
 use crate::incidents::{self, Incidents};
 use crate::internal::InternalCalls;
@@ -356,7 +357,16 @@ impl FrontDoor {
             door.once_up(move || skills.engine_is_up());
         }
         if let Some(history) = door.history.clone() {
-            door.once_up(move || history.engine_is_up());
+            let owners = door.owners.clone();
+            let ours = move || {
+                let owners = owners.borrow();
+                let group = owners.group_of("POST", "/api/sessions/archive-now");
+                group.is_some_and(|g| g.owner() == Owner::Rust)
+            };
+            door.once_up(move || {
+                history.engine_is_up();
+                tokio::spawn(history.keep_archiving(ours));
+            });
         }
         if let Some(reports) = door.reports.clone() {
             reports.ask_with(door.ask_engine(reports.ui_token()));
@@ -968,7 +978,13 @@ impl FrontDoor {
         if group.engine_token(&asked) {
             return self.pass_on(request, &path, label, talk);
         }
-        if !token_valid(ui_token(request.headers()), &self.ui_token) {
+        let in_query = group
+            .query_token(&asked)
+            .then(|| asked.param("t"))
+            .flatten();
+        if !token_valid(ui_token(request.headers()), &self.ui_token)
+            && !token_valid(in_query.as_deref(), &self.ui_token)
+        {
             return Err(Refusal::Unauthorized);
         }
         if group.takes(&asked) {
@@ -1046,13 +1062,17 @@ impl FrontDoor {
             let method = parts.method.clone();
             let query = parts.uri.query().map(str::to_owned);
             let sent = body.clone();
+            let range = parts
+                .headers
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             // This task is not given up, so the guard is held to the end of the work.
             let outcome = tokio::task::spawn_blocking(move || {
                 let _at_work = at_work;
-                group.answer(
-                    &local::Asked::new(method.as_str(), &path, query.as_deref()),
-                    &body,
-                )
+                let mut asked = local::Asked::new(method.as_str(), &path, query.as_deref());
+                asked.range = range.as_deref();
+                group.answer(&asked, &body)
             })
             .await
             .map_err(|e| Refusal::Broken(e.to_string()))?;
@@ -1124,7 +1144,7 @@ impl FrontDoor {
                 }
                 routes::Answer::Stream(lines) => {
                     let mut response = data_reply(Bytes::new());
-                    *response.body_mut() = Either::Right(Either::Right(lines));
+                    *response.body_mut() = Either::Right(Either::Right(Either::Left(lines)));
                     let kind = HeaderValue::from_static("application/x-ndjson; charset=utf-8");
                     response.headers_mut().insert(header::CONTENT_TYPE, kind);
                     response
@@ -1592,7 +1612,44 @@ async fn outcome_reply(
         // `Response.json` of the engine.
         Outcome::Status(status, body) => Ok(reply(status, "application/json;charset=utf-8", body)),
         Outcome::Pass => ask_engine(delivery, parts, sent).await,
+        Outcome::Raw {
+            status,
+            headers,
+            body,
+        } => raw_reply(status, headers, body).await,
     }
+}
+
+/// A reply of [`Outcome::Raw`]. A file that cannot be opened any more is not found.
+async fn raw_reply(
+    status: StatusCode,
+    headers: Vec<(&'static str, String)>,
+    body: Option<Slice>,
+) -> Result<Response<Reply>, Refusal> {
+    let opened = match body {
+        Some(slice) => Pieces::open(slice).await.map(Some),
+        None => Ok(None),
+    };
+    let (status, headers, body) = match opened {
+        Ok(Some(pieces)) => (
+            status,
+            headers,
+            Either::Right(Either::Right(Either::Right(pieces))),
+        ),
+        Ok(None) => (status, headers, Either::Left(Full::default())),
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Vec::new(),
+            Either::Left(Full::default()),
+        ),
+    };
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    for (name, value) in headers {
+        let value = HeaderValue::from_str(&value).map_err(|e| Refusal::Broken(e.to_string()))?;
+        response.headers_mut().insert(name, value);
+    }
+    Ok(response)
 }
 
 /// Sends a request on to the engine with its body as read, and gives the reply.
@@ -2458,7 +2515,7 @@ impl Body for Upload {
 }
 
 /// The body of a reply: the front door's own, or the engine's.
-type Reply = Either<Full<Bytes>, Either<Passed, Lines>>;
+type Reply = Either<Full<Bytes>, Either<Passed, Either<Lines, Pieces>>>;
 
 /// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]

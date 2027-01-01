@@ -452,6 +452,18 @@
       ]
     },
     {
+      "name": "chat-files",
+      "step": 4,
+      "owner": "rust",
+      "routes": [
+        "GET /api/chat/file-link",
+        "POST /api/chat/file-link",
+        "GET /api/chat/media",
+        "POST /api/chat/media"
+      ],
+      "files": []
+    },
+    {
       "name": "folders",
       "step": 4,
       "owner": "rust",
@@ -646,7 +658,11 @@
         "ANY /api/sessions/search",
         "ANY /api/sessions/transfer",
         "ANY /api/timeline",
-        "POST /api/timeline/session"
+        "POST /api/timeline/session",
+        "POST /api/session/archive",
+        "POST /api/session/delete",
+        "ANY /api/sessions/archive-policy",
+        "POST /api/sessions/archive-now"
       ],
       "files": []
     },
@@ -745,10 +761,6 @@
         "POST /api/browser/type",
         "POST /api/buddy/suggest",
         "ANY /api/build-info",
-        "GET /api/chat/file-link",
-        "POST /api/chat/file-link",
-        "GET /api/chat/media",
-        "POST /api/chat/media",
         "GET /api/checker-model",
         "POST /api/checker-model",
         "POST /api/checkin",
@@ -875,10 +887,6 @@
         "POST /api/security/sandbox-grant/revoke",
         "POST /api/security/sandbox/mode",
         "POST /api/session-health/tick",
-        "POST /api/session/archive",
-        "POST /api/session/delete",
-        "POST /api/sessions/archive-now",
-        "ANY /api/sessions/archive-policy",
         "POST /api/skill",
         "POST /api/skill/activated",
         "ANY /api/subagents",
@@ -912,6 +920,7 @@
         "ANY /internal/command/event",
         "ANY /internal/complete",
         "ANY /internal/credentials/reload",
+        "ANY /internal/history/held",
         "ANY /internal/history/live",
         "ANY /internal/history/steps",
         "ANY /internal/security/block",

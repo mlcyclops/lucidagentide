@@ -3,10 +3,11 @@
 
 //! The group `history` of the owner table: the routes that read, search, restore, tidy, export and import the saved
 //! sessions, as `desktop/dev.ts` answers them. What only a running chat knows (which sessions are held, the activity
-//! it records) is asked of the TypeScript engine; archive and delete stay with that engine, which holds the chats.
+//! it records, that a chat lets go of a session to be deleted) is asked of the TypeScript engine, which holds the chats.
 //!
 //! Every route takes the UI token in its header only.
 
+mod archive;
 mod index;
 mod list;
 mod portable;
@@ -25,8 +26,11 @@ mod transfer_differential;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+use tokio::sync::Notify;
+use tokio::time::sleep;
 
 use hyper::StatusCode;
 use lucid_base::origin_guard::token_valid;
@@ -35,6 +39,7 @@ use lucid_session::util::{js_number, js_string, slice_utf16};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
+use self::archive::Policy;
 use self::index::Index;
 use self::list::{Folder, SpokeFilter};
 use self::portable::{MAX_HISTORY_BYTES, Sanitizer};
@@ -42,6 +47,7 @@ use self::restore::Restored;
 use self::transfer::{Blocked, Chats, Export, Gate, Import, Verdict};
 use crate::internal::{self, CallError, InternalCalls, Live};
 use crate::log::log;
+use crate::settings_link::SettingsLink;
 use crate::skills::Answer;
 use crate::usage::js;
 use crate::workspace::Workspace;
@@ -92,7 +98,19 @@ pub struct History {
     scanner: Scanner,
     /// Held over one import.
     importing: Mutex<()>,
+    /// Where the archive rule is stored.
+    rule: Option<SettingsLink>,
+    /// The activity files beside the sessions.
+    steps: PathBuf,
+    /// The last archive pass, for the policy panel.
+    last_run: Mutex<Option<Value>>,
+    /// The rule was saved, so the next pass is due soon.
+    rearm: Notify,
 }
+
+/// The first archive pass after a start or a saved rule.
+const ARCHIVE_FIRST: Duration = Duration::from_mins(2);
+const ARCHIVE_EVERY: Duration = Duration::from_hours(6);
 
 /// How long the Security panel may take to have a block.
 const RECORD_WAIT: Duration = Duration::from_secs(30);
@@ -119,6 +137,11 @@ pub(crate) enum Plan {
     Session,
     Restore,
     Archived,
+    Archive,
+    Delete,
+    /// `/api/sessions/archive-policy`, which a `POST` saves.
+    Policy(bool),
+    ArchiveNow,
     Timeline,
     TimelineSession,
     /// What an export could take.
@@ -140,6 +163,8 @@ impl Plan {
                 | Self::Search
                 | Self::ClearIngest
                 | Self::Archived
+                | Self::Archive
+                | Self::Delete
                 | Self::Transfer
                 | Self::Export
                 | Self::Import
@@ -252,10 +277,18 @@ impl History {
             env,
         } = config;
         let omp = home.join(".omp");
+        let steps = env
+            .get("LUCID_STEPS_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map_or_else(|| omp.join("lucid-steps"), PathBuf::from);
         let scanner = Scanner::new(env, folder.to_string_lossy(), Limits::default());
         Self {
             scanner,
             importing: Mutex::new(()),
+            rule: None,
+            steps,
+            last_run: Mutex::new(None),
+            rearm: Notify::new(),
             sessions: omp.join("agent").join("sessions"),
             ledger: omp.join("lucid-fleet-lanes.jsonl"),
             index: Index::default(),
@@ -265,6 +298,13 @@ impl History {
             ui_token,
             engine_came_up: AtomicBool::new(false),
         }
+    }
+
+    /// Reads and saves the archive rule through `settings`.
+    #[must_use]
+    pub fn with_settings(mut self, settings: SettingsLink) -> Self {
+        self.rule = Some(settings);
+        self
     }
 
     /// What a request of the group asks; `None` for a path the group does not have.
@@ -279,6 +319,10 @@ impl History {
             "/api/session" => Plan::Missing,
             "/api/session/restore" => posted(Plan::Restore),
             "/api/sessions/archived" => Plan::Archived,
+            "/api/session/archive" => posted(Plan::Archive),
+            "/api/session/delete" => posted(Plan::Delete),
+            "/api/sessions/archive-policy" => Plan::Policy(post),
+            "/api/sessions/archive-now" => posted(Plan::ArchiveNow),
             "/api/timeline" => Plan::Timeline,
             "/api/timeline/session" => posted(Plan::TimelineSession),
             "/api/sessions/transfer" if method == "GET" => Plan::Transfer,
@@ -342,6 +386,22 @@ impl History {
             (Plan::Archived, Some(folder)) => {
                 data(json!({ "sessions": list::archived(&self.index, &self.sessions, &folder) }))
             }
+            (Plan::Archive, _) => {
+                let (Some(cwd), Some(body)) = (cwd.as_deref(), object(body)) else {
+                    return Answer::internal_error();
+                };
+                self.archive(&id_of(&body), cwd)
+            }
+            (Plan::Delete, _) => {
+                let (Some(cwd), Some(body)) = (cwd.as_deref(), object(body)) else {
+                    return Answer::internal_error();
+                };
+                self.delete(&id_of(&body), cwd)
+            }
+            (Plan::Policy(save), _) => self.policy(save.then_some(body)),
+            (Plan::ArchiveNow, _) => self
+                .archive_now()
+                .map_or_else(|refusal| refusal, |run| data(run)),
             (Plan::Session, _) => self.session(query, |id, users| {
                 Handle::current().block_on(self.calls.session_steps(id, users))
             }),
@@ -362,6 +422,153 @@ impl History {
                 data(Value::Object(page))
             }),
             _ => Answer::NotFound,
+        }
+    }
+
+    /// Which sessions are held. With `release`, the main chat first lets go of `id` by opening a new session.
+    fn held(&self, id: &str, release: bool) -> Result<internal::Held, Answer> {
+        Handle::current()
+            .block_on(self.calls.held_sessions(id, release))
+            .map_err(|e| Answer::Unasked(e.to_string()))
+    }
+
+    /// `/api/session/archive`. A session a chat holds stays where it is.
+    fn archive(&self, id: &str, cwd: &Path) -> Answer {
+        let held = match self.held(id, false) {
+            Ok(held) => held,
+            Err(refusal) => return refusal,
+        };
+        let refused = |error| data(json!({ "ok": false, "error": error }));
+        if held.own.iter().any(|s| s == id) {
+            return refused(
+                "This session is open in Main or an agent. Switch away from it (or stop the agent) first.",
+            );
+        }
+        if held.elsewhere.iter().any(|s| s == id) {
+            return refused(
+                "This session is open in another LUCID window. Switch away from it there first.",
+            );
+        }
+        let cwd = cwd.to_string_lossy();
+        data(archive::archive(&self.index, &self.sessions, id, &cwd))
+    }
+
+    /// `/api/session/delete`. An agent's session is not taken from it; the main chat's is let go of first.
+    fn delete(&self, id: &str, cwd: &Path) -> Answer {
+        let held = match self.held(id, !id.is_empty()) {
+            Ok(held) => held,
+            Err(refusal) => return refusal,
+        };
+        if let Some(agent) = held.holder {
+            let error = format!(
+                "This session is running in agent \"{agent}\". Stop that agent first, then delete it."
+            );
+            return data(json!({ "ok": false, "error": error }));
+        }
+        let cwd = cwd.to_string_lossy();
+        let done = archive::delete(&self.index, &self.sessions, id, &cwd);
+        if done["ok"] == true {
+            archive::delete_steps(&self.steps, id);
+        }
+        data(done)
+    }
+
+    /// The stored archive rule.
+    fn stored_policy(&self) -> Result<Policy, Answer> {
+        let values = self
+            .rule
+            .as_ref()
+            .and_then(|rule| rule.values().ok())
+            .ok_or_else(Answer::internal_error)?;
+        Ok(Policy::of(values.get("sessionArchive")))
+    }
+
+    /// One pass of `policy` over every folder's sessions.
+    fn pass(&self, policy: Policy, dry_run: bool) -> Result<archive::Run, Answer> {
+        let held = self.held("", false)?;
+        let keep = held.own.into_iter().chain(held.elsewhere).collect();
+        let spokes = held.spokes.into_iter().collect();
+        Ok(archive::pass(
+            &self.index,
+            &self.sessions,
+            policy,
+            &keep,
+            &spokes,
+            js::now_ms() as f64,
+            dry_run,
+        ))
+    }
+
+    /// A pass by the stored rule, remembered for the panel.
+    fn archive_now(&self) -> Result<Value, Answer> {
+        let run = self.pass(self.stored_policy()?, false)?;
+        let at = js::now_ms();
+        let value = run.value(Some(at as u64));
+        *self.last_run.lock().unwrap_or_else(PoisonError::into_inner) = Some(value.clone());
+        Ok(value)
+    }
+
+    /// `/api/sessions/archive-policy`: the rule, what it would put away, and the last pass. A `body` is saved first.
+    fn policy(&self, body: Option<&[u8]>) -> Answer {
+        if let Some(body) = body {
+            let Ok(posted) = lucid_base::json::from_slice::<Value>(body) else {
+                return Answer::internal_error();
+            };
+            let rule = Policy::of(Some(&posted)).value();
+            let Some(link) = &self.rule else {
+                return Answer::internal_error();
+            };
+            let saved = Handle::current().block_on(link.change(move |values| {
+                values.insert("sessionArchive".to_owned(), rule);
+            }));
+            if let Err(e) = saved {
+                let body = json!({ "ok": false, "error": e.to_string() });
+                return Answer::Json(body.to_string());
+            }
+            self.rearm.notify_one();
+        }
+        let policy = match self.stored_policy() {
+            Ok(policy) => policy,
+            Err(refusal) => return refusal,
+        };
+        match self.pass(policy, true) {
+            Ok(would) => {
+                let last = self.last_run.lock().unwrap_or_else(PoisonError::into_inner);
+                data(json!({
+                    "policy": policy.value(),
+                    "wouldArchive": would.candidates,
+                    "lastRun": *last,
+                }))
+            }
+            Err(refusal) => refusal,
+        }
+    }
+
+    /// The rule run on its own (`scheduleAutoArchive`): two minutes after the start or a saved rule, then every six
+    /// hours, while `ours` says that the group is this program's. Never returns.
+    pub(crate) async fn keep_archiving(self: Arc<Self>, ours: impl Fn() -> bool + Send) {
+        let mut wait = ARCHIVE_FIRST;
+        loop {
+            tokio::select! {
+                () = sleep(wait) => {}
+                () = self.rearm.notified() => {
+                    wait = ARCHIVE_FIRST;
+                    continue;
+                }
+            }
+            wait = ARCHIVE_EVERY;
+            if !ours() {
+                continue;
+            }
+            let history = Arc::clone(&self);
+            let done = tokio::task::spawn_blocking(move || {
+                if history.stored_policy().is_ok_and(|p| p.auto)
+                    && let Err(Answer::Unasked(why)) = history.archive_now()
+                {
+                    log(format_args!("history: the archive pass failed: {why}"));
+                }
+            });
+            let _ = done.await;
         }
     }
 

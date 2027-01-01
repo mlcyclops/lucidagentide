@@ -55,6 +55,8 @@ carried here by hand.
 The routes come from `desktop/dev.ts`. The meter's parsing and view are `lucid_models::usage_meter`, the AI-written
 lines `lucid_session::ailoc_read`. omp is started by the rules of `desktop/start_folder.ts`, ported in
 `lucid_cli::start_folder`, and git by those of `desktop/host_git.ts`, ported in `lucid_workspace::host_git`.
+| `desktop/chat_link.ts` | `dc43321d6b4ba139e630f3653297a7dfa68bb38b` | `90ea84a10` |
+| `desktop/sessions.ts` (`archiveSession`, `deleteSession`, `autoArchive`, `archivePolicy`) | `bde2b4cc1ce23aa3e6beec6c183912f6c19334e6` | `90ea84a10` |
 
 ## Lent requests
 
@@ -685,11 +687,16 @@ the output of the ones that fail, and exits 1 when one does. A new `real_*.ts` i
 
 ## The group `history`
 
-`src/history/` answers the routes that read, search, restore, tidy, export and import saved sessions, as
-`desktop/dev.ts` does. Archive and delete stay with the TypeScript engine.
+`src/history/` answers the routes that read, search, restore, archive, delete, tidy, export and import saved
+sessions, as `desktop/dev.ts` does. Which sessions a chat or an agent holds is asked of the TypeScript engine
+(`/internal/history/held`), which also opens a new session before the main chat's own one is deleted. The archive rule
+runs here too, two minutes after the start and then every six hours; `scheduleAutoArchive` of that engine does
+nothing while the group is not its own.
 
 Where it differs:
 
+- Archiving and deleting move or remove only a file that lies inside the sessions or archive folder once links are
+  resolved.
 - A session file that holds no chat is listed as "Damaged session file", and one that cannot be read right now as
   "Session file can't be read right now", with its last title if this run has read it. The TypeScript engine lists
   neither. Both windows say why such a row does not open, and an export names what it left out.
@@ -698,6 +705,12 @@ Where it differs:
 
 `cargo test --release -p lucid-engine --lib history::differential::speed -- --ignored --nocapture` compares the two on
 18,000 sessions.
+
+## The group `chat-files`
+
+`src/chat_files.rs` answers `POST /api/chat/file-link` and `GET /api/chat/media` as `desktop/chat_link.ts` does. The
+media route also takes the UI token as `t` in its query, for a player's `src`. Its bytes are streamed
+(`src/file_body.rs`).
 
 ## The group `settings`
 

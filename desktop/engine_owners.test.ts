@@ -378,7 +378,7 @@ describe("the real engine", () => {
     }
     expect(wrong).toEqual([]);
     // What it still owns works, and reaches some of the files from its side.
-    for (const p of ["/api/health", "/api/security", "/api/fleet/status", "/api/processes", "/api/repo/context", "/api/build-info", "/api/sessions/archive-policy"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
+    for (const p of ["/api/health", "/api/security", "/api/fleet/status", "/api/processes", "/api/repo/context", "/api/build-info"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
     // Without a token the answer is the usual one.
     expect((await ask(e, "POST", "/api/skills/remove", {})).status).toBe(403);
     expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"');

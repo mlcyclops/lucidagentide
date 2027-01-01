@@ -2567,6 +2567,7 @@ function scheduleAttachmentSweep(): void {
  *  hours, only while the rule is on. Unref'd: it never keeps the engine alive. */
 function scheduleAutoArchive(): void {
   if (autoArchiveTimer) { clearTimeout(autoArchiveTimer); autoArchiveTimer = null; }
+  if (!owns("history")) return; // the Rust engine runs the pass
   const tick = (delay: number): void => {
     autoArchiveTimer = setTimeout(async () => {
       const policy = archivePolicy(loadSettings().sessionArchive);
@@ -3430,6 +3431,14 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     driven: fleet.promotedLane()?.sessionId ?? null,
     lanes: fleet.owners().map(({ id, name, sessionId, status }) => ({ id, name, sessionId, status })),
   }),
+  heldSessions: async (id, release) => {
+    const holder = (id && spokeHolding(id)?.name) || null;
+    if (release && !holder && backend.currentSessionId() === id) {
+      await backend.newSession().catch(() => {});
+      publishOwnSessions(); // the deleted id is not held any more
+    }
+    return { holder, own: [...ownSessionIds()], elsewhere: [...otherEnginesSessions()], spokes: [...laneSessionNames().keys()] };
+  },
   sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()
     ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)

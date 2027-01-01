@@ -37,6 +37,7 @@ pub mod attachments;
 pub mod boards;
 pub mod bundled;
 pub mod chat;
+pub mod chat_files;
 pub mod codegraph;
 pub mod compare;
 pub mod creator_reads;
@@ -46,6 +47,7 @@ pub mod engine;
 #[cfg(all(test, unix))]
 #[path = "../../lucid-base/tests/support/exec_file.rs"]
 mod exec_file;
+pub mod file_body;
 pub mod folders;
 pub mod git_ai;
 pub mod goals;

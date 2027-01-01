@@ -67,7 +67,7 @@ impl fmt::Debug for PreviewFiles {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Html,
     Svg,
     Image,
@@ -116,7 +116,7 @@ fn extension(path: &str) -> Option<String> {
     Some(found.get(1)?.as_str().to_ascii_lowercase())
 }
 
-fn kind_of(path: &str) -> Option<Kind> {
+pub(crate) fn kind_of(path: &str) -> Option<Kind> {
     Some(match extension(path)?.as_str() {
         "html" | "htm" => Kind::Html,
         "svg" => Kind::Svg,
@@ -150,6 +150,11 @@ fn mime_of(path: &str) -> &'static str {
 }
 
 /// A `file://` address as the path it names (`toFsPath`).
+/// `previewMaxBytes`.
+pub(crate) const fn kind_cap(kind: Kind) -> u64 {
+    kind.cap()
+}
+
 fn fs_path(target: &str) -> String {
     let t = js_trim(target);
     let Some(rest) = t
