@@ -64,7 +64,7 @@ use lucid_workspace::write_claims::{WaitView, WriteClaims};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::channel::LaneChannels;
+use super::channel::{CHANNEL_ENV, LaneChannels, mint_channel_key, without_agent_token};
 use super::holder::{
     HELD_BUSY_KEEP, HELD_IDLE_KEEP, HeldLaneRecord, HeldSpawn, HolderIdentity, HolderLink,
     HolderPool, InFlight, LaneTurnRecord, RemotePolicy, SystemProbe, end_holder_process,
@@ -1001,10 +1001,30 @@ impl Inner {
     ) -> Result<(Omp, Option<PathBuf>), StartError> {
         // Only a reattach connects a lane that has its holder already.
         let running = lane.state().held.is_some();
-        let ready = self
-            .host
-            .ready(&lane.reference(), running)
-            .map_err(StartError::Refused)?;
+        // A lane that is this engine's own child calls back on a channel of its own, as a held one
+        // does, and has no agent token.
+        let key = if self.holders.is_some() {
+            None
+        } else {
+            let key = mint_channel_key().map_err(|e| StartError::Failed(e.to_string()))?;
+            let taken = self.channels.register(&lane.id, &key);
+            taken.map_err(StartError::Failed)?;
+            Some(key)
+        };
+        let mut ready = self.host.ready(&lane.reference(), running).map_err(|why| {
+            if key.is_some() {
+                self.channels.forget(&lane.id);
+            }
+            StartError::Refused(why)
+        })?;
+        if let Some(key) = key {
+            ready.map_env(|env| {
+                let mut env = without_agent_token(env);
+                env.retain(|(name, _)| name != CHANNEL_ENV);
+                env.push((CHANNEL_ENV.to_owned(), key));
+                env
+            });
+        }
         let generation = {
             let mut state = lane.state();
             state.generation += 1;
@@ -2548,6 +2568,12 @@ impl LaneManager {
             .as_ref()
             .map(|turn| turn.answered.clone())
             .unwrap_or_default();
+        // This engine answers the omp's calls back from now on, which carry the channel the first
+        // engine gave it. Without it the lane is left with its holder for a later start.
+        if let Err(why) = pool.channels().register(&id, &record.channel) {
+            link.detach();
+            return Err(why);
+        }
         let omp = match inner.connect(&lane, answered) {
             Ok((omp, _)) => omp,
             Err(error) => {
@@ -2556,8 +2582,6 @@ impl LaneManager {
                 return Err(error.into_text());
             }
         };
-        // This engine now answers the omp's calls back, which carry the channel the first gave it.
-        pool.channels().register(&id, &record.channel);
         locked(&inner.lanes).push(Arc::clone(&lane));
         omp.client().reserve_ids(record.last_request_id);
         if let Some(turn) = record.in_flight {

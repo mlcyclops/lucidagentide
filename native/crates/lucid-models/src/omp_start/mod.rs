@@ -388,6 +388,11 @@ impl Ready {
 }
 
 impl Ready {
+    /// Replace the variables omp is to get with what `change` makes of them.
+    pub fn map_env(&mut self, change: impl FnOnce(&[(String, String)]) -> Vec<(String, String)>) {
+        self.spawn.env = change(&self.spawn.env);
+    }
+
     /// As [`connect`](Self::connect), for an omp that a lane holder owns and keeps running after
     /// this process ([`AcpClient::start_held`]). The folder it starts in then stays, also over
     /// later starts, until [`remove_held_folder`] is called with the path given here, once that omp

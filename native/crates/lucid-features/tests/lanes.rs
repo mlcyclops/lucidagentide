@@ -23,6 +23,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use lucid_features::lanes::channel::ChannelMirror;
 use lucid_features::lanes::holder::{HolderPool, ProcessProbe as _, SystemProbe};
 use lucid_features::lanes::manager::{
     Force, LaneConfig, LaneHost, LaneManager, LaneRef, Sink, SpawnOptions, Towards,
@@ -202,6 +203,11 @@ impl LaneHost for Host {
         };
         let mut launch = omp::launch(&self.root, chat);
         launch.workspace.clone_from(&lane.cwd);
+        // A link as the engine hands them out, with its agent token.
+        launch.base.environment.lucid.insert(
+            "LUCID_LINK_URL".into(),
+            "http://127.0.0.1:1/x?t=agent-token".into(),
+        );
         let checked = launch.check().map_err(|e| e.to_string())?;
         let sandbox = Sandbox::Unavailable {
             reason: "no sandbox backend exists for this test".into(),
@@ -434,6 +440,73 @@ fn a_lane_without_a_holder_runs_a_turn_and_ends_with_the_engine() {
         ["agent is stopped - respawn it to continue"]
     );
     let _ = fs::remove_dir_all(&fleet.root);
+}
+
+/// The engine that takes the calls of the lanes, as far as their keys go.
+#[derive(Default)]
+struct Other {
+    refuses: AtomicBool,
+    /// Lane, key, and whether it was taken back.
+    told: Mutex<Vec<(String, String, bool)>>,
+}
+
+impl ChannelMirror for Other {
+    fn register(&self, lane: &str, key: &str) -> Result<(), String> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err("it did not answer".into());
+        }
+        let mut told = self.told.lock().expect("told");
+        told.push((lane.to_owned(), key.to_owned(), false));
+        Ok(())
+    }
+
+    fn forget(&self, lane: &str, key: &str) {
+        let mut told = self.told.lock().expect("told");
+        told.push((lane.to_owned(), key.to_owned(), true));
+    }
+}
+
+#[test]
+fn a_lane_starts_only_when_the_other_engine_takes_its_key() {
+    for held in [false, true] {
+        let fleet = fleet(if held { "keys-held" } else { "keys" }, held);
+        let other = Arc::new(Other::default());
+        let mirror: Arc<dyn ChannelMirror> = Arc::<Other>::clone(&other);
+        fleet.manager.channels().mirror(mirror);
+
+        other.refuses.store(true, Ordering::SeqCst);
+        let failed = fleet.manager.spawn(SpawnOptions::in_folder(fleet.ws()));
+        let failed = failed.expect_err("no channel");
+        assert!(failed.contains("it did not answer"), "{failed}");
+        assert_eq!(fleet.manager.lane_views().len(), 0, "held {held}");
+        assert_eq!(records(&fleet.root), [], "held {held}");
+
+        other.refuses.store(false, Ordering::SeqCst);
+        let id = fleet.open();
+        let told = other.told.lock().expect("told").clone();
+        let (lane, key, _) = told.last().expect("told").clone();
+        assert_eq!(lane, id);
+        assert!(fleet.manager.channels().knows(&id, &key));
+        // What omp got: its own channel, and no agent token in any link.
+        let got = fs::read(fleet.root.join("variables")).expect("variables");
+        let got: Value = serde_json::from_slice(&got).expect("JSON");
+        assert_eq!(got["LUCID_LANE_CHANNEL"], json!(key), "held {held}");
+        assert_eq!(
+            got["LUCID_LINK_URL"], "http://127.0.0.1:1/x?t=",
+            "held {held}"
+        );
+
+        assert_eq!(fleet.manager.remove(&id, Force::Yes), Ok(()));
+        let told = other.told.lock().expect("told").clone();
+        assert_eq!(
+            told.last(),
+            Some(&(id.clone(), key.clone(), true)),
+            "held {held}"
+        );
+        assert!(!fleet.manager.channels().knows(&id, &key));
+        fleet.manager.shutdown();
+        let _ = fs::remove_dir_all(&fleet.root);
+    }
 }
 
 #[test]

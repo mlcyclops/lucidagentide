@@ -305,7 +305,8 @@ impl Personal {
             .filter(|d| !d.is_empty())
             .map_or_else(|| home.join(".omp"), |d| folder.join(d));
         let channel = LaneChannels::new();
-        channel.register(GROUP, &door_key);
+        // Refused only when malformed: then no lane has this door and every call is refused.
+        let _ = channel.register(GROUP, &door_key);
         // The channel keeps its own copy.
         wipe(&mut std::mem::take(&mut door_key).into_bytes());
         Arc::new_cyclic(|me| Self {

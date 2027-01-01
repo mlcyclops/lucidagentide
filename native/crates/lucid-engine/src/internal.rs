@@ -447,6 +447,16 @@ pub(crate) enum EndNow {
     NoAnswer,
 }
 
+/// The key a lane signs its calls with.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LaneKey<'a> {
+    pub(crate) lane_id: &'a str,
+    pub(crate) key: &'a str,
+    /// Refuse it again. A key the lane got since stays.
+    pub(crate) drop: bool,
+}
+
 /// The way to the engine's internal calls.
 #[derive(Clone)]
 pub struct InternalCalls {
@@ -1299,6 +1309,21 @@ impl InternalCalls {
                 error.unwrap_or_else(|| "no reason given".to_owned()),
             )),
         }
+    }
+
+    /// Has the engine accept, or refuse again, the calls that a lane of this program signs.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub(crate) async fn lane_channel(&self, key: &LaneKey<'_>) -> Result<(), CallError> {
+        self.done("/internal/lanes/channel", key).await
+    }
+
+    /// Changes each time the engine goes or comes back.
+    pub(crate) fn engine_starts(&self) -> watch::Receiver<EngineState> {
+        let mut starts = self.engine.clone();
+        starts.mark_unchanged();
+        starts
     }
 
     /// Marks a request that is passed on to the engine as one of this program, whatever it carried before. The engine

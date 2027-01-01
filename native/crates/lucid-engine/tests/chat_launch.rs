@@ -147,7 +147,10 @@ async fn helper(
             "/internal/chat/needed" => {
                 json!({ "why": calls.lock().expect("not poisoned").needed })
             }
-            "/internal/chat/ended" | "/internal/chat/answer" | "/internal/security/event" => {
+            "/internal/chat/ended"
+            | "/internal/chat/answer"
+            | "/internal/security/event"
+            | "/internal/lanes/channel" => {
                 let mut calls = calls.lock().expect("not poisoned");
                 calls.told.push((path.to_owned(), body));
                 Value::Null
@@ -1988,4 +1991,10 @@ async fn the_fleet_group_runs_a_lane_for_the_window() {
     assert_eq!(status["lanes"], json!([]));
     let done = tokio::task::spawn_blocking(move || group.shut_down());
     done.await.expect("no panic");
+    // The TypeScript engine took the lane's key before the lane ran, and gave it up with the lane.
+    let keys = bench.calls("/internal/lanes/channel", 2).await;
+    assert_eq!(keys[0]["laneId"], id.as_str());
+    assert_eq!(keys[0]["drop"], false);
+    assert_eq!(keys[1]["drop"], true);
+    assert_eq!(keys[1]["key"], keys[0]["key"]);
 }

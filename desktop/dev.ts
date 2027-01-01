@@ -3373,6 +3373,7 @@ let recalledFor = "";
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
   restartAgent: () => backend.restart(),
+  laneChannel: (laneId, key, drop) => fleet.channels.mirrored(laneId, key, drop), // P-FLEET-RS.6: the Rust engine's lanes
   workspaceChanged,
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,

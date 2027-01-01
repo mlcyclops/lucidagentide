@@ -7,6 +7,7 @@
 //! Nothing is read or started before the first request: until then the TypeScript engine may have the lanes. Then the
 //! lanes an earlier run left are taken back, and a thread runs the stall ladder and the watch over open calls.
 
+mod channels;
 mod routes;
 
 use std::collections::{BTreeMap, HashMap};
@@ -121,6 +122,9 @@ impl FleetGroup {
             Arc::new(Mutex::new(DurationHistory::default())),
         );
         let manager = LaneManager::new(Arc::new(Lanes::new(Arc::clone(&self.launcher))), config);
+        // Before the first lane: one whose key the other engine does not take does not start.
+        let (calls, runtime) = (self.launcher.calls(), self.launcher.runtime());
+        channels::mirror(manager.channels(), calls, runtime);
         if let Ok(values) = self.launcher.values() {
             manager.set_auto_default(values.get("fleetAutoApprove") == Some(&true.into()));
         }

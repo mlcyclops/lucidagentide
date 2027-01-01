@@ -1189,7 +1189,11 @@ impl HolderPool {
         );
         let ready = self.start(&holder_id, &token, cwd, &plan)?;
         let link = HolderLink::connect(&ready, &token, 0)?;
-        self.channels.register(lane_id, &channel);
+        if let Err(why) = self.channels.register(lane_id, &channel) {
+            // A lane whose calls would all be refused does not run.
+            link.kill();
+            return Err(format!("agent \"{lane_id}\" did not start: {why}"));
+        }
         // Sampled now, while the connection is open, so no later kill can reach another process.
         let identity = holder_identity(link.hello().pid, link.hello().child_pid);
         Ok(LaunchedHolder {

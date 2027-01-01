@@ -914,6 +914,7 @@
         "ANY /internal/credentials/reload",
         "ANY /internal/history/live",
         "ANY /internal/history/steps",
+        "ANY /internal/lanes/channel",
         "ANY /internal/security/block",
         "ANY /internal/security/event",
         "ANY /internal/session",

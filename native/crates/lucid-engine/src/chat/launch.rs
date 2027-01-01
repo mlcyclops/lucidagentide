@@ -289,7 +289,7 @@ impl Launcher {
         &self.calls
     }
 
-    pub(super) fn runtime(&self) -> &Handle {
+    pub(crate) fn runtime(&self) -> &Handle {
         &self.runtime
     }
 
