@@ -39,6 +39,27 @@ pub(super) fn write(path: &Path, data: &[u8]) -> io::Result<()> {
     written
 }
 
+/// A file's bytes, or `None` when there is none.
+fn read_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether two versions of a spec differ in nothing but their time.
+fn same(a: &Value, b: &Value) -> bool {
+    let timeless = |v: &Value| {
+        let mut v = v.clone();
+        if let Some(map) = v.as_object_mut() {
+            map.remove("updated_at");
+        }
+        v
+    };
+    timeless(a) == timeless(b)
+}
+
 fn read(path: &Path) -> Option<Value> {
     js::parse(&fs::read(path).ok()?).ok()
 }
@@ -111,6 +132,12 @@ impl Store {
         fs::create_dir_all(self.agents())
             .and_then(|()| write(&self.agents().join(format!("{id}.json")), text.as_bytes()))
             .map_err(|e| e.to_string())?;
+        self.snapshot(id, value, &text);
+        Ok(())
+    }
+
+    /// The revision of a saved spec, and the pruning. Provenance only: it never fails.
+    fn snapshot(&self, id: &str, value: &Value, text: &str) {
         let history = self.history_of(id);
         let stamp = js_num(number_at(value, "updated_at"));
         let kept = fs::create_dir_all(&history)
@@ -125,7 +152,98 @@ impl Store {
                 let _ = fs::remove_file(history.join(stale));
             }
         }
+    }
+
+    /// A spec from outside with its label. A failure leaves the spec and the label as they were, and the new spec
+    /// is never in place without its label. The order: the versions about to be replaced go into the history, then
+    /// the label, then the spec. A spec that cannot be written puts the old label back; should that fail too, the
+    /// old spec stays under the import's label, which is never a trusted one.
+    pub(super) fn import(&self, value: &Value, trust: &Value) -> Result<(), String> {
+        self.import_by(value, trust, write)
+    }
+
+    /// `import` with the writer of its files.
+    fn import_by(
+        &self,
+        value: &Value,
+        trust: &Value,
+        put: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    ) -> Result<(), String> {
+        let id = Self::savable(value)?;
+        let text = js::pretty(value);
+        // Read back, so that it compares with what a file holds.
+        let incoming = js::parse(text.as_bytes()).map_err(|e| e.to_string())?;
+        let spec = self.agents().join(format!("{id}.json"));
+        let label = self.agents().join(format!("{id}.trust.json"));
+        let stamp = js_num(number_at(value, "updated_at"));
+        let replaced = self.history_of(id).join(format!("{stamp}.json"));
+        let replace = || -> io::Result<()> {
+            fs::create_dir_all(self.agents())?;
+            for held in [&spec, &replaced] {
+                if let Some(held) = read_there(held)? {
+                    self.keep_earlier(id, &held, &incoming, &put)?;
+                }
+            }
+            let before = read_there(&label)?;
+            put(&label, js::pretty(trust).as_bytes())?;
+            put(&spec, text.as_bytes()).inspect_err(|_| {
+                // Should this fail too, the old spec stays under the import's label.
+                let _ = match &before {
+                    Some(before) => put(&label, before),
+                    None => fs::remove_file(&label),
+                };
+            })
+        };
+        replace().map_err(|e| e.to_string())?;
+        self.snapshot(id, value, &text);
         Ok(())
+    }
+
+    /// Puts the version in `held`, which the import of `incoming` is about to replace, into the history under a
+    /// time of its own, unless the import or a revision that stays holds the same.
+    fn keep_earlier(
+        &self,
+        id: &str,
+        held: &[u8],
+        incoming: &Value,
+        put: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let history = self.history_of(id);
+        fs::create_dir_all(&history)?;
+        let taken = format!("{}.json", js_num(number_at(incoming, "updated_at")));
+        let version = js::parse(held).ok().filter(Value::is_object);
+        if let Some(version) = &version {
+            if same(version, incoming) {
+                return Ok(());
+            }
+            let mut staying: Vec<(f64, String)> = names(&history)
+                .into_iter()
+                .filter(|n| *n != taken)
+                .filter_map(|n| revision(&n).map(|at| (at, n)))
+                .collect();
+            staying.sort_by(|a, b| b.0.total_cmp(&a.0));
+            if staying
+                .iter()
+                .take(HISTORY_KEEP - 1)
+                .any(|(_, n)| read(&history.join(n)).is_some_and(|kept| same(&kept, version)))
+            {
+                return Ok(());
+            }
+        }
+        let mut at = super::now();
+        let mut name = format!("{at}.json");
+        while name == taken || history.join(&name).exists() {
+            at += 1;
+            name = format!("{at}.json");
+        }
+        match version {
+            Some(mut version) => {
+                version["updated_at"] = at.into();
+                put(&history.join(name), js::pretty(&version).as_bytes())
+            }
+            // No JSON object: kept as its bytes. No revision to restore, and nothing of it lost.
+            None => put(&history.join(name), held),
+        }
     }
 
     /// `loadSpecFile`: the spec when it is there and valid.
@@ -301,5 +419,80 @@ impl Store {
     /// `loadTrace`.
     pub(super) fn trace(&self, id: &str) -> Option<Value> {
         Self::trace_file(&self.traces_folder().join(format!("{}.json", safe_id(id)?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(name: &str) -> Value {
+        json!({
+            "spec_id": "one", "spec_version": 2, "name": name, "mode": "built-agent", "selfEdit": "off",
+            "tools": ["read"], "egress": [], "created_at": 5, "updated_at": 5,
+            "nodes": [{ "id": "a", "kind": "prompt", "label": "say", "prompt": "" }], "edges": [],
+        })
+    }
+
+    #[test]
+    fn an_import_whose_spec_cannot_be_written_never_trusts_it() {
+        let folder = std::env::temp_dir().join(format!("lucid-agents-{}", uuid::Uuid::new_v4()));
+        let store = Store(folder.clone());
+        store.save(&spec("mine")).expect("saved");
+        let own = store.agents().join("one.json");
+        let label = store.agents().join("one.trust.json");
+        let bytes = fs::read(&own).expect("held");
+        let trusted = br#"{"trustLabel":"trusted","reason":"approved"}"#;
+        let imported = json!({ "trustLabel": "untrusted", "reason": "imported" });
+        let full = |path: &Path, data: &[u8]| {
+            if path == own {
+                return Err(io::Error::other("disk full"));
+            }
+            write(path, data)
+        };
+        // No label before: none after.
+        let failed = store.import_by(&spec("theirs"), &imported, full);
+        assert_eq!(failed, Err("disk full".to_owned()));
+        assert!(!label.exists());
+        fs::write(&label, trusted).expect("written");
+        assert!(store.import_by(&spec("theirs"), &imported, full).is_err());
+        assert_eq!(fs::read(&label).expect("held"), trusted);
+        assert_eq!(fs::read(&own).expect("held"), bytes);
+        // The old label cannot be put back either.
+        let dead = std::cell::Cell::new(false);
+        let dying = |path: &Path, data: &[u8]| {
+            dead.set(dead.get() || path == own);
+            if dead.get() {
+                return Err(io::Error::other("disk gone"));
+            }
+            write(path, data)
+        };
+        assert!(store.import_by(&spec("theirs"), &imported, dying).is_err());
+        assert_eq!(fs::read(&own).expect("held"), bytes);
+        assert_eq!(store.trust("one")["trustLabel"], "untrusted");
+        fs::remove_dir_all(folder).expect("removed");
+    }
+
+    #[test]
+    fn a_hand_edit_and_the_revision_of_the_imported_time_are_kept() {
+        let folder = std::env::temp_dir().join(format!("lucid-agents-{}", uuid::Uuid::new_v4()));
+        let store = Store(folder.clone());
+        store.save(&spec("first")).expect("saved");
+        let mut second = spec("second");
+        second["updated_at"] = 6.into();
+        store.save(&second).expect("saved");
+        second["name"] = "by hand".into();
+        fs::write(store.agents().join("one.json"), second.to_string()).expect("written");
+        let imported = json!({ "trustLabel": "untrusted", "reason": "imported" });
+        store.import(&spec("theirs"), &imported).expect("imported");
+        let mut names: Vec<String> = store
+            .history("one")
+            .iter()
+            .filter_map(|r| store.revision("one", number_at(r, "updated_at")))
+            .filter_map(|v| str_at(&v, "name").map(str::to_owned))
+            .collect();
+        names.sort();
+        assert_eq!(names, ["by hand", "first", "second", "theirs"]);
+        fs::remove_dir_all(folder).expect("removed");
     }
 }

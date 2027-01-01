@@ -229,13 +229,8 @@ impl AgentBuilder {
                 "imported from an external source; review before running",
             )
         };
-        let saved = Store::savable(spec).and_then(|id| {
-            let _writing = self.lock()?;
-            // The label first, so the spec is never there without it.
-            store
-                .save_trust(id, &json!({ "trustLabel": label, "reason": reason }))
-                .map_err(|e| e.to_string())?;
-            store.save(spec)
+        let saved = self.lock().and_then(|_writing| {
+            store.import(spec, &json!({ "trustLabel": label, "reason": reason }))
         });
         if let Err(e) = saved {
             return failed(&e, NO_IMPORT);

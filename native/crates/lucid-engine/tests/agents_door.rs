@@ -395,15 +395,62 @@ async fn every_string_of_an_imported_agent_is_scanned() {
 }
 
 #[tokio::test]
-async fn an_import_labels_an_agent_before_it_saves_it() {
+async fn an_import_keeps_the_users_version_of_an_equal_updated_at() {
     let mine = Side::new();
     let door = mine.front(environment()).await;
-    let file = shared(&door, &good("ordered", 1)).await;
+    let own = good("one", 5000);
+    post(&door, "/api/agent", &json!({ "spec": own })).await;
+    let mut theirs = own.clone();
+    theirs["name"] = "Theirs".into();
+    let file = shared(&door, &theirs).await;
+    let raw = json!({ "raw": file["json"] });
+    for _ in 0..2 {
+        let answer = post(&door, "/api/agent/import", &raw).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+    let history = get(&door, "/api/agent/history?id=one").await;
+    let revisions = history["revisions"].as_array().expect("a list");
+    assert_eq!(revisions.len(), 2, "{history}");
+    let kept = revisions
+        .iter()
+        .find(|r| r["name"] == own["name"])
+        .expect("the user's version");
+    let back = json!({ "id": "one", "ts": kept["updated_at"] });
+    let answer = post(&door, "/api/agent/history/restore", &back).await;
+    assert_eq!(answer["data"]["spec"]["name"], own["name"], "{answer}");
+}
+
+#[tokio::test]
+async fn a_failed_import_leaves_the_users_agent_and_its_label() {
+    let mine = Side::new();
+    let door = mine.front(environment()).await;
     let agents = mine.ws.join(".omp/agents");
-    std::fs::create_dir_all(agents.join("ordered.json/in the way")).expect("made");
-    let answer = post(&door, "/api/agent/import", &json!({ "raw": file["json"] })).await;
+    let label = json!({ "trustLabel": "trusted", "reason": "approved" }).to_string();
+    let import = async |id: &str| {
+        let mut theirs = good(id, 1);
+        theirs["name"] = "Theirs".into();
+        let file = shared(&door, &theirs).await;
+        post(&door, "/api/agent/import", &json!({ "raw": file["json"] })).await
+    };
+
+    // The history cannot be written: a file stands where its folder goes.
+    std::fs::create_dir_all(&agents).expect("made");
+    std::fs::write(agents.join("history"), "in the way").expect("written");
+    let own = good("one", 1).to_string();
+    std::fs::write(agents.join("one.json"), &own).expect("written");
+    let answer = import("one").await;
     assert_eq!(answer["ok"], false, "{answer}");
-    assert!(agents.join("ordered.trust.json").is_file());
+    let now = std::fs::read_to_string(agents.join("one.json")).expect("kept");
+    assert_eq!(now, own);
+    assert!(!agents.join("one.trust.json").exists());
+
+    // The spec cannot be written: a folder stands in its place.
+    std::fs::create_dir_all(agents.join("two.json/in the way")).expect("made");
+    std::fs::write(agents.join("two.trust.json"), &label).expect("written");
+    let answer = import("two").await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    let now = std::fs::read_to_string(agents.join("two.trust.json")).expect("kept");
+    assert_eq!(now, label);
 }
 
 #[tokio::test]
