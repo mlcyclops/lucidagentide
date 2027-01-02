@@ -30539,7 +30539,7 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 
 omp asks about each browser operation, including listing tabs and taking a screenshot. Using the tool name as a destination gave users a website card for `browser browser`; a standing website choice cannot match it. Route structured opens and navigations through the existing site rules. In Agent mode, allow a narrow set of reads of an existing tab without pretending they visit a site. Unknown operations, scripts, explicit attachment of another tab and screenshots that name a file need their own confirmation. Keep CUI lockdown, managed egress, and remote Fleet approvals in force. Never answer omp with a session-wide grant.
 
-## ADR-0872: P-HOLDER.4, a client that falls behind its lane holder reads on from the spool (2026-12-30)
+## ADR-0873: P-HOLDER.4, a client that falls behind its lane holder reads on from the spool (2026-12-30)
 
 **Status:** accepted. Replaces the first part of point 4 (LH-05) of ADR-0535: a full client queue no longer drops the client.
 
