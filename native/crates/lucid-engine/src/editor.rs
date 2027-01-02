@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use hyper::StatusCode;
@@ -33,6 +34,9 @@ const UNSCANNED: &str = "The scanner is unavailable, so the save was blocked (fa
 pub struct Editor {
     home: String,
     scanner: Scanner,
+    /// Held from the last look at a file to its change: two saves of what was opened once are not both free of a
+    /// conflict.
+    saving: Mutex<()>,
 }
 
 impl fmt::Debug for Editor {
@@ -48,6 +52,7 @@ impl Editor {
         Self {
             home: home.to_string_lossy().into_owned(),
             scanner: Scanner::new(env, folder.to_string_lossy(), Limits::default()),
+            saving: Mutex::default(),
         }
     }
 
@@ -119,6 +124,7 @@ impl Editor {
         }
         // Asked again directly before the file changes: the scan takes a moment, and others write too.
         let mut since = None;
+        let saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -128,6 +134,7 @@ impl Editor {
                     since.is_none()
                 })
             });
+        drop(saving);
         match written {
             Ok(written) => since.unwrap_or_else(|| {
                 json!({

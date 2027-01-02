@@ -366,7 +366,7 @@ impl ChatFiles {
             .asker
             .get("/api/fleet/status")
             .filter(|(status, _)| *status == StatusCode::OK)
-            .and_then(|(_, body)| serde_json::from_slice(&body).ok());
+            .and_then(|(_, body)| lucid_base::json::from_slice(&body).ok());
         let Some(lanes) = answer.as_ref().and_then(|a| a["data"]["lanes"].as_array()) else {
             return Err(Outcome::failed(&"the engine did not list its agents"));
         };

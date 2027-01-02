@@ -596,7 +596,7 @@
         "GET /api/kgw/system",
         "ANY /api/system"
       ],
-      "lent": ["GET /api/kgw/system", "GET /api/system"],
+      "lent": ["GET /api/kgw/system", "GET /api/system", "POST /api/system"],
       "files": []
     },
     {

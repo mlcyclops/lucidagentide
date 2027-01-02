@@ -246,3 +246,48 @@ fn the_older_settings_never_replace_a_file_that_is_there() {
     let there = fs::read_to_string(&new).expect("there");
     assert_eq!(there, r#"{"username":"Ann"}"#);
 }
+
+/// The TypeScript engine does one such request after the other, so none sees the state another is about to change.
+#[test]
+fn requests_that_come_together_do_not_undo_each_other() {
+    let begin = Begin {
+        vault: true,
+        ..Begin::default()
+    };
+    let lucid = Lucid::new(&begin);
+    let (group, _) = lucid.group(&begin);
+    let together = |path: &str, body: &(dyn Fn(usize) -> Value + Sync)| -> Vec<Value> {
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let all: Vec<_> = (0..8)
+                .map(|n| {
+                    let (group, start) = (&group, &start);
+                    scope.spawn(move || {
+                        start.wait();
+                        ask(group, "POST", path, &body(n))
+                    })
+                })
+                .collect();
+            all.into_iter()
+                .map(|t| t.join().expect("no panic"))
+                .collect()
+        })
+    };
+    let puts = together(
+        "/api/vault/put",
+        &|n| json!({ "label": "Backup", "kind": "token", "value": format!("made-up-{n}") }),
+    );
+    assert!(puts.iter().all(|a| a["ok"] == true), "{puts:?}");
+    assert_eq!(
+        group.vault.list().len(),
+        8,
+        "each secret has a name of its own"
+    );
+    let added = together(
+        "/api/agents",
+        &|n| json!({ "id": format!("a{n}"), "name": format!("A{n}"), "kind": "hermes", "command": "x" }),
+    );
+    assert!(added.iter().all(|a| a["ok"] == true), "{added:?}");
+    let listed = ask(&group, "GET", "/api/agents", &Value::Null);
+    assert_eq!(listed["data"].as_array().map(Vec::len), Some(8), "{listed}");
+}

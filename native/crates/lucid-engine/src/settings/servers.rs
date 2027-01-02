@@ -162,6 +162,8 @@ pub(super) fn agents(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
             .collect(),
         _ => Vec::new(),
     };
+    // The file has no lock of its own.
+    let turn = group.in_turn();
     let entry = file
         .upsert(&AgentInput {
             id: body.get("id").and_then(Value::as_str).map(str::to_owned),
@@ -176,20 +178,25 @@ pub(super) fn agents(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
             ..AgentInput::default()
         })
         .map_err(Stop::File)?;
+    drop(turn);
     group.agent.restart();
     Ok(done(agent(&entry)))
 }
 
 pub(super) fn agents_remove(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let id = word(&asked.members()?, "id");
+    let turn = group.in_turn();
     agents_file(group).remove(&id).map_err(Stop::File)?;
+    drop(turn);
     group.agent.restart();
     Ok(ok())
 }
 
 pub(super) fn agents_toggle(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let body = asked.members()?;
+    let turn = group.in_turn();
     let changed = agents_file(group).set_enabled(&word(&body, "id"), on(&body, "enabled"));
+    drop(turn);
     changed.map_err(Stop::File)?;
     group.agent.restart();
     Ok(ok())

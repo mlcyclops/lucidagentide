@@ -104,8 +104,8 @@ function replaceOnWindows(target: string, tmp: string): void {
 
 /** Replace the content of a user's file, or make it. The new content is written beside the file and renamed onto it,
  *  so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
- *  `unchanged` is asked directly before the file changes; false writes nothing and returns false. Throws as a plain
- *  write would (no such right, a folder, no space). A file that a replacement would change in another way is written
+ *  `unchanged` is asked directly before the file changes, again before each further try; false writes nothing and
+ *  returns false. Throws as a plain write would (no such right, a folder, no space). A file that a replacement would change in another way is written
  *  where it is: one with a second name, an ACL or extended attributes, one whose folder takes no new file, and on
  *  Windows one that another program holds open. */
 export function replaceFile(path: string, data: string | Uint8Array, unchanged: () => boolean = () => true): boolean {
@@ -141,12 +141,20 @@ export function replaceFile(path: string, data: string | Uint8Array, unchanged: 
     if (!unchanged()) { unlinkSync(tmp); return false; }
     // Another user's file that cannot be given back to them is written where it is, and stays theirs.
     if (!owned) { writeFileSync(target, data); unlinkSync(tmp); return true; }
-    try { withRetry(() => (old && process.platform === "win32" ? replaceOnWindows(target, tmp) : renameSync(tmp, target))); } catch (e) {
+    // Who held the file may have written to it before it came free.
+    let again = false, done = true;
+    try {
+      withRetry(() => {
+        if (again && !unchanged()) { done = false; return; }
+        again = true;
+        if (old && process.platform === "win32") replaceOnWindows(target, tmp); else renameSync(tmp, target);
+      });
+    } catch (e) {
       if (!refused(e)) throw e;
-      writeFileSync(target, data);
-      try { unlinkSync(tmp); } catch { /* a refused replacement may have taken it */ }
+      done = inPlace();
     }
-    return true;
+    try { unlinkSync(tmp); } catch { /* renamed, or taken by a refused replacement */ }
+    return done;
   } catch (e) {
     if (beside) { try { unlinkSync(tmp); } catch { /* already renamed */ } }
     throw e;

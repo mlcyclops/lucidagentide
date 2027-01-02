@@ -144,8 +144,40 @@ async fn every_step_answers_and_writes_as_typescript_does() {
     assert!(!mine.0.join("work").join("other.txt").exists());
 }
 
+/// Two windows that opened the same text and save at the same time: one of them hears of the other.
+#[tokio::test]
+async fn of_saves_that_come_together_one_counts_and_the_others_are_told() {
+    let home = Folder::new();
+    lay(&home.0);
+    let file = home.0.join("work/a.txt");
+    let door = front(&home.0, environment()).await;
+    let read = json!({ "path": file }).to_string();
+    for round in 0..10 {
+        let (_, opened) = send(&door, "/api/editor/file", TOKEN, &read).await;
+        let opened: Value = serde_json::from_slice(&opened).expect("JSON");
+        let texts = [0, 1, 2, 3].map(|n| format!("round {round}, window {n}\n"));
+        let [a, b, c, d] = texts
+            .each_ref()
+            .map(|t| json!({ "path": file, "content": t, "baseSha": opened["data"]["sha256"] }));
+        let answers = tokio::join!(
+            save(&door, &a),
+            save(&door, &b),
+            save(&door, &c),
+            save(&door, &d)
+        );
+        let answers: [Value; 4] = answers.into();
+        let saved: Vec<usize> = (0..4).filter(|n| answers[*n]["ok"] == true).collect();
+        assert_eq!(saved.len(), 1, "round {round}: {answers:?}");
+        let others = answers.iter().filter(|a| a["conflict"] == true).count();
+        assert_eq!(others, 3, "round {round}: {answers:?}");
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("there"),
+            texts[saved[0]]
+        );
+    }
+}
+
 /// The answer to a save of `body`.
-#[cfg(unix)]
 async fn save(door: &Door, body: &Value) -> Value {
     let (status, answer) = send(door, "/api/editor/save", TOKEN, &body.to_string()).await;
     assert_eq!(status, 200, "a save of {body}");

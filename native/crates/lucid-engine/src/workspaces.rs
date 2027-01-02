@@ -359,7 +359,7 @@ impl Workspaces {
             )
         };
         let (status, body) = self.asker.get(path).ok_or_else(unasked)?;
-        let mut answer: Value = serde_json::from_slice(&body)
+        let mut answer: Value = lucid_base::json::from_slice(&body)
             .ok()
             .filter(|_| status.is_success())
             .ok_or_else(unasked)?;

@@ -771,3 +771,22 @@ async fn the_routes_need_the_ui_token() {
     }
     assert!(files(&side.ws).is_empty());
 }
+
+/// Each of them finds the name taken by another agent, so none writes over another's file.
+#[tokio::test]
+async fn shares_of_two_agents_with_one_name_keep_both() {
+    let side = Side::new();
+    let door = side.front(environment()).await;
+    let share = |id: &str| {
+        let mut spec = good(id, 1);
+        spec["name"] = "Report".into();
+        spec
+    };
+    for round in 0..8 {
+        let (a, b) = (share(&format!("a{round}")), share(&format!("b{round}")));
+        let (a, b) = tokio::join!(shared(&door, &a), shared(&door, &b));
+        let name = |answer: &Value| answer["fileName"].as_str().expect("a name").to_owned();
+        assert_ne!(name(&a), name(&b), "round {round}");
+        std::fs::remove_dir_all(side.ws.join(".omp/agent-shares")).expect("removed");
+    }
+}

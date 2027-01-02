@@ -60,7 +60,8 @@ pub use notes::{CARRIED_MARKER, Note, NoteRefused, Notes};
 pub use window::{Next, Window};
 
 use crate::agent_turn::{
-    Decision, Judge, Limits, Meaning, Question, Request, TurnEnd, TurnEvent, Turns, Verdict,
+    Command, Decision, Judge, Limits, Meaning, Question, Request, TurnEnd, TurnEvent, Turns,
+    Verdict,
 };
 use crate::chat_gate::ChatGate;
 use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
@@ -574,6 +575,9 @@ struct Shared(Arc<dyn Judge>);
 impl Judge for Shared {
     fn judge(&self, request: Request<'_>) -> Verdict {
         self.0.judge(request)
+    }
+    fn denied_now(&self, command: &Command) -> bool {
+        self.0.denied_now(command)
     }
     fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
         self.0.remember(question, meaning)

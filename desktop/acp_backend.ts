@@ -2027,7 +2027,8 @@ class Backend {
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
         this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
-        if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
+        if (s?.modes) this.availableModes = s.modes.availableModes ?? [];
+        this.currentModeId = String(s?.modes?.currentModeId ?? "default"); // not that of the session it stands in for
         await this.applyModeNext();
         current();
         if (!this.idle) await sleep(350); // let available_commands_update arrive

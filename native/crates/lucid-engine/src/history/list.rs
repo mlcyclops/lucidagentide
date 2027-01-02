@@ -449,12 +449,12 @@ pub(super) fn files_of(index: &Index, root: &Path, ids: &[String]) -> Vec<Option
     for folder in [root.to_path_buf(), archive_root(root)] {
         for file in index.scan(&folder) {
             let meta = file.parsed.meta.as_ref().map(|m| m.id.as_str());
-            // Of a file that shows nothing, the id is the one its name carries.
+            // Of a file without a session record, the id is the one its name carries.
             let named = file
                 .name
                 .strip_suffix(".jsonl")
                 .and_then(|stem| stem.rsplit_once('_'))
-                .filter(|_| meta.is_none())
+                .filter(|_| meta.is_none() && file.parsed.record_id == file.name)
                 .map(|(_, id)| id);
             for id in meta
                 .into_iter()
@@ -521,4 +521,44 @@ pub(super) fn transcript(
     out.insert("total".to_owned(), json!(total));
     out.insert("userTotal".to_owned(), json!(users));
     (out, users)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn a_session_is_not_taken_for_one_whose_id_its_name_ends_with() {
+        let root = std::env::temp_dir().join(format!("lucid-list-{}", std::process::id()));
+        let folder = root.join("-ws");
+        fs::create_dir_all(&folder).expect("made");
+        let write = |name: &str, id: &str, text: &str| {
+            let lines = format!(
+                "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"cwd\":\"/ws\"}}\n{text}\n"
+            );
+            let path = folder.join(name);
+            fs::write(&path, lines).expect("written");
+            let file = fs::File::options().write(true).open(path).expect("open");
+            let at = UNIX_EPOCH + Duration::from_secs(if text.is_empty() { 2_000 } else { 1_000 });
+            file.set_modified(at).expect("dated");
+        };
+        let said = r#"{"type":"message","message":{"role":"user","content":"hi"}}"#;
+        write("2026-01-01_abc.jsonl", "abc", said);
+        // Newer, and nothing was said in it.
+        write("2026-02-01_notes_abc.jsonl", "notes_abc", "");
+        let found = files_of(
+            &Index::default(),
+            &root,
+            &["abc".to_owned(), "notes_abc".to_owned()],
+        );
+        let names: Vec<_> = found.iter().flatten().map(|f| f.name.clone()).collect();
+        fs::remove_dir_all(&root).expect("removed");
+        assert_eq!(
+            names,
+            ["2026-01-01_abc.jsonl", "2026-02-01_notes_abc.jsonl"]
+        );
+    }
 }

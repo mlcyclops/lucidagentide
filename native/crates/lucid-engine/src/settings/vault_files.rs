@@ -51,7 +51,10 @@ pub(super) fn env(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
                 blank: is("blank"),
                 gitignore: is("gitignore"),
             };
+            // Which entries it would replace is asked of the user, so none may come in between.
+            let turn = group.in_turn();
             let imported = files.import(&folder, file, &options);
+            drop(turn);
             if imported.as_ref().is_ok_and(|r| !r.imported.is_empty()) {
                 group.agent.reload_credentials();
             }

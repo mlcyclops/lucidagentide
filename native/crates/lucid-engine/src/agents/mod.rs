@@ -292,7 +292,7 @@ impl AgentBuilder {
         }))
     }
 
-    fn export(workspace: &Path, spec: &Value, target: &str) -> Value {
+    fn export(&self, workspace: &Path, spec: &Value, target: &str) -> Value {
         // The id names the folder that is written.
         let Some(id) = str_at(spec, "spec_id").and_then(safe_id) else {
             log(format_args!("{NO_EXPORT}: invalid spec_id"));
@@ -307,6 +307,8 @@ impl AgentBuilder {
             share::bundle(spec, target)
                 .map_err(str::to_owned)
                 .and_then(|(files, digest)| {
+                    // The digest is about all of them together.
+                    let _writing = self.lock()?;
                     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                     for (name, content) in &files {
                         store::write(&dir.join(name), content.as_bytes())
@@ -334,10 +336,12 @@ impl AgentBuilder {
         Ok(dir)
     }
 
-    fn share(workspace: &Path, spec: &Value) -> Value {
+    fn share(&self, workspace: &Path, spec: &Value) -> Value {
         let written = share::portable(spec, now())
             .map_err(str::to_owned)
             .and_then(|file| {
+                // Of two agents of one name only the first finds it free.
+                let _writing = self.lock()?;
                 let dir = Self::shares(workspace)?;
                 let id = str_at(spec, "spec_id").unwrap_or_default();
                 let mark = format!("\"spec_id\": {}", Value::from(id));
@@ -379,6 +383,7 @@ impl AgentBuilder {
             .and_then(|file| share::to_n8n(spec, &js::file(&file)))
             .map_err(str::to_owned)
             .and_then(|workflow| {
+                let _writing = self.lock()?;
                 let dir = Self::shares(workspace)?;
                 let id = str_at(spec, "spec_id").unwrap_or_default();
                 let stem = share_stem(&dir, spec, ".n8n.json", &format!("(`{id}`)"));
@@ -400,11 +405,21 @@ impl AgentBuilder {
     /// `/api/agent/n8n-push`: the workflow written as an export writes it, and handed to the add-on's connector.
     fn n8n_push(&self, workspace: &Path, spec: &Value) -> Value {
         let export = self.n8n_export(workspace, spec);
-        let Some(path) = export["data"]["path"].as_str() else {
+        let (Some(path), Some(text)) = (
+            export["data"]["path"].as_str(),
+            export["data"]["json"].as_str(),
+        ) else {
             return export;
         };
+        // A file of its own: the next export of this agent may replace the other before the connector reads it.
+        let own = Path::new(path).with_file_name(format!(".push-{}.n8n.json", new_id()));
+        if let Err(e) = store::write(&own, text.as_bytes()) {
+            return failed(&e, NO_N8N);
+        }
         let addon = self.addon.to_string_lossy();
-        let sent = addon_seam::run_connector_in(&addon, "n8n", "push", path, PUSH_WAIT);
+        let sent =
+            addon_seam::run_connector_in(&addon, "n8n", "push", &own.to_string_lossy(), PUSH_WAIT);
+        let _ = fs::remove_file(&own);
         let mut out = json!({
             "ok": sent.ok,
             "data": { "ok": sent.ok, "detail": sent.detail, "url": sent.url.unwrap_or_default() },
@@ -489,7 +504,7 @@ impl AgentBuilder {
                     let target = str_at(body, "target")
                         .filter(|t| TARGETS.contains(t))
                         .unwrap_or("electron");
-                    Self::export(workspace, spec, target)
+                    self.export(workspace, spec, target)
                 }
                 (errors, _) => {
                     json!({ "ok": false, "error": errors.unwrap_or_default() })
@@ -498,7 +513,7 @@ impl AgentBuilder {
             "/api/agent/share" | "/api/agent/n8n-export" => match (invalid(spec), spec) {
                 (None, Some(spec)) => {
                     if path == "/api/agent/share" {
-                        Self::share(workspace, spec)
+                        self.share(workspace, spec)
                     } else {
                         self.n8n_export(workspace, spec)
                     }
