@@ -766,7 +766,12 @@ fn edits_saves_and_downloads_are_as_typescript_does_them() {
         .zip(theirs["sources"].as_array().expect("a list"))
     {
         let mine = match save_as_source(&images, requested.as_str()) {
-            Ok(file) => json!({ "ok": true, "path": file.path, "name": file.name }),
+            Ok(file) => {
+                // The canonical form of Windows; Node leaves its prefix out.
+                let path = file.path.to_str().expect("text");
+                let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+                json!({ "ok": true, "path": path, "name": file.name })
+            }
             Err(error) => json!({ "ok": false, "error": error }),
         };
         assert_eq!(&mine, theirs, "{requested}");
