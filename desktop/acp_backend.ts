@@ -46,11 +46,13 @@ import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
 import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { gatePath, gateRefusal, repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
-import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
+import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelScorecardFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
 import { resolvePerCallModel, writePerCallModelOverlay, type PerCallModelView } from "./per_call_model.ts"; // P-MODEL.11 (ADR-0602)
+import { grantableModels } from "../harness/brief/model_scorecard.ts"; // P-MODEL.14 (ADR-0875)
+import { readScorecard } from "./model_scorecard.ts"; // P-MODEL.14 (ADR-0875)
 import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type ResolvedJudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5 (ADR-0416)
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
@@ -276,6 +278,9 @@ const IMG2THREEJS_EXT = repoAsset("harness", "omp", "img2threejs_extension.ts");
 // LUCID_STREAM_BEAT_URL is absent.
 const STREAM_BEAT_EXT = repoAsset("harness", "omp", "stream_beat_extension.ts");
 const STREAM_BEAT_ARGS: readonly string[] = existsSync(STREAM_BEAT_EXT) ? ["-e", STREAM_BEAT_EXT] : [];
+// P-MODEL.14 (ADR-0875): the model_plan tool, on the master and on lanes: each of them spawns subagents.
+const MODEL_PLAN_EXT = repoAsset("harness", "omp", "model_plan_extension.ts");
+const MODEL_PLAN_ARGS: readonly string[] = existsSync(MODEL_PLAN_EXT) ? ["-e", MODEL_PLAN_EXT] : [];
 // P-USAGE.1 (ADR-0790): forwards each provider response's rate-limit headers (only those) to the status-bar usage
 // meter. Master AND lanes. Fail-soft, self-skips when LUCID_USAGE_REPORT_URL is absent.
 const USAGE_CAPTURE_EXT = repoAsset("harness", "omp", "usage_capture_extension.ts");
@@ -318,7 +323,9 @@ async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<st
   // layers, so this overlay is the one place it can be turned on; the value is always written (off included) so a
   // global config.yml cannot reopen what lockdown or org policy closed. A write failure throws, like the others.
   const perCallFile = perCallModelOverlayFile();
-  writePerCallModelOverlay(perCallFile, perCallModelView().effective);
+  // P-MODEL.14 (ADR-0875): what a call may name is every model with a record here that omp has offered on this
+  // machine. The clamps in perCallModelView already turned the switch off wherever a model may be out of bounds.
+  writePerCallModelOverlay(perCallFile, perCallModelView().effective, grantableModels(readScorecard(modelScorecardFile("json")), modelsSeen()));
   return [...args, "--config", overlay, "--config", roles, "--config", windowFile, "--config", perCallFile, "--config", await writeShoppingSkillsOverlay(workspace)];
 }
 
@@ -663,7 +670,7 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), ...askingArgs(), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...MODEL_PLAN_ARGS, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), ...askingArgs(), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
 
@@ -1379,7 +1386,7 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), ...askingArgs(), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...MODEL_PLAN_ARGS, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), ...askingArgs(), "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
@@ -3014,6 +3021,11 @@ class Backend {
     if (!fresh.length) return;
     for (const v of fresh) seen.add(v);
     try { addModelsSeen(fresh); } catch { /* a settings write failure only costs the memory across restarts */ }
+  }
+  /** P-MODEL.14 (ADR-0875): the session's model, and every model a plan may choose from: what the picker offers, under
+   *  the same lock and policy, with the ids a list omp has not finished loading would miss. */
+  subagentModels(): { current: string; available: string[] } {
+    return { current: this.activeModel(), available: this.accessibleModels(true).map((m) => m.value) };
   }
   /** P-GOAL.6: the CHECKER model picker state for the UI — the user's saved choice, the auto
    *  recommendation, the current (maker) model, and the full accessible list. */

@@ -2502,3 +2502,9 @@ demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request name
 	$(BUN) test $(TEST_IGNORES) desktop/fleet_answer.test.ts desktop/fleet_lanes.test.ts desktop/lane_holder.test.ts desktop/controller/remote_approval.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/ask_press.test.ts desktop/collab/pwa_view.test.ts desktop/collab/lane_event_adapter.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/kgw_asks.test.ts harness/launcher/hub_tui.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_fleet_ask_1.mjs
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_fleet_ask_1.mjs; else echo "demo-P-FLEET.ASK1: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
+.PHONY: demo-P-MODEL.14
+demo-P-MODEL.14: ## P-MODEL.14 (ADR-0875): a model per subagent from how the models did here. omp's own approval refuses a measured model without LUCID's grants and accepts it with them, none under lockdown or with the switch off; the real engine, in a throwaway home with a scripted model, measures its transcripts and answers model_plan
+	$(BUN) test $(TEST_IGNORES) harness/brief/model_scorecard.test.ts tools/model_scorecard.test.ts desktop/model_scorecard.test.ts desktop/per_call_model.test.ts desktop/lane_channel.test.ts
+	$(BUN) run desktop/scripts/demo_p_model_14.ts
+	$(BUN) desktop/scripts/demo_p_model_14_live.mjs

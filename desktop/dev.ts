@@ -209,6 +209,8 @@ import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompLaunch, om
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
+import { localProviderPrefixes, modelScorecardFile } from "./settings_store.ts"; // P-MODEL.14 (ADR-0875)
+import { ModelScorecards, parsePlanTasks } from "./model_scorecard.ts"; // P-MODEL.14 (ADR-0875)
 import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
 import { ATTENTION_PREFS_KEY } from "./attention.ts"; // P-ATTN.1 (ADR-0781)
 import { ATTENTION_FILE, AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox; P-PERSIST.1 (ADR-0796) saves it
@@ -1934,6 +1936,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
   "/api/agent/web-read",     // P-EGRESS.3 (ADR-0864): the security gate asks before a tool opens a web address
   "/api/agent/tool-approval", // P-AUTO.FULL2 (ADR-0865): the security gate asks for a sub-agent's command
+  "/api/agent/model-plan",   // P-MODEL.14 (ADR-0875): the model_plan tool; reads and prices, changes no setting
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -2058,6 +2061,18 @@ function lucidHostCommand(): string[] | null {
   const launcher = join(REPO_DIR, "harness", "launcher", "lucid_acp.ts"); // ADR-0724: the host runs gated, and so do its sessions
   return lucidLauncherCommand({ platform: process.platform, bunBin, launcher, exists: existsSync });
 }
+/** P-MODEL.14 (ADR-0875): measuring runs on the same bun as the launcher above, as a child, and never in this process. */
+const modelScorecards = new ModelScorecards({
+  jsonPath: modelScorecardFile("json"), mdPath: modelScorecardFile("md"), now: () => Date.now(),
+  measure: async () => {
+    const launcher = lucidHostCommand();
+    if (!launcher) throw new Error("LUCID's bun was not found");
+    const child = Bun.spawn([...launcher.slice(0, -1), join(REPO_DIR, "tools", "model_scorecard.ts"), "--out", modelScorecardFile("json")], { cwd: REPO_DIR, stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
+    const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (code !== 0) throw new Error(err.trim().slice(-400) || `exit code ${code}`);
+    return true;
+  },
+});
 /** P-WAKE.1 (ADR-0483 item 3): the launcher an OS task runs: the compiled bin/lucid beside bin/lucid-engine, else the
  *  gated launcher on LUCID's bun. Never process.execPath alone: in a packaged engine that is lucid-engine, and a
  *  task running it would start a full engine. Neither found, or an install the task would outlive (AppImage, portable,
@@ -4343,6 +4358,20 @@ return Bun.serve({
         const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
         const lane = target !== "" && target !== "master";
         return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master")) });
+      }
+      // P-MODEL.14 (ADR-0875): a model per subagent task, from the scorecard, for the session that asks.
+      if (p === "/api/agent/model-plan" && req.method === "POST") {
+        srv.timeout(req, 60); // a stale scorecard is measured again first (bounded, ModelScorecards)
+        const b = await readBody<{ target?: unknown; tasks?: unknown }>(req);
+        const parsed = parsePlanTasks(b.tasks);
+        if (!parsed.ok) return json({ ok: false, error: parsed.error });
+        const target = String(b.target ?? ""), models = backend.subagentModels();
+        const lane = target !== "" && target !== "master" ? (await fleet.status()).lanes.find((l) => l.id === target) : undefined;
+        const text = await modelScorecards.plan(parsed.tasks, {
+          current: lane?.model || models.current, available: models.available, localProviders: localProviderPrefixes(),
+          perCall: perCallModelView(), fullAuto: lane ? lane.autoApprove : backend.fullAuto,
+        });
+        return json({ ok: true, data: { text } });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
@@ -8712,6 +8741,7 @@ process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/b
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
 process.env.LUCID_WEB_READ_URL = `http://127.0.0.1:${server.port}/api/agent/web-read?t=${AGENT_TOKEN}`; // P-EGRESS.3: harness/omp/web_read_gate.ts
 process.env.LUCID_TOOL_APPROVAL_URL = `http://127.0.0.1:${server.port}/api/agent/tool-approval?t=${AGENT_TOKEN}`; // P-AUTO.FULL2: harness/omp/call_gate.ts
+process.env.LUCID_MODEL_PLAN_URL = `http://127.0.0.1:${server.port}/api/agent/model-plan?t=${AGENT_TOKEN}`; // P-MODEL.14: harness/omp/model_plan_extension.ts
 process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph

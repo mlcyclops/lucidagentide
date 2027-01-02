@@ -7334,3 +7334,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** One-line approvals, collapsed thinking, and two fixes for agent sessions that ended during long shell loops or on very large messages (#1423, #1437).
 - **stubbed:** nothing.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
+
+## P-MODEL.14: a model per subagent, from how the models did here (ADR-0875)
+- **shipped:** A scorecard of every model used on this machine (its own mistakes, tests passed after its edits, provider failures, cost), and a `model_plan` tool that picks a model per subagent from it, prices the plan and raises cost with the user first. With "Subagents may pick their model" on, omp now accepts the measured models.
+- **stubbed:** nothing; the choice is advice, and reviews and designs stay on the session's model.
+- **next:** subagent spend in the usage ledger and a per-turn cost in the latency log, then a record of each harness change with its predicted and its observed effect.
