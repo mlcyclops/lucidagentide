@@ -11,6 +11,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use lucid_base::leftover_reaper::{ProcRow, ProcessOps as _, QUERY_LIMIT, SystemProcesses};
+use lucid_base::processes::started_with;
 use serde::{Deserialize, Serialize};
 
 use crate::whisper_install::{WhisperModel, looks_like_whisper_model};
@@ -95,49 +97,37 @@ pub fn resolve_whisper_bin(io: &BinResolveIo<'_>) -> Option<ResolvedBin> {
     found(on_path, BinSource::Path)
 }
 
-/// In the environment of a server on Linux: the process id of the engine that started it.
+/// In the environment of a server on Linux and macOS: the process id of the engine that started it.
 const STARTED_BY: &str = "LUCID_WHISPER_STARTED_BY";
 
-/// Linux, from `/proc`: the servers of engines that have ended without stopping them, on any port. A server holds the
-/// process id of its engine in its environment, and it gets another parent only when that engine has ended. Empty on
-/// other systems.
+/// The servers of engines that have ended without stopping them, on any port. A server holds the process id of its engine
+/// in its environment, and it gets another parent only when that engine has ended. Empty on Windows, where a server ends
+/// with its engine, and when the processes cannot be listed.
 pub fn left_whisper_servers() -> Vec<u32> {
-    if !cfg!(target_os = "linux") {
+    if cfg!(windows) {
         return Vec::new();
     }
     let args = crate::whisper_install::whisper_server_args("", 0);
-    let args = args[2..args.len() - 1].join("\0");
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
+    let args = args[2..args.len() - 1].join(" ");
+    let rows = SystemProcesses::new().list(None, QUERY_LIMIT);
+    let is_left = |row: &ProcRow| {
+        row.command.as_ref().is_some_and(|c| c.contains(&args))
+            && started_with(row.pid, STARTED_BY)
+                .is_some_and(|engine| engine != row.ppid.to_string())
     };
-    entries
-        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| is_left(*pid, &args).unwrap_or(false))
+    rows.unwrap_or_default()
+        .iter()
+        .filter(|row| is_left(row))
+        .map(|row| row.pid)
         .collect()
-}
-
-/// `None` when it has ended or is another user's.
-fn is_left(pid: u32, args: &str) -> Option<bool> {
-    let read = |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).ok();
-    if !String::from_utf8_lossy(&read("cmdline")?).contains(args) {
-        return Some(false);
-    }
-    let environ = read("environ")?;
-    let prefix = format!("{STARTED_BY}=");
-    let engine = environ
-        .split(|b| *b == 0)
-        .find_map(|e| e.strip_prefix(prefix.as_bytes()))?;
-    let stat = String::from_utf8_lossy(&read("stat")?).into_owned();
-    // The parent is the second field after the name, which is in brackets and may hold anything.
-    let parent = stat.get(stat.rfind(')')? + 2..)?.split(' ').nth(1)?;
-    Some(engine != parent.as_bytes())
 }
 
 /// Start the native server without a shell (stdin/stdout ignored, stderr piped and bounded to its last
 /// 2000 chars). On Linux `LD_LIBRARY_PATH` is prefixed with the binary's directory. A launch error is not
 /// returned as `Err`: it surfaces through `WhisperProc::failure` as
 /// `Could not start whisper-server: <message>`, an exit as `whisper-server exited (<code|signal>)`, each
-/// followed by `: <trimmed stderr>` when stderr is non-empty.
+/// followed by `: <trimmed stderr>` when stderr is non-empty. On Windows the server ends with this program, also when that
+/// is killed.
 pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
     let mut cmd = Command::new(bin);
     cmd.args(args)
@@ -152,15 +142,12 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
             lib_path.push(prev);
         }
         cmd.env("LD_LIBRARY_PATH", lib_path);
+    }
+    if cfg!(unix) {
         cmd.env(STARTED_BY, std::process::id().to_string());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW (Node windowsHide)
-    }
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
+    let (mut child, job) = match spawn_held(&mut cmd) {
+        Ok(started) => started,
         Err(e) => {
             let reason = format!(
                 "Could not start whisper-server: {}",
@@ -200,6 +187,7 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
     let pid = child.id();
     let native = Arc::new(Mutex::new(Native {
         child,
+        _job: job,
         exit: None,
         stderr_done: done_rx,
     }));
@@ -246,9 +234,39 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
 const STDERR_KEEP_UNITS: usize = 2000;
 const STDERR_KEEP_BYTES: usize = 8192;
 
+/// What ends the server when this program ends, in any way: its port and its model would stay taken otherwise.
+#[cfg(windows)]
+type Held = lucid_base::owned_child::KillJob;
+/// Nothing does: `left_whisper_servers` finds it on Linux.
+#[cfg(not(windows))]
+type Held = ();
+
+/// Without a console window (Node `windowsHide`).
+#[cfg(windows)]
+fn spawn_held(cmd: &mut Command) -> std::io::Result<(Child, Held)> {
+    use lucid_base::owned_child::{Breakaway, SUSPENDED, hold_until_closed};
+    use std::os::windows::{io::AsHandle as _, process::CommandExt as _};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut child = cmd.creation_flags(CREATE_NO_WINDOW | SUSPENDED).spawn()?;
+    match hold_until_closed(child.as_handle(), child.id(), Breakaway::Forbidden) {
+        Ok(job) => Ok((child, job)),
+        Err(e) => {
+            let _ = child.kill();
+            Err(e)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn spawn_held(cmd: &mut Command) -> std::io::Result<(Child, Held)> {
+    cmd.spawn().map(|child| (child, ()))
+}
+
 /// A spawned native child plus its first observed exit reason.
 struct Native {
     child: Child,
+    /// Ends the server with this program.
+    _job: Held,
     exit: Option<String>,
     stderr_done: Receiver<()>,
 }

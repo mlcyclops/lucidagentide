@@ -907,7 +907,10 @@ impl Core {
             return false;
         }
         // Not while another front door copies the server in: half of it is not one.
-        drop(self.staging_lock());
+        if let Err(why) = self.staging_lock() {
+            log(format_args!("voice: the server did not start: {why}"));
+            return false;
+        }
         let refused = OnceCell::new();
         let deps = self.deps(&refused);
         let tier = *lock(&self.tier);

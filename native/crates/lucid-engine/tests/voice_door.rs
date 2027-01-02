@@ -1414,6 +1414,33 @@ async fn a_clip_waits_for_the_staging_of_another_before_it_starts_the_server() {
     assert_eq!(fake.spawns(), 1);
 }
 
+/// Without the lock nobody can say whether another front door is still copying the server in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clip_starts_no_server_when_the_lock_of_the_staging_cannot_be_used() {
+    let home = Folder::new();
+    with_model(&home.0);
+    stage(&home.0);
+    let locks = home.0.join(".omp/whisper/locks");
+    std::fs::write(&locks, "a file where the folder of the locks goes").expect("written");
+    let fake = Fake::new(200, 0);
+    let (engine, _got) = engine().await;
+    let voice = voice(&home.0, Bin::Missing, &fake);
+    let front = Arc::new(Front::start(&engine, "rust", Arc::clone(&voice)).await);
+    engine_starts(&voice, "rust", None).await;
+    assert_eq!(
+        soon("the clip", send_clip(&front)).await.expect("answered"),
+        200
+    );
+    assert_eq!(fake.spawns(), 0);
+
+    std::fs::remove_file(&locks).expect("removed");
+    assert_eq!(
+        soon("the clip", send_clip(&front)).await.expect("answered"),
+        200
+    );
+    assert_eq!(fake.spawns(), 1);
+}
+
 /// A server from elsewhere needs nothing written below the whisper folder.
 #[cfg(unix)]
 #[tokio::test]

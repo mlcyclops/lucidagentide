@@ -91,6 +91,33 @@ fn unwaited(_pid: i32) -> bool {
     false
 }
 
+/// The value the variable `name` had when the process `pid` was started. `None` without the variable, for a process
+/// that has ended or is another user's, for the programs of macOS itself, and on Windows.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos")),
+    expect(unused_variables, reason = "not asked there")
+)]
+pub fn started_with(pid: u32, name: &str) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    let environment = {
+        linux::own_numbers().ok()?;
+        std::fs::read(format!("/proc/{pid}/environ")).ok()?
+    };
+    #[cfg(target_os = "macos")]
+    let environment = macos::environment(pid)?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let environment = Vec::new();
+    variable(&environment, name)
+}
+
+/// The value of `name` among variables that a zero byte ends each.
+fn variable(environment: &[u8], name: &str) -> Option<String> {
+    let value = environment
+        .split(|&b| b == 0)
+        .find_map(|v| v.strip_prefix(name.as_bytes())?.strip_prefix(b"="))?;
+    Some(String::from_utf8_lossy(value).into_owned())
+}
+
 /// What tells this start of the machine from every other one. Linux only.
 pub fn boot_id() -> Option<String> {
     #[cfg(target_os = "linux")]
@@ -178,6 +205,12 @@ fn first_argument(raw: &[u8]) -> Option<String> {
 /// the count, the program's path, padding, then that many strings. `None` when there are none to show.
 #[cfg(any(target_os = "macos", test))]
 fn mac_arguments(data: &[u8]) -> Option<&[u8]> {
+    mac_parts(data).map(|(arguments, _)| arguments)
+}
+
+/// The arguments, and the environment that follows them. macOS leaves the environment of its own programs out.
+#[cfg(any(target_os = "macos", test))]
+fn mac_parts(data: &[u8]) -> Option<(&[u8], &[u8])> {
     let (count, rest) = data.split_first_chunk::<4>()?;
     let count = i32::from_ne_bytes(*count);
     let path_end = rest.iter().position(|&b| b == 0)?;
@@ -193,7 +226,7 @@ fn mac_arguments(data: &[u8]) -> Option<&[u8]> {
         last = Some(at);
     }
     let last: usize = last.filter(|&at| at > 0)?;
-    rest.get(..last)
+    Some((rest.get(..last)?, rest.get(last + 1..)?))
 }
 
 /// What asking macOS for the arguments of a process came to.
@@ -433,7 +466,9 @@ mod macos {
     use std::io;
     use std::time::Duration;
 
-    use super::{Asked, ask_arguments, first_argument, has_ended, mac_arguments, strvis};
+    use super::{
+        Asked, ask_arguments, first_argument, has_ended, mac_arguments, mac_parts, strvis,
+    };
     use crate::leftover_reaper::{ProcRow, is_holder, posix_row};
 
     /// `struct kinfo_proc` of `<sys/sysctl.h>`, the same on both 64-bit Macs: its size, and where the
@@ -536,6 +571,18 @@ mod macos {
             .is_ok_and(|state| state == [ZOMBIE])
     }
 
+    /// The environment `pid` was started with.
+    pub(super) fn environment(pid: u32) -> Option<Vec<u8>> {
+        let mut buf = vec![0; most_arguments().ok()?];
+        let mut mib = [
+            libc::CTL_KERN,
+            libc::KERN_PROCARGS2,
+            libc::c_int::try_from(pid).ok()?,
+        ];
+        let len = sysctl(&mut mib, Some(&mut buf)).ok()?;
+        mac_parts(buf.get(..len)?).map(|(_, environment)| environment.to_vec())
+    }
+
     /// Always `Some`: the numbers of threads are not among those of processes here.
     pub(super) fn list(pid: Option<u32>) -> io::Result<Option<Vec<ProcRow>>> {
         let pid = match pid.map(libc::c_int::try_from) {
@@ -596,7 +643,9 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stat, first_argument, mac_arguments, parse_stat, procps_text, strvis};
+    use super::{
+        Stat, first_argument, mac_arguments, mac_parts, parse_stat, procps_text, strvis, variable,
+    };
 
     #[test]
     fn a_name_with_blanks_and_brackets_does_not_move_the_fields() {
@@ -706,6 +755,21 @@ mod tests {
         ] {
             assert_eq!(mac_arguments(&data), None, "{data:?}");
         }
+    }
+
+    #[test]
+    fn a_variable_is_found_by_its_whole_name() {
+        let data = procargs(2, b"/bin/x\0\0x\0A=1\0AB=2\0A=3 4\0C=\0\0");
+        let (arguments, environment) = mac_parts(&data).expect("both");
+        // An argument that looks like a variable is none.
+        assert_eq!(arguments, b"x\0A=1");
+        let value = |name| variable(environment, name);
+        assert_eq!(value("A").as_deref(), Some("3 4"));
+        assert_eq!(value("C").as_deref(), Some(""));
+        assert_eq!(value("B"), None);
+        // Left out by the system.
+        let data = procargs(1, b"/bin/x\0\0x\0");
+        assert_eq!(mac_parts(&data), Some((&b"x"[..], &b""[..])));
     }
 
     #[test]
