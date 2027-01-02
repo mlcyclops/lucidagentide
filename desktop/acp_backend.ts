@@ -1857,6 +1857,8 @@ class Backend {
               emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // block: unattended risky, catastrophic, or no UI to ask
             }
+            // Before the websites: an address beside the place of a settings file hides nothing.
+            if (changesSettings(String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), tc.rawInput, currentWorkspace())) return this.settingsAsk(() => this.askUser(params, opts, CHANGES_SETTINGS));
             // P-EGRESS.1 (ADR-0062): a network-reaching tool — matched by name OR by carrying an external
             // http(s) URL (omp may report the browser tool with a generic kind, so name alone can miss it).
             // Unless a standing decision already allows the target, force the per-website approval dialog —

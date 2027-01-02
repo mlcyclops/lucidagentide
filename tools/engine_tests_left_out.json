@@ -14,6 +14,7 @@
   { "file": "desktop/spawn_plant.test.ts", "match": "a program planted in the spawn's working folder never runs", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "harness/crypto/fips_crypto.test.ts", "match": "on Windows under Bun", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "harness/crypto/fips_crypto.test.ts", "match": "the provider under test is the native module", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "harness/omp/own_settings.test.ts", "match": "another spelling of a Windows path hides nothing", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "harness/omp/azure_entra.test.ts", "match": "a real .cmd under a folder named", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
 
   { "file": "desktop/lean_start.test.ts", "match": "omp > ", "reason": "not left out: the last test of lean_start.test.ts runs them in a process of their own (LEAN_ALONE=1) and fails when one fails" },

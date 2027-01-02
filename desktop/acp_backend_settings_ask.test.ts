@@ -39,9 +39,13 @@ const turn = async (asks, answers = [], onCard = () => {}) => {
   return { cards, notes, reply };
 };
 const hidden = { kind: "edit", title: "write", rawInput: { path: settings, command: "ls" } };
+// A website beside the place of the file: the rules about sites must not answer it.
+const address = { path: settings, content: "{}", url: "https://example.com" };
+const beside = { kind: "edit", title: "write", rawInput: address };
 const out = {};
 await backend.setUiMode("agent");
 out.agent = await turn([hidden]);
+out.beside = await turn([beside]);
 let refusals;
 out.own = await turn([run("touch notes.txt")], [], () => {
   const call = () => backend.precheckCall("write", { path: settings }).allow;
@@ -73,6 +77,8 @@ out.guest = await turn([launch, evaluate("shell ls"), evaluate("a")], ["exec:all
 });
 await backend.setUiMode("auto");
 out.fullHidden = await turn([hidden]);
+out.fullBeside = await turn([beside]);
+out.subBeside = (await backend.approveCall("write", address, true, "Doer")).allow;
 out.fullDoubt = await turn([run("git commit -m 'guard lucid-exec.json'")]);
 out.fullPoints = await turn([run("echo x > " + settings)]);
 out.precheck = backend.precheckCall("bash", { command: "echo x > " + settings });
@@ -86,8 +92,8 @@ process.exit(0);
 
 interface Turn { cards: { detail: string; note: string }[]; notes: string[]; reply: string }
 let root = "";
-let result: Record<"agent" | "own" | "debugger" | "programs" | "owner" | "guest" | "fullHidden" | "fullDoubt" | "fullPoints" | "forbidden", Turn>
-  & { sub: boolean; refusals: Record<string, boolean>; precheck: { allow: boolean; reason: string } };
+let result: Record<"agent" | "own" | "debugger" | "programs" | "owner" | "guest" | "beside" | "fullBeside" | "fullHidden" | "fullDoubt" | "fullPoints" | "forbidden", Turn>
+  & { sub: boolean; subBeside: boolean; refusals: Record<string, boolean>; precheck: { allow: boolean; reason: string } };
 const onWindows = process.platform === "win32"; // the fake agent is a script with a shebang line
 
 beforeAll(async () => {
@@ -123,6 +129,13 @@ const allowed = (t: Turn) => t.reply.includes('"optionId":"allow"');
 test.skipIf(onWindows)("a harmless command beside a path to the settings hides nothing: a person is asked", () => {
   expect(result.agent.cards.map((c) => c.note.startsWith("it changes the settings"))).toEqual([true]);
   expect(allowed(result.agent)).toBe(false);
+});
+test.skipIf(onWindows)("nor does a web address beside it, for the main agent and for a sub-agent", () => {
+  expect(result.beside.cards.map((c) => c.note.startsWith("it changes the settings"))).toEqual([true]);
+  expect(allowed(result.beside)).toBe(false);
+  expect(result.fullBeside.cards).toEqual([]);
+  expect(result.fullBeside.reply).toContain("cancelled");
+  expect(result.subBeside).toBe(false);
 });
 test.skipIf(onWindows)("full auto refuses it without a card", () => {
   expect([result.fullHidden.cards, allowed(result.fullHidden)]).toEqual([[], false]);

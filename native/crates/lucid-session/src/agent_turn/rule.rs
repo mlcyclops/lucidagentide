@@ -442,7 +442,7 @@ impl<P: Policy> Rules<P> {
         let folder = self.0.context(request.session).project.unwrap_or_default();
         let folder = Path::new(&folder);
         let named = (class.risk != ExecRisk::Safe)
-            .then(|| own_settings::named_in(&ask.shown, folder))
+            .then(|| own_settings::named_in(&ask.shown, arguments, folder))
             .flatten();
         // The places count whatever the command is rated: a harmless `command` beside a `path` hides nothing.
         if named == Some(Named::Points) || own_settings::changed_by(request.tool, arguments, folder)
@@ -452,11 +452,7 @@ impl<P: Policy> Rules<P> {
         let full_auto = self.0.full_auto(request.session, DangerKind::Exec);
         let mut store = self.0.commands();
         // Only a name says so: full auto goes on.
-        if named == Some(Named::Doubt)
-            && !full_auto
-            && !class.always_prompt
-            && managed_denied(&store, &class).is_none()
-        {
+        if named == Some(Named::Doubt) && !full_auto && managed_denied(&store, &class).is_none() {
             return self.person(request, settings_change(MAY_CHANGE_SETTINGS));
         }
         if let Some(dial) = self.0.dial(request.session) {
@@ -768,10 +764,7 @@ impl<P: Policy> Rules<P> {
         if class == Class::FolderGrant {
             return self.folder(request);
         }
-        if let Some(verdict) = self.outside(request, class) {
-            return verdict;
-        }
-        let named = request.tool.or(request.kind).unwrap_or_default();
+        // Before the websites: an address beside the place of a settings file hides nothing.
         if class != Class::Look
             && let Some(arguments) = request.arguments
             && let folder = self.0.context(request.session).project.unwrap_or_default()
@@ -779,6 +772,10 @@ impl<P: Policy> Rules<P> {
         {
             return self.settings(request, settings_change(CHANGES_SETTINGS));
         }
+        if let Some(verdict) = self.outside(request, class) {
+            return verdict;
+        }
+        let named = request.tool.or(request.kind).unwrap_or_default();
         if let Some(row) = dial::row_of(request)
             && let Some(why) = self.dialed(request.session, row, named)
         {
