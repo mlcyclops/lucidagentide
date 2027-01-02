@@ -207,6 +207,8 @@ fn bun(temp: &Temp, script: &str, env: &HashMap<String, String>, op: &Value) -> 
         .env("REPO", REPO)
         .env("OP", op.to_string())
         .env("OUTPUT", &output)
+        // On macOS Bun keeps its cache in `~/Library`, among the files that are compared.
+        .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0")
         .current_dir(&temp.root)
         .output()
         .expect("bun runs");
@@ -560,12 +562,10 @@ fn endpoints_and_other_places_are_read_alike() {
     };
     let calls = [Call::Status, Call::Install(None, false), Call::Status].map(|c| (with.clone(), c));
     let answers = both(&temp, prepare, &calls);
-    assert_eq!(
-        answers[0]["endpoints"],
-        json!(["http://127.0.0.1:4000"]),
-        "{}",
-        answers[0]
-    );
+    // In a container the first process can be this user's too. It counts then, in both.
+    let mut endpoints = answers[0]["endpoints"].as_array().expect("a list").clone();
+    endpoints.retain(|at| at != "http://127.0.0.1:80");
+    assert_eq!(endpoints, ["http://127.0.0.1:4000"], "{}", answers[0]);
 }
 
 #[test]
