@@ -972,6 +972,26 @@ test("full auto-mode refuses a change of the settings that stands beside a harml
   expect(live.precheckCall(id, "bash", { command: "echo x > ~/.omp/lucid-exec.json" })).toEqual({ allow: false, reason: "it changes the settings of LUCID or of the agent, which full auto does not allow. Ask the user to do it" });
 }, TIMEOUT);
 
+// The pairing's tiers let a remote lane change its own folder, but not the settings in it.
+test("a remote lane changes a file of its folder on its own, and omp's settings there only after a person's yes", async () => {
+  live = manager({ mode: "permission" });
+  const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
+  const kinds = async (ask: object) => {
+    const seen: string[] = [];
+    await live!.prompt(id, `[ask ${JSON.stringify(ask)}] x`, (e) => {
+      if (e.type === "policy" && e.verdict === "allowed") seen.push("allowed");
+      if (e.type !== "permission") return;
+      seen.push("person");
+      live!.answer(id, e.id, false);
+    });
+    return seen;
+  };
+  const edit = (path: string) => ({ kind: "edit", title: "write", rawInput: { path } });
+  expect(await kinds(edit("notes.txt"))).toEqual(["allowed"]);
+  expect(await kinds(edit(".omp/config.yml"))).toEqual(["person"]);
+  expect(await kinds({ kind: "execute", title: "cp", rawInput: { command: "cp new.yml .omp/config.yml" } })).toEqual(["person"]);
+}, TIMEOUT);
+
 test("full auto-mode answers asks with NO human ask - auto-approved event, never a permission event", async () => {
   live = manager({ mode: "permission" });
   const r = await live.spawn({ cwd: import.meta.dir });

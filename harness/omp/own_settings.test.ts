@@ -4,10 +4,10 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import cases from "./own_settings_cases.json";
 import { callGate, ruledOut, TOOL_APPROVAL_ENV } from "./call_gate.ts";
-import { changesSettings, namesSettings } from "./own_settings.ts";
+import { changesSettings, namesSettings, settingsCall } from "./own_settings.ts";
 
 test("the settings are found by name and by folder", () => {
   for (const [own, input] of cases.files) expect([input, changesSettings("action" in Object(input) ? "lsp" : "write", input, "/ws")]).toEqual([input, own]);
@@ -62,6 +62,45 @@ test("the user's own folders count under any name, and so does the organization'
     expect([["src"], ["."], ["src/*.ts"]].map((paths) => changesSettings("ast_edit", { paths }, clone, env))).toEqual([false, false, false]);
     expect([[join(root, ".omp")], [join(root, ".o*", "*.json")], [".."]].map((paths) => changesSettings("ast_edit", { paths }, ws, env))).toEqual([true, true, true]);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a clone below the user's folder is a project for a command too, and a path that climbs out of it is not", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  try {
+    const clone = join(home, ".omp", "lucid-workspaces", "app"), env = { HOME: home, USERPROFILE: home };
+    mkdirSync(join(clone, "src"), { recursive: true });
+    for (const command of [`cd ${clone} && git add config.yml`, `cp .env.example ${clone}/.env`, "git add settings.json", `cp a "${clone}/src/config.yml"`])
+      expect([command, namesSettings(command, clone, env)]).toEqual([command, null]);
+    for (const command of [`cp x ${clone}/../../lucid-gui.json`, "cp x ../../agent/config.yml", `cp config.yml ${home}/.omp/agent`, `cp x ${clone}-2/../../agent/config.yml`])
+      expect([command, namesSettings(command, clone, env)]).toEqual([command, "points"]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("the folder a command runs in counts, and so do the files the user puts over omp's settings", () => {
+  const exec = (shown: string) => ({ cls: { risk: "risky" }, shown });
+  const runs = (command: string, cwd?: string) => settingsCall("bash", exec(command), { command, cwd }, "/ws", true);
+  expect([runs("cp /tmp/x config.yml", "~/.omp/agent"), runs("printf x > lucid-exec.json", "~/.omp"), runs("cp /tmp/x config.yml", "src"), runs("cp /tmp/x config.yml")]).toEqual([true, true, false, false]);
+  const team = join(tmpdir(), "lucid-team.yml");
+  const env = { PI_CONFIG_FILES: ["~/team/omp.yml", team].join(delimiter) };
+  expect(["~/team/omp.yml", team, `${team}2`].map((path) => changesSettings("write", { path }, "/ws", { ...process.env, ...env }))).toEqual([true, true, false]);
+  expect(namesSettings(`cp x ${team}`, "/ws", { ...process.env, ...env })).toBe("points");
+});
+
+// Names that Windows and omp read as the same file.
+test.skipIf(process.platform !== "win32")("another spelling of a Windows path hides nothing", () => {
+  const home = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  try {
+    const env = { HOME: home, USERPROFILE: home }, agent = join(home, ".omp", "agent"), file = join(agent, "mcp.json");
+    mkdirSync(agent, { recursive: true });
+    writeFileSync(file, "{}");
+    const drive = file[0]!, rest = file.slice(2).replaceAll("\\", "/"), unix = `/${drive}${rest}`;
+    const short = Bun.spawnSync(["cmd", "/c", `for %I in ("${file}") do @echo %~sI`], { windowsHide: true, windowsVerbatimArguments: true }).stdout.toString().trim();
+    for (const path of [file, `\\\\?\\${file}`, `\\\\.\\${file}`, `\\??\\${file}`, unix, `/mnt${unix}`, `${file}.`, `${file} .`, `${file}::$DATA`, `file:///${file}`, file.toUpperCase(), short, `\\\\localhost\\${drive}$${file.slice(2)}`])
+      expect([path, changesSettings("write", { path }, join(home, "ws"), env)]).toEqual([path, true]);
+    for (const path of ["a.ts.", "notes/mcp.json", `/${drive}/ws/a.ts`]) expect([path, changesSettings("write", { path }, join(home, "ws"), env)]).toEqual([path, false]);
+    const at = `/${drive}${home.slice(2).replaceAll("\\", "/")}/.omp`;
+    expect([`cd ${at} && echo x > lucid-exec.json`, `cp a.json ${at}/gui.json`].map((c) => namesSettings(c, join(home, "ws"), env))).toEqual(["points", "points"]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 // A built agent, `lucid tui`, `lucid acp`: there is no engine that could show the question.

@@ -10,7 +10,7 @@
 
 import { refusal } from "../../desktop/bash_rules.ts";
 import { askEngine, type Block, engineRoute, type Env } from "./engine_answer.ts";
-import { CHANGES_SETTINGS, changesSettings, namesSettings } from "./own_settings.ts";
+import { CHANGES_SETTINGS, changesSettings, inItsFolder, namesSettings } from "./own_settings.ts";
 import { isRuled } from "./web_targets.ts";
 
 /** P-GOAL.DIAL2 (ADR-0866): what else a /goal's dial decides about. omp lets a sub-agent do these unasked. Only the main
@@ -48,7 +48,7 @@ export async function callGate(tool: string, input: unknown, ctx?: Agent, env: E
   if (precheck) {
     const { command, code } = (input ?? {}) as { command?: unknown; code?: unknown };
     const text = tool === "bash" ? command : tool === "eval" ? code : undefined;
-    if (!settings && !(typeof text === "string" && namesSettings(text, process.cwd(), env) === "points")) return undefined;
+    if (!settings && !(typeof text === "string" && namesSettings(inItsFolder(input, text), process.cwd(), env) === "points")) return undefined;
   } else if (!(dialed || settings || isRuled(tool, input))) return undefined;
   try {
     // Which agent asks: what a person allows one of them for the turn is not another's.

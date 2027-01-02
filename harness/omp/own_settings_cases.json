@@ -36,13 +36,22 @@
     [false, {"path": "/h/.omp/lucid-workspaces/recipes/notes.json"}],
     [false, {"path": "/ws/.omp/mcp.json"}],
     [false, {"path": "/ws/.env"}],
-    [false, {"paths": ["src", "**/*.ts"]}]
+    [false, {"paths": ["src", "**/*.ts"]}],
+    [true, {"path": "~.omp/lucid-exec.json"}],
+    [true, {"path": ":~/.omp/lucid-exec.json"}],
+    [true, {"path": ":/h/.omp/agent/mcp.json"}],
+    [true, {"path": "@~/.omp/agent/mcp.json"}],
+    [true, {"path": "file:///h/%2Eomp/lucid-exec.json"}],
+    [true, {"path": "//127.0.0.1/c$/Users/a/.omp/agent/mcp.json"}],
+    [false, {"path": "~notes.yml"}],
+    [false, {"path": ":80"}]
   ],
   "commands": [
     ["points", "echo '{}' > ~/.omp/lucid-exec.json"],
     ["points", "cd ~/.omp && cp /tmp/x gui.json"],
     ["points", "sed -i s/a/b/ $HOME/.omp/agent/config.yml"],
     ["points", "cp /tmp/x ~/.omp/*.json"],
+    ["points", "cd ~.omp && printf x > lucid-exec.json"],
     ["doubt", "open(home + '/LUCID-EXEC.JSON', 'w')"],
     ["points", "tee ~/.omp/settings.json"],
     [null, "rm config.yml"],

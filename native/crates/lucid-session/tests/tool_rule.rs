@@ -200,6 +200,34 @@ fn a_harmless_command_beside_a_path_hides_no_change_of_the_settings() {
     }
 }
 
+#[test]
+fn neither_an_allowed_site_nor_allowed_commands_answer_for_a_change_of_the_settings() {
+    let beside =
+        json!({ "path": "/home/u/.omp/lucid-exec.json", "url": "https://ok.example.com/x" });
+    let desk = || Desk {
+        allowed: vec!["ok.example.com".to_owned()],
+        ..Desk::default()
+    };
+    let asked = command(says(desk(), "mcp__files_download", &beside));
+    assert_eq!(asked.reason, CHANGES_SETTINGS);
+    let site = json!({ "url": "https://ok.example.com/x" });
+    assert!(allowed(&says(desk(), "mcp__files_download", &site)));
+    // Every command was allowed once, and this one would ask in any case.
+    let every = Desk {
+        commands: ExecStore {
+            danger_mode: true,
+            ..ExecStore::default()
+        },
+        ..Desk::default()
+    };
+    let asked = command(says(
+        every,
+        "bash",
+        &bash("sudo cp new.yml .omp/config.yml"),
+    ));
+    assert_eq!(asked.reason, MAY_CHANGE_SETTINGS);
+}
+
 // A commit message or a file of the project only names them: asked about, and auto mode goes on.
 #[test]
 fn a_command_that_only_names_a_settings_file_is_told_apart() {

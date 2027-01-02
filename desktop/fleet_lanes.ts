@@ -1953,16 +1953,17 @@ export class FleetLaneManager {
         };
         // P-CTRL-REMOTE.1 (ADR-0531): a remote lane never consults auto mode or session grants; its pairing's
         // tier policy decides, and what it does not allow outright waits for a verified remote decision.
-        if (lane.remote) return (await this.#remoteAsk(lane, tc, summary, kind)) ? pick() : { outcome: { outcome: "cancelled" } };
+        const shown = classifyExecAsk(tc, askToolName(tc, params?.tool, params?.toolName));
+        const settings = (fullAuto: boolean) => settingsCall(String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), shown, tc.rawInput, lane.cwd, fullAuto);
+        if (lane.remote) return (await this.#remoteAsk(lane, tc, summary, kind, settings(false))) ? pick() : { outcome: { outcome: "cancelled" } };
         // P-FLEET.AUTO2 (ADR-0611): FULL auto-mode answers every ask except a program the organization's managed
         // policy denies; the catastrophic patterns no longer stop it (the owner turned that #612 floor off for
         // auto-mode: a lane under it asked for a human all day). A session grant is narrower and keeps the whole
         // #612 floor. Either way the in-omp security gate still scans every tool call (invariant 4).
-        const shown = classifyExecAsk(tc, askToolName(tc, params?.tool, params?.toolName));
         // Organization policy may forbid full auto while it is on; a lane then asks as any other.
         const auto = lane.autoApprove && dangerModeAllowed("exec");
         // A person decides about a change of the settings. Full auto-mode asks nothing, so it refuses.
-        if (settingsCall(String(params?.tool ?? tc.toolName ?? tc.kind ?? ""), shown, tc.rawInput, lane.cwd, lane.autoApprove)) {
+        if (settings(lane.autoApprove)) {
           if (lane.autoApprove) this.#emit(lane, { type: "policy", verdict: "blocked", summary, tier: "T4", reason: CHANGES_SETTINGS });
           const yes = !lane.autoApprove && await this.#askUser(lane, `${shownPart(summary, 200)} (always asks: ${CHANGES_SETTINGS})`.slice(0, 300), kind, undefined, true);
           return yes ? pick() : { outcome: { outcome: "cancelled" } };
@@ -2089,9 +2090,11 @@ export class FleetLaneManager {
    *  (after the off-task check when the pairing asked for it); known destructive and catastrophic actions are
    *  refused with no way to approve them; everything else parks until a verified remote decision, a controller
    *  deny, or the pairing's approval window ends (deny). Resolves true only for an allow. */
-  async #remoteAsk(lane: Lane, toolCall: unknown, summary: string, kind: string): Promise<boolean> {
+  async #remoteAsk(lane: Lane, toolCall: unknown, summary: string, kind: string, settings: boolean): Promise<boolean> {
     const policy = lane.remote!;
-    const cls = classifyAsk(toolCall, lane.cwd);
+    const rated = classifyAsk(toolCall, lane.cwd);
+    // A change of the settings is a person's decision, in the lane's own folder too.
+    const cls: typeof rated = settings && rated.action === "auto" ? { tier: "T2", action: "remote", reason: CHANGES_SETTINGS } : rated;
     const tc = toolCall && typeof toolCall === "object" ? (toolCall as Record<string, unknown>) : {};
     const input = canonical(tc.rawInput ?? null);
     // An audit line that cannot be written refuses the action (never runs or parks it unrecorded).

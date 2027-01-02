@@ -7,8 +7,8 @@
 // here and is rated as any other. Rust: native/crates/lucid-session/src/agent_turn/own_settings.rs, with the same cases
 // (own_settings_cases.json).
 
-import { type Dirent, readdirSync, readlinkSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, parse, posix, resolve, sep } from "node:path";
+import { type Dirent, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, parse, posix, resolve, sep } from "node:path";
 import { ompFolders, userHome } from "../../desktop/start_folder.ts";
 
 type Env = Record<string, string | undefined>;
@@ -19,7 +19,7 @@ export const CHANGES_SETTINGS = "it changes the settings of LUCID or of the agen
 const LUCIDS = /^lucid-(?:exec|egress|whitelist|gui)\.json$/;
 /** In a folder `.omp`, or in an agent folder below one. */
 const OTHERS = /^(?:lucid-.*\.json|gui\.json|settings\.json|config\.ya?ml)$/;
-/** Only in the user's own folders of omp: its MCP servers, its models, its environment. */
+/** Only in the user's own folders of omp, not in a project's: its MCP servers, its models, its environment. */
 const USERS = /^(?:mcp\.json|models\.ya?ml|\.env)$/;
 /** The arguments that name what a tool changes. */
 const PLACES = ["path", "paths", "rename", "file_path", "destination", "file", "new_name", "target_file", "uri", "filename", "source", "to"] as const;
@@ -49,8 +49,34 @@ function real(path: string): string {
   }
   return done;
 }
+const WINDOWS = process.platform === "win32";
+/** What Windows opens by `path`: it drops dots and spaces at the end of a name, and `a.yml::$DATA` is `a.yml`. */
+const opened = (path: string): string => (WINDOWS ? path.slice(0, 2) + path.slice(2).replace(/:[^\\/]*/g, "").replace(/[. ]+(?=[\\/]|$)/g, "") : path);
+/** `path` with the long names for short ones (`CONFIG~1.YML`), as far as it is there. */
+function long(path: string): string {
+  if (!WINDOWS || !/~\d/.test(path)) return path;
+  for (let at = path; ; at = dirname(at)) {
+    try { return join(realpathSync.native(at), path.slice(at.length)); } catch { if (dirname(at) === at) return path; }
+  }
+}
 /** A place as written and where it leads, ready to compare. */
-const both = (path: string): string[] => [...new Set([slashed(path), slashed(real(path))])];
+const both = (path: string): string[] => [...new Set([slashed(opened(path)), slashed(long(real(opened(path))))])];
+
+/** `written` as omp reads the path of a tool (its `expandPath` and `normalizeWindowsDriveAliasPath`), but for a `~` at
+ *  the start, which `fromHome` reads. */
+function asOmpReads(written: string): string {
+  let path = written.trim().replace(/^\[(.*?)(?:#[0-9A-Za-z]*)?\]$/, "$1").replace(/^:(?=[/\\~]|\.\.?[/\\]|[A-Za-z]:)/, "").replace(/^@/, "");
+  if (/^file:\/\//i.test(path)) {
+    path = path.slice("file://".length);
+    try { path = decodeURIComponent(path); } catch { /* as it is written */ }
+    if (!path.startsWith("/")) path = `//${path}`; // another computer's
+  }
+  if (!WINDOWS) return path;
+  path = path.replace(/^[\\/](?:[\\/][?.]|\?\?)[\\/](?:(UNC)[\\/])?/i, (_, unc?: string) => (unc ? "\\\\" : ""));
+  return path.replace(/^\/(?:mnt\/)?([a-z])(?=\/|$)/i, "$1:/").replace(/^\/(?=[a-z]:[\\/])/i, "");
+}
+/** `path` from `base`. To omp `~name` is `name` in the home folder. */
+const fromHome = (base: string, path: string, home: string): string => (path.startsWith("~") ? join(home, path.slice(1)) : resolve(base, path));
 
 interface Places {
   home: string;
@@ -66,18 +92,21 @@ interface Places {
 function places(folder: string, env: Env): Places {
   const home = userHome(env), omp = ompFolders(env);
   const gui = env.LUCID_GUI_SETTINGS_FILE?.trim(), policy = env.LUCID_MANAGED_CONFIG?.trim();
+  // omp puts these over its own settings (bash_rules.ts theirFiles).
+  const more = (env.PI_CONFIG_FILES ?? "").split(delimiter).filter(Boolean).map((p) => fromHome(folder, p, home));
   return {
     home,
     folder: both(resolve(folder)),
     users: [...new Set([join(home, ".omp"), join(home, omp.env.PI_CONFIG_DIR), omp.agentDir].flatMap((p) => both(resolve(p))))],
-    files: [gui, policy].flatMap((p) => (p ? both(resolve(p)) : [])),
+    files: [gui, policy, ...more].flatMap((p) => (p ? both(resolve(p)) : [])),
     settings: gui ? both(dirname(resolve(gui))) : [],
   };
 }
 function isOwn(path: string, own: Places): boolean {
   const slash = path.lastIndexOf("/"), name = path.slice(slash + 1), dir = path.slice(0, Math.max(slash, 0));
   if (own.files.includes(path)) return true;
-  if (OTHERS.test(name) && /(?:^|\/)\.omp(?:\/(?:.*\/)?agent)?$/.test(dir)) return true;
+  // Another name of the user's folder too, as a share of this computer.
+  if ((OTHERS.test(name) || (USERS.test(name) && !own.folder.some((f) => inside(path, f)))) && /(?:^|\/)\.omp(?:\/(?:.*\/)?agent)?$/.test(dir)) return true;
   if ((OTHERS.test(name) || USERS.test(name)) && own.users.some((u) => dir === u || (inside(dir, u) && dir.endsWith("/agent")))) return true;
   return LUCIDS.test(name) && (own.settings.includes(dir) || !own.folder.some((f) => inside(path, f)));
 }
@@ -92,12 +121,12 @@ function reaches(at: string, own: Places): boolean {
 
 /** Whether one argument of a tool that changes files leads to one of them. */
 function leadsThere(written: string, many: boolean, folder: string, own: Places, moved = false): boolean {
-  const plain = written.trim().replace(/^\[(.*?)(?:#[0-9A-Za-z]*)?\]$/, "$1").replace(/^@/, "").replace(/^file:\/\//, "");
+  const plain = asOmpReads(written);
   if (plain === "") return false;
   const parts = plain.replaceAll("\\", "/").split("/");
   const wild = many ? parts.findIndex((p) => /[*?[{]/.test(p)) : -1;
   const start = wild < 0 ? plain : parts.slice(0, wild).join("/") || (plain.startsWith("/") ? "/" : ".");
-  const full = start === "~" || start.startsWith("~/") ? join(own.home, start.slice(2)) : resolve(folder, start);
+  const full = fromHome(folder, start, own.home);
   const led = both(full);
   if (wild < 0 && led.some((p) => isOwn(p, own))) return true;
   // The plain spelling too, for a scheme that names a file of another machine.
@@ -136,6 +165,25 @@ export function changesSettings(tool: string, input: unknown, folder: string, en
   return named.some(({ text, many }) => leadsThere(text, many, folder, own, moved && many));
 }
 
+/** The session's folder, unless it is the home folder or the user's own of omp: a clone below `~/.omp` is a project. */
+const projectsOf = (own: Places): string[] => {
+  const home = slashed(own.home).replace(/\/+$/, "");
+  return own.folder.filter((f) => f.replace(/\/+$/, "") !== home && !own.users.includes(f));
+};
+
+/** `flat` without the project's own path in each word, so that a clone below `~/.omp` does not look like the user's
+ *  settings. A word that may climb out of the project stays. */
+function besideProject(flat: string, projects: string[]): string {
+  return flat.split(/([\s"'`;&|()<>,=]+)/).map((word) => {
+    if (word.includes("..")) return word;
+    for (const p of projects) {
+      if (word === p) return "";
+      word = word.replaceAll(`${p}/`, "");
+    }
+    return word;
+  }).join("");
+}
+
 /** How far one command is followed: the names of folders looked up on the disk, and the longest path the system takes.
  *  Beyond either, the command counts as one that points there: the engine answers nobody while it looks, and a limit
  *  must never mean "nothing found". */
@@ -145,8 +193,7 @@ const MAX_WALK = 50_000, MAX_PATH = 4096;
  *  and from every folder the command `cd`s to. A project below the user's folder (a clone) is not the user's. */
 function wordsLeadThere(text: string, folder: string, own: Places): boolean {
   const here = resolve(folder);
-  const home = slashed(own.home).replace(/\/+$/, "");
-  const projects = own.folder.filter((f) => f.replace(/\/+$/, "") !== home && !own.users.includes(f));
+  const projects = projectsOf(own);
   let left = MAX_WALK;
   const looked = new Map<string, { places: string[]; theirs: boolean }>();
   /** A path as written and where it leads, each path looked up once; `theirs` also beyond the limit. */
@@ -162,7 +209,7 @@ function wordsLeadThere(text: string, folder: string, own: Places): boolean {
   // Split as a shell would, near enough: a path holds no quote and no operator.
   const spelled = text.replaceAll(/\$\{?PWD\b\}?/g, here).replaceAll(/\$\{?HOME\b\}?/gi, own.home);
   const commands = spelled.split(/[;&|()\r\n]+/).map((c) => c.split(/[\s<>"'`=,]+/).filter(Boolean));
-  const full = (base: string, word: string): string => (word === "~" || word.startsWith("~/") ? join(own.home, word.slice(2)) : resolve(base, word));
+  const full = (base: string, word: string): string => fromHome(base, asOmpReads(word), own.home);
 
   // The folders the command stands in, each once.
   const folders = new Set([here]);
@@ -185,7 +232,7 @@ function wordsLeadThere(text: string, folder: string, own: Places): boolean {
   const names = new Set<string>(), paths: string[] = [];
   for (const word of new Set(commands.flat())) {
     if (word.startsWith("-")) continue;
-    if (word === "~" || word.startsWith("~/") || isAbsolute(word)) { if (look(full(here, word)).theirs) return true; }
+    if (word.startsWith("~") || isAbsolute(word)) { if (look(full(here, word)).theirs) return true; }
     else if (word === "." || word === ".." || /[\\/]/.test(word)) paths.push(word);
     else names.add(word.toLowerCase());
   }
@@ -205,13 +252,19 @@ function wordsLeadThere(text: string, folder: string, own: Places): boolean {
   return paths.some((word) => [...folders].some((base) => look(resolve(base, word)).theirs));
 }
 
+/** The text of a command with the folder its call names: `cwd` is a `cd` before it. */
+export function inItsFolder(input: unknown, text: string): string {
+  const cwd = (input as { cwd?: unknown } | null | undefined)?.cwd;
+  return typeof cwd === "string" && cwd.trim() ? `cd "${cwd.trim()}/"\n${text}` : text;
+}
+
 /** Whether a call is a person's to decide as a change of the settings: the places it changes, or a command that names
  *  one. A command that only may (a commit message, a file of the project) is not held while full auto is on. `exec` is
  *  what the command rating made of the call. */
 export function settingsCall(tool: string, exec: { cls: { risk: string }; shown: string } | null, input: unknown, folder: string, fullAuto: boolean): boolean {
   if (changesSettings(tool, input, folder)) return true;
   if (!exec || exec.cls.risk === "safe") return false;
-  const named = namesSettings(exec.shown, folder);
+  const named = namesSettings(inItsFolder(input, exec.shown), folder);
   return named === "points" || (named === "doubt" && !fullAuto);
 }
 
@@ -222,15 +275,17 @@ export function namesSettings(text: string, folder: string, env: Env = process.e
   // `HOME` may end in a separator.
   const home = slashed(own.home).replace(/\/+$/, ""), flat = slashed(text).replaceAll("~/", `${home}/`).replaceAll("$home/", `${home}/`).replaceAll("${home}/", `${home}/`);
   const policy = env.LUCID_MANAGED_CONFIG?.trim();
-  if (policy && flat.includes(slashed(policy))) return "points";
+  if ((policy && flat.includes(slashed(policy))) || own.files.some((f) => flat.includes(f))) return "points";
+  const beside = besideProject(flat, projectsOf(own));
   const one = /lucid-|gui\.json|settings\.json|config\.ya?ml|mcp\.json|models\.ya?ml|\.env\b/i.test(text);
   // By the folder's own name too: omp's folder need not be called `.omp`.
-  if (one && (own.users.some((u) => flat.includes(`${u}/`)) || wordsLeadThere(text, folder, own))) return "points";
+  if (one && (own.users.some((u) => beside.includes(`${u}/`)) || wordsLeadThere(text, folder, own))) return "points";
   // Word by word: one expression over the whole text would take the square of its length.
-  const pattern = text.split(/[\s"']+/).some((word) => { const at = word.toLowerCase().indexOf(".omp"); return at >= 0 && /[*?{]/.test(word.slice(at)); });
-  if (!/lucid-(?:exec|egress|whitelist|gui)\.json/i.test(text) && !pattern && !(one && /\.omp/i.test(text))) return null;
-  if (own.users.some((u) => flat.includes(`${u}/`))) return "points";
-  const fromHome = /(?:^|[\s"'=:(])~(?=$|[\s"';&|/])|\bHOME\b|\bdirname\b|USERPROFILE|homedir|expanduser|Path\.home|Dir\.home/.test(text)
+  const pattern = beside.split(/[\s"']+/).some((word) => { const at = word.indexOf(".omp"); return at >= 0 && /[*?{]/.test(word.slice(at)); });
+  const dotOmp = beside.includes(".omp");
+  if (!/lucid-(?:exec|egress|whitelist|gui)\.json/i.test(text) && !pattern && !(one && dotOmp)) return null;
+  if (own.users.some((u) => beside.includes(`${u}/`))) return "points";
+  const reachesHome = /(?:^|[\s"'=:(])~(?=$|[\s"';&|/])|\bHOME\b|\bdirname\b|USERPROFILE|homedir|expanduser|Path\.home|Dir\.home/.test(text)
     || own.folder.some((f) => f.replace(/\/+$/, "") === home || own.users.includes(f));
-  return fromHome && /\.omp/i.test(text) ? "points" : "doubt";
+  return reachesHome && dotOmp ? "points" : "doubt";
 }
