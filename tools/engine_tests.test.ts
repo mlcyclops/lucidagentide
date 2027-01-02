@@ -37,16 +37,29 @@ test("a junit report gives the seconds of each file, not of its describe blocks,
   ]);
 });
 
+test("only a wait that ran out is marked for a second run, not a failed expectation, a crash or a passed test", () => {
+  const ends = (name: string, failure: string) => `<testcase name="${name}" classname="" time="1" file="a.test.ts" line="1">${failure}</testcase>`;
+  const xml = [
+    ends("bun's limit", '<failure type="TimeoutError" message="test timed out" />'),
+    ends("a wait", '<failure type="Error" message="timed out waiting for the server">Error</failure>'),
+    ends("compared", '<failure type="AssertionError" message="expect(received).toBe(expected)&#10;Expected: &quot;timed out&quot;">x</failure>'),
+    ends("crashed", '<failure type="TypeError" message="null is not an object, timeout">x</failure>'),
+    ends("threw", '<failure type="Error" message="no such file">x</failure>'),
+    ends("passed", ""),
+  ].join("\n");
+  expect(parseJunit(xml).cases.filter((c) => c.wait).map((c) => c.name)).toEqual(["bun's limit", "a wait"]);
+});
+
 test("a failed test that passes alone is unsteady; one that fails twice, looks for a race or is one of many stays red", async () => {
-  const fail = (file: string, name: string): Case => ({ file, name, state: "failed" });
+  const fail = (file: string, name: string): Case => ({ file, name, state: "failed", wait: true });
   const ran: string[] = [];
   const run = (second: Case[], problems: string[] = []) => async (file: string) => {
     ran.push(file);
     return { cases: second.filter((c) => c.file === file), problems, log: "" };
   };
-  const busy = fail("a.test.ts", "waits"), broken = fail("a.test.ts", "is wrong"), race = fail("a.test.ts", "two writers race"), traced = fail("trace.test.ts", "a trace");
+  const busy = fail("a.test.ts", "waits"), broken: Case = { file: "a.test.ts", name: "is wrong", state: "failed" }, race = fail("a.test.ts", "two writers race"), traced = fail("trace.test.ts", "a trace");
   const second: Case[] = [{ ...busy, state: "passed" }, broken, { ...race, state: "passed" }, { ...traced, state: "passed" }];
-  expect(await again([busy, broken, race, traced], run(second))).toEqual({ still: [race, broken], unsteady: [busy, traced] });
+  expect(await again([busy, broken, race, traced], run(second))).toEqual({ still: [broken, race], unsteady: [busy, traced] });
   // A second run that did not go through, or that no longer has the test, proves nothing.
   expect((await again([busy], run([{ ...busy, state: "passed" }], ["ended by SIGKILL"]))).still).toEqual([busy]);
   expect((await again([busy], run([]))).still).toEqual([busy]);
