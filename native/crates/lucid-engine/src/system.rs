@@ -14,7 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lucid_base::child::run_bounded;
-use lucid_base::system_profile::{CpuInfo, ProfileIo, assess_system, sample_system, top_processes};
+use lucid_base::system_profile::{
+    CpuInfo, ProfileIo, SystemSnapshot, assess_system, sample_system, top_processes,
+};
 use serde_json::{Value, json};
 
 use crate::local::{Asked, Local, Outcome};
@@ -109,6 +111,12 @@ fn listing(argv: &[String]) -> io::Result<String> {
         return Err(io::Error::other("ps failed"));
     }
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+}
+
+/// The machine's load, read now: it watches the processors for [`SAMPLE_MS`]. `None` where the
+/// reading is not ported.
+pub(crate) fn snapshot() -> Option<SystemSnapshot> {
+    cfg!(target_os = "linux").then(|| sample_system(&mut Proc, SAMPLE_MS))
 }
 
 /// The snapshot, its verdict and the processes, read now.

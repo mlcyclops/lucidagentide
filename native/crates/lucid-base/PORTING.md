@@ -9,6 +9,7 @@ commit in the last column, the one that brought the port in.
 
 | TypeScript source | blob | as of |
 |---|---|---|
+| `harness/personal/unzip.ts` | `280f3133c58462a1ab8912c60bf99c9e94c7cea6` | `205fee12fc` |
 | `desktop/navigation_policy.ts` | `c7cf4dad3b7c832dc8c56bc948427b0302cdd2eb` | `1e782219ed` |
 | `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | `1e782219ed` |
 | `harness/security/gate.ts` (`decideFromFindings`, `scanAndDecide`) | `fdba1f82e37e408dcf32f18a738a5bd4171f7180` | `c7fbd4fe5` |

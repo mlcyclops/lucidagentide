@@ -17,6 +17,7 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDevVersion } from "../release_cleanup.ts";
+import { mustOwn } from "../engine_owners.ts";
 import { APP_VERSION } from "../version.ts";
 import { PLUGIN_ID_RE, pluginDataRoot } from "./installed.ts";
 
@@ -29,6 +30,7 @@ export function runIntentDir(): string { return join(pluginDataRoot(), ".running
 /** Record that `id` should be running (idempotent), with the app version that recorded it. Never throws: a failed
  *  write costs only the next launch's restart. */
 export function setRunIntent(id: string, dir: string, appVersion: string = APP_VERSION): void {
+  mustOwn("plugins");
   if (!PLUGIN_ID_RE.test(id)) return;
   const file = join(dir, id);
   try {

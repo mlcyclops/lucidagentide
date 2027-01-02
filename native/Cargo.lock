@@ -3176,6 +3176,7 @@ dependencies = [
 name = "lucid-base"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "getrandom 0.3.4",
  "libc",
  "rustix 1.1.6",
@@ -3280,6 +3281,7 @@ dependencies = [
  "lucid-vault",
  "lucid-workspace",
  "regex",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3421,6 +3423,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
+ "flate2",
  "getrandom 0.3.4",
  "icu_normalizer",
  "lucid-base",

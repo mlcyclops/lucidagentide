@@ -652,6 +652,7 @@ import { ingestSourcesIntoKg } from "../harness/kb/batch_ingest.ts"
 import { exportKgPack, importPackFromPath, installPackFromUrl } from "./kb_pack.ts"
 import { MAX_DOWNLOAD_BYTES as MAX_PLUGIN_PACKAGE_BYTES, addonsDir, exportWorld, inspectPluginFile, installOfferedPlugin, installPluginFile, installPluginFromUrl, installWorldBytes, readOfferedAddons, readPluginLicense, uninstallPlugin } from "./plugins/install.ts" // P-PLUGINS.2 (ADR-0462), P-PLUGINS.7 (ADR-0505), ADR-0541 offered add-ons, ADR-0648 worlds
 import { listInstalledWorlds, readInstalled, resolveWorldAsset } from "./plugins/installed.ts" // ADR-0648 Lucid Agent Worlds
+import { replacePluginMcp } from "./plugins/mcp.ts"
 import { PluginRuntime, resolvePluginNode } from "./plugins/runtime.ts" // P-PLUGINS.2 (ADR-0462)
 import { createPluginHealer } from "./plugins/restore.ts" // P-WORLDS.HEAL1: purchased plugins and worlds come back after a glitch
 import { startKbIngest, kbIngestJobStatus, cancelKbIngest } from "./kb_ingest_job.ts"
@@ -2567,6 +2568,7 @@ function scheduleAttachmentSweep(): void {
  *  hours, only while the rule is on. Unref'd: it never keeps the engine alive. */
 function scheduleAutoArchive(): void {
   if (autoArchiveTimer) { clearTimeout(autoArchiveTimer); autoArchiveTimer = null; }
+  if (!owns("history")) return; // the Rust engine runs the pass
   const tick = (delay: number): void => {
     autoArchiveTimer = setTimeout(async () => {
       const policy = archivePolicy(loadSettings().sessionArchive);
@@ -3373,6 +3375,7 @@ let recalledFor = "";
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
   restartAgent: () => backend.restart(),
+  laneChannel: (laneId, key, drop) => fleet.channels.mirrored(laneId, key, drop), // P-FLEET-RS.6: the Rust engine's lanes
   workspaceChanged,
   reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
   recordBlock,
@@ -3430,6 +3433,18 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
     driven: fleet.promotedLane()?.sessionId ?? null,
     lanes: fleet.owners().map(({ id, name, sessionId, status }) => ({ id, name, sessionId, status })),
   }),
+  heldSessions: async (id, release) => {
+    const holder = (id && spokeHolding(id)?.name) || null;
+    if (release && !holder && backend.currentSessionId() === id) {
+      await backend.newSession().catch(() => {});
+      publishOwnSessions(); // the deleted id is not held any more
+    }
+    return { holder, own: [...ownSessionIds()], elsewhere: [...otherEnginesSessions()], spokes: [...laneSessionNames().keys()] };
+  },
+  pluginState: async ({ mcp }) => {
+    if (replacePluginMcp(mcp)) backend.restart();
+    return null;
+  },
   sessionSteps: (sessionId, userTotal) => { syncStepTurns(sessionId, userTotal); return readTurnSteps(sessionId); },
   busy: () => backend.folderBusy()
     ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
@@ -9264,7 +9279,7 @@ void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
 // the bind never waits on a plugin; each one gets a bounded retry, and a user's Stop meanwhile cancels its retry.
 // P-WORLDS.HEAL1: first put back any purchased plugin or world that went missing or got damaged (from its backup,
 // through every install gate), so autostart finds it whole. Detached like autostart; startup() never throws.
-void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console.warn("[plugins] autostart failed:", e));
+if (owns("plugins")) void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console.warn("[plugins] autostart failed:", e));
 // ADR-0501: controller lanes the previous engine ran come back idle on their own lane ids and omp sessions (after
 // the child env above is set, so a restored lane is wired like a new one). Detached: the bind never waits on omp;
 // controller routes do (the gate set with controllerDeps), and open when this settles, success or not.

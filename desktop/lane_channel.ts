@@ -74,6 +74,17 @@ export class LaneChannels {
 
   forget(laneId: string): void { this.#lanes.delete(laneId); }
 
+  /** What the Rust engine asks for a lane it runs (internal_routes.ts): register `key`, or with `drop` forget the
+   *  lane only while it still has that key, so that a late one cannot take a newer key. False: not taken. */
+  mirrored(laneId: string, key: string, drop: boolean): boolean {
+    if (drop) {
+      if (this.#lanes.get(laneId) === key) this.#lanes.delete(laneId);
+      return true;
+    }
+    this.register(laneId, key);
+    return this.knows(laneId, key);
+  }
+
   /** Whether `laneId` is registered with exactly `key`. */
   knows(laneId: string, key: string): boolean {
     const held = this.#lanes.get(laneId);

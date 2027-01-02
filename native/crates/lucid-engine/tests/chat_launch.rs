@@ -22,18 +22,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lucid_base::common_lock::group_lock;
 use lucid_base::processes::pid_alive;
 use lucid_base::repo_root::RepoResolution;
 use lucid_cli::session_args::{self, chat_session};
 use lucid_engine::chat::host::Host;
+use lucid_engine::chat::lanes::Lanes;
 use lucid_engine::chat::launch::{Config, Launcher, idle_time};
 use lucid_engine::chat::routes::ChatGroup;
 use lucid_engine::engine::{Engine, EngineState, Identity};
+use lucid_engine::fleet::goal::FleetGoalGroup;
+use lucid_engine::fleet::{self, FleetGroup};
+use lucid_engine::history::{self, History};
 use lucid_engine::internal::InternalCalls;
+use lucid_engine::local::Local;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::settings::{self, SettingsGroup};
+use lucid_engine::settings_link::SettingsLink;
 use lucid_engine::workspace::Workspace;
+use lucid_engine::workspaces::Workspaces;
+use lucid_features::lanes::holder::HolderPool;
+use lucid_features::lanes::manager::{LaneConfig, LaneManager, Sink, SpawnOptions};
+use lucid_features::lanes::view::{Answered, ApprovalScope};
+use lucid_features::turn_progress::DurationHistory;
 use lucid_models::acp::Handlers;
 use lucid_models::omp_start::Ready;
 use lucid_policy::managed_config::{GroupPolicy, PolicySources};
@@ -41,6 +53,7 @@ use lucid_session::agent_turn::{Decision, Judge, Meaning, Question, Request, Ver
 use lucid_session::turn_life::{Ask, Chat, Clocks, Files, Next, Sent, to_json};
 use lucid_vault::engine_vault::EngineVault;
 use lucid_vault::fips_crypto::FipsCrypto;
+use lucid_workspace::write_claims::WriteClaims;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -59,6 +72,9 @@ struct Bench {
     calls: Arc<Mutex<Calls>>,
     /// Whether the engine refuses to prepare.
     refuses: Arc<AtomicBool>,
+    /// What the groups beside the chat are made of.
+    internal: InternalCalls,
+    settings: Arc<SettingsGroup>,
     _engine: SmallEngine,
     _state: watch::Sender<EngineState>,
 }
@@ -133,7 +149,10 @@ async fn helper(
             "/internal/chat/needed" => {
                 json!({ "why": calls.lock().expect("not poisoned").needed })
             }
-            "/internal/chat/ended" | "/internal/chat/answer" | "/internal/security/event" => {
+            "/internal/chat/ended"
+            | "/internal/chat/answer"
+            | "/internal/security/event"
+            | "/internal/lanes/channel" => {
                 let mut calls = calls.lock().expect("not poisoned");
                 calls.told.push((path.to_owned(), body));
                 Value::Null
@@ -165,6 +184,7 @@ impl Bench {
     }
 
     /// Whose omp is ended after `idle`.
+    #[expect(clippy::too_many_lines, reason = "one bench")]
     fn resting(settings: &Value, policy: Option<&Value>, mut steps: Value, idle: Duration) -> Self {
         limit_run();
         steps["chat"] = json!(true);
@@ -258,12 +278,15 @@ impl Bench {
             public_port: 4242,
             idle,
         };
+        let (internal, shared) = (calls.clone(), Arc::clone(&settings));
         let launcher = Launcher::new(config, vault(), settings, calls, Handle::current());
         Self {
             folder,
             launcher: Some(launcher),
             calls: calls_of,
             refuses,
+            internal,
+            settings: shared,
             _engine: engine,
             _state: state,
         }
@@ -1575,9 +1598,14 @@ async fn a_session_kept_to_the_locked_routes_opens_no_public_site() {
     // The person marks this session as one that searches.
     let session = audit[0]["sessionId"].as_str().expect("an id");
     let kept = bench.root().join("data/lucid-gui.json");
+    // Under the lock of the file, as everybody who writes it: the chat writes down omp's lists in the background, and
+    // a save that is under way would put its older copy over the mark.
+    let writing = group_lock(&bench.root().join("data"), "settings-file", HANG);
+    let writing = writing.expect("a lock file").expect("the chat lets go");
     let mut now = file(kept.clone(), |_| true).await;
     now["sessionModes"] = json!({ session: "search" });
     fs::write(kept, now.to_string()).expect("written");
+    drop(writing);
     let visit = json!({ "text": "visit" });
     let (mut window, site) = card(addr, "/api/chat", &visit).await;
     assert!(choose(addr, &site, "egress:allow-once").await);
@@ -1719,4 +1747,309 @@ async fn only_what_the_open_call_started_is_stopped() {
     assert_eq!(health["data"]["busy"], "a turn is running");
     ask(addr, "/api/chat/cancel", json!({})).await;
     to_the_end(&mut window).await;
+}
+
+/// `LUCID_HOLDER_BIN`, or the holder built once from `native/lucid-holder`.
+fn holder_bin() -> PathBuf {
+    if let Some(bin) = std::env::var_os("LUCID_HOLDER_BIN") {
+        return PathBuf::from(bin);
+    }
+    let exe = std::env::current_exe().expect("this test");
+    // <target>/debug/deps/<test>
+    let target = exe.ancestors().nth(3).expect("target folder");
+    let target = target.join("lucid-holder-test");
+    let built = std::process::Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+        .args(["build", "--locked", "--manifest-path"])
+        .arg(omp::repo().join("native/lucid-holder/Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .expect("cargo runs");
+    assert!(built.success(), "lucid-holder builds");
+    target.join("debug/lucid-holder")
+}
+
+/// A turn of the lane `id` whose command a person allows when the card shows.
+fn allowed_turn(manager: &LaneManager, id: &str) {
+    std::thread::scope(|scope| {
+        let turn = scope.spawn(|| {
+            let heard: Sink = Arc::new(|_| {});
+            manager.prompt(id, "run", &heard, Vec::new());
+        });
+        let end = Instant::now() + HANG;
+        let asked = loop {
+            let views = manager.lane_views();
+            let view = views.iter().find(|v| v.id == id).expect("the lane");
+            if let Some(asked) = &view.pending_approval {
+                break asked.id.clone();
+            }
+            assert!(Instant::now() < end, "no card: {views:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let answered = manager.answer(id, &asked, true, ApprovalScope::Once);
+        assert_eq!(answered, Answered::Sent, "the card takes the answer");
+        turn.join().expect("the turn");
+    });
+}
+
+/// The omps the scripted omp has seen start.
+fn starts(root: &Path) -> usize {
+    let trace = fs::read_to_string(root.join("trace")).expect("a trace");
+    trace.matches("\"start\"").count()
+}
+
+/// A lane of the engine's host starts with the chat's gates in its folder, asks by the chat's rules, and the omp of it
+/// is taken back by the next manager, which asks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lane_of_the_engine_asks_by_the_chat_rules_and_is_taken_back() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let root = bench.root();
+    let launcher = Arc::new(bench.launcher.take().expect("there"));
+    let holder = holder_bin();
+    let at = root.clone();
+    let lanes = tokio::task::spawn_blocking(move || {
+        let manager = || {
+            let holders = HolderPool::new(at.join("lane-holders"), holder.clone()).expect("pool");
+            let mut config = LaneConfig::new(
+                Some(holders),
+                Arc::new(WriteClaims::new()),
+                Arc::new(Mutex::new(DurationHistory::default())),
+            );
+            // The card is answered as soon as it shows.
+            config.ask_settle = Duration::ZERO;
+            LaneManager::new(Arc::new(Lanes::new(Arc::clone(&launcher))), config)
+        };
+        let first = manager();
+        let options = SpawnOptions::in_folder(omp::text(&at.join("ws")));
+        let id = first.spawn(options).expect("a lane").id;
+        allowed_turn(&first, &id);
+        first.shutdown();
+        let second = manager();
+        let back = second.restore();
+        let kept = back[0].1.as_ref().expect("came back").session_id.clone();
+        assert!(kept.is_some(), "the session of the omp that runs");
+        // Taken back, not started: the next prompt starts it again, as the manager does with a record of its own.
+        assert_eq!(starts(&at), 1);
+        allowed_turn(&second, &id);
+        assert!(second.stop(&id), "stopped");
+        second.shutdown();
+        id
+    });
+    let id = lanes.await.expect("no panic");
+
+    let replies = [outcome("allow_once"), outcome("allow_once")];
+    assert_eq!(bench.replies(), replies);
+    let variables = fs::read_to_string(root.join("variables")).expect("variables");
+    assert!(variables.contains(&format!("\"LUCID_INTERJECT_TARGET\":\"{id}\"")));
+    assert!(!variables.contains(TOKEN), "{variables}");
+    let ledger = fs::read_to_string(root.join(".omp/lucid-fleet-lanes.jsonl")).expect("a ledger");
+    assert!(ledger.contains(&format!("\"laneId\":\"{id}\"")), "{ledger}");
+}
+
+/// The group `fleet` of `bench`, behind a front door that has it as this program's.
+async fn fleet_door(bench: &mut Bench) -> (std::net::SocketAddr, Arc<FleetGroup>) {
+    let root = bench.root();
+    let file = root.join("data/lucid-gui.json");
+    let env = HashMap::from([
+        ("PATH".to_owned(), std::env::var("PATH").expect("a path")),
+        ("HOME".to_owned(), omp::text(&root)),
+        ("LUCID_DATA_ROOT".to_owned(), omp::text(&root.join("data"))),
+        ("LUCID_HOLDER_BIN".to_owned(), omp::text(&holder_bin())),
+    ]);
+    let history = History::new(
+        history::Config {
+            env: env.clone(),
+            home: root.clone(),
+            folder: root.clone(),
+            settings: file.clone(),
+            ui_token: TOKEN.to_owned(),
+        },
+        bench.internal.clone(),
+    );
+    let (_, down) = watch::channel(EngineState::Down("not needed".to_owned()));
+    let workspaces = Workspaces::new(
+        root.clone(),
+        root.clone(),
+        file.clone(),
+        SettingsLink::new(down.clone(), TOKEN, file),
+        bench.internal.clone(),
+        bench.settings.vault(),
+        env.clone(),
+    );
+    let config = fleet::Config {
+        home: root.clone(),
+        folder: root,
+        env,
+    };
+    let launcher = Arc::new(bench.launcher.take().expect("there"));
+    let group = Arc::new(FleetGroup::new(
+        config,
+        launcher,
+        Arc::new(history),
+        Arc::new(workspaces),
+    ));
+    let goal = FleetGoalGroup::new(Arc::clone(&group), &bench.root());
+    let owners = OwnerTable::embedded().with_owners(r#"{ "fleet": "rust", "fleet-goal": "rust" }"#);
+    let (_, owners) = watch::channel(owners.expect("a table"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("a port");
+    let addr = listener.local_addr().expect("bound");
+    let door = FrontDoor::new(addr.port(), down, owners, Limits::default());
+    let local: Arc<dyn Local> = Arc::<FleetGroup>::clone(&group);
+    let door = door.with_locals(TOKEN.to_owned(), vec![local, Arc::new(goal)]);
+    tokio::spawn(door.serve(listener));
+    (addr, group)
+}
+
+/// The window's routes of the standing goal: a goal and a task are written, the task's turn runs on its lane, and the
+/// goal is read from its file.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fleet_goal_group_dispatches_a_task_to_a_lane() {
+    // Any prompt ends with "", and that one is answered at once.
+    let steps = json!({ "chat": true, "prompts": { "": [{ "chunk": "the report is written" }] } });
+    let mut bench = Bench::with(&json!({}), None, steps);
+    let root = bench.root();
+    let (addr, group) = fleet_door(&mut bench).await;
+    let data = |answer: Value| {
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer["data"].clone()
+    };
+
+    let empty = data(ask(addr, "/api/fleet/goal", Value::Null).await);
+    assert_eq!(empty["goal"], Value::Null, "{empty}");
+
+    let cwd = omp::text(&root.join("ws"));
+    let spawn = json!({ "cwd": cwd, "name": "one" });
+    let spawned = data(ask(addr, "/api/fleet/spawn", spawn).await);
+    let lane = spawned["lane"]["id"].as_str().expect("an id").to_owned();
+    let goal = json!({ "title": "ship", "criteria": ["a report"], "maxUsd": 1, "maxHours": 1 });
+    data(ask(addr, "/api/fleet/goal", goal).await);
+    let task = json!({ "title": "report", "prompt": "write the report", "outputContract": "a report",
+        "checks": ["it is there"], "assignee": lane });
+    data(ask(addr, "/api/fleet/goal/task", task).await);
+
+    let path = format!("/api/fleet/transcript?laneId={lane}");
+    let turns = soon("the task's turn", async {
+        loop {
+            let read = data(ask(addr, &path, Value::Null).await);
+            if read["turns"].to_string().contains("the report is written") {
+                return read["turns"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        turns[0]["text"].to_string().contains("write the report"),
+        "{turns}"
+    );
+    let kept = fs::read_to_string(root.join(".omp/lucid-fleet-goal.json")).expect("a goal file");
+    assert!(kept.contains("\"write the report\""), "{kept}");
+    group.shut_down();
+}
+
+/// The window's routes of a lane: spawned, prompted, its card answered while a second prompt is staged, drained,
+/// read and dismissed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fleet_group_runs_a_lane_for_the_window() {
+    let mut bench = Bench::with(&json!({}), None, that_asks("npm install x"));
+    let root = bench.root();
+    let (addr, group) = fleet_door(&mut bench).await;
+    let data = |answer: Value| {
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer["data"].clone()
+    };
+
+    let cwd = omp::text(&root.join("ws"));
+    let spawned = data(
+        ask(
+            addr,
+            "/api/fleet/spawn",
+            json!({ "cwd": cwd, "name": "one" }),
+        )
+        .await,
+    );
+    assert_eq!(spawned["ok"], true, "{spawned}");
+    let id = spawned["lane"]["id"].as_str().expect("an id").to_owned();
+
+    let mut window = Conn::open(addr).await;
+    let prompt = json!({ "laneId": id, "text": "run" });
+    window
+        .send(post(addr, "/api/fleet/prompt", TOKEN, &prompt))
+        .await;
+    let pending = soon("the card", async {
+        loop {
+            let status = data(ask(addr, "/api/fleet/status", Value::Null).await);
+            let lane = &status["lanes"][0];
+            if lane["pendingApproval"]["id"].is_string() {
+                return lane["pendingApproval"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    // A second prompt on the busy lane is staged, as a stream of one line.
+    let mut second = Conn::open(addr).await;
+    let staged = json!({ "laneId": id, "text": "second", "stageId": "stage-0001" });
+    second
+        .send(post(addr, "/api/fleet/prompt", TOKEN, &staged))
+        .await;
+    let line = soon("the stage", second.until(b"\n{\"type\":\"staged\"")).await;
+    assert!(line.is_some(), "staged");
+    let peek = json!({ "laneId": id, "index": 0 });
+    let item = data(ask(addr, "/api/fleet/queue/peek", peek.clone()).await);
+    assert_eq!(
+        item,
+        json!({ "ok": true, "item": { "text": "second", "images": [] } })
+    );
+
+    let scope = json!({ "laneId": id, "askId": pending["id"], "allow": true, "scope": "always" });
+    let refused = ask(addr, "/api/fleet/answer", scope).await;
+    assert_eq!(
+        refused,
+        json!({ "ok": false, "error": "invalid scope \"always\"" })
+    );
+    // Past the moment in which a fresh card takes no allow.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let allow = json!({ "laneId": id, "askId": pending["id"], "allow": true });
+    assert_eq!(
+        data(ask(addr, "/api/fleet/answer", allow).await),
+        json!({ "ok": true })
+    );
+    let said = soon("the end of the turn", window.until(b"\"done\"")).await;
+    assert!(said.is_some(), "a stream");
+
+    let removed = data(ask(addr, "/api/fleet/queue/remove", peek).await);
+    assert_eq!(removed, json!({ "ok": true }));
+    let path = format!("/api/fleet/transcript?laneId={id}");
+    let turns = data(ask(addr, &path, Value::Null).await);
+    assert_eq!(turns["turns"][0]["text"], "run");
+    let on = json!({ "on": true });
+    let refused = ask(addr, "/api/fleet/auto", on).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    let check = data(ask(addr, "/api/fleet/update-check", Value::Null).await);
+    assert_eq!(check["blocking"], 1, "{check}");
+    let commit = json!({ "on": true });
+    assert_eq!(
+        data(ask(addr, "/api/fleet/commit-install", commit).await),
+        json!({ "committed": true, "pending": 0 })
+    );
+    let blocked = data(ask(addr, "/api/fleet/spawn", json!({ "cwd": cwd })).await);
+    assert_eq!(blocked["ok"], false, "{blocked}");
+    let dismiss = json!({ "laneId": id, "force": true });
+    assert_eq!(
+        data(ask(addr, "/api/fleet/remove", dismiss).await),
+        json!({ "ok": true })
+    );
+    let status = data(ask(addr, "/api/fleet/status", Value::Null).await);
+    assert_eq!(status["lanes"], json!([]));
+    let done = tokio::task::spawn_blocking(move || group.shut_down());
+    done.await.expect("no panic");
+    // The TypeScript engine took the lane's key before the lane ran, and gave it up with the lane.
+    let keys = bench.calls("/internal/lanes/channel", 2).await;
+    assert_eq!(keys[0]["laneId"], id.as_str());
+    assert_eq!(keys[0]["drop"], false);
+    assert_eq!(keys[1]["drop"], true);
+    assert_eq!(keys[1]["key"], keys[0]["key"]);
 }

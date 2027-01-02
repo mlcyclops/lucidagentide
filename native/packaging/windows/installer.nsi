@@ -47,7 +47,11 @@ Name "Lucid Agent"
 OutFile "${OUTFILE}"
 RequestExecutionLevel user
 ManifestDPIAware true
-SetCompressor /SOLID lzma
+!ifdef PACK_FAST
+  SetCompressor /SOLID zlib
+!else
+  SetCompressor /SOLID lzma
+!endif
 ; A file that cannot be written ends the installation (.onInstFailed): a silent one would skip it.
 AllowSkipFiles off
 VIProductVersion "${VERSION}.0"
