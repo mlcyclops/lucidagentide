@@ -230,6 +230,8 @@ pub(super) fn put(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
         return Err(bad("the workspace folder does not exist").into());
     }
     let workspace = workspace.flatten();
+    // A name that is free now is still free when it is stored.
+    let turn = group.in_turn();
     let reference = match some(given) {
         Some(given) => given.to_owned(),
         None => match derived(&group.vault, env, workspace.as_deref(), label) {
@@ -249,7 +251,9 @@ pub(super) fn put(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
         ..VaultPut::new(&reference, value, kind, VaultSource::Typed)
     };
     group.listen();
-    Ok(match group.vault.put(&input).map(stored) {
+    let put = group.vault.put(&input).map(stored);
+    drop(turn);
+    Ok(match put {
         Ok(entry) => {
             group.agent.reload_credentials();
             ok(meta(&entry))

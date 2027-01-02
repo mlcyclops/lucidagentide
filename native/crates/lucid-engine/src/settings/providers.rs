@@ -247,7 +247,10 @@ pub(super) fn local_providers(group: &SettingsGroup, asked: &Asked<'_>) -> Route
     }
     let body = asked.members()?;
     let given = body.get("provider").unwrap_or(&Value::Null);
-    Ok(match save(group, given, &Confirmed::of(&body)) {
+    let turn = group.in_turn();
+    let saved = save(group, given, &Confirmed::of(&body));
+    drop(turn);
+    Ok(match saved {
         Ok(Saved::Yes(saved)) => {
             // The provider's variable never keeps a key of a host it no longer has.
             group.agent.reload_credentials();
@@ -277,6 +280,7 @@ fn id(body: &Object) -> Option<&str> {
 pub(super) fn local_providers_delete(group: &SettingsGroup, asked: &Asked<'_>) -> Routed {
     let body = asked.members()?;
     if let Some(id) = id(&body) {
+        let _turn = group.in_turn();
         group.update(|values| {
             let mut left = list(values, PROVIDERS).to_vec();
             left.retain(|p| text(p, "id") != Some(id));
@@ -325,6 +329,7 @@ pub(super) fn model_endpoints_add(group: &SettingsGroup, asked: &Asked<'_>) -> R
     let Some(config) = endpoints.find(|e| wanted.is_some() && text(e, "id") == wanted) else {
         return Ok(failed("that endpoint file is no longer in the mailbox"));
     };
+    let turn = group.in_turn();
     let Plan {
         ref provider,
         ref review,
@@ -341,7 +346,9 @@ pub(super) fn model_endpoints_add(group: &SettingsGroup, asked: &Asked<'_>) -> R
     if asks && !covered {
         return Ok(done(json!({ "status": "confirm", "review": review })));
     }
-    Ok(match save(group, provider, &confirmed) {
+    let saved = save(group, provider, &confirmed);
+    drop(turn);
+    Ok(match saved {
         Ok(Saved::Yes(saved)) => {
             group.agent.reload_credentials();
             let status = if action == Some("update") {

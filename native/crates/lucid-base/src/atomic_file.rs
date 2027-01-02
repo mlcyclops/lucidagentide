@@ -198,7 +198,8 @@ fn keep_owner(_: &File, _: &std::fs::Metadata) -> io::Result<bool> {
 
 /// Replaces the content of a user's file, or makes it. The new content is written beside the file and renamed onto it,
 /// so the file holds the old or the new content at every moment. Mode and owner stay, and a link stays a link.
-/// `unchanged` is asked directly before the file changes; `false` writes nothing and gives `false`.
+/// `unchanged` is asked directly before the file changes, again before each further try; `false` writes nothing and
+/// gives `false`.
 ///
 /// A file that a replacement would change in another way is written where it is: one with a second name, an ACL or
 /// extended attributes, one whose folder takes no new file, and on Windows one that another program holds open.
@@ -209,7 +210,7 @@ fn keep_owner(_: &File, _: &std::fs::Metadata) -> io::Result<bool> {
 pub fn replace_file(
     path: &Path,
     data: &[u8],
-    unchanged: impl FnOnce() -> bool,
+    mut unchanged: impl FnMut() -> bool,
 ) -> io::Result<bool> {
     let target = link_target(path);
     let old = match std::fs::metadata(&target) {
@@ -217,11 +218,11 @@ pub fn replace_file(
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    // A file the user may not write stays as it is: a rename would replace it all the same.
+    // A file the user may not write stays as it is: a rename would replace it all the same. Nor may one that cannot be
+    // read: nobody could say whether it changed.
     if old.is_some() {
-        OpenOptions::new().write(true).open(&target)?;
+        OpenOptions::new().read(true).write(true).open(&target)?;
     }
-    #[cfg(unix)]
     if old.is_some() && (second_name(&target)? || carries_more(&target)) {
         return write_in_place(&target, data, unchanged);
     }
@@ -276,12 +277,19 @@ pub fn replace_file(
             std::fs::write(&target, data)?;
             return Ok(true);
         }
-        match with_retry(|| put_in_place(&tmp, &target, old.as_ref())) {
-            Err(e) if old.is_some() && (cfg!(windows) || held(&e)) => {
-                std::fs::write(&target, data)?;
-                Ok(true)
+        // Who held the file may have written to it before it came free.
+        let mut again = false;
+        let renamed = with_retry(|| {
+            if std::mem::replace(&mut again, true) && !unchanged() {
+                return Ok(false);
             }
-            renamed => renamed.map(|()| true),
+            put_in_place(&tmp, &target, old.as_ref()).map(|()| true)
+        });
+        match renamed {
+            Err(e) if old.is_some() && (cfg!(windows) || held(&e)) => {
+                write_in_place(&target, data, &mut unchanged)
+            }
+            renamed => renamed,
         }
     })();
     // Nothing is there after a rename.
@@ -295,6 +303,17 @@ fn second_name(path: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt as _;
 
     Ok(std::fs::metadata(path)?.nlink() > 1)
+}
+
+#[cfg(windows)]
+fn second_name(path: &Path) -> io::Result<bool> {
+    Ok(link_count(path)? > 1)
+}
+
+/// Windows copies these itself when it replaces a file.
+#[cfg(windows)]
+fn carries_more(_: &Path) -> bool {
+    false
 }
 
 /// Whether the file at `path` has an ACL or extended attributes, which a replacement would not have. True where
@@ -457,6 +476,44 @@ pub fn link_count(path: &std::path::Path) -> std::io::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_with_a_second_name_changes_under_both() {
+        let dir = std::env::temp_dir().join(format!("lucid-replace-two-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (file, other) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&file, "one").expect("written");
+        std::fs::hard_link(&file, &other).expect("a second name");
+        assert!(replace_file(&file, b"two", || true).expect("written"));
+        assert_eq!(std::fs::read_to_string(&other).expect("there"), "two");
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    /// Another program holds the file while it is saved, and writes to it.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_changed_while_it_was_held_is_left_alone() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lucid-replace-told-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").expect("written");
+        // Others may read and write it, but not replace it.
+        let mut options = OpenOptions::new();
+        let mut held = Some(options.write(true).share_mode(3).open(&file).expect("open"));
+        let mut asked = 0;
+        let replaced = replace_file(&file, b"mine", || {
+            asked += 1;
+            if asked == 2 {
+                let mut held = held.take().expect("still held");
+                std::io::Write::write_all(&mut held, b"theirs").expect("written");
+            }
+            std::fs::read_to_string(&file).expect("readable") == "one"
+        });
+        assert!(!replaced.expect("asked"), "asked {asked} times");
+        assert_eq!(std::fs::read_to_string(&file).expect("there"), "theirs");
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
 
     #[test]
     fn a_replaced_file_is_left_alone_when_it_changed_meanwhile() {

@@ -7805,7 +7805,7 @@ return Bun.serve({
         backend.cancel();
         return json({ ok: true, data: { cancelled: true } });
       }
-      if (p === "/api/goal/cancel" && req.method === "POST") { if ((await readBody<{ wait?: unknown }>(req)).wait === true) await backend.stopGoalForSwitch(); else backend.cancelGoal(); return json({ ok: true, data: { cancelled: true } }); } // P-GOAL.2: stop the loop
+      if (p === "/api/goal/cancel" && req.method === "POST") { if (req.body && (await readBody<{ wait?: unknown }>(req)).wait === true) await backend.stopGoalForSwitch(); else backend.cancelGoal(); return json({ ok: true, data: { cancelled: true } }); } // P-GOAL.2: stop the loop
       // P-IDE.2 (ADR-0029): set/clear the active BUNDLED skill. Its prompt is TRUSTED (app corpus), so
       // it's wrapped in `<active-skill>` and delivered as a user-turn preamble (persona/recall path) —
       // never the frozen prefix. Clearing passes {clear:true}.

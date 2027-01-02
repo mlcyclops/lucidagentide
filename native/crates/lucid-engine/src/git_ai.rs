@@ -25,7 +25,7 @@ use crate::usage::git_exe;
 use crate::workspace::Workspace;
 
 const DRAFT: &str = "/api/git-ai/draft";
-const BODY_MAX: usize = 64 * 1024;
+const BODY_MAX: u64 = 64 * 1024;
 const MESSAGE_MAX: usize = 4000;
 const HOOK_TAIL_CHARS: usize = 12_000;
 const HOOK_TAIL_LINES: usize = 200;
@@ -329,7 +329,8 @@ impl GitAi {
             .asker
             .get("/api/fleet/status")
             .filter(|(status, _)| *status == StatusCode::OK)
-            .and_then(|(_, body)| serde_json::from_slice(&body).ok());
+            // A queued prompt is cut short there, which may leave half an emoji.
+            .and_then(|(_, body)| lucid_base::json::from_slice(&body).ok());
         let Some(lanes) = answer.as_ref().and_then(|a| a["data"]["lanes"].as_array()) else {
             return Err(Outcome::failed(&"the engine did not list its agents"));
         };
@@ -540,15 +541,17 @@ impl Local for GitAi {
         Some(&self.asker)
     }
 
+    fn body_max(&self, asked: &Asked<'_>) -> Option<(u64, Outcome)> {
+        let over = Outcome::error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "That request is over the 64 KB limit.",
+        );
+        (asked.method == "POST" && asked.path != DRAFT).then_some((BODY_MAX, over))
+    }
+
     fn answer(&self, asked: &Asked<'_>, body: &[u8]) -> Outcome {
         if asked.method != "POST" {
             return Outcome::error(StatusCode::METHOD_NOT_ALLOWED, "POST only");
-        }
-        if body.len() > BODY_MAX {
-            return Outcome::error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "That request is over the 64 KB limit.",
-            );
         }
         let text = String::from_utf8_lossy(body);
         let Ok(Value::Object(body)) = serde_json::from_str::<Value>(&text) else {

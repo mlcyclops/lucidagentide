@@ -32,7 +32,7 @@ use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hyper::StatusCode;
 use hyper::body::Bytes;
@@ -120,6 +120,8 @@ pub struct SettingsGroup {
     vault_token: String,
     workspace: Workspace,
     agent: Arc<dyn Agent>,
+    /// See [`Self::in_turn`].
+    turn: Mutex<()>,
     /// Opened at the first request, which is when this program is the file's one writer: opening it repairs a damaged
     /// file.
     opened: Mutex<Option<Arc<Opened>>>,
@@ -426,6 +428,7 @@ impl SettingsGroup {
             vault_token,
             workspace,
             agent,
+            turn: Mutex::default(),
             opened: Mutex::default(),
         }
     }
@@ -507,6 +510,12 @@ impl SettingsGroup {
             ) => vault_files::destinations,
             _ => return None,
         })
+    }
+
+    /// Held from a look at what is stored to the change that follows from it, for what no lock of a file covers. The
+    /// TypeScript engine needs none: it does one such step after the other. Not held while the agent is told.
+    fn in_turn(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether `token`, the request's `x-lucid-token`, opens the group's routes.

@@ -135,7 +135,9 @@ fn run_bun(
             "--file",
             artifact_file,
         ])
-        .current_dir(dir);
+        .current_dir(dir)
+        // The app's own bearer for the Meeting Hub, which `desktop/meetings_hub.ts` keeps from every child too.
+        .env_remove("LUCID_MEETING_HUB_TOKEN");
     let limits = child::Limits {
         stdin: None,
         timeout,
