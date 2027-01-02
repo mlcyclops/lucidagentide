@@ -936,4 +936,6 @@
 // v2.8.5 = full auto asks about no browser call (ADR-0872), and an account switch keeps the key in a provider's field.
 // v2.8.6 = one-line approval requests and collapsed thinking (ADR-0874), and agent sessions that survive long shell
 //            loops and very large messages (#1423, #1437).
-export const APP_VERSION = "2.8.6";
+// v2.8.7 = the Agents panel and the agents' message board (ADR-0876), a model per subagent from how the models did here
+//            (ADR-0875), and cost figures that count each turn once and include subagents (ADR-0877).
+export const APP_VERSION = "2.8.7";

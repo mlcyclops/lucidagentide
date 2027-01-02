@@ -155,14 +155,14 @@ const TEAM_TTL_MS = 8_000;
 const TEAM_TIMEOUT_MS = 4_000;
 const TEAM_BYTES = 8 * 1024 * 1024;
 
-/** World Watch on this PC, when it is installed. */
+/** World Watch on this PC, when it is there and may be used. Otherwise nothing is asked and nothing is sent. */
 export class TeamBoard {
   #last: { at: number; view: TeamView } | null = null;
   #asking: Promise<TeamView> | null = null;
-  constructor(private readonly d: { origin: string; installed: () => boolean; fetch: typeof fetch; now: () => number }) {}
+  constructor(private readonly d: { origin: string; available: () => boolean; fetch: typeof fetch; now: () => number }) {}
 
   view(): Promise<TeamView> {
-    if (!this.d.installed()) return Promise.resolve({ state: "none", posts: [], agents: [] });
+    if (!this.d.available()) return Promise.resolve({ state: "none", posts: [], agents: [] });
     if (this.#last && this.d.now() - this.#last.at < TEAM_TTL_MS) return Promise.resolve(this.#last.view);
     return (this.#asking ??= this.#read().then((view) => { this.#last = { at: this.d.now(), view }; return view; }).finally(() => { this.#asking = null; }));
   }
@@ -177,6 +177,7 @@ export class TeamBoard {
 
   /** Write to the team board: as the user, or as one of this PC's agents. `to` is "all" or a team address. */
   async say(as: string | null, to: string, text: string): Promise<{ ok: boolean; error: string }> {
+    if (!this.d.available()) return { ok: false, error: "the team board is not available on this PC (World Watch is not used here, or CUI lockdown is on)" };
     try {
       const r = await this.d.fetch(`${this.d.origin}/api/board/say`, {
         method: "POST", redirect: "error", headers: { "x-world-watch": "1", "content-type": "application/json" },

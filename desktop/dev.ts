@@ -2078,8 +2078,9 @@ const agentBoard = new AgentBoard({
   // The user's post is the user's note (interject_store.ts, operator lane); an agent's stays a peer's.
   deliver: (to, post) => (post.human ? addInterject(to, `[Agent board${post.to ? "" : ", to every agent"}] ${post.text}`) : addPeerNote(to, post.from.id, post.from.name, `[Agent board${post.to ? "" : ", to every agent"}] ${post.text}`)).ok,
 });
-/** World Watch, when this PC has used it (its board client keeps a folder in the home directory). */
-const teamBoard = new TeamBoard({ origin: `http://127.0.0.1:${/^\d{2,5}$/.test(process.env.WORLD_WATCH_PORT ?? "") ? process.env.WORLD_WATCH_PORT : "47690"}`, installed: () => existsSync(join(homedir(), ".lucid-board")), fetch, now: () => Date.now() });
+/** World Watch, when this PC has used it (its board client keeps a folder in the home directory). It shares with a team,
+ *  so CUI lockdown turns it off both ways. */
+const teamBoard = new TeamBoard({ origin: `http://127.0.0.1:${/^\d{2,5}$/.test(process.env.WORLD_WATCH_PORT ?? "") ? process.env.WORLD_WATCH_PORT : "47690"}`, available: () => !asksageOnly() && !managedAsksageOnly() && existsSync(join(homedir(), ".lucid-board")), fetch, now: () => Date.now() });
 /** How far each session has read, and which team posts the scan let through (this run only). */
 const boardRead = new Map<string, number>(), teamScan = new Map<string, boolean>();
 async function readBoardFor(me: string, all: boolean): Promise<string> {
