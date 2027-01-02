@@ -60,7 +60,7 @@ const watch = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
   } });
 } });
 writeFileSync(join(HOME, ".omp", "agent", "models.yml"), `providers:\n  xai:\n    baseUrl: "http://127.0.0.1:${model.port}/v1"\n    api: openai-completions\n    apiKey: XAI_API_KEY\n    models:\n      - { id: grok-4.3, name: "Stand-in", contextWindow: 200000, maxTokens: 8000 }\n`);
-writeFileSync(SETTINGS, JSON.stringify({ workspace: WS, lastModel: "xai/grok-4.3", chosenModel: "xai/grok-4.3" }));
+writeFileSync(SETTINGS, JSON.stringify({ workspace: WS, lastModel: "xai/grok-4.3", chosenModel: "xai/grok-4.3", userRole: "developer", attributionMode: "workstation" }));
 
 const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() }), PORT = free.port;
 await free.stop(true);
@@ -125,7 +125,8 @@ try {
       await pause(hit ? 300 : 120);
     }
   };
-  await page.waitForSelector("#roleGateSkip", { visible: true, timeout: 30_000 }).catch(() => {}); // the first-run question comes a while after the page
+  // The first start keeps all six of the browser's connections busy for a while: this request is answered once they are free.
+  await pause(3000); await page.evaluate(() => fetch("/api/managed").then((r) => r.arrayBuffer()));
   await gates(); await pause(1500); await gates();
   const shot = async (name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
   const shown = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && !e.hidden && e.getBoundingClientRect().width > 0; }, sel);
@@ -139,7 +140,13 @@ try {
   await page.click("#inspCollapse"); await pause(500);
   await page.click("#railAgents"); await pause(300);
   check((await page.$eval("#railExpand", (b) => b.getAttribute("aria-label"))) === "Open the Agents panel", "with the Agents shown, the button says it opens the Agents panel");
-  await page.click("#railExpand"); await ready(); await pause(600);
+  // Opened while the window counts as hidden (covered by another one), it catches up as soon as the window is seen.
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); });
+  await page.click("#railExpand"); await pause(1500);
+  check(await page.evaluate(() => document.querySelectorAll(".ap-dock .ap-card").length === 0), "opened in a hidden window it asks for nothing");
+  await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event("visibilitychange")); });
+  check(await page.waitForFunction(() => document.querySelectorAll(".ap-dock .ap-card").length >= 3, { timeout: 4000 }).then(() => true, () => false), "and is up to date at once when the window is seen");
+  await ready(); await pause(600);
   check((await shown(P)) && (await page.$eval("#inspector", (i) => i.classList.contains("rail"))), "and it does, over the page; the rail stays");
 
   console.log("2. Agents, subagents and their steps");
@@ -220,6 +227,15 @@ try {
     check(apart, `minimized on the ${mode}, the two pills do not touch`);
     await shot(`pills-${mode}`);
     await page.$$eval(".ald-pill:not([hidden])", (ps) => ps.forEach((p) => p.click())); await pause(500);
+  }
+  // One minimized while the other is up: its pill is not under it.
+  for (const [min, other] of [[P, A], [A, P]]) for (const mode of ["right", "bottom", "floating"]) {
+    await page.$eval(`${other} .ald-tool[data-mode=${mode}]`, (b) => b.click());
+    await page.$eval(`${min} .ald-tool[data-mode=right]`, (b) => b.click());
+    await page.$eval(`${min} .ald-tool[aria-label=Minimize]`, (b) => b.click()); await pause(600);
+    const seen = await page.$eval(".ald-pill:not([hidden])", (p) => { const r = p.getBoundingClientRect(); return [[0.06, 0.5], [0.5, 0.5], [0.94, 0.5]].every(([x, y]) => p.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y))); });
+    check(seen, `${min === P ? "the Agents" : "Ask Lucid's"} pill is clear of the other window docked ${mode}`);
+    await page.$eval(".ald-pill:not([hidden])", (p) => p.click()); await pause(500);
   }
   await page.$eval(`${P} .ald-tool[data-mode=right]`, (b) => b.click());
   await page.$eval(`${A} .ald-close`, (b) => b.click()); await pause(400);
