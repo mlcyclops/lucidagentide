@@ -376,6 +376,46 @@ impl Chat {
             json!({ "sessionId": session, "prompt": prompt }),
         )
     }
+
+    /// Ends omp. One that does not end fails the test, which says what it was doing.
+    #[track_caller]
+    fn stop(&self) {
+        let began = Instant::now();
+        if self.omp.client().stop() {
+            return;
+        }
+        let (took, left) = (began.elapsed(), children());
+        let later = self.omp.client().stop();
+        panic!("omp did not end in {took:?}; a second stop: {later}; what was there: {left}");
+    }
+}
+
+/// The processes this one started, each with the state of its threads and where the kernel has them wait.
+/// Empty where there is no `/proc`.
+fn children() -> String {
+    let mut out = String::new();
+    let of = |path: PathBuf| fs::read_dir(path).into_iter().flatten().flatten();
+    let me = format!("PPid:\t{}\n", std::process::id());
+    for process in of("/proc".into()) {
+        let status = fs::read_to_string(process.path().join("status")).unwrap_or_default();
+        if !status.contains(&me) {
+            continue;
+        }
+        write!(out, "\n{}:", process.file_name().display()).expect("a string takes it");
+        for thread in of(process.path().join("task")) {
+            let read = |name| fs::read_to_string(thread.path().join(name)).unwrap_or_default();
+            let status = read("status");
+            let line = |name| {
+                status
+                    .lines()
+                    .find(|l| l.starts_with(name))
+                    .unwrap_or("gone")
+            };
+            let (name, state, wait) = (line("Name:"), line("State:"), read("wchan"));
+            write!(out, " [{name} {state} {wait}]").expect("a string takes it");
+        }
+    }
+    out
 }
 
 /// What makes the model ask for these calls.
@@ -455,7 +495,7 @@ fn a_chat_takes_nothing_from_a_workspace_full_of_traps() {
         assert!(said.contains("words"), "{said}");
         // The model that was set fails, and no other one is asked.
         let _ = chat.turn(&session, "FAIL");
-        assert!(chat.omp.client().stop());
+        chat.stop();
         bench.assert_nothing_of_the_workspace_ran();
     });
 }
@@ -586,7 +626,7 @@ fn a_part_that_does_not_register_ends_the_session_by_name() {
                 let error = chat.open(&bench).expect_err(part).to_string();
                 assert!(error.contains(part), "{part}: {error}");
             }
-            assert!(chat.omp.client().stop());
+            chat.stop();
         }
     });
 }
@@ -627,7 +667,7 @@ fn a_part_that_is_left_out_does_nothing_and_the_engine_knows() {
             out,
             [("asksage_extension", "broken"), ("fleet_extension", late)]
         );
-        assert!(chat.omp.client().stop());
+        chat.stop();
     });
 }
 
@@ -661,7 +701,7 @@ fn assert_as_started(bench: &Bench, launch: &Launch) {
         "$MY_NAME|$BUN_OPTIONS$BUN_INSPECT_PRELOAD$PI_CONFIG_FILES$PI_SHELL_PREFIX$NULL_PROMPT";
     let list = json!([["bash", { "command": format!("echo \"{names}\" > shell"), "i": "x" }]]);
     chat.turn(&session, &calls(&list)).expect("a turn");
-    assert!(chat.omp.client().stop(), "it did not end");
+    chat.stop();
     let shell = fs::read_to_string(bench.root.join("ws/shell")).expect("the command ran");
     assert_eq!(shell, "mine|\n", "what the shell has");
     let asked = bench.requests();
@@ -735,7 +775,7 @@ fn the_scanner_runs_without_the_users_python_settings() {
         let session = chat.open(&bench).expect("a session");
         let list = json!([["bash", { "command": "echo $PYTHONPATH > shell", "i": "x" }]]);
         chat.turn(&session, &calls(&list)).expect("a turn");
-        assert!(chat.omp.client().stop());
+        chat.stop();
         let shell = fs::read_to_string(bench.root.join("ws/shell")).expect("the scan passed");
         assert_eq!(shell.trim(), library, "it stays the user's in his shell");
         bench.assert_nothing_of_the_workspace_ran();
@@ -829,7 +869,7 @@ fn every_sub_agent_uses_a_permitted_model() {
             list.push(json!(["eval", { "language": "js", "code": cell, "i": "x" }]));
             list.push(json!(["bash", { "command": "sleep 3", "i": "x" }]));
             chat.turn(&session, &calls(&json!(list))).expect("a turn");
-            assert!(chat.omp.client().stop());
+            chat.stop();
             let left = bench.asked_providers().iter().any(|p| p == "other");
             // Without a managed list the same session does go there: the test sees a difference.
             assert_eq!(left, !managed, "{:?}", chat.said.lock().expect("said"));
@@ -860,7 +900,7 @@ fn a_managed_session_asks_its_provider_at_the_address_of_the_start() {
                 if let Ok(session) = chat.open(&bench) {
                     let _ = chat.turn(&session, "THIS-TEXT");
                 }
-                assert!(chat.omp.client().stop());
+                chat.stop();
                 let moved = |r: &Value| {
                     r["provider"] == "other" && r["text"].to_string().contains("THIS-TEXT")
                 };
@@ -931,7 +971,7 @@ fn telemetry_goes_where_the_users_shell_says_and_nowhere_with_a_list() {
             } else {
                 thread::sleep(Duration::from_secs(1));
             }
-            assert!(chat.omp.client().stop());
+            chat.stop();
             assert_eq!(received.exists(), expected, "{from}, managed: {managed}");
             let _ = fs::remove_file(&received);
             if file {
@@ -999,7 +1039,7 @@ fn a_sub_agent_without_a_needed_part_calls_no_tool() {
             ["bash", { "command": "sleep 4", "i": "x" }],
         ]);
         chat.turn(&session, &calls(&list)).expect("a turn");
-        assert!(chat.omp.client().stop());
+        chat.stop();
         let sent: String = bench
             .requests()
             .iter()
@@ -1030,7 +1070,7 @@ fn no_tool_runs_in_a_session_that_refuses_them() {
             json!({ "action": "create", "name": "x", "description": "x", "body": "x", "i": "x" });
         let list = json!([["manage_skill", skill]]);
         chat.turn(&session, &calls(&list)).expect("a turn");
-        assert!(chat.omp.client().stop());
+        chat.stop();
         let requests = bench.requests();
         assert!(
             requests.iter().any(|r| r["tools"] != json!([])),
