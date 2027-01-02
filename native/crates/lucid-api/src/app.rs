@@ -26,6 +26,8 @@ pub enum JobOutcome {
     Error,
     /// The run hit its time limit.
     Timeout,
+    /// LUCID closed, or the job changed hands, while it ran.
+    Interrupted,
     /// The run waits on the user.
     Waiting,
     /// The job is suspended.

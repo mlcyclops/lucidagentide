@@ -439,6 +439,13 @@ pub enum CollabGuestFrame {
         /// Message.
         message: String,
     },
+    /// What happens to the link while the session goes on.
+    Notice {
+        /// Message.
+        message: String,
+        /// The link is lost and being dialed again.
+        redialing: bool,
+    },
     /// The share ended.
     End {
         /// Reason.

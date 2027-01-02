@@ -40,6 +40,7 @@ pub(crate) fn run_state(r: &JobRun, running: Running) -> (&str, &'static str) {
         "ok" => ("Succeeded", "green"),
         "error" => ("Failed", "red"),
         "timeout" => ("Timed out", "red"),
+        "interrupted" => ("Interrupted", "red"),
         "suspended" => ("Not run", "red"),
         "cancelled" => ("Missed", "txt-3"),
         "waiting" => ("Waiting for the agent", "txt-3"),
@@ -239,6 +240,10 @@ mod tests {
     fn a_run_reads_as_the_old_window_writes_it() {
         assert_eq!(run_state(&run("ok", None), Running::Yes).0, "Running");
         assert_eq!(run_state(&run("ok", None), Running::No).0, "Interrupted");
+        assert_eq!(
+            run_state(&run("interrupted", Some(1)), Running::No),
+            ("Interrupted", "red")
+        );
         assert_eq!(
             run_state(&run("cancelled", Some(1)), Running::No).0,
             "Missed"

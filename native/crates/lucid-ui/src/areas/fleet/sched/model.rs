@@ -513,7 +513,7 @@ pub fn outcome_pill(j: &Job, running: &[String]) -> (String, Tone) {
     }
     match j.last_outcome.as_deref() {
         Some("waiting") => ("waiting on the agent".to_owned(), Tone::Muted),
-        Some(o @ ("error" | "timeout")) => (o.to_owned(), Tone::Bad),
+        Some(o @ ("error" | "timeout" | "interrupted")) => (o.to_owned(), Tone::Bad),
         _ => ("armed".to_owned(), Tone::Plain),
     }
 }

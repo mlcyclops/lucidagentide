@@ -343,7 +343,7 @@ impl Area for RemoteArea {
                 name: "Restore the watched session",
                 tip: "Watching a shared session",
                 icon: Some("eye"),
-                live: self.join.is_live(),
+                live: self.join.is_linked(),
                 count: None,
             };
             if dock::pill(ui, &look).clicked() {

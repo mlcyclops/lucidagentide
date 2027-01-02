@@ -151,7 +151,9 @@ jobs:
         with:
           name: lucid-agent-unsigned-windows
           path: native/target/unsigned.tar
-          compression-level: 0
+          # Programs, not yet packed: level 1 more than halves the bytes for seconds of CPU, and this VM's uploads
+          # crawl after the first few hundred MB (24 min for 699 MB once).
+          compression-level: 1
           retention-days: 3
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

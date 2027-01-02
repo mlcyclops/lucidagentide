@@ -4,9 +4,10 @@
 //! Test programs side by side. Cargo starts them one after the other, so in the pull request gate
 //! `xtask test-runner` only notes down each program (arguments, folder, environment), and
 //! `cargo xtask test-queue <folder> <jobs>` then runs them, `jobs` at a time. Every one runs, also
-//! after a failure. The few that failed then run once more, alone: one that passes there needed more
-//! of the machine than it got, and is named as unsteady, in a warning and in the job's summary. The
-//! others are named at the end. The relay's gate runs its tests this way too, one program at a time.
+//! after a failure. A few whose only failures are waits that ran out then run once more, alone: one that
+//! passes there needed more of the machine than it got, and is named as unsteady, in a warning and in
+//! the job's summary. The others are named at the end. The relay's gate runs its tests this way too, one
+//! program at a time.
 //!
 //! Doc tests are not noted down: rustdoc deletes their program as soon as the runner returns.
 
@@ -146,8 +147,9 @@ fn jobs_in(queue: &Path) -> Result<Vec<Job>, String> {
     Ok(jobs)
 }
 
-/// Runs one job with standard output and error in one file, so that they stay in order.
-fn run_one(job: &Job, log: &Path) -> (bool, String, Vec<u8>) {
+/// Runs one job with standard output and error in one file, so that they stay in order. Gives the exit code
+/// (none when a signal ended it), how it ended in words, and what it said.
+fn run_one(job: &Job, log: &Path) -> (Option<i32>, String, Vec<u8>) {
     let status = std::fs::File::create(log).and_then(|out| {
         let err = out.try_clone()?;
         Command::new(&job.program)
@@ -162,8 +164,8 @@ fn run_one(job: &Job, log: &Path) -> (bool, String, Vec<u8>) {
     });
     let text = std::fs::read(log).unwrap_or_default();
     match status {
-        Ok(s) => (s.success(), s.to_string(), text),
-        Err(e) => (false, format!("did not start: {e}"), text),
+        Ok(s) => (s.code(), s.to_string(), text),
+        Err(e) => (None, format!("did not start: {e}"), text),
     }
 }
 
@@ -176,6 +178,65 @@ fn what_failed(text: &[u8]) -> String {
         .collect()
 }
 
+/// What a wait that ran out says. A busy machine makes a program wait too long; a failed comparison, a crash
+/// or a signal is the same fault on any machine, and a second run must not hide it.
+const WAITS: [&str; 8] = [
+    "timed out",
+    "TimedOut",
+    "timeout",
+    "Timeout",
+    "Elapsed",
+    "deadline has elapsed",
+    "in time",
+    "still waiting",
+];
+
+/// Words in the name of a program or test that looks for races. It gets no second run at all: one loss in many
+/// rounds is what it is there to find, and such a loss can show as a wait.
+const RACES: [&str; 11] = [
+    "race",
+    "races",
+    "racing",
+    "concurrent",
+    "concurrently",
+    "lost",
+    "at_once",
+    "at_the_same_time",
+    "same_time",
+    "two_processes",
+    "two_writers",
+];
+
+fn looks_for_races(name: &str) -> bool {
+    let words = name.to_ascii_lowercase();
+    let words = words.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let words = format!("_{words}_");
+    RACES.iter().any(|w| words.contains(&format!("_{w}_")))
+}
+
+/// Whether a failed program may run once more: its test harness ended it (101, not a signal or a crash), and
+/// every failed test of it says only that a wait ran out.
+fn may_run_again(program: &str, code: Option<i32>, text: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(text);
+    // `---- <test> stdout ----` and what it said, one block per failed test.
+    let mut blocks = text.split("\n---- ").skip(1).peekable();
+    code == Some(101)
+        && !looks_for_races(program)
+        && blocks.peek().is_some()
+        && blocks.all(|block| {
+            let block = block.split("\nfailures:\n").next().unwrap_or(block);
+            let failed_test = block.split(' ').next().unwrap_or(block);
+            let mut panics = block.split(" panicked at ").skip(1).peekable();
+            !looks_for_races(failed_test)
+                && panics.peek().is_some()
+                && panics.all(|panic| {
+                    // After the line that says where.
+                    let message = panic.split_once('\n').map_or("", |(_, m)| m);
+                    !message.contains("assertion ") && WAITS.iter().any(|w| message.contains(w))
+                })
+        })
+}
+
 /// `package name-<hash>`.
 fn name_of(job: &Job) -> String {
     let file = Path::new(&job.program).file_name().unwrap_or_default();
@@ -183,13 +244,13 @@ fn name_of(job: &Job) -> String {
 }
 
 /// Runs `jobs`, `width` at a time, writes what each said to `out` as it ends, and gives the failed
-/// ones, each with how it ended.
+/// ones, each with how it ended and whether it may run again.
 fn run<'a>(
     jobs: &'a [Job],
     width: usize,
     logs: &Path,
     out: &mut impl std::io::Write,
-) -> std::io::Result<Vec<(&'a Job, String)>> {
+) -> std::io::Result<Vec<(&'a Job, String, bool)>> {
     let next = AtomicUsize::new(0);
     let (send, receive) = mpsc::channel();
     let mut failed = Vec::new();
@@ -217,14 +278,15 @@ fn run<'a>(
         drop(send);
         for (job, done) in receive {
             let name = name_of(job);
-            let Some(((ok, ended, text), took)) = done else {
+            let Some(((code, ended, text), took)) = done else {
                 writeln!(out, "start: {name}")?;
                 continue;
             };
             writeln!(out, "\n==== {name}: {ended}, {:.0} s", took.as_secs_f32())?;
             out.write_all(&text)?;
-            if !ok {
-                failed.push((job, format!("{name}: {ended}{}", what_failed(&text))));
+            if code != Some(0) {
+                let line = format!("{name}: {ended}{}", what_failed(&text));
+                failed.push((job, line, may_run_again(&name, code, &text)));
             }
         }
         Ok::<_, std::io::Error>(())
@@ -236,25 +298,29 @@ fn run<'a>(
 /// More failed programs than this are no matter of a busy machine.
 const FEW: usize = 5;
 
-/// Runs each failed program once more, alone, and gives the lines of those that failed again and of those that passed.
-/// A program that looks for races gets no second run: one loss in many rounds is what it is there to find.
+/// Runs each failed program that may run again once more, alone, and gives the lines of those that failed (again) and
+/// of those that passed.
 fn again(
-    failed: Vec<(&Job, String)>,
+    failed: Vec<(&Job, String, bool)>,
     logs: &Path,
     out: &mut impl std::io::Write,
 ) -> std::io::Result<(Vec<String>, Vec<String>)> {
     let (mut still, mut passed) = (Vec::new(), Vec::new());
     let few = failed.len() <= FEW;
-    for (job, line) in failed {
-        let name = name_of(job);
-        if !few || name.contains("_race") {
+    for (job, line, chance) in failed {
+        if !few || !chance {
             still.push(line);
             continue;
         }
-        let (ok, ended, text) = run_one(job, &logs.join("again.log"));
-        writeln!(out, "\n==== alone: {name}: {ended}")?;
+        let (code, ended, text) = run_one(job, &logs.join("again.log"));
+        writeln!(out, "\n==== alone: {}: {ended}", name_of(job))?;
         out.write_all(&text)?;
-        if ok { &mut passed } else { &mut still }.push(line);
+        if code == Some(0) {
+            &mut passed
+        } else {
+            &mut still
+        }
+        .push(line);
     }
     Ok((still, passed))
 }
@@ -378,7 +444,7 @@ mod tests {
             let failed = run(&jobs, width, &logs, &mut out).expect("writes");
             let names: Vec<&str> = failed
                 .iter()
-                .filter_map(|(_, f)| f.split(' ').next())
+                .filter_map(|(_, f, _)| f.split(' ').next())
                 .collect();
             assert_eq!(names, ["first", "third"], "{width}: {failed:?}");
             let (still, passed) = again(failed, &logs, &mut out).expect("writes");
@@ -391,19 +457,70 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_passes_alone_is_named_but_a_race_or_many_failures_stay_red() {
+    fn a_program_that_passes_alone_is_named_but_the_rest_stay_red() {
         let logs = std::env::temp_dir().join(format!("lucid-queue-again-{}", std::process::id()));
         std::fs::create_dir_all(&logs).expect("a folder");
         let steady = job("busy", "no-test-has-this-name");
-        let race = job("a_race", "no-test-has-this-name");
         let line = |s: &str| s.to_owned();
-        let failed = vec![(&steady, line("busy")), (&race, line("race"))];
+        let failed = vec![
+            (&steady, line("busy"), true),
+            (&steady, line("wrong"), false),
+        ];
         let (still, passed) = again(failed, &logs, &mut Vec::new()).expect("writes");
-        assert_eq!((still, passed), (vec![line("race")], vec![line("busy")]));
-        let many = vec![(&steady, line("busy")); FEW + 1];
+        assert_eq!((still, passed), (vec![line("wrong")], vec![line("busy")]));
+        let many = vec![(&steady, line("busy"), true); FEW + 1];
         let (still, passed) = again(many, &logs, &mut Vec::new()).expect("writes");
         assert_eq!((still.len(), passed.len()), (FEW + 1, 0));
         std::fs::remove_dir_all(&logs).expect("removes");
+    }
+
+    /// A test program's output with one failed test that panicked with `message`.
+    fn output(test: &str, message: &str) -> String {
+        format!(
+            "test {test} ... FAILED\n\nfailures:\n\n---- {test} stdout ----\n\nthread '{test}' (7) panicked at \
+             tests/timeout.rs:1:2:\n{message}\nnote: run with `RUST_BACKTRACE=1`\n\n\nfailures:\n    {test}\n\n\
+             test result: FAILED. 0 passed; 1 failed\n"
+        )
+    }
+
+    #[test]
+    fn only_a_wait_that_ran_out_gets_a_second_run() {
+        let again = |test: &str, message: &str| {
+            may_run_again("x app-1f", Some(101), output(test, message).as_bytes())
+        };
+        assert!(again("a::starts", "process list: Kind(TimedOut)"));
+        assert!(again("a::starts", "still waiting: a reply"));
+        // A failed comparison: the lost save (600 of 601) and the passed limit.
+        let compared = "assertion `left == right` failed\n  left: 600\n right: 601";
+        assert!(!again("a::saves", compared));
+        assert!(!again(
+            "a::waits",
+            "assertion `left == right` failed: timed out"
+        ));
+        assert!(!again("a::starts", "no helper"));
+        // Races by name, also when they show as a wait.
+        for test in [
+            "twenty_concurrent_reservations_never_cross_the_limit",
+            "two_writers",
+            "two_writers_racing_never_pass_the_budget",
+            "saves_at_the_same_time",
+        ] {
+            assert!(!again(test, "timed out"), "{test}");
+        }
+        assert!(again("a::a_trace", "timed out"));
+        let wait = output("a::starts", "timed out");
+        assert!(!may_run_again(
+            "x goal_memory_races-1f",
+            Some(101),
+            wait.as_bytes()
+        ));
+        // A signal, another code, or no failed test to read.
+        assert!(!may_run_again("x app-1f", None, wait.as_bytes()));
+        assert!(!may_run_again("x app-1f", Some(1), wait.as_bytes()));
+        assert!(!may_run_again("x app-1f", Some(101), b"timed out"));
+        // One test that waited and one that was wrong.
+        let both = format!("{wait}{}", output("a::other", compared));
+        assert!(!may_run_again("x app-1f", Some(101), both.as_bytes()));
     }
 
     #[test]

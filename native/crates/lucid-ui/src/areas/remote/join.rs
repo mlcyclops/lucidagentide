@@ -78,6 +78,13 @@ pub(super) enum Phase {
 }
 
 #[derive(Debug)]
+struct Notice {
+    message: String,
+    /// The link is lost and being dialed again.
+    redialing: bool,
+}
+
+#[derive(Debug)]
 enum Reply {
     /// The answer to send number `.0`.
     Sent(u64, Answer),
@@ -101,6 +108,8 @@ pub(super) struct Join {
     pub(super) watchers: usize,
     /// Why it ended, or what went wrong.
     pub(super) note: Option<String>,
+    /// What the engine says about the link while the session goes on.
+    notice: Option<Notice>,
     may_drive: bool,
     pub(super) draft: String,
     /// The prompt under way: its text, when it was sent, and its number.
@@ -127,6 +136,22 @@ impl Join {
         self.phase == Phase::Watching
     }
 
+    /// Whether what the host does arrives: the live dots.
+    pub(super) fn is_linked(&self) -> bool {
+        self.is_live() && !self.is_redialing()
+    }
+
+    /// The session goes on and its link is lost; the engine dials again.
+    pub(super) fn is_redialing(&self) -> bool {
+        self.is_live() && self.notice.as_ref().is_some_and(|n| n.redialing)
+    }
+
+    /// The line under the transcript: why it ended or what went wrong, or else what the link does.
+    pub(super) fn said(&self) -> Option<&str> {
+        let notice = || self.notice.as_ref().map(|n| n.message.as_str());
+        self.note.as_deref().or_else(notice)
+    }
+
     /// Whether this guest may send prompts, as the host said.
     pub(super) fn drives(&self) -> bool {
         self.may_drive && self.is_live()
@@ -141,6 +166,9 @@ impl Join {
         match (self.phase, &self.header) {
             (Phase::Asking, _) => "Join a shared session".to_owned(),
             (Phase::Ended, _) => "Session ended".to_owned(),
+            (Phase::Watching, Some(h)) if self.is_redialing() => {
+                format!("Reconnecting \u{b7} {}", h.title)
+            }
             (Phase::Watching, Some(h)) => format!("Watching \u{b7} {}", h.title),
             (Phase::Watching, None) => "Watching\u{2026}".to_owned(),
         }
@@ -294,6 +322,7 @@ impl Join {
 
     fn end(&mut self, why: String) {
         self.note = Some(why);
+        self.notice = None;
         self.phase = Phase::Ended;
         self.may_drive = false;
         let pending = std::mem::take(&mut self.pending);
@@ -318,6 +347,7 @@ impl Join {
                 self.watchers = participants.len();
                 self.may_drive = !read_only;
                 self.note = None;
+                self.notice = None;
             }
             CollabGuestFrame::Event { event } => {
                 self.note = None;
@@ -329,6 +359,7 @@ impl Join {
                 context_pct,
             } => {
                 self.note = None;
+                self.notice.take_if(|n| n.redialing);
                 self.watchers = participants.len();
                 self.context_pct = context_pct;
                 if let Some(h) = self.header.as_mut().filter(|_| !model.is_empty()) {
@@ -336,6 +367,9 @@ impl Join {
                 }
             }
             CollabGuestFrame::Error { message } => self.note = Some(message),
+            CollabGuestFrame::Notice { message, redialing } => {
+                self.notice = Some(Notice { message, redialing });
+            }
             CollabGuestFrame::End { reason } => self.end(if reason.is_empty() {
                 "the session ended".to_owned()
             } else {
