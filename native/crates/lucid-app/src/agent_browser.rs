@@ -1229,7 +1229,7 @@ mod tests {
 /// The loop between a scripted engine and a scripted window.
 #[cfg(test)]
 mod between {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread::JoinHandle;
 
@@ -1334,6 +1334,8 @@ mod between {
     /// The window thread: it answers each load by the address, and everything else at once.
     struct Screen {
         closed: Arc<Mutex<u32>>,
+        /// How often the thread has answered all there was.
+        rounds: Arc<AtomicU64>,
         ending: Arc<AtomicBool>,
         thread: Option<JoinHandle<()>>,
     }
@@ -1342,6 +1344,8 @@ mod between {
         fn on(views: Views) -> Self {
             let (closed, ending) = (Arc::new(Mutex::new(0)), Arc::new(AtomicBool::new(false)));
             let (count, end) = (Arc::clone(&closed), Arc::clone(&ending));
+            let rounds = Arc::new(AtomicU64::new(0));
+            let round = Arc::clone(&rounds);
             let thread = std::thread::spawn(move || {
                 while !end.load(Ordering::SeqCst) {
                     for command in views.take_commands() {
@@ -1370,19 +1374,24 @@ mod between {
                             _ => {}
                         }
                     }
+                    round.fetch_add(1, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(1));
                 }
             });
             Self {
                 closed,
+                rounds,
                 ending,
                 thread: Some(thread),
             }
         }
 
         fn closed(&self) -> u32 {
-            // The window thread takes it a moment later.
-            std::thread::sleep(Duration::from_millis(30));
+            // The window thread takes it a moment later: the round after the one that may be on now has seen it.
+            let now = self.rounds.load(Ordering::SeqCst);
+            while self.rounds.load(Ordering::SeqCst) < now + 2 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             *self.closed.lock().expect("count")
         }
     }

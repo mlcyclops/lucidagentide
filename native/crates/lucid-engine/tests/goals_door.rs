@@ -7,8 +7,12 @@
 mod common;
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
 
 use common::{Conn, Door, Folder, SmallEngine, bun, door_with, up};
 use lucid_engine::goals::GoalReads;
@@ -128,9 +132,15 @@ fn git(at: &Path, args: &[&str]) {
     assert!(ran.status.success(), "git {args:?}");
 }
 
+/// Each file is a second newer than the one before: the lists are sorted by time, and two files written in one tick of
+/// the clock have no order.
 fn put(dir: &Path, name: &str, text: &str) {
+    static SECONDS: AtomicU64 = AtomicU64::new(1_800_000_000);
     std::fs::create_dir_all(dir).expect("made");
-    std::fs::write(dir.join(name), text).expect("written");
+    let mut file = File::create(dir.join(name)).expect("made");
+    file.write_all(text.as_bytes()).expect("written");
+    let at = UNIX_EPOCH + Duration::from_secs(SECONDS.fetch_add(1, Ordering::Relaxed));
+    file.set_modified(at).expect("dated");
 }
 
 /// A repository with a branch, a worktree and every kind of loop file.
