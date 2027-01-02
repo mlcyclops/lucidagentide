@@ -298,6 +298,7 @@ export interface UsageLedger {
   models: ModelUsage[];
   totals: { sessions: number; turns: number; tokens: number; cost: number; savings: number; cacheHitRate: number };
   bySource: { subscription: { cost: number; tokens: number }; local: { cost: number; tokens: number } };
+  subagents: { runs: number; cost: number; pending: number }; // P-COST.1: their part of the figures above
   files: number; truncated: boolean; generatedAt: string;
 }
 // ADR-0030 P-CODE.1: git workspace diffstat this month (repo activity, not AI authorship).

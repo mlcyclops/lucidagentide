@@ -118,3 +118,14 @@ test("a window read scopes to [sinceMs, untilMs)", async () => {
   expect(mid.length).toBe(1);
   expect(mid[0]!.ts).toBe(T0 + 60_000);
 });
+
+test("P-COST.1: an older line's cost, a session total, becomes the turn's; a new line's is taken as it is; a stored row is corrected", async () => {
+  const cost = async (): Promise<(number | null)[]> => (await db.all("SELECT cost_usd FROM api_latency ORDER BY ts")).map((r) => (r.cost_usd == null ? null : Number(r.cost_usd)));
+  const lines = [sample(0, { costUsd: 2 }), sample(1, { costUsd: 5 }), sample(2, { costUsd: 9, sessionId: "s2" }), sample(3, { costUsd: 5.5 }), sample(4, { costUsd: 0.25, costOf: "turn" })];
+  writeJsonl(lines.map((s): LatencySample => ({ ...s, costOf: "turn" }))); // as they were stored before: each total as a turn's cost
+  await ingestLatency(db, jsonl);
+  expect(await cost()).toEqual([2, 5, 9, 5.5, 0.25]);
+  writeJsonl(lines);
+  expect(await ingestLatency(db, jsonl)).toMatchObject({ processed: 5, inserted: 0, duplicates: 5 });
+  expect(await cost()).toEqual([null, 3, null, 0.5, 0.25]);
+});

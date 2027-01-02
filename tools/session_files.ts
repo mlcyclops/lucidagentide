@@ -43,6 +43,8 @@ interface RootIndex {
   watcher: FSWatcher | null;
   dirtyFiles: Set<string>;
   dirtyDirs: Set<string>;
+  /** P-COST.1: session transcript -> the transcripts of its subagents, when last listed */
+  subs: Map<string, { at: number; files: readonly SessionFileEntry[] }>;
   /** the watcher lost track (an overflowed queue, an error): the next query rewalks */
   rewalk: boolean;
 }
@@ -56,7 +58,7 @@ function indexFor(root: string): RootIndex {
   if (!ix) {
     ix = {
       root, files: new Map(), dirs: new Map(), sorted: null, version: 0, built: false, walk: null, walkedAt: 0, walks: 0, stats: 0,
-      watcher: null, dirtyFiles: new Set(), dirtyDirs: new Set(), rewalk: false,
+      watcher: null, dirtyFiles: new Set(), dirtyDirs: new Set(), subs: new Map(), rewalk: false,
     };
     indexes.set(root, ix);
   }
@@ -154,14 +156,15 @@ async function refreshAsync(ix: RootIndex): Promise<void> {
   }
 }
 
-/** Watcher event: a transcript (`<dir>/<name>.jsonl`) or a folder (`<dir>`) changed. Deeper paths (artifact
- *  folders) are not transcripts. A nameless event (an overflowed queue) means anything may have changed. */
+/** Watcher event: a transcript (`<dir>/<name>.jsonl`) or a folder (`<dir>`) changed. A change below
+ *  `<dir>/<name>/` belongs to the subagents of `<dir>/<name>.jsonl`. A nameless event (an overflowed queue) means anything may have changed. */
 function mark(ix: RootIndex, name: string | Buffer | null): void {
-  if (name == null) { ix.rewalk = true; return; }
+  if (name == null) { ix.rewalk = true; ix.subs.clear(); return; }
   const [dir, file, deeper] = String(name).split(/[\\/]/);
   if (!dir) return;
   if (file === undefined) ix.dirtyDirs.add(join(ix.root, dir));
   else if (deeper === undefined && file.endsWith(".jsonl")) ix.dirtyFiles.add(join(ix.root, dir, file));
+  else ix.subs.delete(join(ix.root, dir, `${file}.jsonl`));
 }
 
 /** Never keeps the process alive (persistent: false + unref). An error closes it; the fallback rewalk takes over
@@ -302,6 +305,35 @@ export function sessionFilesSync(root: string): readonly SessionFileEntry[] {
   } else if (walkOwed(ix, now) || now - ix.walkedAt >= options.safetyMs) void startWalk(ix);
   refreshSync(ix);
   return sortedOf(ix);
+}
+
+/** P-COST.1: the transcripts of the subagents behind one session, and of theirs. omp writes them to the folder named
+ *  like the session's file, next to it. A folder that is not a transcript's own (artifacts) is not looked into. */
+export async function listSubagentFiles(session: string): Promise<SessionFileEntry[]> {
+  const dir = session.slice(0, -".jsonl".length), out: SessionFileEntry[] = [];
+  const entries = await readdir(dir, { withFileTypes: true }).catch((): Dirent[] => []); // most sessions have none
+  const runs = entries.filter((e) => e.isFile() && e.name.endsWith(".jsonl")).map((e) => e.name), folders = new Set(entries.filter((e) => e.isDirectory()).map((e) => e.name));
+  await Promise.all(runs.map(async (name) => {
+    const p = join(dir, name), st = await probeFile(p);
+    if (st) out.push({ p, dir, name, mtimeMs: st.mtimeMs, size: st.size });
+    if (folders.has(name.slice(0, -".jsonl".length))) out.push(...await listSubagentFiles(p));
+  }));
+  return out;
+}
+
+/** The subagent transcripts of each of `sessions` (transcripts of `root`). Listed once, then again only after the
+ *  watcher saw a change below the session's folder, or at the rate the index itself is checked again. */
+export async function subagentFiles(root: string, sessions: readonly string[]): Promise<Map<string, readonly SessionFileEntry[]>> {
+  const ix = indexFor(root), now = Date.now(), maxAge = ix.watcher ? options.safetyMs : options.fallbackMs;
+  const stale = sessions.filter((s) => { const hit = ix.subs.get(s); return !hit || now - hit.at >= maxAge; });
+  const fresh = new Map<string, readonly SessionFileEntry[]>();
+  for (let i = 0; i < stale.length; i += BATCH) await Promise.all(stale.slice(i, i + BATCH).map(async (s) => {
+    const entry = { at: now, files: ix.subs.get(s)?.files ?? [] };
+    ix.subs.set(s, entry); // before the listing: a change that lands during it drops the entry, and it is listed again
+    entry.files = await listSubagentFiles(s);
+    fresh.set(s, entry.files);
+  }));
+  return new Map(sessions.map((s) => [s, fresh.get(s) ?? ix.subs.get(s)?.files ?? []]));
 }
 
 /** Changes whenever the index of `root` does (as of its last query): a memo key for work derived from it. */

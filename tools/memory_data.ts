@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { existsSync } from "node:fs";
 import { open, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { sessionFiles, sessionFilesVersion } from "./session_files.ts";
+import { sessionFiles, sessionFilesVersion, subagentFiles } from "./session_files.ts";
 import { Db } from "../harness/memory/db.ts";
 import { resolveMigrationsDir } from "../harness/migrations_dir.ts";
 import { mirrorPathFor, readHarnessMirror, snapshotHarnessMemory, type HarnessMemory } from "../harness/memory/obs_mirror.ts";
@@ -71,6 +71,9 @@ export interface UsageLedger {
   models: ModelUsage[]; // sorted by cost.total desc
   totals: { sessions: number; turns: number; tokens: number; cost: number; savings: number; cacheHitRate: number };
   bySource: { subscription: { cost: number; tokens: number }; local: { cost: number; tokens: number } };
+  /** P-COST.1: the part subagents spent, already inside the figures above. `pending` of their transcripts are not read
+   *  yet (the first read after an update takes a while), so until it is 0 the figures are too low. */
+  subagents: { runs: number; cost: number; pending: number };
   files: number; // session files scanned
   truncated: boolean; // true if a file cap was applied
   generatedAt: string;
@@ -96,7 +99,7 @@ async function ledgerFromFile(path: string): Promise<Map<string, Acc>> {
   let text: string;
   try { text = await readFile(path, "utf8"); } catch { return out; }
   for (const line of text.split("\n")) {
-    if (!line) continue;
+    if (!line.includes('"usage"') && !line.includes('"model_change"')) continue; // most bytes are tool output: not worth parsing
     let o: any;
     try { o = JSON.parse(line); } catch { continue; }
     if (o.type === "model_change" && o.model) model = o.model;
@@ -136,10 +139,10 @@ async function loadLedgerStore(): Promise<void> {
     }
   } catch { /* no store yet, or unreadable: start empty */ }
 }
-async function saveLedgerStore(scan: SessionFile[]): Promise<void> {
+async function saveLedgerStore(paths: readonly string[]): Promise<void> {
   if (!ledgerStore) return;
   const out: Record<string, { mtime: number; per: [string, Acc][] }> = {};
-  for (const { p } of scan) { const e = fileCache.get(p); if (e) out[p] = { mtime: e.mtime, per: [...e.per] }; }
+  for (const p of paths) { const e = fileCache.get(p); if (e) out[p] = { mtime: e.mtime, per: [...e.per] }; }
   const tmp = `${ledgerStore}.${process.pid}.tmp`;
   try { await writeFile(tmp, JSON.stringify(out)); await rename(tmp, ledgerStore); }
   catch { /* best effort: the next change writes it again */ }
@@ -169,12 +172,16 @@ async function scanSessionFiles(root: string): Promise<SessionFile[]> {
   return files;
 }
 
-/** Aggregate per-model usage + cost across all omp sessions. `root`/`maxFiles` are for tests. */
-export async function usageLedger(opts: { root?: string; maxFiles?: number } = {}): Promise<UsageLedger> {
+/** P-COST.1: how long one call reads subagent transcripts it has not seen. There are thousands (about 20 s to read them
+ *  all on the measured machine), and the dashboard waits for this call; the next one goes on. */
+const SUBAGENT_READ_MS = 1500;
+
+/** Aggregate per-model usage + cost across all omp sessions and their subagents. `root`/`maxFiles`/`readMs` are for tests. */
+export async function usageLedger(opts: { root?: string; maxFiles?: number; readMs?: number } = {}): Promise<UsageLedger> {
   const root = opts.root ?? join(homedir(), ".omp", "agent", "sessions");
   const cap = opts.maxFiles ?? 1500;
   const generatedAt = new Date().toISOString();
-  const empty: UsageLedger = { models: [], totals: { sessions: 0, turns: 0, tokens: 0, cost: 0, savings: 0, cacheHitRate: 0 }, bySource: { subscription: { cost: 0, tokens: 0 }, local: { cost: 0, tokens: 0 } }, files: 0, truncated: false, generatedAt };
+  const empty: UsageLedger = { models: [], totals: { sessions: 0, turns: 0, tokens: 0, cost: 0, savings: 0, cacheHitRate: 0 }, bySource: { subscription: { cost: 0, tokens: 0 }, local: { cost: 0, tokens: 0 } }, subagents: { runs: 0, cost: 0, pending: 0 }, files: 0, truncated: false, generatedAt };
   if (!existsSync(root)) return empty;
 
   const files = await scanSessionFiles(root); // P-PERF.IDLE1: the shared incremental index (was a per-poll stat storm over 1000s of files)
@@ -184,12 +191,34 @@ export async function usageLedger(opts: { root?: string; maxFiles?: number } = {
   await loadLedgerStore();
   let parsed = 0;
   const byModel = new Map<string, Acc & { sessions: number }>();
-  for (const { p, mtime } of scan) {
+  const read = async (p: string, mtime: number): Promise<Map<string, Acc>> => {
     let per = fileCache.get(p);
     if (!per || per.mtime !== mtime) { per = { mtime, per: await ledgerFromFile(p) }; fileCache.set(p, per); parsed++; }
-    for (const [model, a] of per.per) {
+    return per.per;
+  };
+  // P-COST.1: a subagent's spend is its session's. omp writes it to a transcript of its own, below the session's.
+  const subs = await subagentFiles(root, scan.map((f) => f.p));
+  const counted: string[] = [], subagents = { runs: 0, cost: 0, pending: 0 };
+  let readMs = opts.readMs ?? SUBAGENT_READ_MS;
+  for (const { p, mtime } of scan) {
+    const parts = [await read(p, mtime)];
+    counted.push(p);
+    for (const s of subs.get(p) ?? []) {
+      subagents.runs++;
+      const last = fileCache.get(s.p), late = last?.mtime !== s.mtimeMs && readMs <= 0;
+      if (late) subagents.pending++;
+      if (late && !last) continue;
+      const from = performance.now(), per = late ? last!.per : await read(s.p, s.mtimeMs); // one that grew counts as last read
+      readMs -= performance.now() - from;
+      for (const a of per.values()) subagents.cost += a.cTotal;
+      parts.push(per);
+      counted.push(s.p);
+    }
+    const inSession = new Set<string>();
+    for (const [model, a] of parts.flatMap((per) => [...per])) {
       const m = byModel.get(model) ?? byModel.set(model, { ...newAcc(), sessions: 0 }).get(model)!;
-      m.sessions++; m.turns += a.turns;
+      if (!inSession.has(model)) { inSession.add(model); m.sessions++; }
+      m.turns += a.turns;
       m.input += a.input; m.output += a.output; m.cacheRead += a.cacheRead; m.cacheWrite += a.cacheWrite; m.total += a.total;
       m.cInput += a.cInput; m.cOutput += a.cOutput; m.cRead += a.cRead; m.cWrite += a.cWrite; m.cTotal += a.cTotal;
     }
@@ -217,8 +246,8 @@ export async function usageLedger(opts: { root?: string; maxFiles?: number } = {
   }
   totals.cacheHitRate = dDenom > 0 ? dRead / dDenom : 0;
   // P-PERF.IDLE1: at most once a minute while agents keep their transcripts changing; a crash loses only re-parses.
-  if (parsed > 0 && Date.now() - ledgerSavedAt > LEDGER_SAVE_MS) { ledgerSavedAt = Date.now(); await saveLedgerStore(scan); }
-  return { models, totals, bySource, files: scan.length, truncated, generatedAt };
+  if (parsed > 0 && Date.now() - ledgerSavedAt > LEDGER_SAVE_MS) { ledgerSavedAt = Date.now(); await saveLedgerStore(counted); }
+  return { models, totals, bySource, subagents, files: scan.length, truncated, generatedAt };
 }
 
 // ── code activity (git workspace diffstat, ADR-0030 P-CODE.1) ──────────────────

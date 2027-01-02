@@ -56,6 +56,7 @@ test("carries optional token/cost provenance only when present", () => {
   const withUsage = recordLatency({ ...base, tokensIn: 42_000, costUsd: 0.63 }, { logPath });
   expect(withUsage!.tokensIn).toBe(42_000);
   expect(withUsage!.costUsd).toBe(0.63);
+  expect(withUsage!.costOf).toBe("turn"); // P-COST.1: lines without it hold the session's total
   const without = recordLatency(base, { logPath });
   expect(without!.tokensIn).toBeUndefined();
   expect(without!.costUsd).toBeUndefined();

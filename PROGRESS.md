@@ -7344,3 +7344,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** With the Agents on the right rail, its expand button opens an Agents panel in the same window as Ask Lucid: every agent and subagent with its status, time, tools and, on a click, its steps; and a Board where agents and the user write to each other, with World Watch's team board beside it.
 - **stubbed:** nothing; agents on other machines show what they report, not their steps.
 - **next:** the unfinished items of P-MODEL.14: subagent spend in the usage ledger and a per-turn cost in the latency log.
+
+## P-COST.1: a turn's cost is that turn's, and subagents are part of the spend (ADR-0877)
+- **shipped:** The cost of each turn is measured instead of taken from omp's running total, in the latency log, the Engineering Report and the /goal budget cap, which used to stop loops too early; the cost ledger counts subagents and shows their part.
+- **stubbed:** nothing.
+- **next:** a record of each harness change with its predicted and its observed effect.

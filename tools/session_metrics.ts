@@ -13,7 +13,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { Database as Sqlite } from "bun:sqlite";
-import { sessionFilesSync } from "./session_files.ts";
+import { open } from "node:fs/promises";
+import { listSubagentFiles, sessionFilesSync } from "./session_files.ts";
 import { claudeReleaseFor } from "../desktop/claude_releases.ts";
 
 // ── model context windows (tokens) ────────────────────────────────────────────
@@ -116,6 +117,43 @@ export function sessionPathById(id: string | null | undefined): string | undefin
   const root = join(homedir(), ".omp", "agent", "sessions");
   if (!existsSync(root)) return undefined;
   return sessionFilesSync(root).find((x) => x.name.includes(id))?.p; // P-PERF.IDLE1: the shared index, already newest-first
+}
+
+/** P-COST.1: bytes first read from the end of a transcript by costSince; doubled until the turn's start is in them. */
+const TAIL_BYTES = 1024 * 1024;
+/** The cost of the model answers in `path` since `since`; null when there are none. */
+async function answersSince(path: string, since: number): Promise<number | null> {
+  const h = await open(path, "r");
+  try {
+    const { size } = await h.stat();
+    for (let bytes = TAIL_BYTES; ; bytes *= 2) {
+      const from = Math.max(0, size - bytes), buf = Buffer.alloc(size - from);
+      const { bytesRead } = await h.read(buf, 0, buf.length, from);
+      const lines = buf.toString("utf8", 0, bytesRead).split("\n").slice(from > 0 ? 1 : 0); // the first one is cut
+      let cost: number | null = null, before = from === 0;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]!, at = Date.parse(/"timestamp":"([^"]{20,40})"/.exec(line.slice(0, 400))?.[1] ?? "");
+        if (at < since) { before = true; break; }
+        if (!line.includes('"usage"')) continue;
+        try { const u = JSON.parse(line)?.message?.usage; if (u) cost = (cost ?? 0) + (Number(u.cost?.total) || 0); } catch { /* a torn line */ }
+      }
+      if (before) return cost;
+    }
+  } finally { await h.close(); }
+}
+/** P-COST.1: what a session and its subagents spent since `since` (epoch ms), from their transcripts. omp's own figure,
+ *  `usage_update.cost`, is the session's running total, so it says nothing about one turn. null: not known. */
+export async function costSince(session: string | undefined, since: number): Promise<number | null> {
+  if (!session) return null;
+  try {
+    let cost = await answersSince(session, since);
+    for (const s of await listSubagentFiles(session)) {
+      if (s.mtimeMs < since) continue;
+      const c = await answersSince(s.p, since);
+      if (c !== null) cost = (cost ?? 0) + c;
+    }
+    return cost;
+  } catch { return null; }
 }
 
 export function parseSession(path: string): Session {
