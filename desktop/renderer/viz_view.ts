@@ -1,6 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
+import { bindTranscript } from "./chat_document.ts";
+
 // desktop/renderer/viz_view.ts - P-VIZ.1 (ADR-0622): the Visualize overlay (#vizView, z 93).
 //
 // Owns the chrome (title, live census, 2D/3D, Orbit/Constellation layout, Quality, Record, Recordings,
@@ -1711,6 +1713,7 @@ function paintPanelLane(): void {
   const out = panelEl("[data-viz-panel] [data-fleet-out]");
   const shown = panelLog(n);
   if (shown.sig !== panel.logSig) { panel.logSig = shown.sig; clearLaneOutput(out); }
+  bindTranscript(out, n.kind === "hub" ? null : n.id);
   paintLaneOutput(out, shown.log, () => shown.empty);
 }
 
