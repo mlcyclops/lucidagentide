@@ -7319,3 +7319,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** In full auto the main chat and Fleet lanes run every browser call without an approval card; a folder grant is refused instead of asked. A lane's page reads and its sub-agents' browser calls now follow the organization's website policy and CUI lockdown.
 - **stubbed:** nothing; an organization's own website policy can still ask.
 - **next:** include the fix in the next desktop build.
+
+## Release cut: v2.8.5 (stable)
+- **shipped:** Full auto runs every browser call without an approval card, in the main chat and in Fleet; switching accounts keeps the key in a provider's field.
+- **stubbed:** nothing.
+- **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.

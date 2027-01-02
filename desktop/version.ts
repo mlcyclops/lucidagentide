@@ -933,4 +933,5 @@
 //            outside the workspace, and keep Fleet cards in their columns at fractional zoom.
 // v2.8.3 = a compact main composer for split-screen work, with narrower gutters and on-demand rails.
 // v2.8.4 = working browser approvals and a Main window that fits a 400px laptop split.
-export const APP_VERSION = "2.8.4";
+// v2.8.5 = full auto asks about no browser call (ADR-0872), and an account switch keeps the key in a provider's field.
+export const APP_VERSION = "2.8.5";
