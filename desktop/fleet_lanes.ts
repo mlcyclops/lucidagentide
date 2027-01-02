@@ -39,7 +39,7 @@ import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
 import { type WebTarget } from "../harness/omp/web_targets.ts";
 import { ALLOWED_ONCE, AnnouncedTools, cardApproval, isAllowed, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { browserPermission } from "./browser_permission.ts";
-import { isLocalFileTarget } from "./egress_policy.ts";
+import { fullAutoEgress, isLocalFileTarget } from "./egress_policy.ts";
 import { managedConfig } from "./managed_config.ts";
 import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
@@ -1445,13 +1445,42 @@ export class FleetLaneManager {
       if (r.verdict === "block") this.#emit(lane, { type: "policy", verdict: "blocked", summary: shownPart(`${tool}: ${t.url}`, 300), tier: "T2", reason: r.reason });
       return r.verdict === "allow" && lane.remote ? { ...r, verdict: "ask" } : r;
     };
+    const egress = managedConfig().config?.security?.egress;
     return lane.webReads.decide(targets, rule, async (t) => {
+      // ADR-0872: full auto-mode does not answer for a site the organization's policy closes. A person decides.
+      if (lane.autoApprove && !lane.remote && !fullAutoEgress(t.url, egress)) return this.#askUser(lane, shownPart(`Open ${t.url}`, 300), "fetch", undefined, true);
       const allow = { optionId: "allow", kind: "allow_once" };
       const reply = await lane.client.onRequest("session/request_permission", {
         tool, detail: `Open ${t.url}`, toolCall: { kind: "fetch", rawInput: { url: t.url } }, options: [allow, { optionId: "reject", kind: "reject_once" }],
       }) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
       return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
-    }, signal).then((a) => (a.allow && lane.autoApprove && !lane.remote && !cuiLocked(lane.sessionId) ? { ...a, anySite: true } : a));
+    }, signal).then((a) => (a.allow && lane.autoApprove && !lane.remote && !egress && !cuiLocked(lane.sessionId) ? { ...a, anySite: true } : a));
+  }
+
+  /** ADR-0871, ADR-0872: a browser call of this lane's agent or of a sub-agent. True or false is the answer; null means
+   *  nothing forbids it and the pairing of a remote lane decides. */
+  async #browserCall(lane: Lane, input: unknown, details: string): Promise<boolean | null> {
+    const browser = browserPermission(input);
+    const egress = managedConfig().config?.security?.egress;
+    // Full auto-mode answers, unless the organization's website policy has a say (`open` false).
+    const ask = async (summary: string, kind: string, open: boolean): Promise<boolean> => {
+      if (!lane.autoApprove || !open) return this.#askUser(lane, summary, kind, undefined, !open);
+      this.#emit(lane, { type: "auto-approved", summary, mode: "auto" });
+      return true;
+    };
+    if ((browser.kind !== "site" || browser.confirm) && cuiLocked(lane.sessionId)) return false;
+    if (browser.kind === "site" && !isLocalFileTarget(browser.url)) {
+      if (lockdownBlocks(browser.url, lane.sessionId)) return false;
+      // Remote approvals already show the entire action and require the pairing's answer, not a site grant.
+      if (lane.remote) return null;
+      const rule = (this.#deps.webReadRule ?? webReadRule)({ url: browser.url, direct: true, reader: false }, lane.sessionId, { project: lane.cwd });
+      if (rule.verdict === "block") return false;
+      if (rule.verdict === "ask" && !await ask(shownPart(`Open ${browser.url}`, 300), "fetch", fullAutoEgress(browser.url, egress))) return false;
+      if (!browser.confirm) return true;
+    }
+    if (lane.remote) return null;
+    if (browser.kind === "inspect" && !egress) return true;
+    return ask(shownPart(details || "Browser operation", 300), "browser", !egress);
   }
 
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of this lane, or a web search, that omp does not ask about. Decided
@@ -1463,6 +1492,10 @@ export class FleetLaneManager {
     const search = tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
     if (search === "block") return no;
     if (search === "allow" && !lane.remote) return { allow: true, reason: "" };
+    if (tool === "browser") {
+      const allow = await this.#browserCall(lane, input, JSON.stringify(input) ?? "");
+      if (allow !== null) return allow ? { allow: true, reason: "" } : no;
+    }
     return isAllowed(await lane.client.onRequest("session/request_permission", questionAbout(tool, input))) ? { allow: true, reason: "" } : no;
   }
 
@@ -1960,23 +1993,8 @@ export class FleetLaneManager {
           return call.answer(null);
         }
         if (call.tool === "browser") {
-          const browser = browserPermission(call.request.toolCall.rawInput);
-          if ((browser.kind !== "site" || browser.confirm) && cuiLocked(lane.sessionId)) return call.answer(null);
-          if (browser.kind === "site" && !isLocalFileTarget(browser.url)) {
-            if (lockdownBlocks(browser.url, lane.sessionId)) return call.answer(null);
-            // Remote approvals already show the entire action and require the pairing's answer, not a site grant.
-            if (!lane.remote) {
-              const rule = (this.#deps.webReadRule ?? webReadRule)({ url: browser.url, direct: true, reader: false }, lane.sessionId, { project: lane.cwd });
-              if (rule.verdict === "block") return call.answer(null);
-              if (rule.verdict === "ask" && !await this.#askUser(lane, shownPart(`Open ${browser.url}`, 300), "fetch")) return call.answer(null);
-              if (!browser.confirm) return call.answer(ALLOWED_ONCE);
-            }
-          }
-          if (!lane.remote) {
-            if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return call.answer(ALLOWED_ONCE);
-            const allowed = await this.#askUser(lane, shownPart(call.details || "Browser operation", 300), "browser");
-            return call.answer(allowed ? ALLOWED_ONCE : null);
-          }
+          const allow = await this.#browserCall(lane, call.request.toolCall.rawInput, call.details);
+          if (allow !== null) return call.answer(allow ? ALLOWED_ONCE : null);
         }
         if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
         const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";

@@ -2472,6 +2472,10 @@ demo-P-ASK.2: ## P-ASK.2 (ADR-0863): every approval omp asks for goes through LU
 demo-P-BROWSER.APPROVAL: ## P-BROWSER.APPROVAL: headless browser egress, standing approvals and one-time operation approvals with pinned omp
 	$(BUN) test $(TEST_IGNORES) desktop/ask_mode_live.test.ts desktop/tool_approval.test.ts desktop/fleet_lanes.test.ts desktop/egress_policy.test.ts
 
+.PHONY: demo-P-AUTO.FULL3
+demo-P-AUTO.FULL3: ## P-AUTO.FULL3 (ADR-0872): full auto asks about no browser call either, in the main chat and in a Fleet lane; without full auto scripts and unlisted sites still ask
+	$(BUN) test $(TEST_IGNORES) desktop/full_auto_live.test.ts desktop/fleet_lanes.test.ts desktop/tool_approval.test.ts desktop/ask_mode_live.test.ts desktop/egress_policy.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-EGRESS.3
 demo-P-EGRESS.3: ## P-EGRESS.3 (ADR-0864): a web address given as a path goes through the website rules. The installed omp with an offline model: a page read by the agent, by grep or by a sub-agent waits for the user and is never asked for after a no. Real-UI proof (website card, wide and narrow, both themes, spacing audited, a lane, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
 	$(BUN) test $(TEST_IGNORES) harness/omp/web_read_gate.test.ts desktop/web_read_policy.test.ts desktop/web_read_live.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts desktop/tool_approval.test.ts desktop/egress_policy.test.ts harness/adr_numbering.test.ts

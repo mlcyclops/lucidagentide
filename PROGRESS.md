@@ -7314,3 +7314,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** Browser permissions show the real website and honor saved approvals; Main fits a roughly 400px laptop split without removing the drawers.
 - **stubbed:** nothing in the browser or layout fixes.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
+
+## P-AUTO.FULL3: full auto never asks about the browser (ADR-0872)
+- **shipped:** In full auto the main chat and Fleet lanes run every browser call without an approval card; a folder grant is refused instead of asked. A lane's page reads and its sub-agents' browser calls now follow the organization's website policy and CUI lockdown.
+- **stubbed:** nothing; an organization's own website policy can still ask.
+- **next:** include the fix in the next desktop build.
