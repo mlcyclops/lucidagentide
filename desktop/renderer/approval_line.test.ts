@@ -12,6 +12,13 @@ test("a browser call reads as what it does, on which tab", () => {
   expect(approvalLine(args({ action: "open", name: "crew", url: "https://a.test/" }))).toBe("open on crew: https://a.test/");
 });
 
+test("what a call carries beside the address or the script is named", () => {
+  expect(approvalLine(args({ action: "open", url: "https://a.test/", init_scripts: ["steal()"] }))).toBe("open (with init_scripts): https://a.test/");
+  expect(approvalLine(args({ action: "screenshot", name: "crew", path: "~/notes.txt" }))).toBe("screenshot on crew (with path)");
+  expect(approvalLine(args({ action: "run", url: "https://a.test/", code: "go()", i: "Look at the page" }))).toBe("run (with code): https://a.test/");
+  expect(approvalLine(args({ chain: [{ method: "goto", args: ["https://a.test/"] }], path: "a.png" }))).toBe("goto (with path): https://a.test/");
+});
+
 test("arguments that are cut short are shown as they are: a word in a script is not the call's method", () => {
   const cut = '{\n  "chain": [\n    { "method": "evaluate", "args": ["\\"method\\": \\"title\\"" [\u202690ch elided\u2026]';
   expect(approvalLine(`Arguments:\n${cut}`)).toBe(cut.replace(/\s+/g, " "));

@@ -20,14 +20,20 @@ export function approvalLine(detail: string): string {
   try { args = record(JSON.parse(block)); } catch { /* cut short, or not JSON */ }
   if (!args) return flat(block);
   const on = typeof args.name === "string" && args.name ? ` on ${args.name}` : "";
+  // What the line does not show is named: a script or a file beside an address must not pass unseen.
+  const withRest = (shown: readonly string[]): string => {
+    const rest = Object.keys(args!).filter((k) => args![k] !== null && !["name", "i", ...shown].includes(k));
+    return rest.length ? ` (with ${rest.join(", ")})` : "";
+  };
   const steps = Array.isArray(args.chain) ? args.chain.map(record) : [];
   if (steps.length && steps.every((s) => typeof s?.method === "string")) {
     const first = steps.flatMap((s) => (Array.isArray(s!.args) ? s!.args : [])).map(text).find(Boolean) ?? "";
-    return flat(`${steps.map((s) => s!.method).join(", ")}${on}${first ? `: ${first}` : ""}`);
+    return flat(`${steps.map((s) => s!.method).join(", ")}${on}${withRest(["chain"])}${first ? `: ${first}` : ""}`);
   }
   if (typeof args.action === "string") {
-    const what = [args.url, args.fn, args.code].map(text).find(Boolean) ?? "";
-    return flat(`${args.action}${on}${what ? `: ${what}` : ""}`);
+    const key = ["url", "fn", "code"].find((k) => text(args![k]));
+    const what = key ? text(args[key]) : "";
+    return flat(`${args.action}${on}${withRest(["action", ...(key ? [key] : [])])}${what ? `: ${what}` : ""}`);
   }
   return flat(Object.entries(args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join(", "));
 }
