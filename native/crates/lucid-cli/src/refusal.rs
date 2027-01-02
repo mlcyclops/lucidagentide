@@ -152,8 +152,72 @@ pub fn protection_refusal(names: &[&str], why: Why) -> String {
     }
 }
 
+/// The refusal inside an error omp reported, without omp's own words around it (`refusalIn`). None when the error is
+/// about something else.
+pub fn refusal_in(error: &str) -> Option<String> {
+    let said = error.find("LUCID did not start ").and_then(|at| {
+        let end = error[at..].find(REPAIR)? + REPAIR.len();
+        Some(error[at..at + end].to_owned())
+    });
+    said.or_else(|| {
+        gone_module(error).map(|name| protection_refusal(&[name], Why::Absent))
+    })
+    .or_else(|| {
+        error.contains("Trusted extension failed to load").then(|| {
+            let shown = &error[..error.floor_char_boundary(300)];
+            format!("LUCID did not start this session: one of its extensions did not load. {REPAIR} ({shown})")
+        })
+    })
+}
+
+/// The extension file that went away after the start: omp names its path.
+fn gone_module(error: &str) -> Option<&str> {
+    let (_, rest) = error.split_once("Trusted extension must be ")?;
+    let path = [
+        "an existing module file: ",
+        "a module file, not a directory: ",
+    ]
+    .iter()
+    .find_map(|words| rest.strip_prefix(words))?;
+    let (path, _) = path.lines().next()?.split_once(".ts")?;
+    let name = path.rsplit(['/', '\\', '"', ' ']).next()?;
+    (!name.is_empty()).then_some(name)
+}
+
+/// The extension that a line of omp's stderr says did not load, and why (`extensionLeftOut`).
+pub fn extension_left_out(line: &str) -> Option<(String, String)> {
+    let said = line.strip_prefix("[LUCID_EXTENSION_LEFT_OUT] ")?;
+    let said: serde_json::Value = serde_json::from_str(said).ok()?;
+    let text = |key: &str| said[key].as_str().map(str::to_owned);
+    Some((text("name")?, text("reason")?))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refusal_is_read_out_of_an_error() {
+        let whole = protection_refusal(&["security_extension"], Why::Absent);
+        let error = format!("omp: Internal error: {whole} (code 1)");
+        assert_eq!(refusal_in(&error).as_deref(), Some(&*whole));
+        let gone =
+            "Trusted extension must be an existing module file: /a b/x/security_extension.ts";
+        assert_eq!(refusal_in(gone).as_deref(), Some(&*whole));
+        let other = refusal_in("Trusted extension failed to load: x");
+        assert!(other.is_some_and(|w| w.ends_with("(Trusted extension failed to load: x)")));
+        assert_eq!(refusal_in("no route to host"), None);
+    }
+
+    #[test]
+    fn a_line_names_an_extension_that_did_not_load() {
+        let line = r#"[LUCID_EXTENSION_LEFT_OUT] {"name":"viz","reason":"no file"}"#;
+        assert_eq!(
+            extension_left_out(line),
+            Some(("viz".into(), "no file".into()))
+        );
+        assert_eq!(extension_left_out("[LUCID_EXTENSION_LEFT_OUT] nope"), None);
+        assert_eq!(extension_left_out("viz"), None);
+    }
+
     use super::*;
 
     #[test]

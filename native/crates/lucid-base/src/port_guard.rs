@@ -233,7 +233,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// JS `new Date(ms).toISOString()`; None outside JS's Date range (the TS would throw).
-fn iso_string(ms: i64) -> Option<String> {
+pub fn iso_string(ms: i64) -> Option<String> {
     if ms.abs() > 8_640_000_000_000_000 {
         return None;
     }

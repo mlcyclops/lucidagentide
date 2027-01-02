@@ -10,12 +10,13 @@
 //! out: `PORTING.md` in this folder.
 
 mod actions;
+pub(crate) use actions::{RiskBox, RiskPress, risk_dialog};
 pub mod activate;
 mod agents;
 pub(crate) use agents::{Purpose, Theme, purpose_of, theme_palette};
 pub(crate) mod allowed;
 pub mod builder;
-mod card_models;
+pub(crate) mod card_models;
 mod dock;
 mod headroom;
 mod lane;
@@ -45,6 +46,7 @@ use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
 use crate::old_window::Returned;
+use crate::shell::AtRisk;
 
 /// `POLL_MS`: the status poll.
 const POLL: Duration = Duration::from_millis(2500);
@@ -213,6 +215,21 @@ impl Area for FleetArea {
         AreaId::Fleet
     }
 
+    fn at_risk(&self) -> Vec<AtRisk> {
+        let name = |id: &str| {
+            let lanes = self.fleet.last.iter().flat_map(|s| &s.lanes);
+            let mut named = lanes.filter(|l| l.id == id).map(|l| l.name.clone());
+            named.next().unwrap_or_default()
+        };
+        let drafts = self.fleet.lanes.unsent();
+        let lanes = self.fleet.last.as_ref().map_or(&[][..], |s| &s.lanes);
+        let staged = self.fleet.lanes.has_staged(lanes).then_some(AtRisk::Staged);
+        drafts
+            .map(|id| AtRisk::FleetAgent(name(id)))
+            .chain(staged)
+            .collect()
+    }
+
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
         if matches!(event, ShellEvent::FirstRoleChosen) {
             self.agents.adopt_first_run_default();
@@ -221,14 +238,12 @@ impl Area for FleetArea {
             event,
             ShellEvent::WorkspaceOpened(_) | ShellEvent::SessionOpened { .. }
         ) {
-            self.fleet.lanes.cancel_link();
             self.agents.main_moved();
         }
         if event.get::<ModelsRefreshed>().is_some() {
             self.fleet.card_models.reread();
         }
         if event.get::<Returned>().is_some() || event.get::<MainMoved>().is_some() {
-            self.fleet.lanes.cancel_link();
             self.agents.main_moved();
         }
         if event.get::<ShowDock>().is_some() {
@@ -319,8 +334,6 @@ impl Area for FleetArea {
         } else {
             view::draw(ui, ctx.palette(), &mut self.fleet);
         }
-        let status = self.fleet.last.as_ref().filter(|_| !self.fleet.offline);
-        self.fleet.lanes.links_ui(ui, ctx, status);
         dock::apply(&mut self.fleet, ctx, now);
         let mut acts = std::mem::take(&mut self.fleet.acts);
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);

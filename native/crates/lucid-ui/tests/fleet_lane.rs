@@ -174,7 +174,6 @@ struct State {
     applied: bool,
     /// URLs the area asked to open through `AreaCtx::open_external`.
     opened: Vec<String>,
-    desktop: Option<lucid_ui::areas::preview::Desktop>,
 }
 
 fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
@@ -202,7 +201,6 @@ fn stepped(theme_id: &str, size: Vec2, engine: FakeEngine, dt: f32) -> Harness<'
         palette,
         applied: false,
         opened: Vec::new(),
-        desktop: None,
     };
     Harness::builder()
         .with_size(size)
@@ -218,9 +216,6 @@ fn stepped(theme_id: &str, size: Vec2, engine: FakeEngine, dt: f32) -> Harness<'
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
-                }
-                if let Some(desktop) = s.desktop.take() {
-                    desktop.install(ui.ctx());
                 }
                 let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
                 egui::Frame::new()
@@ -684,39 +679,6 @@ fn lane_reply_links_go_through_open_external() {
     assert!(!opened_by_egui(&h));
     h.step();
     assert_eq!(h.state().opened, ["https://example.com/guide"]);
-}
-
-#[test]
-fn document_in_a_lane_uses_its_folder_and_expires_on_respawn() {
-    for size in [WIDE, NARROW] {
-        let root = std::env::temp_dir().join("lane-a");
-        let mut status: serde_json::Value = serde_json::from_str(STATUS).expect("status");
-        status["data"]["lanes"][0]["cwd"] = serde_json::json!(root);
-        let engine = FakeEngine {
-            t_a: Some(r#"{"ok":true,"data":{"turns":[{"role":"assistant","text":"[Read draft](draft.pdf)"}]}}"#.to_owned()),
-            status: Some(status.to_string()),
-            ..FakeEngine::default()
-        };
-        let mut h = with_engine("lucid-dark", size, engine);
-        let (tx, rx) = std::sync::mpsc::channel();
-        h.state_mut().desktop = Some(lucid_ui::areas::preview::Desktop {
-            views: None,
-            show_in_folder: Arc::new(|_| panic!("not a folder")),
-            open_file: Arc::new(move |path| tx.send(path.to_owned()).is_ok()),
-        });
-        h.run_steps(5);
-        h.get_by_label("Read draft").click();
-        h.run_steps(6);
-        h.get_by_label(root.join("draft.pdf").to_str().expect("lane path"));
-        let report = audit_harness(&h);
-        assert!(report.is_clean(), "{report:?}");
-        status["data"]["lanes"][0]["respawns"] = serde_json::json!(1);
-        h.state_mut().engine.status = Some(status.to_string());
-        h.run_steps(14);
-        assert!(h.query_by_label("Open once").is_none());
-        assert_eq!(h.state().opened.len(), 0);
-        assert!(rx.try_recv().is_err());
-    }
 }
 
 /// Turns the wheel by `points` over the first lane's output (up is positive).

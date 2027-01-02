@@ -9,7 +9,8 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use lucid_attach::attach_kinds::ATTACH_LIMITS;
 use lucid_base::mcp_catalog::{McpCatalogEntry, normalize_org_catalog};
@@ -28,6 +29,7 @@ mod rules;
 pub use group_policy::{GPO_KEY, GroupPolicy, parse_registry_policy, registry_json_damaged};
 #[cfg(unix)]
 pub use machine_file::{FileFacts, owner_problem};
+pub use machine_file::{WhoCanChange, who_can_change};
 pub(crate) use rules::EVERY_PROGRAM;
 use rules::{Members, close_lists, conform, member, set, strictest};
 
@@ -299,15 +301,40 @@ pub struct PolicySources {
 impl PolicySources {
     /// The sources of this process. The registry is asked once.
     pub fn from_process() -> Self {
-        static REGISTRY: OnceLock<GroupPolicy> = OnceLock::new();
+        static REGISTRY: LazyLock<GroupPolicy> = LazyLock::new(read_registry);
+        Self::with_registry(REGISTRY.clone())
+    }
+
+    fn with_registry(registry: GroupPolicy) -> Self {
         Self {
             machine: machine_policy_path(),
             variable: env_value("LUCID_MANAGED_CONFIG")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            registry: REGISTRY.get_or_init(read_registry).clone(),
+            registry,
         }
     }
+}
+
+/// How long one registry answer serves [`managed_policy_now`] (`REGISTRY_NOW_MS`).
+const REGISTRY_NOW: Duration = Duration::from_secs(2);
+
+/// The policy as its sources say at this call, for a check that runs while LUCID stays open (`managedPolicyNow`): the
+/// files are read on every call, the Windows registry at most every two seconds.
+pub fn managed_policy_now() -> LoadedPolicy {
+    static REGISTRY: Mutex<Option<(Instant, GroupPolicy)>> = Mutex::new(None);
+    let registry = {
+        let mut kept = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*kept {
+            Some((at, registry)) if at.elapsed() < REGISTRY_NOW => registry.clone(),
+            _ => {
+                let registry = read_registry();
+                *kept = Some((Instant::now(), registry.clone()));
+                registry
+            }
+        }
+    };
+    load_policy(&PolicySources::with_registry(registry))
 }
 
 /// The value of the variable `name` as Bun reads it: of a name that is there twice, the last one counts. (The
@@ -846,26 +873,10 @@ pub fn attachment_retention_days(policy: &Policy) -> Option<u32> {
     }
 }
 
-/// The same value for `lucid-base`, which reads `serde_json`.
-fn to_serde(v: &Value) -> serde_json::Value {
-    match v {
-        Value::Null => serde_json::Value::Null,
-        Value::Bool(b) => serde_json::Value::Bool(*b),
-        // A non-finite number (`1e999`) has no JSON form; no catalog field reads a number.
-        Value::Number(n) => serde_json::Number::from_f64(*n)
-            .map_or(serde_json::Value::Null, serde_json::Value::Number),
-        Value::String(s) => serde_json::Value::String(s.clone()),
-        Value::Array(a) => serde_json::Value::Array(a.iter().map(to_serde).collect()),
-        Value::Object(m) => {
-            serde_json::Value::Object(m.iter().map(|(k, v)| (k.clone(), to_serde(v))).collect())
-        }
-    }
-}
-
 /// The org's MCP catalog, normalized (ADR-0616).
 pub fn managed_mcp_catalog(mc: Option<&ManagedConfig>) -> Vec<McpCatalogEntry> {
     mc.and_then(|m| m.get(&["mcpCatalog"]))
-        .map(|c| normalize_org_catalog(&to_serde(c)))
+        .map(|c| normalize_org_catalog(&c.into()))
         .unwrap_or_default()
 }
 

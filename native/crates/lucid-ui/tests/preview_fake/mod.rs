@@ -54,6 +54,8 @@ pub struct Fake {
     pub commands: Arc<Mutex<VecDeque<serde_json::Value>>>,
     /// Calls to this path get no answer.
     pub silent: &'static str,
+    /// Replies that go before the usual ones: a path's start and the body.
+    pub says: Arc<Mutex<Vec<(&'static str, String)>>>,
 }
 
 impl Fake {
@@ -120,6 +122,13 @@ impl Engine for Fake {
         if !self.silent.is_empty() && call.path.starts_with(self.silent) {
             return;
         }
+        let told = self.says.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, body)) = told.iter().find(|(start, _)| call.path.starts_with(start)) {
+            let body = body.clone();
+            drop(told);
+            return reply(Ok(body));
+        }
+        drop(told);
         let name = call.path.rsplit("%2F").next().unwrap_or_default();
         let data = |data: serde_json::Value| Ok(json!({"ok": true, "data": data}).to_string());
         if call.path == "/api/preview/inspect/next" {

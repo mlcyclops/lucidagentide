@@ -93,6 +93,16 @@ impl Client {
         &self.base
     }
 
+    /// The address of `path_and_query` (which has a query) for a `src`, which cannot set a header: the token
+    /// travels as `t`, on the routes the engine reads it there (`chatMediaUrl`, bridge.ts). It is a secret.
+    pub fn src_url(&self, path_and_query: &str) -> String {
+        format!(
+            "{}{path_and_query}&t={}",
+            self.base,
+            crate::knowledge::encode_uri_component(&self.token)
+        )
+    }
+
     /// A `GET path` with the token, for routes the typed helpers do not fit (custom headers, streams).
     pub fn get(&self, path: &str) -> reqwest::RequestBuilder {
         self.authed(self.http.get(format!("{}{path}", self.base)))

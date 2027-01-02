@@ -102,6 +102,24 @@ fn strings(settings: &Object, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The names of the saved keys in the answer of `GET /api/vault/list`.
+pub(crate) fn saved_names(status: StatusCode, body: &[u8]) -> Result<Vec<String>, String> {
+    let answer: Option<Value> = serde_json::from_slice(body).ok();
+    let entries = answer
+        .as_ref()
+        .filter(|a| status == StatusCode::OK && a["ok"] == true)
+        .and_then(|a| a["data"]["entries"].as_array());
+    entries
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|e| e["ref"].as_str()?.strip_prefix("key:"))
+                .map(str::to_owned)
+                .collect()
+        })
+        .ok_or_else(|| "the saved keys cannot be read".to_owned())
+}
+
 impl ReportHost for Host<'_> {
     fn git(&self) -> Option<PathBuf> {
         git_exe::find(&self.reports.config.env).map(PathBuf::from)
@@ -235,27 +253,14 @@ impl Reports {
         })
     }
 
-    /// The names of the keys the user saved in the vault, which only the engine that owns the settings reads. The outer
-    /// error: it did not answer. The inner one: it did not name them, and then no git runs.
+    /// The names of the keys the user saved in the vault, from whoever owns the group `settings`. The outer error: it
+    /// did not answer. The inner one: it did not name them, and then no git runs.
     pub(super) async fn saved_key_names(&self) -> Result<Result<Vec<String>, String>, Refusal> {
         let asked = self.ask(Method::GET, "/api/vault/list", Bytes::new());
         let (status, body) = timeout(NAMES_WAIT, asked)
             .await
             .map_err(|_| Refusal::Broken("it did not name the saved keys in time".to_owned()))??;
-        let answer: Option<Value> = serde_json::from_slice(&body).ok();
-        let entries = answer
-            .as_ref()
-            .filter(|a| status == StatusCode::OK && a["ok"] == true)
-            .and_then(|a| a["data"]["entries"].as_array());
-        Ok(entries
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|e| e["ref"].as_str()?.strip_prefix("key:"))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .ok_or_else(|| "the saved keys cannot be read".to_owned()))
+        Ok(saved_names(status, &body))
     }
 
     /// The repositories of the picker, and whether `gh` is signed in. Blocks.

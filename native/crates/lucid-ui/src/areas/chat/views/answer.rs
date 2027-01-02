@@ -22,7 +22,7 @@ use super::super::answer::{
 };
 use super::super::steps::{ToolCall, describe_tool};
 use super::super::subagent::human_ms;
-use super::super::transcript::{ToolStep, chat_prose as prose};
+use super::super::transcript::{ToolStep, prose};
 use super::common::{detail, flip, is_open, named, padded, tool_code};
 
 /// One drawn piece of a settled answer, parsed once.
@@ -133,12 +133,12 @@ pub fn build_parts(text: &str, tools: &[ToolStep]) -> Vec<Part> {
 fn sections_of(text: &str) -> Vec<Part> {
     let sections = sectionize_answer(text);
     if !should_sectionize(&sections) {
-        return vec![Part::Prose(markdown::parse_chat(text))];
+        return vec![Part::Prose(markdown::parse(text))];
     }
     sections
         .into_iter()
         .map(|s| {
-            let doc = markdown::parse_chat(&s.body);
+            let doc = markdown::parse(&s.body);
             match s.title {
                 Some(title) => Part::Section { title, doc },
                 None => Part::Prose(doc),

@@ -5,17 +5,35 @@
 //! card next to an anchor, placed by [`place_popover`] every frame (so a card whose content grows
 //! is refit), height-capped so a tall card scrolls, closed by Escape or a press outside it.
 
+use super::toast::keep_clear;
 use std::fmt::Debug;
 use std::hash::Hash;
 
 use egui::{
-    Area, Context, Frame, Id, Key, Margin, Modifiers, Order, Rect, ScrollArea, Shape, Ui, Vec2,
-    pos2,
+    Area, Context, Frame, Id, Key, LayerId, Margin, Modifiers, Order, Popup, Rect, ScrollArea,
+    Shape, Ui, Vec2, pos2,
 };
 
 use crate::look::{enabled, look};
 
 use super::popover_place::{PlaceOpts, Side, place_popover};
+
+/// The pass a [`Popover`] was last open in.
+fn open_id() -> Id {
+    Id::unique("lucid-popover-open")
+}
+
+/// Puts the panel on `layer` in front; a panel that stays in front asks every frame. Not while a menu
+/// is open: the panel would go over the menu it opened.
+pub fn raise_panel(ctx: &Context, layer: LayerId) {
+    let pass = ctx.cumulative_pass_nr();
+    let popover = ctx
+        .data(|d| d.get_temp::<u64>(open_id()))
+        .is_some_and(|at| at + 1 >= pass);
+    if !popover && !Popup::is_any_open(ctx) {
+        ctx.move_to_top(layer);
+    }
+}
 
 /// An anchored popover; build it each frame and call [`Popover::show`].
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +89,8 @@ impl Popover {
         if !*open {
             return None;
         }
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(open_id(), pass));
         // The card's NATURAL size, measured last frame with no cap (zero before the first frame).
         let natural: Vec2 = ctx.data(|d| d.get_temp(self.id)).unwrap_or_default();
         let place = place_popover(
@@ -116,6 +136,8 @@ impl Popover {
             ctx.request_repaint();
         }
         let card = shown.response.rect;
+        // A toast must not lie over an open menu's rows.
+        keep_clear(ctx, card);
         let pressed_outside = ctx.input(|i| {
             i.pointer.any_pressed()
                 && i.pointer

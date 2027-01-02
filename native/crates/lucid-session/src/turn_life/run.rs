@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use super::open_turn::{Cut, Head, OpenTurn, calls_so_far};
 use super::turns_log::Said;
 use super::{
-    Ask, ChatEvent, Ended, Inner, Live, MASTER, Turn, epoch_ms, event, left_to_user, locked, notes,
-    recovering, unavailable,
+    Ask, ChatEvent, Ended, Gone, Inner, Live, MASTER, Note, Say, Trouble, Turn, epoch_ms, event,
+    left_to_user, live, locked, notes, recovering, unavailable,
 };
 use crate::agent_turn::{Prompt, TurnEnd, TurnEvent};
 use crate::session_steps::{begin_step_turn, end_step_turn, note_step_event};
@@ -60,13 +60,34 @@ struct Outcome {
     unsaid: bool,
 }
 
+/// For the user, when omp no longer has the session.
+const LOST: &str =
+    "The previous chat session could not be loaded, so this message starts a new one.";
+
 impl Inner {
     /// An event of omp for the windows.
-    fn hand_on(&self, turn: &Turn, event: TurnEvent) {
+    fn hand_on(&self, turn: &Turn, mut event: TurnEvent) {
+        if let TurnEvent::Called(call) = &event {
+            for more in self.app.beside(call) {
+                turn.tell(ChatEvent::App(more));
+            }
+            return;
+        }
+        let mut ended = None;
         {
             let mut pulse = locked(&self.pulse);
             let now = self.now();
             pulse.alive(now);
+            if let TurnEvent::ToolEnded {
+                id, name, elapsed, ..
+            } = &mut event
+            {
+                pulse.steps_done += 1;
+                if let Some(own) = pulse.names.get(id) {
+                    name.clone_from(own);
+                }
+                ended = Some((name.clone(), *elapsed));
+            }
             // On disk first: what a window shows survives this process.
             if let TurnEvent::Token(text) = &event {
                 pulse.disk.text(text);
@@ -79,6 +100,10 @@ impl Inner {
             note_step_event(session.as_deref(), &step);
         }
         turn.tell(ChatEvent::Turn(event));
+        if let Some((name, took)) = ended.filter(|(_, took)| !took.is_zero()) {
+            self.app.tool_ended(&name, took);
+            self.tick(turn);
+        }
     }
 
     fn observe(&self, turn: &Turn, omp: &Live, round: &mut Round, event: &TurnEvent) {
@@ -94,7 +119,7 @@ impl Inner {
     /// The turn is silent: tell the windows, ask the agent, or start omp again.
     fn look(&self, turn: &Turn, omp: &Live, pending: &[String]) {
         let now = self.now();
-        let (silent, verdict, tell) = {
+        let (silent, verdict, tell, gives_up) = {
             let mut pulse = locked(&self.pulse);
             let compacting = pulse.compaction.active();
             let silent = (now - pulse.active_at).max(0.0);
@@ -114,13 +139,30 @@ impl Inner {
                 episode: pulse.episode,
             };
             let verdict = health_verdict(&input, &self.clocks.health);
+            if matches!(verdict.action, HealthAction::Probe | HealthAction::Recover) {
+                pulse.acted = Some((verdict.action, now));
+                pulse.acted_why.clone_from(&verdict.reason);
+            }
+            let limits = &self.clocks.health;
+            let gives_up = verdict.action == HealthAction::Quiet
+                && pulse.episode.recovers >= limits.max_recovers
+                && pending.is_empty()
+                && !compacting
+                && silent >= limits.recover_ms
+                && pulse.gave_up != Some(pulse.episode.started_at);
+            if gives_up {
+                pulse.gave_up = Some(pulse.episode.started_at);
+            }
             match verdict.action {
                 HealthAction::Probe => pulse.episode = on_probe(&pulse.episode, now),
                 HealthAction::Recover => pulse.episode = on_recover(&pulse.episode, now),
                 HealthAction::Ok | HealthAction::Quiet => {}
             }
-            (silent, verdict, tell)
+            (silent, verdict, tell, gives_up)
         };
+        if gives_up {
+            self.report(Trouble::GaveUp, Err(&verdict.reason));
+        }
         if tell {
             let slow = TurnEvent::Slow {
                 waited: Duration::try_from_secs_f64(silent / 1000.0).unwrap_or_default(),
@@ -184,19 +226,32 @@ impl Inner {
     /// omp with the chat's session, unless Stop came.
     fn ready(self: &Arc<Self>, turn: &Turn) -> Result<Option<Opened>, String> {
         let _work = locked(&self.work);
-        let had = locked(&self.state).session.is_some();
         let mut again = true;
         loop {
             if turn.stopped() {
                 return Ok(None);
             }
             let omp = self.omp()?;
-            let lost = had && locked(&self.state).session.is_none();
             match self.session(&omp) {
-                Ok(session) => return Ok(Some(Opened { omp, session, lost })),
+                Ok(session) => {
+                    let gone = &mut locked(&self.state).gone;
+                    let lost = gone.take_if(|g| *g == Gone::Lost).is_some();
+                    return Ok(Some(Opened { omp, session, lost }));
+                }
                 // It died before it had the prompt.
                 Err(_) if again && omp.client().is_dead() => again = false,
                 Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// omp gets these notes now, so whoever wrote them speaks in this turn.
+    pub(super) fn spoken(&self, notes: &[Note]) {
+        if notes.iter().any(|note| note.guest) {
+            self.app.guest_spoke();
+            let turn = locked(&self.state).turn.clone();
+            if let Some(omp) = turn.and_then(|turn| locked(&turn.in_omp).clone()) {
+                omp.turns.guest_spoke();
             }
         }
     }
@@ -209,19 +264,34 @@ impl Inner {
         omp: &Live,
         session: &str,
         ask: &Ask,
-    ) -> Result<(String, Vec<String>, Vec<Value>), String> {
+    ) -> Result<(String, Vec<Note>, Vec<Value>), String> {
         let prepared = self.app.prepare(omp.client(), session, ask)?;
         let cut = {
             let mut state = locked(&self.state);
             state.cut.take_if(|cut| cut.session != session);
             state.cut.clone()
         };
+        let restarted = self.restarted(omp.number, session);
         let notes = self.notes.carry(MASTER);
+        if ask.guest {
+            self.app.guest_spoke();
+        }
+        self.spoken(&notes);
         let mut before: Vec<_> = cut.iter().map(Cut::note).collect();
-        before.extend(notes.iter().cloned());
+        before.extend(notes.iter().map(|note| note.text.clone()));
         let mut carried = notes::carried(&before);
         if !carried.is_empty() {
             carried.push_str("\n\n");
+        }
+        if let Some(line) = &restarted {
+            carried.insert_str(0, &format!("{line}\n\n"));
+            let shown = line.trim_start_matches("[LUCID] ");
+            turn.tell(ChatEvent::App(json!({ "type": "note", "text": shown })));
+        }
+        if self.left_behind() {
+            turn.tell(ChatEvent::App(
+                json!({ "type": "note", "text": live::LEFT }),
+            ));
         }
         let text = format!("{}{carried}{}", prepared.preamble, ask.text);
         let mut blocks = vec![json!({ "type": "text", "text": text })];
@@ -238,7 +308,11 @@ impl Inner {
                 before: cut,
             };
             let mut pulse = locked(&self.pulse);
+            pulse.began = self.now();
             pulse.made.clear();
+            pulse.names.clear();
+            pulse.steps_done = 0;
+            pulse.model.clone_from(&prepared.model);
             pulse.disk = OpenTurn::begin(&self.files.open_turn, &head);
         }
         if self.files.steps {
@@ -247,12 +321,20 @@ impl Inner {
         Ok((prepared.model, notes, blocks))
     }
 
+    /// What the user has to know before the agent answers.
+    fn tell_news(&self, turn: &Turn, lost: Option<&str>) {
+        let news = locked(&self.state).news.take();
+        for text in lost.into_iter().chain(news) {
+            turn.tell(left_to_user(text));
+        }
+    }
+
     fn rounds(
         self: &Arc<Self>,
         turn: &Arc<Turn>,
         ask: &Ask,
         model: &mut String,
-        notes: &mut Vec<String>,
+        notes: &mut Vec<Note>,
     ) -> Outcome {
         let failed = |error: String| Outcome {
             error: Some(error),
@@ -267,12 +349,10 @@ impl Inner {
             Ok(None) => return Outcome::default(),
             Err(error) => return failed(error),
         };
-        if lost {
-            let why =
-                "The previous chat session could not be loaded, so this message starts a new one.";
-            turn.tell(left_to_user(why));
-        }
+        self.tell_news(turn, lost.then_some(LOST));
         locked(&turn.live).session_id = Some(session.clone());
+        self.app.began(&session, Say(Arc::downgrade(self)));
+        self.app.changed();
         let mut blocks = match self.first_prompt(turn, &omp, &session, ask) {
             Ok((prepared, carried, blocks)) => {
                 *model = prepared;
@@ -281,6 +361,7 @@ impl Inner {
             }
             Err(error) => return Outcome::default().refused(error),
         };
+        self.keep_ticking(turn, self.clocks.progress);
         let mut resumes = 0.0;
         loop {
             let prompt = Prompt {
@@ -321,7 +402,10 @@ impl Inner {
                 Ok(Some(next)) if verdict.resume => {
                     // The rule may have changed, and the new omp may be on another model.
                     match self.app.prepare(next.omp.client(), &session, ask) {
-                        Ok(prepared) => *model = prepared.model,
+                        Ok(prepared) => {
+                            locked(&self.pulse).model.clone_from(&prepared.model);
+                            *model = prepared.model;
+                        }
                         Err(error) => return outcome.refused(error),
                     }
                     omp = next.omp;
@@ -346,7 +430,9 @@ impl Inner {
                 attempt: resumes,
                 max: RESUME_MAX_PER_RUN,
             });
-            let note = format!("{note}{}", calls_so_far(&made));
+            let line = self.restarted(omp.number, &session);
+            let line = line.map(|line| format!("{line}\n\n")).unwrap_or_default();
+            let note = format!("{line}{note}{}", calls_so_far(&made));
             blocks = vec![json!({ "type": "text", "text": note })];
         }
     }
@@ -366,6 +452,7 @@ impl Inner {
             *locked(&turn.in_omp) = None;
             return None;
         }
+        let prompted = self.prompting(omp.number, &prompt.session);
         let before = locked(&turn.live).text.clone();
         let mut round = Round::default();
         let mut apart = !before.is_empty() && !before.ends_with('\n');
@@ -380,6 +467,10 @@ impl Inner {
         });
         *locked(&turn.in_omp) = None;
         let end = end.unwrap_or_else(|_| unreachable!("one thread runs the turns of this omp"));
+        if end.error.is_some() && end.first_output.is_none() && !locked(&self.mark).is_set() {
+            // The prompt may not have got there, so the next one says it again.
+            locked(&self.state).prompted = prompted;
+        }
         if end.error.is_some() && !round.nothing && !round.held.is_empty() {
             // Says that omp is gone. LUCID ended it, so that is news only when the turn ends here.
             round.held.pop();
@@ -398,20 +489,30 @@ impl Inner {
         Some((round, end))
     }
 
-    fn end(&self, turn: &Turn, ask: &Ask, model: &str, notes: Vec<String>, outcome: &Outcome) {
+    fn end(&self, turn: &Turn, ask: &Ask, model: &str, notes: Vec<Note>, outcome: &Outcome) {
         let error = outcome.error.as_deref();
-        let (id, session, answer) = {
+        let (id, session, answer, started_at) = {
             let live = locked(&turn.live);
             (
                 live.turn_id.clone(),
                 live.session_id.clone(),
                 live.text.clone(),
+                live.started_at,
             )
         };
         let ran = outcome.last.is_some();
         let some = !answer.is_empty() || (ran && !outcome.nothing);
+        let not_started = error.and_then(|e| self.app.refusal(e));
+        let provider = session.as_deref().filter(|_| some && ran);
+        let provider = provider.and_then(|s| self.app.provider_refusal(s, started_at));
         let limit = error.is_some_and(|e| !outcome.refused && self.app.is_usage_limit(e));
-        if let (true, Some(error)) = (outcome.refused, error) {
+        let limited = (limit && some)
+            || provider
+                .as_ref()
+                .is_some_and(|(_, said)| self.app.is_usage_limit(said));
+        if let Some(why) = not_started {
+            turn.tell(ChatEvent::App(json!({ "type": "error", "message": why })));
+        } else if let (true, Some(error)) = (outcome.refused, error) {
             let blocked = TurnEvent::Token(format!("\n[blocked: {error}]"));
             turn.tell(ChatEvent::Turn(blocked));
         } else if !some {
@@ -453,6 +554,7 @@ impl Inner {
                     state.cut = None;
                 }
             }
+            self.used();
             pulse.forget();
             if state.cut.is_none() {
                 pulse.disk.over();
@@ -467,7 +569,8 @@ impl Inner {
             live.text.clone_from(&answer);
             live.finish(Some(LiveEnd {
                 model: Some(model.to_owned()).filter(|m| !m.is_empty()),
-                usage_limit: (limit && some).then_some(true),
+                usage_limit: limited.then_some(true),
+                provider_status: provider.map(|(status, _)| status),
             }));
         }
         locked(&self.log).record(Said {
@@ -522,5 +625,6 @@ impl Drop for Ending<'_> {
         self.chat.gate.end();
         *locked(&self.turn.over) = true;
         self.turn.ended.notify_all();
+        self.chat.app.changed();
     }
 }

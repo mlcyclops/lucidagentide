@@ -19,7 +19,7 @@ export const DIAL_DEFAULT: Readonly<Record<DialRow, Tier>> = {
 };
 
 const ROW_OF_TOOL: Readonly<Record<string, DialRow>> = {
-  write: "edit", edit: "edit", ast_edit: "edit", move: "edit", delete: "delete", task: "subagent",
+  write: "edit", edit: "edit", ast_edit: "edit", lsp: "edit", move: "edit", delete: "delete", task: "subagent",
   web_search: "web-search", browser: "web-fetch", browser_open: "web-fetch", web: "web-fetch", fetch: "web-fetch",
 };
 

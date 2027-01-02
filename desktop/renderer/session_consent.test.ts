@@ -11,6 +11,15 @@ describe("openSessionWithConsent (P-SESSXFER.1, ADR-0682)", () => {
     openSessionWithConsent({ id: "a" }, (id) => opened.push(id), (o) => toasts.push(o));
     expect(opened).toEqual(["a"]); expect(toasts).toHaveLength(0);
   });
+  test("a damaged or unreadable session does not open and says why", () => {
+    for (const [session, why] of [[{ id: "a", damaged: true }, "Holds no readable chat"], [{ id: "b", unreadable: true }, "Can't be read right now"]] as const) {
+      const opened: string[] = []; const toasts: ToastOpts[] = [];
+      openSessionWithConsent(session, (id) => opened.push(id), (o) => toasts.push(o));
+      expect(opened).toEqual([]);
+      expect(toasts[0]!.title).toBe("This session can't be opened");
+      expect(toasts[0]!.desc).toContain(why);
+    }
+  });
   test("an imported session waits for Open; Cancel opens nothing", () => {
     const opened: string[] = []; const toasts: ToastOpts[] = [];
     openSessionWithConsent({ id: "b", imported: true }, (id) => opened.push(id), (o) => toasts.push(o));

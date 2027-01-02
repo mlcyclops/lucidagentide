@@ -66,7 +66,7 @@ export type ChatEvent =
   | { type: "preview-snapshot"; image: string; label?: string } // P-PREVIEW-PWA.1 (ADR-0237): a scaled-down capture of the host's Preview panel, broadcast to phone guests only (never fed to the local desktop transcript)
   | { type: "subagent"; id: string; agent: string; title: string; assignments: string[]; names?: string[] } // names = per-task names from the delegation rawInput, each a run's transcript stem (absent when all auto-generated)
   | { type: "block"; tool: string; reason: string; severity: string; findings: string; id?: string; quarantined?: boolean; command?: string; detail?: string }
-  | { type: "permission"; id: string; tool: string; detail: string; options: { optionId: string; name: string; kind?: string }[]; url?: string; egress?: boolean; localFile?: boolean; exec?: boolean; program?: string; reason?: string; danger?: boolean }
+  | { type: "permission"; id: string; tool: string; detail: string; options: { optionId: string; name: string; kind?: string }[]; url?: string; egress?: boolean; localFile?: boolean; exec?: boolean; program?: string; reason?: string; note?: string; danger?: boolean }
   | { type: "preview-available"; path: string } // P-PREVIEW.2 (ADR-0096): the agent wrote a previewable file
   | { type: "preview-activity"; label: string } // P-PREVIEW.6a (ADR-0153): the agent is reviewing/testing the live preview
   | { type: "design-available"; path: string } // P-FIGMA.2 (ADR-0154): the agent wrote/updated DESIGN.md
@@ -90,6 +90,8 @@ export type ChatEvent =
   // P-ACCT.2 (ADR-0831): `usageLimit` - the engine classified the FULL error as a provider usage limit.
   | { type: "no-response"; model: string; stopReason?: string; reason?: string; usageLimit?: boolean }
   | { type: "error"; message: string } // P-GATE.2 (ADR-0853): the session did not start; the message says why and how to repair it
+  // `returned`: the engine took nothing of the message just sent, so it goes back into the message box
+  | { type: "note"; text: string; returned?: boolean } // what the engine has to say about this turn's session: a new agent process, a lost conversation, a model it could not set again
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean } // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
   // P-PWA-FLEET.1: fleet + process mirroring for phone guests. Broadcast-only: these are tapped straight
   // into the collab share by the engine's fleet-status broadcaster, never emitted into the local chat

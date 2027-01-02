@@ -8,7 +8,7 @@
 // agent turn. Same renderer in Electron (real omp ACP via window.lucid) and in
 // the browser dev server (simulated). Pure DOM, no framework.
 
-import { bridge, saveNativeSkillOverrides, type UiModeId, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
+import { bridge, onSavedNote, saveNativeSkillOverrides, type UiModeId, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
 import type { TurnStatus } from "./chat_events.ts";
 import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, switchOutcome, switchSheetCopy } from "./session_switch.ts"; // P-SWITCH.1 (ADR-0403), P-SWITCH.2 (ADR-0404)
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
@@ -17,7 +17,7 @@ import { newlyStuck } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0
 import { attentionSettingChange, attentionSettingsHtml, initAttentionBell } from "./attention_bell.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" bell
 import { canAdoptTurn, canonicalTurnAnswer, priorTurnContext, shouldReprobeStatus } from "./turn_restore.ts";
 // P-RECOVER.1 (ADR-0385): the pure recovery supervisor + the thread-tail recovery notice / incident Submit dialog.
-import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
+import { afterProbe, afterRemedy, doneText, giveUpText, incidentHeadline, mayStartRun, progressText, SEND_REFUSED_BUSY, startRecovery, type IncidentView, type RecoveryStep, type RecoveryTrigger } from "./recovery_supervisor.ts";
 import { REPORT_SAVED, clearRecoveryNotice, openIncidentSubmit, showIncidentNotice, showRecoveryNotice, type NoticeAction } from "./incident_notice.ts";
 import { openHistoryMenu } from "./session_transfer_ui.ts"; // P-SESSXFER.1 (ADR-0682): Export / Import history
 import { mountSecretIntake, showSecretRequest } from "./secret_intake.ts"; // P-SECRET-INTAKE.1 (ADR-0476): the agent's secret dialog
@@ -140,7 +140,7 @@ import { acceptAttachment, promptImageBlocks, thumbStripHtml, MAX_ATTACHMENT_BYT
 import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline render + download of tool images
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
-import { openSessionWithConsent } from "./session_consent.ts";
+import { openSessionWithConsent, whyClosed } from "./session_consent.ts";
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
 import { cadenceToCron, externalWakeHtml, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, nextThree, osTaskToast, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798), P-WAKE.1 (ADR-0483)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
@@ -889,15 +889,20 @@ function sessRow(s: SessionInfo & { snippet?: string }, active: boolean, query =
   // The row can come from the localStorage cache, so `turns` is untyped data: render it only as a number.
   const turns = Math.max(0, Math.trunc(Number(s.turns)) || 0);
   const turnsText = `${turns} turn${turns === 1 ? "" : "s"}`;
-  return `<div class="sess ${active ? "active" : ""}" data-sid="${esc(s.id)}"${s.imported ? " data-imported" : ""} data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
+  // A file that cannot be opened says why. One that cannot be read right now may be whole: no button removes it.
+  const why = whyClosed(s);
+  const badLine = why ? `<div class="sess-live sess-bad">${esc(why)}</div>` : "";
+  const badAttr = s.damaged ? ` data-bad="damaged"` : s.unreadable ? ` data-bad="unreadable"` : "";
+  return `<div class="sess ${active && !why ? "active" : ""}" data-sid="${esc(s.id)}"${s.imported ? " data-imported" : ""}${badAttr} data-tip="${esc(s.title)}|${esc(modelLabel(s.model))} · ${turnsText} · ${relTime(s.updatedAt)}${badge ? ` · ${esc(badge.text)}` : ""}" data-tip-side="right">
       <div class="t">${query ? markTerms(s.title, query) : esc(s.title)}</div>
       <div class="m"><b>${esc(modelLabel(s.model))}</b> · ${turnsText} · ${relTime(s.updatedAt)}</div>
       ${badge ? `<div class="sess-live sess-live-${badge.tone}">${esc(badge.text)}</div>` : spokeLine}
       ${archLine}
       ${impLine}
+      ${badLine}
       ${s.snippet ? `<div class="sess-snip">${markTerms(s.snippet, query)}</div>` : ""}
-      ${badge ? "" : archBtn}
-      <button class="sess-del" data-del="${esc(s.id)}" data-tip="Delete session" aria-label="Delete session" tabindex="-1">${icon("trash", 13)}</button>
+      ${badge || s.unreadable ? "" : archBtn}
+      ${s.unreadable ? "" : `<button class="sess-del" data-del="${esc(s.id)}" data-tip="Delete session" aria-label="Delete session" tabindex="-1">${icon("trash", 13)}</button>`}
     </div>`;
 }
 
@@ -1982,6 +1987,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
         </span></div>
       <div class="perm-tldr-out" hidden></div>
       ${e.reason || e.program ? `<div class="perm-exec-why">${e.program ? `<code class="perm-prog">${esc(e.program)}</code> · ` : ""}${esc(e.reason ?? "")}</div>` : ""}
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions perm-actions-col">${btns}</div>
     </div>`);
     const copyBtn = $(".perm-copy", win) as HTMLElement | null;
@@ -2014,6 +2020,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
     win = el(`<div class="perm" data-streaming="1">
       <div class="perm-head">${icon("shield", 14)}<span>Approve tool call?</span></div>
       <div class="perm-body"><b>${esc(e.tool)}</b>${e.detail ? ` · <span class="perm-d">${esc(e.detail)}</span>` : ""}</div>
+      ${e.note ? `<div class="perm-exec-why">${esc(e.note)}</div>` : ""}
       <div class="perm-actions">${btns}</div>
       <div class="perm-result" hidden></div>
     </div>`);
@@ -2818,11 +2825,15 @@ async function send(): Promise<void> {
   // A refusal (the lane is busy with a card or queue turn) arrives on the prompt stream as a lone error and
   // never on the watch, so a turn that produced nothing else releases the watch at once instead of hiding
   // the running turn's output for the grace period.
-  let laneRan = false;
+  let laneRan = false, laneFailed = false; // the `done` behind an error is no sign that the turn ran
   try { await renderChatTurn(text, (onEvent) => lane
     // P-FLEET.L19: pasted images ride the lane prompt as ACP image blocks (the lane's P-FLEET.L3 wire).
-    ? bridge.fleetPrompt(lane.laneId, sendText, (e: LaneEvent) => { if (e.type !== "error") { laneRan = true; settleFiles(true); } (onEvent as (e: LaneEvent) => void)(e); }, images.map((b) => ({ data: b.data, mimeType: b.mimeType })), withFiles)
-    : bridge.sendPrompt(sendText, (e: ChatEvent) => { if (e.type === "turn-snapshot") settleFiles(true); onEvent(e); }, images, turnFrom ?? undefined, p2pShare, withFiles), { laneId: lane?.laneId }); }
+    ? bridge.fleetPrompt(lane.laneId, sendText, (e: LaneEvent) => { if (e.type === "error") laneFailed = true; else if (!laneFailed) { laneRan = true; settleFiles(true); } (onEvent as (e: LaneEvent) => void)(e); }, images.map((b) => ({ data: b.data, mimeType: b.mimeType })), withFiles)
+    : bridge.sendPrompt(sendText, (e: ChatEvent) => {
+      if (e.type === "turn-snapshot") settleFiles(true);
+      if (e.type === "note" && e.returned) { settleFiles(false); returnToBox(text, atts); }
+      onEvent(e);
+    }, images, turnFrom ?? undefined, p2pShare, withFiles), { laneId: lane?.laneId }); }
   finally {
     settleFiles(false);
     const release = (): void => { if (ownedGen === laneOwnedGen) laneOwnedTail = false; };
@@ -2843,8 +2854,8 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   // turn-snapshot say "Reconnected": a fresh send's own stream opens with a snapshot too.
   let rejoined = adopted;
   // P-RECOVER.1 (ADR-0385): a real prompt always opens with a turn-snapshot, so a stream error BEFORE one
-  // means the engine refused the send ("A chat turn is already running") and no turn exists.
-  let sawSnapshot = false, refused = false;
+  // means the engine refused the send and no turn exists. `failure` is that error, or one that ended a running turn.
+  let sawSnapshot = false, failure = "";
   state.streaming = true; state.streamStartedAt = Date.now(); setSendEnabled();
   renderQueued(); // a stack that came back with the composer says "Push now" while this turn runs
 
@@ -3144,16 +3155,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       if (!opts.laneId) superviseRecovery({ kind: "connection", state: e.state }, true, turnHooks);
       return;
     }
-    // The engine's stream-failure envelope ({type:"error"}) is outside ChatEvent, so compare the wire string.
-    const wireType: string = e.type;
-    if (wireType === "error" && !sawSnapshot && !adopted && !opts.laneId) { refused = true; return; }
+    if (e.type === "done" && terminal) return; // the `done` behind an error that already ended the turn here
+    if (e.type === "error" && !opts.laneId && !isStartRefusal(e.message)) { failure = e.message || "The chat stream failed."; return; }
     // A LANE turn ends on its own error with no `done` (fleet_lanes.prompt): a refusal (busy, stopped,
     // recovery failed) before anything ran, or a turn that died mid-way. Both were dropped here before, so
     // the bubble sat on "Connection lost; turn status unknown" and Send stayed blocked for a turn that
     // did not exist.
-    if (wireType === "error" && opts.laneId) {
+    if (e.type === "error" && opts.laneId) {
       terminal = true;
-      const why = ("message" in e && typeof e.message === "string" && e.message) || "the agent did not accept the prompt";
+      const why = e.message || "the agent did not accept the prompt";
       const started = buf.trim() || sawTool;
       stopThinkingCues(); finishHud(); setPhase(started ? "Failed" : "Not sent"); paintHud();
       if (started) { buf += `\n\n[turn ended in error: ${why}]`; (node as MsgNode)._md = buf; renderAnswerBody(streamEl, buf, marks); }
@@ -3161,20 +3171,23 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       state.streaming = false; setSendEnabled();
       return;
     }
-    if (e.type === "done" && refused) {
+    if (e.type === "done" && failure && !sawSnapshot && !adopted) {
       terminal = true;
       stopThinkingCues(); finishHud(); setPhase("Not sent"); paintHud();
-      streamEl.textContent = "Not sent: the engine reported that another turn was still running. Checking the engine.";
+      const busy = failure === SEND_REFUSED_BUSY;
+      streamEl.textContent = busy ? "Not sent: the engine reported that another turn was still running. Checking the engine." : `Not sent: ${failure}`;
       state.streaming = false; setSendEnabled();
-      superviseRecovery({ kind: "send-failed", reason: "already-running" }, false, masterRecoveryHooks(owner, {
-        onDone: () => {
-          const ta = $("#input") as HTMLTextAreaElement | null;
-          if (!ta || ta.value.trim() || !text) return undefined;
-          ta.value = text; autosize(ta); setSendEnabled();
-          return "Your message is back in the composer. Send it again when you are ready.";
-        },
+      const giveBack = (): string | undefined => {
+        const ta = $("#input") as HTMLTextAreaElement | null;
+        if (!ta || ta.value.trim() || !text) return undefined;
+        ta.value = text; autosize(ta); setSendEnabled();
+        return "Your message is back in the composer. Send it again when you are ready.";
+      };
+      if (busy) superviseRecovery({ kind: "send-failed", reason: "already-running" }, false, masterRecoveryHooks(owner, {
+        onDone: giveBack,
         retry: undefined, // the user's next send is the retry
       }));
+      else giveBack();
       return;
     }
     // P-TURN-RECOVERY-SNAPSHOT: canonical state replaces deltas and never becomes speech or P2P input.
@@ -3350,6 +3363,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       liveTurn.pending = e.pending ?? []; liveTurn.pendingAt = Date.now(); // P-INTERJECT.3: the freshest pending-call snapshot, aged locally by the Check-in card
       if (!slowNoticed) { slowNoticed = true; const c = slowToastCopy(e.waitedMs, e.pending); showToast({ tone: "warn", title: c.title, desc: c.desc, timeout: 9000 }); }
     }
+    else if (e.type === "note") { if (e.text) addNoteChip(e.text); }
     // P-HEALTH.1: the harness noticed this session go quiet and acted on it. Same treatment as `slow` - the
     // phase line names the wait; the transcript gets a note only when the user must act (P-HEALTH.3).
     else if (e.type === "health") { setPhase(e.action === "recover" ? "Recovering the session" : "Checking on the session"); paintHud(); noteHealth(e); }
@@ -3360,6 +3374,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);
+      if (failure) buf = `${buf}\n\n[turn ended in error: ${failure}]`.trim();
       if (!noResponse) netResend = null; // P-NETSTAT.1: a turn that answered ends any resend budget
       // Don't clobber the no-response notice with an empty answer body.
       if (!(noResponse && !buf.trim())) { const chipped = renderAnswerBody(streamEl, buf, marks); /* P-CHAT.A sections / P-CHAT.B chips */ if (chipped) dropThoughtsWindow(); }
@@ -3706,6 +3721,15 @@ function loadComposer(item: QueuedItem): void {
   renderComposerThumbs(); // also refreshes send-enabled
   composerTray?.restore(queuedFiles.get(item) ?? []); // P-ATTACH.1 (ADR-0598): its own files come back with it
   queuedFiles.delete(item);
+}
+
+/** The engine took nothing of the message that was sent: its images go back into the composer, before those of a newer
+ *  draft, and its text too unless the user is writing something new (the transcript keeps the text either way). */
+function returnToBox(text: string, atts: Attachment[]): void {
+  const ta = $("#input") as HTMLTextAreaElement | null; if (!ta) return;
+  if (!ta.value.trim()) { ta.value = text; autosize(ta); }
+  state.attachments = [...atts, ...state.attachments];
+  renderComposerThumbs(); // also refreshes send-enabled
 }
 
 /** P-QUEUE-IMG.1 (ADR-0469): Update re-stages at the old slot - just ahead of the item that followed the
@@ -6565,7 +6589,7 @@ const KEY_NOT_SAVED = "The OS vault could not store it, so nothing was saved. Ch
 const KEY_VAULT_NAMES: Record<"dpapi" | "keychain" | "libsecret", string> = { dpapi: "Windows DPAPI", keychain: "macOS Keychain", libsecret: "Linux Secret Service" };
 function keyCustodyNote(v: KeyVaultStatus | undefined): string {
   if (!v) return "";
-  if (v.state === "unreadable") return `<div class="set-note warn">${icon("shield", 12)} Saved keys could not be decrypted on this account. Re-enter them to store them again.</div>`;
+  if (v.state === "unreadable") return `<div class="set-note warn">${icon("shield", 12)} Saved keys could not be read from the OS vault. Unlock it, or enter them again.</div>`;
   if (v.state === "ok" && v.custody !== "plaintext-file") return `<div class="set-note">${icon("shield", 12)} Keys are encrypted by the OS vault (${KEY_VAULT_NAMES[v.custody]}).</div>`;
   return `<div class="set-note">${icon("info", 12)} No OS vault on this system: keys are kept in a user-only file.</div>`;
 }
@@ -7525,6 +7549,8 @@ function secEmbeddings(cfg: import("./bridge.ts").EmbeddingsConfigView | null, a
     ${active ? `<div class="prov-row"><button class="btn-mini" id="embReindex">${icon("refresh", 13)} Re-index knowledge graphs</button><span class="set-sub" style="align-self:center">Rebuild every KG's semantic index from its compiled pages.</span></div>` : ""}
     <div class="set-sub">A local no-auth endpoint applies immediately; a cloud key is vaulted and takes effect on the next launch. Test checks connectivity + fills in the model's dimension. Re-ingest (or re-index) a knowledge graph to build its semantic index.</div>`, true);
 }
+/** The host and key the engine asked about: the next Save says yes to them. */
+let embAsked: { origin: string; vaultRef: string } | null = null;
 async function saveEmbeddings(): Promise<void> {
   const body = $("#setBody")!;
   const val = (id: string) => ($(`#${id}`, body) as HTMLInputElement | null)?.value ?? "";
@@ -7541,7 +7567,16 @@ async function saveEmbeddings(): Promise<void> {
     if (r && "error" in r) { showToast({ tone: "danger", title: "Couldn't save key", desc: String(r.error), timeout: 5000 }); return; }
     vaultRef = "embeddings_key";
   }
-  const res = await bridge.setEmbeddingsConfig({ enabled, baseUrl, model, dim, authKind, ...(vaultRef ? { vaultRef } : {}) });
+  const config = { enabled, baseUrl, model, dim, authKind, ...(vaultRef ? { vaultRef } : {}) };
+  const yes = embAsked; embAsked = null;
+  let res = await bridge.setEmbeddingsConfig(config, yes);
+  // A key typed beside the address says yes to it.
+  if (res?.confirm && key) res = await bridge.setEmbeddingsConfig(config, res.confirm);
+  if (res?.confirm) {
+    embAsked = res.confirm;
+    showToast({ tone: "warn", title: "Not saved yet: confirm the host", desc: `The stored key would go to ${res.confirm.origin}, which does not have it yet. If you know this host, press Save again to send it there.`, timeout: 9000 });
+    return;
+  }
   if (res && "error" in res && res.error) { showToast({ tone: "danger", title: "Not saved", desc: String(res.error), timeout: 5000 }); return; }
   hydrateSettings();
   const needsRelaunch = enabled && (authKind === "bearer" || authKind === "apikey") && !!key;
@@ -13902,10 +13937,17 @@ function renderCodeSide(id: string | null): void {
   </div>`;
   syncKgSideOpen();
 }
-/** Open the file at `abs` in the Monaco IDE panel. False when the engine cannot read it. */
+/** The engine answers nothing for a sign-out the credential store did not take. */
+function signOutFailed(): void {
+  showToast({ tone: "warn", title: "Not signed out", desc: "The saved logins could not be changed. Close other programs that use them and try again.", actions: [{ label: "OK" }], timeout: 6000 });
+}
+/** Open the file at `abs` in the Monaco IDE panel. False, and the reason shown, when the engine cannot read it. */
 async function openFileInIde(abs: string): Promise<boolean> {
   const r = await bridge.editorRead(abs).catch(() => null);
-  if (!r?.ok || typeof r.content !== "string") return false;
+  if (!r?.ok || typeof r.content !== "string") {
+    showToast({ tone: "warn", title: "Couldn't open the file", desc: r?.error ?? "The engine did not answer. Try again in a moment.", timeout: 4000 });
+    return false;
+  }
   await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime });
   return true;
 }
@@ -13914,9 +13956,7 @@ async function openCodeFile(id: string): Promise<void> {
   const rel = (id || "").split("#")[0]!; // a symbol id is `file#symbol` - open the file
   if (!rel) return;
   if (!codeGraphRoot) { showToast({ tone: "warn", title: "Can't open", desc: "The workspace root is unknown - re-run the code graph.", timeout: 2600 }); return; }
-  const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
-  if (await openFileInIde(abs)) return;
-  showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
+  await openFileInIde(`${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`);
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
 // Validates (non-empty), warns on Caps Lock, and has a show/hide toggle. On success the graph mounts.
@@ -21023,7 +21063,8 @@ function wire(): void {
       showToast({ title: "Cloning…", desc: "Fetching the repo - this can take a moment.", timeout: 2500 });
       const info = await bridge.cloneWorkspace(url, pat);
       if (info?.cloned) { state.workspace = info; mainRepo = null; renderWorkspaceBar(); void refreshTitlebarRepo(); seedThread(); void renderSessions(); void renderSettings(); showToast({ title: "Cloned & opened", desc: `Agent now works in ${info.name}.`, actions: [{ label: "OK" }], timeout: 3000 }); void maybeOfferWorkspaceSetup(); /* P-WSSETUP: clone does not funnel through applyWorkspace */ }
-      else showToast({ tone: "danger", title: "Clone failed", desc: (info?.error ?? "Check the URL and your git access.").slice(0, 180), actions: [{ label: "OK" }], timeout: 6000 });
+      // Whole, and until it is closed: what to do about it is at the end of the message.
+      else showToast({ tone: "danger", title: "Clone failed", desc: info?.error ?? "Check the URL and your git access.", actions: [{ label: "OK" }] });
       return;
     }
     const wsRm = t.closest("[data-ws-remove]") as HTMLElement | null;
@@ -21425,7 +21466,7 @@ function wire(): void {
     // actually appear in Settings (they only ever rendered in the hub before).
     if (oauth) { await startProviderOauth(oauth.dataset.oauth!, (oauth.closest(".prov-body") ?? oauth.closest(".set-card")) as HTMLElement | null, () => void renderSettings()); return; }
     const logout = t.closest("[data-oauth-logout]") as HTMLElement | null;
-    if (logout) { await bridge.oauthLogout(logout.dataset.oauthLogout!); void renderSettings(); return; }
+    if (logout) { if (!await bridge.oauthLogout(logout.dataset.oauthLogout!)) signOutFailed(); void renderSettings(); return; }
     const logoutAll = t.closest("[data-oauth-logout-all]") as HTMLElement | null;
     if (logoutAll) {
       // Destructive + reaches invisible orphaned logins, so confirm first. API keys are untouched.
@@ -21435,9 +21476,10 @@ function wire(): void {
         desc: "Deletes every saved OAuth login, including any stale or orphaned ones. Your API keys are kept; you'll just reconnect providers next time you need them.",
         actions: [
           { label: "Sign out of all", kind: "danger", run: () => void (async () => {
-            await bridge.oauthLogoutAll();
+            const done = await bridge.oauthLogoutAll();
             void renderSettings();
-            showToast({ tone: "ok", title: "Signed out of all providers", desc: "All OAuth logins cleared.", actions: [{ label: "OK" }], timeout: 3000 });
+            if (done) showToast({ tone: "ok", title: "Signed out of all providers", desc: "All OAuth logins cleared.", actions: [{ label: "OK" }], timeout: 3000 });
+            else signOutFailed();
           })() },
           { label: "Cancel" },
         ],
@@ -21791,7 +21833,8 @@ function wire(): void {
     if (!s?.dataset.sid) return;
     const sid = s.dataset.sid;
     // P-SESSXFER.1 (ADR-0682): an imported session asks first (session_consent.ts). P-SWITCH.1: so does a busy Main.
-    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined }, (id) => { setCompactRail(null); void openSession(id); }, showToast);
+    const bad = s.dataset.bad;
+    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined, damaged: bad === "damaged" || undefined, unreadable: bad === "unreadable" || undefined }, (id) => { setCompactRail(null); void openSession(id); }, showToast);
   });
   $("#sessHistory")?.addEventListener("click", (e) => openHistoryMenu(e.currentTarget as HTMLElement, () => void renderSessions()));
   // P-SESS-SEARCH.1 (ADR-0515): search box (debounced; Esc clears) and the persisted Spokes toggle.
@@ -23293,7 +23336,7 @@ function openProviderHub(onClose?: () => void, focusId?: string): void {
     const oauth = t.closest("[data-oauth]") as HTMLElement | null;
     if (oauth) { await startProviderOauth(oauth.dataset.oauth!, oauth.closest(".provhub-config"), () => { void refreshAuth().then(redraw); }); return; }
     const logout = t.closest("[data-oauth-logout]") as HTMLElement | null;
-    if (logout) { await bridge.oauthLogout(logout.dataset.oauthLogout!); await refreshAuth(); redraw(); return; }
+    if (logout) { if (!await bridge.oauthLogout(logout.dataset.oauthLogout!)) signOutFailed(); await refreshAuth(); redraw(); return; }
     // P-LOCAL.4: a preset tile pre-fills the add form (via pendingLocalPreset); a configured tile / the
     // "Add a custom endpoint" tile just opens Settings -> Local Providers. All route to the one add form.
     const lpPresetTile = t.closest("[data-hub-local-preset]") as HTMLElement | null;
@@ -23630,6 +23673,7 @@ setInspectorRail(true); // start with the right inspector slid into the metrics 
 initCompactRails();
 renderStatus();
 loadCachedConfig(); renderStatus(); // P-IDE.1d: paint the cached model immediately, then refresh live
+onSavedNote((note) => showToast({ tone: "warn", title: "Saved, but not in use yet", desc: note, timeout: 9000 }));
 void loadConfig().then(renderStatus);
 checkLeftOut();
 window.addEventListener("lucid:lane-spawned", checkLeftOut); // an agent in another folder has that folder's files

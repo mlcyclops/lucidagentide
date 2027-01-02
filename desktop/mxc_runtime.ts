@@ -15,7 +15,7 @@
 //      elevates itself and re-reads the real state afterwards instead of trusting an exit code.
 //      P-SANDBOX.WIN1 (ADR-0658): the same prompt registers a boot task so the per-boot NUL step survives
 //      reboots, and every "not offered" carries its concrete reason (mxcHost / mxcOffer).
-//   STAGING (download + extract from the pinned npm tarball) lives here too, used by build/fetch-mxc.ts
+//   STAGING (download + extract from the pinned npm tarball) lives here too, used by native/packaging/scripts/fetch-mxc.ts
 //   and `bun run mxc`; a dev engine never downloads 105 MB on its own boot.
 //
 // Pure decisions are in harness/runs/sandbox_mxc.ts; this file is the IO.

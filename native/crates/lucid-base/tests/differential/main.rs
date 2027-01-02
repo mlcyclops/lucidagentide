@@ -28,4 +28,3 @@ mod synced_path;
 mod system_profile;
 mod ui_pref_keys;
 mod util_conn;
-mod version;

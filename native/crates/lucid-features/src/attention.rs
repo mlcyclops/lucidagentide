@@ -6,7 +6,8 @@
 //!
 //! - entering needs-approval notifies "needs-approval";
 //! - becoming likely stuck notifies "stuck" (a lane that recovers and stalls again counts again);
-//! - entering awaiting-input notifies "needs-input" (a lane that came up, or came back);
+//! - entering awaiting-input notifies "needs-input" (a lane that came up, or came back), but not
+//!   one that never finished a turn: nobody prompted it, so it waits on nobody;
 //! - a running turn that settles as done notifies "done", also when a whole turn ran between two looks;
 //! - a failed or canceled turn raises no OS notification: `notify` is false, an unread mark only;
 //! - an answered approval going back to awaiting-input, and a user's Stop, raise nothing;
@@ -234,6 +235,9 @@ pub fn attention_transitions(
         let Some(kind) = kind else { continue };
         // A lane comes up from these; from any other state awaiting-input means a canceled turn.
         let came_up = matches!(was, "starting" | "error" | "stopped");
+        if kind == AttentionKind::NeedsInput && came_up && lane.turns == 0 {
+            continue;
+        }
         let notify = match kind {
             AttentionKind::Failed => false,
             AttentionKind::NeedsInput => came_up,

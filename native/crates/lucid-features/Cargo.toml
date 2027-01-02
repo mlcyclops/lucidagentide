@@ -31,6 +31,8 @@ hmac = "0.12"
 sha2 = "0.10"
 getrandom.workspace = true
 url.workspace = true
+# Signatures of a remote approval (lanes/remote_policy.rs).
+ring = "0.17"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

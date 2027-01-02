@@ -76,7 +76,7 @@ lucid-agents.json
 # desktop electron-builder output
 desktop/release/
 
-# generated app icons (source of truth is desktop/build/icon.svg;
+# generated app icons (source of truth is native/packaging/icon.svg;
 # the `icons` script / CI regenerates these from it)
 desktop/build/icon.png
 desktop/build/icon.ico
@@ -166,7 +166,7 @@ lucidaddon_audit/
 lucid-support-*.zip
 tools/lucid-support-*.zip
 
-# bundled Microsoft eXecution Container executors (ADR-0441): staged per-arch by build/fetch-mxc.ts, never committed
+# bundled Microsoft eXecution Container executors (ADR-0441): staged per-arch by native/packaging/scripts/fetch-mxc.ts, never committed
 desktop/mxc/*
 !desktop/mxc/.gitkeep
 

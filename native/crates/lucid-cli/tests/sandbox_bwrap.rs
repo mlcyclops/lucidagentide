@@ -146,6 +146,7 @@ fn engine_ctx(workspace: String, home: String) -> SandboxCtx {
         engine_files: None,
         daemons: Daemons::default(),
         daemon_dir: None,
+        windows: lucid_cli::sandbox::win_grants::WindowsGrants::default(),
     }
 }
 
@@ -291,6 +292,7 @@ fn a_home_folder_under_tmp_shows_nothing_else_of_tmp() {
         engine_files: None,
         daemons: Daemons::default(),
         daemon_dir: None,
+        windows: lucid_cli::sandbox::win_grants::WindowsGrants::default(),
     };
     let omp = |file: &str| {
         let argv = [at("home/bin/omp"), file.to_owned()];
@@ -335,6 +337,7 @@ fn a_program_folder_linked_out_of_the_home_folder_is_not_shown() {
         engine_files: None,
         daemons: Daemons::default(),
         daemon_dir: None,
+        windows: lucid_cli::sandbox::win_grants::WindowsGrants::default(),
     };
     for (program, starts) in [("home/bin/omp", false), ("other/omp", true)] {
         let argv = [at(program)];
@@ -476,6 +479,7 @@ fn daemons_of(home: &str, workspace: &str, env: &Env) -> SandboxCtx {
         engine_files: None,
         daemons,
         daemon_dir: None,
+        windows: lucid_cli::sandbox::win_grants::WindowsGrants::default(),
     }
 }
 
@@ -631,6 +635,7 @@ fn the_bwrap_plan_runs_a_program_and_keeps_writes_to_the_workspace() {
         engine_files: None,
         daemons: Daemons::default(),
         daemon_dir: None,
+        windows: lucid_cli::sandbox::win_grants::WindowsGrants::default(),
     };
     std::fs::write(&ctx.hidden[0], "secret").expect("write");
     std::fs::write(format!("{}/open", ctx.home), "open").expect("write");

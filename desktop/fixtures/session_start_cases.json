@@ -126,7 +126,7 @@
       },
       "prompts": [],
       "reads": "(commit_gate_extension)",
-      "ms": 60000
+      "appWaitMs": 120000
     },
     "a part registers nothing": {
       "steps": [

@@ -599,6 +599,7 @@ fn a_turn_that_ends_under_another_area_ends_the_fast_reads() {
         text: Some("done".to_owned()),
         model: None,
         usage_limit: None,
+        provider_status: None,
     });
     sink.finish(Ok(()));
     steps(&mut h, &engine, 10);
@@ -749,6 +750,7 @@ fn held_by_stop(engine: &Late) -> Harness<'static, Shell> {
         text: Some("done".to_owned()),
         model: None,
         usage_limit: None,
+        provider_status: None,
     });
     sink.finish(Ok(()));
     steps(&mut h, engine, 20);

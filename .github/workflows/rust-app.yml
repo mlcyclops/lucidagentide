@@ -69,7 +69,7 @@ defaults:
 jobs:
   test:
     name: fmt, clippy, test, doc (${{ matrix.name }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: ${{ matrix.timeout || 45 }}
     strategy:
@@ -100,11 +100,15 @@ jobs:
         with:
           toolchain: "1.100"
           components: clippy, rustfmt
-      # Without a base, on a push, everything is chosen.
+      # Without a base everything is chosen: on a push, for the label ci-full, for a pull request to master or
+      # staging/main (a release) and for a stack.
       - name: choose the tests
         id: tests
         shell: bash
-        run: cargo xtask affected ${{ github.event_name == 'pull_request' && !github.event.pull_request.stack && 'HEAD^1' || '' }}
+        run: >-
+          cargo xtask affected ${{ github.event_name == 'pull_request' && github.event.label.name != 'ci-full'
+          && github.base_ref != 'master' && github.base_ref != 'staging/main' && !github.event.pull_request.stack
+          && 'HEAD^1' || '' }}
       # Linux runners start empty, so the cache saves them the downloads and the dependency check. Only
       # staging writes it: a cache per pull request overran GitHub's 10 GB and evicted each other.
       # Not on the Mac or Windows: those machines stay, and their registry with them. On the Mac the cache saved
@@ -121,7 +125,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.tests.outputs.scope != 'none'
         with:
-          bun-version: "1.4.4" # desktop/build/fetch-runtimes.ts BUN_VERSION
+          bun-version: "1.4.4" # native/packaging/scripts/fetch-runtimes.ts BUN_VERSION
       # crates/lucid-base/tests/common_lock.rs runs Node against the Rust lock too where it finds one, and leaves
       # it out without saying so where it does not (docs/parity/common-lock.md, "Tested on"). The Windows runner
       # has no Node of its own.
@@ -159,7 +163,7 @@ jobs:
         run: |
           built=0
           cargo --config "$RUNNER_CONFIG" test --workspace --all-features --locked --no-fail-fast || built=$?
-          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 16 || 4 }}
+          cargo xtask test-queue "$QUEUE" ${{ runner.os == 'Linux' && 16 || runner.os == 'Windows' && 8 || 4 }}
           exit "$built"
       # The tests of lucid-cli that run the TypeScript launcher beside the built program need this checkout's
       # packages. They are installed only now: with them, the tests of lucid-models that start a real omp run
@@ -221,10 +225,12 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
           cargo doc --no-deps --locked
+      # The program the test step built. `cargo run -p` would build it a second time, with fewer features (2 minutes
+      # on Windows).
       - name: lucid-app --version smoke
         if: steps.tests.outputs.smoke != 'false'
         shell: bash
-        run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(cargo pkgid -p lucid-app | sed 's/.*[#@]//')"
+        run: test "$("${CARGO_TARGET_DIR:-target}/debug/lucid-app" --version)" = "$(sed -n 's/^export const APP_VERSION = "\([^"]*\)";.*/\1/p' ../desktop/version.ts)"
       - name: delete the build (Windows)
         if: always() && runner.os == 'Windows'
         shell: bash
@@ -232,7 +238,7 @@ jobs:
 
   deny:
     name: cargo-deny
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     steps:

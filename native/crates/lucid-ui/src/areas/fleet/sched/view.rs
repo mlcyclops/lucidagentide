@@ -17,9 +17,11 @@ use super::super::skin::{
 use super::cron::{DOW, FixedZone};
 use super::model::{
     Cadence, Job, Tone, cadence_to_cron, external_wake, jobs_sub_text, next_three, os_task_line,
-    outcome_pill, repo_label, row_meta, row_target, run_line,
+    outcome_pill, repo_label, row_meta, row_target,
 };
 use super::{JobsSheet, Load};
+use crate::areas::jobs::report::{OWN_MODEL, REPORT_LABEL};
+use crate::areas::jobs::view::Running;
 use crate::areas::settings::form::clicked_once;
 
 /// Deliberate: no local zone reaches areas yet, so clock times read in the sheet's fixed zone
@@ -37,7 +39,6 @@ const AUTO_LABEL: &str = "Full auto-mode for the run (the gate still scans every
 
 /// `.job-meta`, `.job-target`, `.job-prompt`, `.job-run` and the form's words.
 const META: TypeStyle = TypeStyle::new(11.5);
-const RUN: TypeStyle = CAPTION.mono();
 const NEXT: TypeStyle = META.mono();
 const PROMPT: TypeStyle = SMALL.line(1.5);
 const OPTION: TypeStyle = SMALL.line(1.6);
@@ -151,7 +152,7 @@ fn body(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut JobsSheet) {
                 ui.add_space(8.0);
             }
             ui.push_id(("job", &j.id), |ui| {
-                if let Some(a) = row(ui, s, j, now, &d.running) {
+                if let Some(a) = row(ui, ctx, s, j, now, &d.running) {
                     act = Some(a);
                 }
             });
@@ -228,7 +229,14 @@ enum Act {
 }
 
 /// One job row; returns the press made in it, if any.
-fn row(ui: &mut Ui, s: &JobsSheet, j: &Job, now: i64, running: &[String]) -> Option<Act> {
+fn row(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    s: &JobsSheet,
+    j: &Job,
+    now: i64,
+    running: &[String],
+) -> Option<Act> {
     let l = look(ui.ctx());
     let mut act = None;
     surface(ui, &l.job_row, &l.job_row.rest, |ui| {
@@ -297,14 +305,14 @@ fn row(ui: &mut Ui, s: &JobsSheet, j: &Job, now: i64, running: &[String]) -> Opt
             }
         });
         if open {
-            history(ui, s, j);
+            history(ui, ctx, s, j, Running::from(running.contains(&j.id)));
         }
     });
     act
 }
 
-/// `.job-hist`: the last five runs under a dashed line.
-fn history(ui: &mut Ui, s: &JobsSheet, j: &Job) {
+/// `.job-hist`: the runs under a dashed line.
+fn history(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &JobsSheet, j: &Job, running: Running) {
     let l = look(ui.ctx());
     let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     let y = rule.center().y;
@@ -313,13 +321,7 @@ fn history(ui: &mut Ui, s: &JobsSheet, j: &Job) {
     ui.painter()
         .extend(egui::Shape::dashed_line(&ends, line_soft, 3.0, 3.0));
     ui.spacing_mut().item_spacing.y = 2.0;
-    if j.history.is_empty() {
-        line(ui, RUN, "No runs yet.", l.txt_3, "");
-    }
-    for r in j.history.iter().take(5) {
-        let text = run_line(r, &s.zone);
-        line(ui, RUN, &text, l.txt_3, &text);
-    }
+    s.reports.runs(ui, ctx, &j.history, running, &s.zone);
 }
 
 /// `.job-f`: a label column, then the control; 8 px to the next row.
@@ -376,6 +378,10 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut JobsSheet, now: i64) {
         let w = ui.available_width();
         agent_pick(ui, s, editing.as_ref(), w);
     });
+    field(ui, "Model", |ui| {
+        let w = ui.available_width();
+        model_pick(ui, s, w);
+    });
     field(ui, "Prompt", |ui| {
         let hint = "What the agent should do when the job fires";
         text_area(ui, &mut s.form.prompt, "Prompt", hint, (3, f32::INFINITY));
@@ -390,7 +396,7 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut JobsSheet, now: i64) {
             "Save job"
         };
         let save = Button::new(save).icon("check").kind(ButtonKind::Ok);
-        if ui.add(save).clicked() {
+        if ui.add_enabled(!s.is_saving(), save).clicked() {
             s.save(ctx);
         }
         if editing.is_some() && ui.add(Button::new("Cancel").icon("close")).clicked() {
@@ -475,6 +481,8 @@ fn options(ui: &mut Ui, s: &mut JobsSheet, editing: Option<&Job>) {
         let words = (OPTION, l.txt_2);
         plain_check(ui, &mut s.form.auto_approve, name, AUTO_LABEL, words);
         ui.add_space(8.0);
+        plain_check(ui, &mut s.form.report, REPORT_LABEL, REPORT_LABEL, words);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             word(ui, "Cap");
@@ -527,6 +535,23 @@ fn word(ui: &mut Ui, text: &str) {
         text,
         l.txt_2,
     );
+}
+
+/// The model the job runs with; the agent's own unless one is picked.
+fn model_pick(ui: &mut Ui, s: &mut JobsSheet, w: f32) {
+    let choices = s.models.choices(&s.form.model);
+    let shown = choices
+        .iter()
+        .find(|o| o.0 == s.form.model)
+        .map_or(OWN_MODEL, |o| o.1.as_str());
+    let part = &look(ui.ctx()).input;
+    let r = select(ui, "job-model", part, (w, SELECT_H), shown, |ui| {
+        ui.selectable_value(&mut s.form.model, String::new(), OWN_MODEL);
+        for (id, label) in &choices {
+            ui.selectable_value(&mut s.form.model, id.clone(), label);
+        }
+    });
+    named(ui, &r.response, "Model");
 }
 
 fn agent_pick(ui: &mut Ui, s: &mut JobsSheet, editing: Option<&Job>, w: f32) {

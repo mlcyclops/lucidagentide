@@ -17,9 +17,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  need:
+    name: needed?
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    outputs:
+      scanner: ${{ steps.need.outputs.scanner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          # What `cargo xtask needed` builds from: xtask, and the version lucid-base takes from desktop/.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /native/
+            /desktop/version.ts
+      - uses: ./.github/actions/needed
+        id: need
+
   compare:
     name: Python and Rust scanner agree
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: need
+    # Skipped, which counts as green, only if no changed file can change its result; if `need` failed, it runs.
+    if: ${{ !cancelled() && needs.need.result != 'skipped' && needs.need.outputs.scanner != 'false' }}
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
     steps:

@@ -4,9 +4,21 @@
 // desktop/interject_store.test.ts - P-INTERJECT.1: queue discipline for mid-turn operator notes.
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { __resetInterjects, addInterject, addPeerNote, awaitPeerReply, drainInterjects, drainPeerNotes, pendingInterjectCount } from "./interject_store.ts";
+import { __resetInterjects, addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, guestNoteWaits, notAddedText, pendingInterjectCount } from "./interject_store.ts";
 
 beforeEach(() => __resetInterjects());
+
+test("a guest's note that waits is known until it is handed over", () => {
+  addInterject("master", "the user's");
+  expect(guestNoteWaits("master")).toBe(false);
+  addInterject("master", "a guest's", undefined, true);
+  addInterject("master", "the user's again");
+  expect([guestNoteWaits("master"), guestNoteWaits("lane-1")]).toEqual([true, false]);
+  expect(carryPendingNotes("master")).toContain("a guest's");
+  expect(guestNoteWaits("master")).toBe(false);
+  expect(addInterject("master", "", undefined, true).ok).toBe(false); // refused: nothing of a guest waits
+  expect(guestNoteWaits("master")).toBe(false);
+});
 
 // P-OWN.1: peer notes are a separate queue with the same discipline; a waiter consumes exactly one.
 describe("peer notes", () => {
@@ -84,6 +96,9 @@ describe("addInterject", () => {
     const ninth = addInterject("lane-1", "one too many");
     expect(ninth.ok).toBe(false);
     expect(ninth.reason).toBeTruthy();
+    expect(notAddedText(ninth)).toBe("Your message was not added to the running turn: 8 earlier notes are still waiting for the agent's next tool step.");
+    expect(notAddedText(addInterject("lane-1", " "))).toBeNull();
+    expect(notAddedText(addInterject("lane-2", "fits"))).toBeNull();
     expect(pendingInterjectCount("lane-1")).toBe(8);
     // Another target is unaffected by lane-1's full queue.
     expect(addInterject("lane-2", "still room here").ok).toBe(true);

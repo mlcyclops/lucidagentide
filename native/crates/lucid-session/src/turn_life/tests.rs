@@ -15,14 +15,8 @@ use crate::turn_recovery::LiveTurn;
 fn a_turn_that_told_its_windows_is_forgotten_only_once_it_is_over() {
     let turn = Turn::new(LiveTurn::new("hi", None, Box::new(Vec::new), None));
     let mut state = State {
-        omp: None,
-        leaving: None,
-        orphan: None,
-        started: 0,
-        session: None,
         turn: Some(turn),
-        cut: None,
-        shut: false,
+        ..State::default()
     };
     let turn = state.turn.clone().expect("the turn");
     locked(&turn.live).finish(None);

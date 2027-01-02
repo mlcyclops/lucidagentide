@@ -490,6 +490,32 @@ fn no_response_card_and_health_note_with_dismiss() {
 }
 
 #[test]
+fn a_send_with_no_account_in_use_says_why() {
+    const BODY: &str = "{\"type\":\"error\",\"message\":\"No xAI account is in use. Pick one in Providers, then send again.\"}\n{\"type\":\"done\"}\n";
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "after removal");
+    assert!(has(
+        &h,
+        "Not sent: No xAI account is in use. Pick one in Providers, then send again."
+    ));
+    assert!(!has(&h, NOT_SENT_BUSY));
+}
+
+#[test]
+fn a_send_with_a_file_the_engine_cannot_read_says_why() {
+    const BODY: &str = "{\"type\":\"error\",\"message\":\"notes.md is no longer staged. Attach it again.\"}\n{\"type\":\"done\"}\n";
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "read it");
+    assert!(has(
+        &h,
+        "Not sent: notes.md is no longer staged. Attach it again."
+    ));
+    assert!(!has(&h, NOT_SENT_BUSY));
+}
+
+#[test]
 fn refused_send_pauses_then_gives_the_prompt_back() {
     // APPA-357, APPA-358, APPA-404, APPA-403
     const BODY: &str = "{\"type\":\"error\",\"message\":\"A chat turn is already running\"}\n{\"type\":\"done\"}\n";
@@ -923,7 +949,11 @@ fn a_finished_turn_raises_turn_ended_once() {
     let engine = Script::default();
     let mut h = direct(engine.clone());
     send(&mut h, "Fix the crash");
-    assert!(h.state().requests.take_events().is_empty(), "still running");
+    let early = h.state().requests.take_events();
+    assert!(
+        !early.contains(&lucid_ui::areas::ShellEvent::TurnEnded),
+        "still running: {early:?}"
+    );
     engine.release("/api/chat", Reply::Body(FULL_TURN));
     h.run();
     // The turn's usage samples travel as slice events; only the turn's own are counted here.

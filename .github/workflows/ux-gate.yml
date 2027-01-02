@@ -25,7 +25,7 @@ concurrency:
 jobs:
   ux-gate:
     name: UX review gate (PR)
-    if: github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     steps:

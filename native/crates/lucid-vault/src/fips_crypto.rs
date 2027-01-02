@@ -43,7 +43,7 @@ pub const TAG_LEN: usize = 16;
 const SHA256_LEN: usize = 32;
 
 /// Overwrites key material that is no longer needed.
-pub(crate) fn wipe(bytes: &mut [u8]) {
+pub fn wipe(bytes: &mut [u8]) {
     bytes.fill(0);
     // Keeps the compiler from dropping the write to memory nothing reads again.
     std::hint::black_box(bytes);

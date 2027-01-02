@@ -15,7 +15,9 @@ use egui::{RichText, ScrollArea, TextEdit, Ui, UiBuilder, vec2};
 use lucid_api::knowledge::{CodeGraphView, KbGraphView, KgListView, encode_uri_component};
 use lucid_api::personal::{PersonalGraphData, PersonalStatus};
 use lucid_ui_kit::parts::keyed;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, field_id, one_line_label};
+use lucid_ui_kit::widgets::{
+    ToastOpts, ToastTone, button, clipboard_menu, field_id, one_line_label,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -549,12 +551,13 @@ impl Knowledge {
                 );
             }
             ui.label(RichText::new(scope.trim()).weak());
-            let find = ui.add(
+            let mut find = ui.add(
                 TextEdit::singleline(&mut self.query)
                     .id(field_id(ui, "Find a node"))
                     .desired_width(180.0)
                     .hint_text("Find a node\u{2026}"),
             );
+            clipboard_menu(&mut find, &mut self.query);
             find.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find a node")
             });
@@ -601,13 +604,14 @@ impl Knowledge {
             ui.label(RichText::new("Drag a node onto another, or click nodes then Relate.").weak());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let label = ui.add(
+                let mut label = ui.add(
                     TextEdit::singleline(&mut self.label)
                         .id(field_id(ui, "Relationship name"))
                         .desired_width(160.0)
                         .char_limit(40)
                         .hint_text("related"),
                 );
+                clipboard_menu(&mut label, &mut self.label);
                 label.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Relationship name")
                 });

@@ -53,6 +53,10 @@ const PULL: f32 = 8.0;
 const FRAME: Duration = Duration::from_millis(66);
 /// `.al-fig`.
 const FIGURE: f32 = 40.0;
+/// What a right dock leaves to its left: the rail, the session list, the agents and the chat.
+const BESIDE_RIGHT: f64 = 700.0;
+/// Under this header width the tools take a row of their own, over the title.
+const TWO_ROWS: f32 = 370.0;
 /// Header drag id, relative to the window.
 const HEAD_ID: &str = "ask-lucid-dock-head";
 /// The eight floating handles (`HANDLES`).
@@ -304,7 +308,7 @@ impl DockWindow {
         self.laid = mode;
         match mode {
             DockMode::Right => {
-                let w = clamp_right(Some(s.w), vp);
+                let w = right_width(s.w, vp);
                 super::dock::Rect {
                     x: vp.w - w,
                     y: free.y,
@@ -557,6 +561,12 @@ pub(super) fn drop_float(p: &mut AskLucid, pass: u64) {
     }
 }
 
+/// How wide the right dock is shown: never so wide that the chat beside it has no room for its
+/// message box.
+fn right_width(stored: f64, vp: Viewport) -> f64 {
+    clamp_right(Some(stored), vp).min((vp.w - BESIDE_RIGHT).max(DOCK_LIMITS.right_min))
+}
+
 /// The dock or its pill, and what goes on behind them.
 fn draw(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     let now = ui.input(|i| i.time);
@@ -617,7 +627,11 @@ fn window_ui(
             .is_some_and(|f| focus_rect.contains_rect(f.rect))
     };
     // egui drops focus on Esc before this runs, so the focus remembered from last frame counts.
-    if p.window.focus_in && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+    // An open menu takes it first.
+    if p.window.focus_in
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    {
         p.window.focus_in = false;
         p.close_dock();
         return;
@@ -755,7 +769,7 @@ fn snap_ui(p: &AskLucid, ui: &Ui, color: &dyn Fn(&str, Color32) -> Color32) {
             .unwrap_or_else(|| normalize_dock_state(&RawDockState::default(), vp));
         let z = match zone {
             SnapEdge::Right => {
-                let w = clamp_right(Some(s.w), vp);
+                let w = right_width(s.w, vp);
                 super::dock::Rect {
                     x: vp.w - w,
                     y: f64::from(BAR_H),
@@ -987,31 +1001,46 @@ pub(super) fn head(
     let drag = ui.interact(area, ui.scope_id().with(HEAD_ID), Sense::click_and_drag());
     drag.widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, "Move Ask Lucid"));
     let mut hit = None;
-    let resp = ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for t in [
-                Tool::Close,
-                Tool::Minimize,
-                Tool::Mode(DockMode::Floating),
-                Tool::Mode(DockMode::Bottom),
-                Tool::Mode(DockMode::Right),
-            ] {
-                let pressed = match t {
-                    Tool::Mode(m) => Some(m == mode),
-                    _ => None,
-                };
-                if tool(ui, t, pressed) {
-                    hit = Some(t);
-                }
+    let tools = |ui: &mut Ui, hit: &mut Option<Tool>| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for t in [
+            Tool::Close,
+            Tool::Minimize,
+            Tool::Mode(DockMode::Floating),
+            Tool::Mode(DockMode::Bottom),
+            Tool::Mode(DockMode::Right),
+        ] {
+            let pressed = match t {
+                Tool::Mode(m) => Some(m == mode),
+                _ => None,
+            };
+            if tool(ui, t, pressed) {
+                *hit = Some(t);
             }
-            ui.add_space(4.0);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                figure_ui(ui, figure.0, figure.1, now);
-                ui.vertical(content);
+        }
+    };
+    let title = |ui: &mut Ui| {
+        figure_ui(ui, figure.0, figure.1, now);
+        ui.vertical(content);
+    };
+    let resp = if ui.available_width() < TWO_ROWS {
+        ui.vertical(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), TOOL),
+                Layout::right_to_left(Align::Center),
+                |ui| tools(ui, &mut hit),
+            );
+            ui.horizontal(title);
+        })
+    } else {
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                tools(ui, &mut hit);
+                ui.add_space(4.0);
+                ui.with_layout(Layout::left_to_right(Align::Center), title);
             });
-        });
-    });
+        })
+    };
     p.window.head_h = resp.response.rect.height();
     if drag.double_clicked() {
         p.window.set_mode(if mode == DockMode::Floating {

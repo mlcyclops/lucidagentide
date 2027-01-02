@@ -35,7 +35,7 @@ fn is_word(b: u8) -> bool {
 }
 
 /// `\bw\b` for a `w` that starts and ends with a word character.
-fn has_word(t: &str, w: &str) -> bool {
+pub(crate) fn has_word(t: &str, w: &str) -> bool {
     let b = t.as_bytes();
     t.match_indices(w).any(|(i, _)| {
         (i == 0 || !is_word(b[i - 1])) && b.get(i + w.len()).is_none_or(|&c| !is_word(c))

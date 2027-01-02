@@ -401,3 +401,16 @@ describe("enforceOneActiveOauth (P-ACCT.2)", () => {
     expect(enforceOneActiveOauth(() => undefined, join(tmpdir(), "lucid-no-such-dir", "agent.db"))).toEqual([]);
   });
 });
+
+test("a sign-out that the store does not take says so", () => {
+  const dir = mkdtempSync(join(tmpdir(), "signout-"));
+  const path = join(dir, "agent.db");
+  writeFileSync(path, "not a database, and long enough to be read as one: ".repeat(40));
+  try {
+    expect(clearAllOauthCredentials(path)).toMatchObject({ removed: 0, failed: true });
+    expect(disconnectCredential("anthropic", path)).toMatchObject({ removed: 0, failed: true });
+    expect(clearAllOauthCredentials(join(dir, "none.db")).failed).toBeUndefined();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

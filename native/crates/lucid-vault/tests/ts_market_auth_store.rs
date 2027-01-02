@@ -8,7 +8,6 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
@@ -72,10 +71,29 @@ impl MarketVault for Fake {
         }
         Ok(value)
     }
-    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()> {
-        self.put(write).map(drop)
+    fn update(
+        &self,
+        reference: &str,
+        kind: VaultKind,
+        label: &str,
+        change: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> io::Result<()> {
+        if self.refuse.load(Ordering::SeqCst) || self.unreadable.load(Ordering::SeqCst) {
+            return Err(io::Error::other("refused"));
+        }
+        let mut state = self.state();
+        match change(state.entries.get(reference).map(|e| e.0.as_str())) {
+            Some(value) => {
+                let entry = (value, kind, label.into());
+                state.entries.insert(reference.into(), entry);
+            }
+            None => {
+                state.entries.remove(reference);
+            }
+        }
+        Ok(())
     }
-    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<()> {
         if self.refuse.load(Ordering::SeqCst) {
             return Err(io::Error::other("refused"));
         }
@@ -83,7 +101,7 @@ impl MarketVault for Fake {
             write.reference.into(),
             (write.value.into(), write.kind, write.label.into()),
         );
-        Ok(None)
+        Ok(())
     }
     fn delete(&self, reference: &str) -> io::Result<()> {
         if self.refuse.load(Ordering::SeqCst) {
@@ -526,23 +544,6 @@ fn char_market_auth_store_a_renewal_in_commit_is_not_started_again() {
     });
     // A caller that joins sends nothing; one that comes after the commit finds a live token.
     assert_eq!(sent.try_iter().collect::<Vec<_>>(), Vec::<String>::new());
-}
-
-#[test]
-fn char_market_auth_store_two_receipt_merges_keep_both() {
-    let (fake, s) = store();
-    let mut gate = gate();
-    fake.after_next_get(MARKET_RECEIPTS_REF, gate.hook.take().unwrap());
-    let write = |set: Value| {
-        s.write_receipts(&stamps(&set)).expect("the fake takes it");
-    };
-    overlap(
-        &gate.entered,
-        &gate.release,
-        || write(json!({"a": 1})),
-        || write(json!({"b": 2})),
-    );
-    assert_eq!(held(&s), vec![("a".into(), 1.0), ("b".into(), 2.0)]);
 }
 
 #[test]

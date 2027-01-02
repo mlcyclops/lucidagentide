@@ -25,6 +25,7 @@ pub mod git_sweep;
 pub mod host_git;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
+pub use js::decode_uri_component;
 /// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
 pub mod lane_runtime;
 /// Which platform's path rules apply.
@@ -37,6 +38,7 @@ pub mod repo_collect;
 pub mod repo_fs;
 /// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).
 pub mod repo_identity;
+pub mod repo_tracker;
 /// The report's own copy of a repository's remote (port of `desktop/report_copy.ts`).
 pub mod report_copy;
 /// Symbol-level code graph (pure part of `desktop/symbol_graph.ts`).

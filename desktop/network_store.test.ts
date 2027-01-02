@@ -111,7 +111,8 @@ describe.skipIf(process.platform === "win32")("store files that are links", () =
     test(`${kind}: a link into a missing folder stays as it is and keeps asking`, () => {
       const { home, omp } = freshHome();
       symlinkSync(join(home, "gone", name), join(omp, name));
-      inHome(home, SAVE[kind]);
+      // A site choice that cannot be saved says so to its caller.
+      expect(inHome(home, `try { ${SAVE[kind]} } catch { return "not saved"; }`).out).toBe(kind === "egress" ? "not saved" : null);
       expect(lstatSync(join(omp, name)).isSymbolicLink()).toBe(true);
       expect(existsSync(join(home, "gone"))).toBe(false);
       expect(inHome(home, ASKS("https://example.org/")).out).toBe(true);
@@ -188,7 +189,7 @@ describe("store files that could not be read", () => {
     const { home, omp } = freshHome();
     writeFileSync(join(omp, NAMES.egress), "{}");
     inHome(home, SAVE.egress);
-    expect(readdirSync(omp)).toEqual([NAMES.egress]);
+    expect(readdirSync(omp).filter((n) => n !== "locks")).toEqual([NAMES.egress]);
   });
 
   test("registering local providers never writes over an unreadable whitelist, and logs once", () => {

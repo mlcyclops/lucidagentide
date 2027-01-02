@@ -22,7 +22,18 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use crate::leftover_reaper::ProcRow;
 
 #[cfg(windows)]
-pub use windows::{KillJob, SUSPENDED, hold_until_closed};
+pub use windows::{Job, KillJob, NO_WINDOW, SUSPENDED, hold_until_closed, spawn_in_job};
+
+/// Whether what runs in a job that ends with this program may start a process outside it
+/// (`CREATE_BREAKAWAY_FROM_JOB`). Only Windows has such jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "it may or it may not")]
+pub enum Breakaway {
+    /// It may, and that process lives on.
+    Allowed,
+    /// Windows refuses such a start.
+    Forbidden,
+}
 
 /// A child process and the group or job it was started in.
 #[derive(Debug)]
@@ -50,7 +61,8 @@ impl OwnedChild {
         }
         #[cfg(windows)]
         {
-            windows::spawn(command).map(|(child, job)| Self { child, job })
+            windows::spawn_in_job(command, windows::NO_WINDOW)
+                .map(|(child, job)| Self { child, job })
         }
     }
 
@@ -193,9 +205,11 @@ mod windows {
         CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
     };
 
+    use super::Breakaway;
+
     /// A job object that lets members leave on request and ends nobody when it is closed.
     #[derive(Debug)]
-    pub(super) struct Job(OwnedHandle);
+    pub struct Job(OwnedHandle);
 
     fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
@@ -233,7 +247,7 @@ mod windows {
         }
 
         /// The pids in the job, or `None` when the list is refused or longer than the room for it.
-        pub(super) fn pids(&self) -> Option<Vec<u32>> {
+        pub fn pids(&self) -> Option<Vec<u32>> {
             // JOBOBJECT_BASIC_PROCESS_ID_LIST: two u32 counts, then one usize per process.
             let head = 8 / size_of::<usize>();
             let mut buf = vec![0_usize; head + 4096];
@@ -292,20 +306,36 @@ mod windows {
     pub struct KillJob(#[expect(dead_code, reason = "held for its drop")] Job);
 
     /// Puts the process `pid`, started with [`SUSPENDED`] and open as `process`, into a [`KillJob`] and lets
-    /// it run. What it starts is in the job too, but for what asks to leave it.
+    /// it run. What it starts is in the job too, but for what asks to leave it where `breakaway` allows that.
     ///
     /// # Errors
     ///
     /// It cannot be put in the job or resumed. The caller ends it: it must not run outside the job.
-    pub fn hold_until_closed(process: BorrowedHandle<'_>, pid: u32) -> io::Result<KillJob> {
-        let limits = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-        let job = Job::holding(process, limits)?;
+    pub fn hold_until_closed(
+        process: BorrowedHandle<'_>,
+        pid: u32,
+        breakaway: Breakaway,
+    ) -> io::Result<KillJob> {
+        let leaving = match breakaway {
+            Breakaway::Allowed => JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            Breakaway::Forbidden => 0,
+        };
+        let job = Job::holding(process, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | leaving)?;
         resume(pid)?;
         Ok(KillJob(job))
     }
 
-    pub(super) fn spawn(command: &mut Command) -> io::Result<(Child, Option<Job>)> {
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    /// The creation flag of a child without a console window.
+    pub const NO_WINDOW: u32 = CREATE_NO_WINDOW;
+
+    /// Starts `command` with the creation `flags` in a [`Job`], which knows what the child started also
+    /// when the processes in between are gone. Without one when the system refuses it.
+    ///
+    /// # Errors
+    ///
+    /// The program could not be started.
+    pub fn spawn_in_job(command: &mut Command, flags: u32) -> io::Result<(Child, Option<Job>)> {
+        command.creation_flags(flags | CREATE_SUSPENDED);
         let mut child = command.spawn()?;
         let job = Job::holding(child.as_handle(), JOB_OBJECT_LIMIT_BREAKAWAY_OK).ok();
         if let Err(e) = resume(child.id()) {
@@ -433,7 +463,8 @@ mod windows_tests {
         cmd.args(["/C", "ping -n 30 127.0.0.1 >NUL"]);
         cmd.stdout(Stdio::null()).creation_flags(SUSPENDED);
         let mut child = cmd.spawn().expect("spawn");
-        let job = hold_until_closed(child.as_handle(), child.id()).expect("held");
+        let job =
+            hold_until_closed(child.as_handle(), child.id(), Breakaway::Forbidden).expect("held");
         let mut ops = SystemProcesses::new();
         let me = child.id();
         let ping = until(|| {
@@ -447,5 +478,49 @@ mod windows_tests {
             let rows = ops.list(None, Duration::from_secs(20)).expect("list");
             (!rows.iter().any(|r| r.pid == ping.pid)).then_some(())
         });
+    }
+
+    /// This test starts itself in a job, and there it starts a `ping` that asks to leave the job.
+    #[test]
+    fn a_process_leaves_a_kill_job_only_where_that_is_allowed() {
+        use std::io::{BufRead as _, BufReader};
+        use std::os::windows::io::AsHandle as _;
+        use std::os::windows::process::CommandExt as _;
+
+        const INSIDE: &str = "BREAKAWAY_TEST";
+        const NAME: &str =
+            "owned_child::windows_tests::a_process_leaves_a_kill_job_only_where_that_is_allowed";
+        if std::env::var_os(INSIDE).is_some() {
+            let mut ping = Command::new("ping");
+            ping.args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null());
+            // CREATE_BREAKAWAY_FROM_JOB.
+            let left = ping.creation_flags(0x0100_0000).spawn();
+            println!("left={}", left.map_or(0, |child| child.id()));
+            return;
+        }
+        for breakaway in [Breakaway::Allowed, Breakaway::Forbidden] {
+            let mut cmd = Command::new(std::env::current_exe().expect("this program"));
+            cmd.args(["--exact", NAME, "--nocapture"]).env(INSIDE, "1");
+            cmd.stdout(Stdio::piped()).creation_flags(SUSPENDED);
+            let mut child = cmd.spawn().expect("spawn");
+            let job = hold_until_closed(child.as_handle(), child.id(), breakaway).expect("held");
+            // Up to its line only: the `ping` may hold the pipe open.
+            let said = BufReader::new(child.stdout.take().expect("stdout")).lines();
+            let pid = said.map_while(Result::ok).find_map(|line| {
+                let (_, pid) = line.split_once("left=")?;
+                pid.trim().parse::<u32>().ok()
+            });
+            let pid = pid.expect("it ran");
+            drop(job);
+            child.wait().expect("wait");
+            if breakaway == Breakaway::Forbidden {
+                assert_eq!(pid, 0, "it left");
+                continue;
+            }
+            let mut ops = SystemProcesses::new();
+            let rows = ops.list(None, Duration::from_secs(20)).expect("list");
+            let ping = rows.iter().find(|r| r.pid == pid).expect("it lives on");
+            ops.signal(ping, Signal::Kill);
+        }
     }
 }

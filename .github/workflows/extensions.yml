@@ -23,7 +23,7 @@ concurrency:
 jobs:
   jetbrains:
     name: JetBrains plugin (Kotlin · gradle)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 45
     steps:
@@ -54,7 +54,7 @@ jobs:
 
   vscode:
     name: VS Code extension (esbuild · vsce)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
     steps:
@@ -87,7 +87,7 @@ jobs:
 
   neovim:
     name: Neovim plugin (headless nvim helpers)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
     steps:

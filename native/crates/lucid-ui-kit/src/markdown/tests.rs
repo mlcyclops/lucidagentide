@@ -294,48 +294,35 @@ fn markdown_parse_links_are_sanitized() {
     );
 }
 
+/// markdown.ts keeps drive paths and `file://` addresses as links that name no scheme; every other scheme it
+/// refuses stays plain text, and a previewed file gets no such link.
 #[test]
-fn markdown_chat_document_preserves_encoded_targets_only_for_chat() {
-    #[cfg(windows)]
-    let files = [
-        "file:///C:/Reports/next%20steps.docx",
-        "file://NAS/team/Reports/next%20steps.docx",
-        "C:/Reports/next%20steps.docx",
-        r"C:\Reports\next%20steps.docx",
-    ];
-    #[cfg(not(windows))]
-    let files = ["file:///Reports/next%20steps.docx"];
-    for href in files {
-        let src = format!("[report]({href})");
-        assert!(!link_href_allowed(href));
-        for (doc, expected) in [
-            (parse_chat(&src), Some(href)),
-            (parse(&src), None),
-            (parse_document(&src), None),
-        ] {
-            let Block::Paragraph(p) = &doc.blocks[0] else {
-                panic!()
-            };
-            assert_eq!(p[0].link.as_deref(), expected, "{href}");
-        }
-    }
-}
-
-#[test]
-fn markdown_chat_document_does_not_admit_other_handlers_or_unsafe_file_urls() {
-    let doc = parse_chat(
-        "[report](./docs/a.pdf) [web](https://example.com/a.pdf) [app](custom:a.pdf) \
-         [share](file://host/share/a.exe) [bad](file:///C:/a.exe) [bad](file:///a.exe)",
-    );
-    let Block::Paragraph(p) = &doc.blocks[0] else {
-        panic!()
+fn markdown_parse_keeps_file_links_inert() {
+    let link = |doc: &Doc| {
+        let Some(Block::Paragraph(p)) = doc.blocks.first() else {
+            panic!("a paragraph")
+        };
+        p.iter().find_map(|s| s.link.clone())
     };
-    assert_eq!(
-        p.iter()
-            .filter_map(|s| s.link.as_deref())
-            .collect::<Vec<_>>(),
-        ["./docs/a.pdf", "https://example.com/a.pdf"]
-    );
+    for (source, want) in [
+        (
+            "[a](file:///tmp/a%20b.mp4)",
+            Some("file%3A///tmp/a%20b.mp4"),
+        ),
+        ("[a](FILE://host/x)", Some("FILE%3A//host/x")),
+        (r"[a](C:\clips\a.mp4)", Some(r"C%3A\clips\a.mp4")),
+        ("[a](c:%5Cclips)", Some("c%3A%5Cclips")),
+        ("[a](<C:/my clips/a.mp4>)", Some("C%3A/my clips/a.mp4")),
+        ("<file:///tmp/a.md>", Some("file%3A///tmp/a.md")),
+        ("[a](docs/a.md)", Some("docs/a.md")),
+        ("[a](file:a.md)", None),
+        ("[a](C:a.md)", None),
+        ("[a](cc:/x)", None),
+        ("[a](data:text/html,x)", None),
+    ] {
+        assert_eq!(link(&parse(source)).as_deref(), want, "{source}");
+    }
+    assert_eq!(link(&parse_document("[a](file:///tmp/a.md)")), None);
 }
 
 #[test]

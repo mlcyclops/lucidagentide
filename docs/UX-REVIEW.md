@@ -52,11 +52,12 @@ Settings as it exists on master and say which ones the rework closes.
 | First-run gates before the first prompt | up to 4 modals (role, email, gov/CUI, provider) + a 4 to 7 step tour | `app.ts:4774-4780`, `tour.ts` |
 | Fleet dock header controls | 5 + headroom readout at baseline; 4 after ADR-0634 (Ask, Agent, More, Minimize, plus Next only when an agent needs you: Close removed, it hid the panel like Minimize but left no pill); 9 more behind "More", unchanged by the Orca parity set | `fleet_grid.ts:311-321`, `251-262` |
 | Fleet agent card header buttons | +1 after the Orca parity set: one "Changes" button (justified: review and commit an agent's work without leaving Lucid); review notes and commit live inside its dialog, not as more header buttons | `fleet_grid.ts` |
-| Preview header controls | +1 after ADR-0786: Pick (justified: point at an element in the page and hand it to the agent instead of describing it) | `preview_pick_ui.ts` |
+| Preview header controls | +1 after ADR-0786: Pick (justified: point at an element in the page and hand it to the agent instead of describing it). Rust app: 6 -> 8 with Mute and Pick, and its More menu 4 -> 5 rows with Capture frames; all three are the controls this app has | `preview_pick_ui.ts` |
 | Left rail buttons after the Orca parity set | unchanged | `app.ts` rail markup |
 | Plugins flyout tabs | 3 (Premium, Free, Installed) | `plugins_flyout.ts:293` |
 | Creator Studio sections | 3 (Integrations in 6 groups, Recent jobs, Track library) | `creator_studio.ts:83-90`, `288-319` |
 | Knowledge graph header controls | 4 + close (search, Auto, Personal views menu, Data menu) | `app.ts:632-644` |
+| Agent browser row in the chat column (Rust app) | 0, and 1 row with 2 buttons (Close tab, Stop agent) while the agent's browser is open (justified: ADR-R016, the floating pill of the old app without covering a control) | `native/crates/lucid-ui/src/areas/chat/agent_browser.rs` |
 | Toast durations in use | 16 distinct values (1800 to 10000 ms) + never-dismiss | `app.ts` `showToast` calls |
 
 Complexity budget for future PRs: these numbers only go down unless a PR justifies the increase
@@ -82,7 +83,7 @@ Every overlay a PR adds names its tier here. Settings currently has no tier: it 
 | Sheet | 110, 111, 115, 120, 121 | `.fb-scrim`/`.fb` (4935-4939), `.plg-layer` (1975), `.dod-scrim`/`.fb.dod` (5657) |
 | Coach | 142 | `.coach-card` tour (3572) |
 | Update card | 190 | `.upd-card` (P-UPDATE.1, ADR-0741): under Modal and Ask Lucid. It is held (hidden) while a modal, the coach tour, the palette or a goal dialog is open, and moves clear of Ask Lucid in every dock mode, the composer row (input, Send, tools) and the rail; when no spot clears them (narrow window with Ask Lucid open) it is held too and the About rail button shows a dot (`#railAbout[data-upd-held]`) until there is room, so it never covers another control |
-| Modal | 200 | `.modal-ov` (4130), `.figma-scrim` (1853), `.mkt-scrim` (1937), `.goal-scrim` (2127); the agent card's Changes dialog (`.dnr-panel` on `.modal-ov`, ADR-0782/0783). The Changes dialog's Commit popover (`.gitai`) is a `.popover` lifted to 201 by the popover-from-modal lift (`popoverLayer`, `popover_place.ts`: one above the anchor's highest positioned ancestor, capped under `#tip`) |
+| Modal | 200 | `.modal-ov` (4130), `.figma-scrim` (1853), `.mkt-scrim` (1937), `.goal-scrim` (2127); in the Rust app a dialog that opens over a floating Ask Lucid or the Editor lies over them, since their panels cover its buttons otherwise, opened over a dialog they are on top, and the close question is above every layer; the agent card's Changes dialog (`.dnr-panel` on `.modal-ov`, ADR-0782/0783). The Changes dialog's Commit popover (`.gitai`) is a `.popover` lifted to 201 by the popover-from-modal lift (`popoverLayer`, `popover_place.ts`: one above the anchor's highest positioned ancestor, capped under `#tip`) |
 | Ask Lucid | 250 | `.ald`, `.ald-pill` (7999, 8050); popovers opened from inside it lift to 251 (`popoverLayer`, ADR-0632); when docked, `.viz-view`, `.orbit-view`, `#settings` and the Modal tier end at its edge (P-ASKLUCID.EDGE2) |
 | Global search | 255, 256 | `#scrim`, `.palette` (P-SEARCH.1, ADR-0746): the box the user just opened is on top, above a docked or floating Ask Lucid and its popovers; `/` stays closed while a modal or Ask Lucid holds focus |
 | Cinematic | 300 | `.boot-cine` (3539), `.about-ov` (4177) |

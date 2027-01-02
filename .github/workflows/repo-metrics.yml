@@ -36,7 +36,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2" # desktop/build/fetch-runtimes.ts BUN_VERSION
+          bun-version: "1.4.2" # native/packaging/scripts/fetch-runtimes.ts BUN_VERSION
 
       # The collector has no dependencies (node builtins + fetch), so there is no install step.
 

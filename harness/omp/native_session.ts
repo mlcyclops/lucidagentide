@@ -30,7 +30,7 @@ interface Pi {
 }
 
 // Written out, so that omp finds each file when it reads this one.
-const PARTS: Record<string, Load> = {
+export const PARTS: Record<string, Load> = {
   security_extension: () => import("./security_extension.ts"),
   mcp_result_gate: () => import("./mcp_result_gate.ts"),
   checkin_extension: () => import("./checkin_extension.ts"),
@@ -58,6 +58,7 @@ const PARTS: Record<string, Load> = {
   judgment_extension: () => import("./judgment_extension.ts"),
   stream_beat_extension: () => import("./stream_beat_extension.ts"),
   usage_capture_extension: () => import("./usage_capture_extension.ts"),
+  open_work_extension: () => import("./open_work_extension.ts"),
 };
 
 const FLAG = "lucid-parts";

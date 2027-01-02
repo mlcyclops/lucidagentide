@@ -23,6 +23,7 @@ use lucid_ui_kit::parts::thread::{Speaker, THREAD_GAP, THREAD_PAD, THREAD_WIDTH,
 use lucid_ui_kit::type_scale::CAPTION;
 use lucid_ui_kit::widgets::tooltip;
 
+use super::copy_menu;
 use super::cull::Cull;
 use super::events::ChatEvent;
 use super::images::ChatImage;
@@ -225,7 +226,7 @@ impl AssistantTurn {
     fn doc(&mut self) -> &Doc {
         if self.doc.as_ref().is_none_or(|(g, _)| *g != self.generation) {
             self.parses += 1;
-            self.doc = Some((self.generation, markdown::parse_chat(&self.text)));
+            self.doc = Some((self.generation, markdown::parse(&self.text)));
         }
         &self.doc.get_or_insert_with(|| (0, Doc::default())).1
     }
@@ -319,6 +320,15 @@ pub struct SentImage {
     texture: Option<Option<TextureHandle>>,
 }
 
+impl SentImage {
+    pub(super) fn new(data_url: String) -> Self {
+        Self {
+            data_url,
+            texture: None,
+        }
+    }
+}
+
 impl std::fmt::Debug for SentImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // The data URL is the whole picture: its size is enough.
@@ -338,6 +348,8 @@ pub struct Transcript {
     head_note: Option<String>,
     /// What the user's messages are signed with.
     asker: String,
+    /// Something waits under the thread that is not one of its entries.
+    pub(super) holds: bool,
     /// Tells this conversation from every other one drawn in the run. What the user folded is kept
     /// under it, so the next conversation starts with its own folds.
     serial: u64,
@@ -351,6 +363,7 @@ impl Default for Transcript {
             live: None,
             head_note: None,
             asker: "You".to_owned(),
+            holds: false,
             serial: SERIAL.fetch_add(1, Ordering::Relaxed),
             cull: Cull::default(),
         }
@@ -393,7 +406,7 @@ impl Transcript {
     pub fn push_user(&mut self, text: impl Into<String>) {
         self.settle();
         let text = text.into();
-        let doc = markdown::parse_chat(&text);
+        let doc = markdown::parse(&text);
         self.entries.push(Entry::User {
             text,
             doc,
@@ -438,10 +451,7 @@ impl Transcript {
             _ => None,
         });
         if let Some(images) = user {
-            images.extend(data_urls.into_iter().map(|data_url| SentImage {
-                data_url,
-                texture: None,
-            }));
+            images.extend(data_urls.into_iter().map(SentImage::new));
         }
     }
 
@@ -450,7 +460,7 @@ impl Transcript {
         self.entries.push(if role == "user" {
             Entry::User {
                 text: text.to_owned(),
-                doc: markdown::parse_chat(text),
+                doc: markdown::parse(text),
                 images: Vec::new(),
             }
         } else {
@@ -470,6 +480,11 @@ impl Transcript {
     /// Signs the user's messages with `name` ("You" until the profile has one).
     pub fn set_asker(&mut self, name: &str) {
         name.clone_into(&mut self.asker);
+    }
+
+    /// The name that signs the user's messages.
+    pub(super) fn asker(&self) -> &str {
+        &self.asker
     }
 
     /// Says `note` above the first entry.
@@ -766,7 +781,8 @@ impl Transcript {
         now: f64,
         hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
     ) -> Option<Download> {
-        if self.entries.is_empty() {
+        // A first prompt held offline stands where the greeting would, laid out as a thread.
+        if self.entries.is_empty() && !self.holds {
             super::hero::ui(ui, EMPTY_TITLE, EMPTY_DETAIL);
             return None;
         }
@@ -777,6 +793,9 @@ impl Transcript {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 lucid_ui_kit::clip::report_clip(ui);
+                let click = copy_menu::right_click(ui);
+                // The finished reply under the right click.
+                let mut answer = None;
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 // `.thread`: centered, `max-width: min(1320px, 96vw)`, 22px at its sides.
                 let all = ui.available_rect_before_wrap();
@@ -826,16 +845,28 @@ impl Transcript {
                         if i < last && self.cull.skip(ui, (i, at.id(i)), || words(e)) {
                             continue;
                         }
+                        let top = ui.cursor().top();
                         let drawn = self.cull.draw(ui, (i, at.id(i)), |ui| {
                             entry_ui(ui, at, e, after, now, hook)
                         });
                         if drawn.is_some() {
                             out = drawn;
                         }
+                        if let Entry::Assistant(t) = e
+                            && !t.live
+                            && click.is_some_and(|p| (top..ui.cursor().top()).contains(&p.y))
+                        {
+                            answer = Some(i);
+                        }
                     }
                     hook(ui, Slot::Tail);
                     ui.add_space(8.0);
                 });
+                let answer = answer.and_then(|i| match self.entries.get(i) {
+                    Some(Entry::Assistant(t)) => Some(t.text.trim()),
+                    _ => None,
+                });
+                copy_menu::show(ui, click, answer);
                 scroll_keys(ui);
             });
         out
@@ -861,26 +892,16 @@ fn is_coarse(name: &str) -> bool {
     COARSE_KINDS.iter().any(|k| name.eq_ignore_ascii_case(k))
 }
 
-/// Goal reports keep their web-only route through the checked `OpenUrl` collector.
+/// Draws a parsed reply. A clicked link leaves as egui `OpenUrl`, which `ChatArea::ui` takes
+/// back and routes through `AreaCtx::open_external`.
 pub(super) fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) {
-    if let Some(url) = draw_prose(ui, doc, ends) {
+    let pressed = prose::prose(ui, doc, ends);
+    if let Some(url) = pressed.link {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
-}
-
-/// Only clicks in a message can propose a document. A platform `OpenUrl` command cannot.
-pub(super) fn chat_prose(ui: &mut Ui, doc: &Doc, ends: Ends) {
-    if let Some(url) = draw_prose(ui, doc, ends) {
-        super::parts::document::clicked(ui.ctx(), url);
-    }
-}
-
-fn draw_prose(ui: &mut Ui, doc: &Doc, ends: Ends) -> Option<String> {
-    let pressed = prose::prose(ui, doc, ends);
     if let Some(code) = pressed.code {
         ui.ctx().data_mut(|d| d.insert_temp(view_code_id(), code));
     }
-    pressed.link
 }
 
 /// Where [`prose`] leaves a pressed "View in IDE"; `ChatArea::ui` takes it back and raises it.
@@ -958,15 +979,25 @@ fn entry_ui(
         Entry::User { text, doc, images } => {
             let row = ui.scope(|ui| {
                 message(ui, Speaker::User, at.asker, |ui| {
-                    chat_prose(ui, doc, Ends::Trim);
+                    prose(ui, doc, Ends::Trim);
                     sent_images_ui(ui, images);
                 });
             });
-            return actions_ui(ui, id, row.response.rect, 0.0, text);
+            // Wider than the text by the two buttons, so they stand beside a short message and not on it.
+            // No farther: the thread's right edge is where the staged prompts stand.
+            let mut row = row.response.rect;
+            row.max.x = (row.max.x + 68.0).min(ui.max_rect().right());
+            return actions_ui(ui, id, row, 0.0, text);
         }
         Entry::Assistant(t) => {
+            let heading = t.text.trim_start().starts_with('#');
             let row = ui.scope(|ui| {
                 message(ui, Speaker::Agent, "LucidAgent", |ui| {
+                    // In a narrow column the buttons at the top right would lie on a heading, so
+                    // they get a line of their own.
+                    if heading && ui.available_width() < NARROW_REPLY {
+                        ui.add_space(ACTIONS_LINE);
+                    }
                     turn_ui(ui, at, t, after, now, hook);
                 });
             });
@@ -1019,7 +1050,7 @@ fn turn_ui(
     if let Some(parts) = &t.parts {
         parts_ui(ui, id.with("parts"), parts);
     } else if !t.text.is_empty() {
-        chat_prose(ui, t.doc(), Ends::Trim);
+        prose(ui, t.doc(), Ends::Trim);
     }
     if let Some(goal) = &mut t.goal {
         goal.ui(ui, id.with("goal"));
@@ -1086,6 +1117,11 @@ fn scroll_keys(ui: &Ui) {
         ui.scroll_with_delta(vec2(0.0, y));
     }
 }
+
+/// Under this text width a reply that opens with a heading starts below its action buttons.
+const NARROW_REPLY: f32 = 560.0;
+/// The buttons' height.
+const ACTIONS_LINE: f32 = 27.0;
 
 /// `.msg-actions`: Copy markdown and Save as .md at the message's top right, seen while the pointer
 /// is over the message or one of them has the focus; `taken` of the right edge is another's.
@@ -1161,7 +1197,7 @@ fn actions_ui(ui: &mut Ui, id: Id, row: Rect, taken: f32, markdown: &str) -> Opt
 }
 
 /// `.msg-imgs`: the images that went with a prompt, at most 260 px on a side.
-fn sent_images_ui(ui: &mut Ui, images: &mut [SentImage]) {
+pub(super) fn sent_images_ui(ui: &mut Ui, images: &mut [SentImage]) {
     const SIDE: f32 = 260.0;
     if images.is_empty() {
         return;
@@ -1251,6 +1287,7 @@ mod tests {
             text: Some("Hello!".into()),
             model: None,
             usage_limit: false,
+            provider_status: None,
         });
         assert_eq!(turn(&t, 1).text(), "Hello!");
         assert!(!t.is_running());
@@ -1265,6 +1302,7 @@ mod tests {
             text: None,
             model: None,
             usage_limit: false,
+            provider_status: None,
         });
         t.refresh_layout();
         let (g, p) = (turn(&t, 1).generation(), turn(&t, 1).parses());

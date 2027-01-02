@@ -22,9 +22,13 @@ use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_base::port_guard::HealthVerdict;
 use serde::{Deserialize, Serialize};
 
+use crate::chat::routes::ChatGroup;
 use crate::health::{self, Asked, Identity};
 use crate::link::Place;
+use crate::log::log;
 use crate::owners::OwnerTable;
+use crate::plugins::Plugins;
+use crate::settings::SettingsGroup;
 use crate::voice::Voice;
 
 /// Why no engine may start now.
@@ -55,6 +59,11 @@ pub trait OldEngine: Send {
     /// An engine is about to start with the owners in `owners`. It starts when this has returned.
     fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
         let _ = owners;
+        std::future::ready(())
+    }
+
+    /// The engine is about to be ended for one with other owners. It still answers.
+    fn ending(&mut self) -> impl Future<Output = ()> + Send {
         std::future::ready(())
     }
 
@@ -89,6 +98,12 @@ pub struct DataFolder {
     whisper_port: Option<u16>,
     /// The group `voice` of this program, which is told before each start whose it is.
     voice: Option<Arc<Voice>>,
+    /// The group `settings` of this program, which has the file in order before an engine reads it.
+    settings: Option<Arc<SettingsGroup>>,
+    /// The group `chat` of this program, which gives its session to that engine and takes it from there.
+    chat: Option<Arc<ChatGroup>>,
+    /// The group `plugins` of this program, whose programs end before an engine runs them.
+    plugins: Option<Arc<Plugins>>,
     public_port: u16,
     nonce: String,
     /// Dropped last: whoever gets it next finds the others free.
@@ -122,6 +137,9 @@ impl DataFolder {
             whisper: None,
             whisper_port: None,
             voice: None,
+            settings: None,
+            chat: None,
+            plugins: None,
             public_port,
             nonce: nonce.to_owned(),
             lock: None,
@@ -133,6 +151,27 @@ impl DataFolder {
     #[must_use]
     pub fn with_voice(mut self, voice: Arc<Voice>) -> Self {
         self.voice = Some(voice);
+        self
+    }
+
+    /// Has `settings` open its file before each start of an engine that does not own it.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<SettingsGroup>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// Has `chat` go to or come from each engine with its session.
+    #[must_use]
+    pub fn with_chat(mut self, chat: Arc<ChatGroup>) -> Self {
+        self.chat = Some(chat);
+        self
+    }
+
+    /// Engines that own the group `plugins` start once `plugins` runs and writes nothing.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<Plugins>) -> Self {
+        self.plugins = Some(plugins);
         self
     }
 
@@ -259,10 +298,38 @@ impl OldEngine for DataFolder {
 
     fn starting(&mut self, owners: &OwnerTable) -> impl Future<Output = ()> + Send {
         let port = self.dictation_port();
-        let (voice, owners) = (self.voice.clone(), owners.clone());
+        let (voice, chat, owners) = (self.voice.clone(), self.chat.clone(), owners.clone());
+        let ours = self.settings.clone().filter(|_| owners.is_ours("settings"));
+        let plugins = self.plugins.clone().filter(|_| !owners.is_ours("plugins"));
         async move {
+            if let Some(plugins) = plugins {
+                plugins.hand_back().await;
+            }
+            if let Some(settings) = ours {
+                let opened = tokio::task::spawn_blocking(move || settings.open());
+                // The next request tries again.
+                if let Err(e) = opened.await {
+                    log(format_args!("settings: not opened: {e}"));
+                }
+            }
+            if let Some(chat) = chat {
+                let of = owners.clone();
+                let changed = tokio::task::spawn_blocking(move || chat.engine_starts(&of));
+                if let Err(e) = changed.await {
+                    log(format_args!("chat: its owner changed without it: {e}"));
+                }
+            }
             if let Some(voice) = voice {
                 voice.engine_starts(&owners, port).await;
+            }
+        }
+    }
+
+    fn ending(&mut self) -> impl Future<Output = ()> + Send {
+        let chat = self.chat.clone();
+        async move {
+            if let Some(chat) = chat {
+                chat.engine_ends().await;
             }
         }
     }

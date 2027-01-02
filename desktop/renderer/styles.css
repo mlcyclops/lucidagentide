@@ -1312,6 +1312,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .sess .m b{color:var(--cyan);font-weight:600}
 /* P-SWITCH.2 (ADR-0404): where the session is live, in the orbit's state colors. One text child, one line. */
 .sess .sess-live{font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--txt-3)}
+.sess .sess-bad{color:var(--amber);white-space:normal}
 .sess .sess-live-work{color:var(--cyan)}
 .sess .sess-live-ask{color:var(--red)}
 .sess .sess-live-ready{color:var(--amber)}
@@ -1371,6 +1372,8 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .sess-del.sess-arch{right:33px}
 .sess-del.sess-arch:hover{background:color-mix(in srgb,var(--accent-2) 16%,transparent);color:var(--accent-2)}
 .sess:hover .t,.sess:focus-within .t{padding-right:52px}
+/* A row without buttons keeps the whole line for its title. */
+.sess[data-bad="unreadable"]:hover .t,.sess[data-bad="unreadable"]:focus-within .t{padding-right:0}
 .sess .sess-archived{color:var(--txt-4)}
 .sess .sess-imported{color:var(--amber-txt)} /* P-SESSXFER.1 (ADR-0682) */
 .sess-group-clear.sess-arch-rule{opacity:.6}

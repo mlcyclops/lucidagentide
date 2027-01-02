@@ -15,7 +15,9 @@ use egui::{
 };
 
 use super::controls::{CONTROL_H, icon_button};
-use super::toast_stack::{CLOSE_MS, Life, Phase, collapsed_slots, expanded_slots, overflow};
+use super::toast_stack::{
+    CLOSE_MS, Life, MAX_PEEK, PEEK, Phase, collapsed_slots, expanded_slots, overflow,
+};
 use crate::look::enabled;
 use crate::parts::toast as kit;
 use crate::theme::Palette;
@@ -24,6 +26,8 @@ use crate::theme::Palette;
 const WIDTH: f32 = 360.0;
 /// Distance from the window's top and right edges.
 const EDGE: f32 = 12.0;
+/// The height a toast takes before it was drawn once.
+const UNMEASURED: f32 = 70.0;
 
 /// A toast's tone: its accent color and its role (warn and danger are alerts).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,6 +184,84 @@ struct Toast {
     rect: Rect,
 }
 
+/// The rows no toast may lie over: (pass, the rows of that pass, the rows of the pass before).
+type Keep = (u64, Vec<Rect>, Vec<Rect>);
+
+/// Room between a kept row and the toasts moved below it.
+/// How soon held toasts are looked at again.
+const HOLD_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+const KEPT_GAP: f32 = 8.0;
+
+fn keep_id() -> Id {
+    Id::unique("lucid-toast-keep-clear")
+}
+
+/// A dialog's or panel's header row, or a control row that must stay in reach: toasts move below it.
+/// Call it every frame the row shows.
+pub fn keep_clear(ctx: &Context, rect: Rect) {
+    if !rect.is_positive() {
+        return;
+    }
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let kept = d.get_temp_mut_or_default::<Keep>(keep_id());
+        if kept.0 != pass {
+            let last = std::mem::take(&mut kept.1);
+            kept.2 = if kept.0 + 1 == pass { last } else { Vec::new() };
+            kept.0 = pass;
+        }
+        kept.1.push(rect);
+    });
+}
+
+fn hold_id() -> Id {
+    Id::unique("lucid-toasts-held")
+}
+
+/// Toasts wait, unshown and unaged, while this is called every frame: for what must be read before
+/// anything else, such as the first-run dialogs.
+pub fn hold(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(hold_id(), pass));
+}
+
+/// Whether [`hold`] was called in this pass or the one before (its dialog may be drawn after the
+/// toasts).
+fn held_off(ctx: &Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(hold_id()))
+        .is_some_and(|at| at + 1 >= pass)
+}
+
+/// The rows kept clear in this pass or the one before (some are drawn after the toasts).
+fn kept(ctx: &Context) -> Vec<Rect> {
+    let pass = ctx.cumulative_pass_nr();
+    let mut rows = ctx
+        .data(|d| d.get_temp::<Keep>(keep_id()))
+        .map(|(at, mut now, last)| {
+            if at == pass {
+                now.extend(last);
+            } else if at + 1 != pass {
+                now.clear();
+            }
+            now
+        })
+        .unwrap_or_default();
+    rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    rows
+}
+
+/// The first place at or below `toasts` that lies on none of `rows` (sorted by top), and never past
+/// `floor`, the lowest top that keeps the toasts in the window.
+fn below(mut toasts: Rect, rows: &[Rect], floor: f32) -> f32 {
+    for row in rows {
+        if row.intersects(toasts) {
+            toasts = toasts.translate(vec2(0.0, row.bottom() + KEPT_GAP - toasts.top()));
+        }
+    }
+    toasts.top().min(floor)
+}
+
 /// The app's toast stack; push toasts any time and call [`ToastStack::show`] every frame.
 #[derive(Debug, Default)]
 pub struct ToastStack {
@@ -189,9 +271,18 @@ pub struct ToastStack {
     last_time: Option<f64>,
     /// The pointer was on it in the last frame.
     held: bool,
+    /// Room at the right edge the toasts keep clear of.
+    right_inset: f32,
+    /// Where the newest toast's top edge was drawn.
+    top: f32,
 }
 
 impl ToastStack {
+    /// Keeps the toasts left of a panel `width` wide at the right edge of the window; 0 for none.
+    pub fn set_right_inset(&mut self, width: f32) {
+        self.right_inset = width;
+    }
+
     /// Show a toast; returns its id for [`ToastStack::dismiss`]. Past the cap the oldest goes.
     pub fn push(&mut self, opts: ToastOpts) -> u64 {
         if let Some(key) = opts.key {
@@ -258,42 +349,24 @@ impl ToastStack {
         let now = ctx.input(|i| i.time) * 1000.0;
         let dt = self.last_time.map_or(0.0, |t| now - t);
         self.last_time = Some(now);
+        if held_off(ctx) {
+            if !self.toasts.is_empty() {
+                ctx.request_repaint_after(HOLD_LOOK);
+            }
+            return;
+        }
         // An idle window is not drawn: the time before a toast came is not part of its life.
         let first_dt = dt.min(ctx.input(|i| f64::from(i.predicted_dt)) * 1000.0);
-        let pointer = ctx.pointer_hover_pos();
-        let over = |r: Rect| pointer.is_some_and(|p| r.contains(p));
-        // The stack is held open while the pointer is on any toast.
-        let held = self
-            .toasts
-            .iter()
-            .any(|t| t.life.phase != Phase::Closing && over(t.rect));
-        // While it is held nothing moves and nothing is drawn; that time is not part of a life either.
-        let was_held = std::mem::replace(&mut self.held, held);
-        let dt = if was_held { first_dt } else { dt };
-        for t in &mut self.toasts {
-            if over(t.rect) {
-                t.life = t.life.touch();
-            }
-            let dt = if t.seen { dt } else { first_dt };
-            t.seen = true;
-            t.life = t.life.advance(dt, held);
-            if t.life.phase == Phase::Closing {
-                t.closing_left -= dt;
-            }
-        }
-        self.toasts
-            .retain(|t| t.life.phase != Phase::Gone && t.closing_left > 0.0);
+        let still_held = self.age(ctx, dt, first_dt);
 
         let screen = ctx.content_rect();
         let on = enabled(ctx);
-        let origin = if on {
-            pos2(
-                screen.right() - kit::WIDTH - kit::RIGHT,
-                screen.top() + kit::TOP,
-            )
+        let take = if on {
+            kit::WIDTH + kit::RIGHT
         } else {
-            pos2(screen.right() - WIDTH - EDGE, screen.top() + kit::TOP)
+            WIDTH + EDGE
         };
+        let left = (screen.right() - self.right_inset - take).max(screen.left() + EDGE);
         let open: Vec<usize> = (0..self.toasts.len())
             .rev()
             .filter(|&i| self.toasts[i].life.phase != Phase::Closing)
@@ -302,7 +375,9 @@ impl ToastStack {
             .iter()
             .map(|&i| self.toasts[i].rect.height().max(0.0))
             .collect();
-        let slots = if held {
+        let y = self.place(ctx, left, take - EDGE, &heights);
+        let origin = pos2(left, y);
+        let slots = if self.held {
             expanded_slots(&heights, screen.bottom() - origin.y - EDGE)
         } else {
             collapsed_slots(&heights)
@@ -356,9 +431,55 @@ impl ToastStack {
         for id in dismissed {
             self.dismiss(id);
         }
-        if self.moves(held && was_held) {
+        if self.moves(still_held) {
             ctx.request_repaint();
         }
+    }
+
+    /// Moves every toast's life on by `dt` ms, a new one's by `first_dt`, and drops those that are over.
+    /// Returns whether the pointer has held the stack since the last frame.
+    fn age(&mut self, ctx: &Context, dt: f64, first_dt: f64) -> bool {
+        let pointer = ctx.pointer_hover_pos();
+        let over = |r: Rect| pointer.is_some_and(|p| r.contains(p));
+        // The stack is held open while the pointer is on any toast.
+        let held = self
+            .toasts
+            .iter()
+            .any(|t| t.life.phase != Phase::Closing && over(t.rect));
+        // While it is held nothing moves and nothing is drawn; that time is not part of a life either.
+        let was_held = std::mem::replace(&mut self.held, held);
+        let dt = if was_held { first_dt } else { dt };
+        for t in &mut self.toasts {
+            if over(t.rect) {
+                t.life = t.life.touch();
+            }
+            let dt = if t.seen { dt } else { first_dt };
+            t.seen = true;
+            t.life = t.life.advance(dt, held);
+            if t.life.phase == Phase::Closing {
+                t.closing_left -= dt;
+            }
+        }
+        self.toasts
+            .retain(|t| t.life.phase != Phase::Gone && t.closing_left > 0.0);
+        held && was_held
+    }
+
+    /// The top of a stack `width` wide at `left`: below the window's top and any kept row. Not moved
+    /// while the pointer is on it: the stack would slide from under it.
+    fn place(&mut self, ctx: &Context, left: f32, width: f32, heights: &[f32]) -> f32 {
+        let screen = ctx.content_rect();
+        // The room the collapsed stack takes; a toast not yet measured counts as a short one.
+        let tall = heights.first().map_or(0.0, |h| h.max(UNMEASURED))
+            + PEEK * as_f32_len(heights.len().saturating_sub(1).min(MAX_PEEK));
+        let top = screen.top() + kit::TOP;
+        self.top = if self.held {
+            self.top.max(top)
+        } else {
+            let room = Rect::from_min_size(pos2(left, top), vec2(width, tall));
+            below(room, &kept(ctx), (screen.bottom() - EDGE - tall).max(top))
+        };
+        self.top
     }
 
     /// Whether the next frame looks different; `still` when the stack is held open.
@@ -380,6 +501,11 @@ impl ToastStack {
 )]
 fn as_f32(x: f64) -> f32 {
     x as f32
+}
+
+/// A count of peeking toasts, at most [`MAX_PEEK`].
+fn as_f32_len(n: usize) -> f32 {
+    u8::try_from(n).map_or(0.0, f32::from)
 }
 
 /// The layer id of toast `id` (its Area and its tucked card share it).

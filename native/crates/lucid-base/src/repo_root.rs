@@ -87,6 +87,14 @@ fn source_dir(exec_path: &str) -> String {
     host::dirname(exec_path)
 }
 
+static FIRST: OnceLock<String> = OnceLock::new();
+
+/// Names a folder that is looked at before the others, for a program that lies apart from the repo it works for. Counts
+/// before the first use of this module, once.
+pub fn look_first_in(folder: &str) {
+    let _ = FIRST.set(folder.to_owned());
+}
+
 /// The resolved repo, memoized. Only an absolute keystone path counts, so an unknown executable path
 /// never turns into a lookup relative to the working directory.
 pub fn resolved_repo() -> &'static RepoResolution {
@@ -101,10 +109,21 @@ pub fn resolved_repo() -> &'static RepoResolution {
             join: host::join,
             dirname: host::dirname,
         };
-        resolve_repo(&input, |p| {
+        let there = |p: &str| {
             let p = std::path::Path::new(p);
-            Ok(p.is_absolute() && p.try_exists()?)
-        })
+            Ok::<_, io::Error>(p.is_absolute() && p.try_exists()?)
+        };
+        if let Some(root) = FIRST.get() {
+            let parts: Vec<&str> = std::iter::once(root.as_str()).chain(KEYSTONE).collect();
+            if there(&host::join(&parts)).unwrap_or(false) {
+                return RepoResolution {
+                    root: root.clone(),
+                    proven: true,
+                    rejected: Vec::new(),
+                };
+            }
+        }
+        resolve_repo(&input, there)
     })
 }
 

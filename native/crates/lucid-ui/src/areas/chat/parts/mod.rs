@@ -49,12 +49,11 @@ use super::events::ChatEvent;
 use super::transcript::AssistantTurn;
 use crate::areas::{AreaCtx, ShellEvent};
 
-pub(in crate::areas) mod document;
 pub(crate) mod guest;
 mod old_window;
 mod open_in_editor;
 mod palette;
-mod preview;
+pub(crate) mod preview;
 pub(crate) mod retry_released;
 pub(crate) mod send_to_chat;
 mod slash_commands;
@@ -63,11 +62,11 @@ mod view_code;
 /// A fresh instance of every part. Hooks run in this order.
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
-        Box::new(document::Part::default()),
         Box::new(super::goal::Part::default()),
         Box::new(guest::Part::default()),
+        Box::new(super::links::Part::default()),
         Box::new(old_window::Part),
-        Box::new(preview::Part),
+        Box::new(preview::Part::default()),
         Box::new(palette::Part::default()),
         Box::new(retry_released::Part::default()),
         Box::new(open_in_editor::Part::default()),
@@ -108,6 +107,9 @@ pub(super) trait ChatPart: fmt::Debug {
 
     /// Once a frame, whether or not the conversation is drawn.
     fn background(&mut self, _chat: &mut ChatArea, _ctx: &AreaCtx<'_>) {}
+
+    /// A link of the thread was pressed. Nothing has been opened.
+    fn on_link(&mut self, _url: &str, _ui: &Ui, _ctx: &AreaCtx<'_>) {}
 
     /// Under the thread, after it drew.
     fn thread_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}

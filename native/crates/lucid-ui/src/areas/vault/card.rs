@@ -425,7 +425,7 @@ impl VaultArea {
                         .timeout(5200.0),
                     );
                 }
-                FileDialogResult::Cancelled => actx.toast(
+                FileDialogResult::Cancelled | FileDialogResult::PickedMany(_) => actx.toast(
                     ToastOpts::new("Backup not saved", "The save dialog was canceled.")
                         .tone(ToastTone::Info)
                         .timeout(3200.0),
@@ -441,7 +441,7 @@ impl VaultArea {
             self.rs_pick = None;
             match r {
                 FileDialogResult::Picked(p) => self.rs_path = Some(p),
-                FileDialogResult::Cancelled => {}
+                FileDialogResult::Cancelled | FileDialogResult::PickedMany(_) => {}
                 FileDialogResult::Failed(e) => {
                     actx.toast(danger("No file chosen", e, 5200.0));
                 }

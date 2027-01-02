@@ -26,6 +26,10 @@ pub enum ChatEvent {
         /// The account's limit is used up.
         usage_limit: bool,
     },
+    /// An event the app made, as the stream carries it.
+    App(Value),
+    /// Where the turn stands (`ProgressView`).
+    Progress(Value),
     /// LUCID looked after a turn that stopped moving, or whose omp is gone.
     Health {
         /// `probe` or `recover`.
@@ -42,7 +46,7 @@ impl TurnEventData for ChatEvent {
     fn event_type(&self) -> &str {
         match self {
             Self::Turn(TurnEvent::Question(_)) => "permission",
-            Self::Turn(_) => "",
+            Self::Turn(_) | Self::App(_) | Self::Progress(_) => "",
             Self::Nothing { .. } => "no-response",
             Self::Health { .. } => "health",
         }
@@ -60,6 +64,8 @@ impl TurnEventData for ChatEvent {
 pub fn to_json(event: &Seen<ChatEvent>) -> Value {
     match event {
         Seen::Live(ChatEvent::Turn(event)) => event.to_json(),
+        Seen::Live(ChatEvent::App(event)) => event.clone(),
+        Seen::Live(ChatEvent::Progress(view)) => json!({ "type": "progress", "progress": view }),
         Seen::Live(ChatEvent::Nothing {
             model,
             stop_reason,
@@ -106,6 +112,9 @@ pub fn to_json(event: &Seen<ChatEvent>) -> Value {
             if end.usage_limit == Some(true) {
                 out["usageLimit"] = json!(true);
             }
+            if let Some(status) = end.provider_status {
+                out["providerStatus"] = json!(status);
+            }
             out
         }
     }
@@ -122,7 +131,12 @@ pub(super) fn step(event: &TurnEvent) -> Option<StepEventLike> {
             text: Some(text.clone()),
             ..kind("thinking")
         }),
-        TurnEvent::Tool { name, detail, .. } => Some(StepEventLike {
+        TurnEvent::Tool {
+            name,
+            detail,
+            tasks,
+            ..
+        } if tasks.is_empty() => Some(StepEventLike {
             name: Some(name.clone()),
             detail: Some(detail.clone()),
             ..kind("tool")

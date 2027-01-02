@@ -381,11 +381,13 @@ fn finish_carries_how_the_turn_ended_to_live_and_late_viewers() {
     let end = TurnEnd {
         model: Some("m".into()),
         usage_limit: Some(true),
+        provider_status: None,
     };
     t.finish(Some(end.clone()));
     t.finish(Some(TurnEnd {
         model: Some("other".into()),
         usage_limit: None,
+        provider_status: None,
     }));
     assert_eq!(
         live.lock().expect("log")[1],
