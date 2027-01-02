@@ -39,7 +39,12 @@ const LONG: &str = "a-very-long-recording-name-of-the-city-walk-from-the-harbour
 
 const ANSWER: &str = "[notes](docs/notes.md)\n\n[source](src/app.ts)\n\n[film](cut.mp4)\n\n\
     [sound](theme.mp3)\n\n[export](file:///exports/city.mp4)\n\n[gone](gone.md)\n\n\
-    [share](//host/share/x.md)\n\n[script](javascript:alert(1))\n\n[top](#top)\n\n[broken](broken.md)";
+    [share](//host/share/x.md)\n\n[script](javascript:alert(1))\n\n[top](#top)\n\n[broken](broken.md)\n\n\
+    [paper](file:///papers/city%20plan.pdf)\n\n[office](plan.docx)";
+
+const ASK_DOCUMENT: &str = "Open a document outside this workspace?";
+/// The paper outside the workspace, as the engine names it.
+const PAPER: &str = "/papers/a/folder/whose/name/is/long/enough/that/the/path/takes/two/lines/in/the/dialog/city plan.pdf";
 
 /// The engine: the answer with its links, and for each file link what `file` says.
 #[derive(Clone)]
@@ -70,9 +75,15 @@ impl Fake {
         }
     }
 
-    fn file(&self, href: &str) -> Value {
+    /// The engine's answer to a link, and to the document at `confirmed` the user allowed.
+    fn file(&self, href: &str, confirmed: Option<&str>) -> Value {
         let at = |name: &str| format!("{}/{name}", self.folder);
+        let document = |path: &str, outside: bool| json!({ "path": path, "document": true, "outside": outside, "confirmed": confirmed == Some(path) });
         match href {
+            "file%3A///papers/city%20plan.pdf" => document(PAPER, true),
+            // Another file by now than the one the user read the path of.
+            "plan.docx" if confirmed.is_some() => document(&at("other.docx"), false),
+            "plan.docx" => document(&at("plan.docx"), false),
             "docs/notes.md" => json!({ "path": at("docs/notes.md"), "preview": true }),
             "src/app.ts" => json!({ "path": at("src/app.ts"), "preview": false }),
             "cut.mp4" => json!({ "path": at("cut.mp4"), "media": "video/mp4", "outside": false }),
@@ -141,9 +152,8 @@ impl Engine for Fake {
                 if href == "broken.md" {
                     return reply(Err(EngineError::Failed("timed out".to_owned())));
                 }
-                reply(Ok(
-                    json!({ "ok": true, "data": self.file(href) }).to_string()
-                ));
+                let data = self.file(href, asked["confirmedPath"].as_str());
+                reply(Ok(json!({ "ok": true, "data": data }).to_string()));
             }
             "/api/editor/file" => reply(Ok(json!({ "ok": true, "data": {
                 "ok": true,
@@ -500,6 +510,86 @@ fn escape_in_the_page_closes_the_player_and_returns_the_keyboard() {
 }
 
 #[test]
+fn a_document_for_another_app_opens_only_after_the_answer_and_asks_each_time() {
+    let engine = Fake::new("/work");
+    let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
+    let sent = || engine.bodies("/api/chat/file-link");
+    for no in ["Cancel", "Escape"] {
+        w.press("paper");
+        assert!(w.dialog(ASK_DOCUMENT));
+        assert!(w.says(PAPER), "the whole path is there to read");
+        match no {
+            "Escape" => w.h.key_press(Key::Escape),
+            button => w.h.get_by_label(button).click(),
+        }
+        w.settle();
+        assert!(!w.dialog(ASK_DOCUMENT), "{no}");
+    }
+    let plain = r#"{"href":"file%3A///papers/city%20plan.pdf"}"#;
+    assert_eq!(sent(), [plain, plain], "a no asks nothing more");
+
+    w.press("paper");
+    w.press("Open once");
+    assert!(!w.dialog(ASK_DOCUMENT));
+    let asked: Value = serde_json::from_str(&sent()[3]).expect("JSON");
+    assert_eq!(asked["confirmedPath"], PAPER, "the engine looks once more");
+    w.until("opened", |w| !w.system.lock().expect("log").is_empty());
+    assert_eq!(*w.system.lock().expect("log"), [PAPER]);
+    assert!(!w.says("Couldn't open the file"));
+
+    w.press("paper");
+    assert!(w.dialog(ASK_DOCUMENT), "a yes counts once");
+}
+
+#[test]
+fn the_keyboard_answers_a_question_about_a_document_and_returns_to_the_link() {
+    let engine = Fake::new("/work");
+    let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
+    w.h.get_by_label("paper").focus();
+    w.settle();
+    w.h.key_press(Key::Enter);
+    w.settle();
+    assert!(w.dialog(ASK_DOCUMENT));
+    w.h.key_press(Key::Tab);
+    w.settle();
+    assert!(w.h.get_by_label("Cancel").accesskit_node().is_focused());
+    w.h.key_press(Key::Escape);
+    w.settle();
+    assert!(!w.dialog(ASK_DOCUMENT));
+    assert!(w.h.get_by_label("paper").accesskit_node().is_focused());
+}
+
+#[test]
+fn a_document_that_changed_before_the_answer_does_not_open() {
+    let engine = Fake::new("/work");
+    let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
+    w.press("office");
+    assert!(w.dialog("Open in the default app?"));
+    assert!(w.says("/work/plan.docx"));
+    w.press("Open once");
+    assert!(w.says("The file or chat has changed."));
+    assert!(w.system.lock().expect("log").is_empty());
+    assert!(!engine.opened(), "nor the editor");
+}
+
+#[test]
+fn a_question_about_a_document_takes_no_press_meant_for_the_thread() {
+    let engine = Fake::new("/work");
+    let (mut h, _views) = Direct::open(&engine);
+    h.get_by_label("paper").click();
+    h.run_steps(3);
+    h.get_by_label("Open once").click();
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("Open once").is_some(),
+        "too early to count"
+    );
+    Direct::raise(&mut h, &ShellEvent::SessionOpened { id: "s2".into() });
+    assert!(h.query_by_label("Open once").is_none(), "another session");
+    assert_eq!(engine.bodies("/api/chat/file-link").len(), 1);
+}
+
+#[test]
 fn an_outside_question_ends_with_the_next_file_link() {
     let engine = Fake::new("/work");
     let mut w = window(&engine, "lucid-dark", WIDE, Player::WebView);
@@ -565,7 +655,7 @@ fn a_late_answer_does_not_replace_the_newer_link() {
         replies.next().expect("first"),
         replies.next().expect("second"),
     );
-    let answer = |href| Ok(json!({ "ok": true, "data": engine.file(href) }).to_string());
+    let answer = |href| Ok(json!({ "ok": true, "data": engine.file(href, None) }).to_string());
     second(answer("cut.mp4"));
     first(answer("docs/notes.md"));
     w.settle();
@@ -700,6 +790,11 @@ fn link_states_fit_every_window() {
         w.shot(&format!("{tag}-2-ask"));
         w.press("Cancel");
         assert!(!w.says(ASK), "{tag}");
+        w.press("paper");
+        w.audit(&format!("{tag} document"));
+        w.shot(&format!("{tag}-7-document"));
+        w.press("Cancel");
+        assert!(!w.dialog(ASK_DOCUMENT), "{tag}");
         w.press("export");
         w.press("Play once");
         w.audit(&format!("{tag} video"));
@@ -802,7 +897,7 @@ fn another_session_or_folder_drops_the_lookup_the_question_and_the_player() {
         Direct::raise(&mut h, &event);
         let reply = held.lock().expect("held").pop().expect("asked");
         reply(Ok(
-            json!({ "ok": true, "data": engine.file("cut.mp4") }).to_string()
+            json!({ "ok": true, "data": engine.file("cut.mp4", None) }).to_string(),
         ));
         h.run_steps(8);
         assert_eq!(loads(&views), 0, "{event:?}: the answer plays nothing");

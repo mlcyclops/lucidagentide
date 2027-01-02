@@ -10,7 +10,7 @@ use std::process::Command;
 use hyper::StatusCode;
 use serde_json::{Value, json};
 
-use super::{media, resolve};
+use super::{Viewer, media, resolve};
 use crate::local::{Asked, Outcome};
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
@@ -21,6 +21,7 @@ const { join } = await import("node:path");
 const { resolveChatLink, chatMediaResponse } = await import(join(process.env.REPO, "desktop/chat_link.ts"));
 const i = JSON.parse(readFileSync(process.env.INPUT, "utf8"));
 const links = await Promise.all(i.links.map((href) => resolveChatLink(i.root, href)));
+const allowed = await Promise.all(i.allowed.map(([href, confirmedPath, blockSystemOpen]) => resolveChatLink(i.root, href, { confirmedPath, blockSystemOpen })));
 const media = [];
 for (const m of i.media) {
   const url = new URL("http://x/api/chat/media?" + new URLSearchParams(m.query));
@@ -28,7 +29,7 @@ for (const m of i.media) {
   const headers = Object.fromEntries([...res.headers].filter(([k]) => k === "content-range" || k === "content-security-policy" || k === "accept-ranges"));
   media.push({ status: res.status, headers, body: Buffer.from(await res.arrayBuffer()).toString("latin1") });
 }
-writeFileSync(process.env.OUTPUT, JSON.stringify({ links, media }));
+writeFileSync(process.env.OUTPUT, JSON.stringify({ links, allowed, media }));
 "#;
 
 struct Folder(PathBuf);
@@ -38,6 +39,12 @@ impl Drop for Folder {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+/// Nothing allowed yet, and nothing forbidden.
+const ASKED: Viewer<'_> = Viewer {
+    confirmed: None,
+    blocked: false,
+};
 
 /// The answer as the script gives it.
 fn answered(outcome: Outcome) -> Value {
@@ -74,7 +81,10 @@ fn links_and_media_match_typescript() {
     let scratch = std::env::temp_dir().join(format!("lucid-chat-link-{}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).expect("made");
-    let scratch = Folder(fs::canonicalize(&scratch).expect("there"));
+    let real = fs::canonicalize(&scratch).expect("there");
+    // As the engine writes a folder on Windows.
+    let real = real.to_str().expect("text").trim_start_matches(r"\\?\");
+    let scratch = Folder(PathBuf::from(real));
     let root = scratch.0.join("work space");
     let outside = scratch.0.join("outside");
     for dir in [root.join("sub"), outside.clone()] {
@@ -88,11 +98,15 @@ fn links_and_media_match_typescript() {
         "hash#name.txt",
         "data.bin",
         "ü.png",
+        "Report.DOCX",
+        "sub/all.zip",
     ] {
         fs::write(root.join(name), b"0123456789").expect("written");
     }
     fs::write(outside.join("far.mp4"), b"far-away").expect("written");
     fs::write(outside.join("far.txt"), b"far-away").expect("written");
+    fs::write(outside.join("far #2.PDF"), b"far-away").expect("written");
+    fs::create_dir_all(outside.join("folder.pdf")).expect("made");
     fs::write(root.join("empty.mp4"), b"").expect("written");
     fs::File::create(root.join("huge.md"))
         .and_then(|f| f.set_len(6 * 1024 * 1024))
@@ -103,6 +117,10 @@ fn links_and_media_match_typescript() {
         std::os::unix::fs::symlink(outside.join("far.mp4"), outside.join("again.mp4"))
             .expect("linked");
         std::os::unix::fs::symlink(root.join("a.txt"), root.join("sub/in.txt")).expect("linked");
+        std::os::unix::fs::symlink(outside.join("far.txt"), outside.join("again.txt"))
+            .expect("linked");
+        std::os::unix::fs::symlink(root.join("Report.DOCX"), root.join("linked.docx"))
+            .expect("linked");
     }
 
     let root_text = root.to_str().expect("text").to_owned();
@@ -142,6 +160,27 @@ fn links_and_media_match_typescript() {
         "Song.MP3",
         "file://host/a.mp4",
         "empty.mp4",
+        "Report.DOCX",
+        "./sub/../Report.DOCX",
+        "sub/all.zip",
+        "gone.xlsx",
+        "linked.docx",
+        "x.docm",
+        "a\u{7f}.pdf",
+        "../outside/far%20%232.PDF",
+        "//server/share/a.pdf",
+        "C:\\aux.pdf",
+        "C:/dir./a.pdf",
+        "C:/a.pdf:b",
+        "C:/COM1.pdf",
+        "C:/com¹.pdf",
+        "C:/com10.pdf",
+        "C:/a /b.pdf",
+        "C%3A%5Cexports%5Cguide%20book.docx",
+        "file:///C:/exports/guide.pdf",
+        "file:///a/%2e%2e/b.pdf",
+        "file:///a/../b.pdf",
+        "c:guide.pdf",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -153,11 +192,35 @@ fn links_and_media_match_typescript() {
             "again.mp4",
             "sub/clip.mp4",
             "no.mp4",
+            "no.pdf",
+            "again.txt",
+            "far%20%232.PDF",
+            "folder.pdf",
+            "x.exe",
+            "../far.txt",
         ] {
             links.push(format!("{base}/{name}"));
             links.push(format!("file://{base}/{name}").replace(' ', "%20"));
             links.push(format!("FILE%3A//{base}/{name}").replace(' ', "%20"));
         }
+    }
+
+    // What the user allowed: the path the engine named, another one, and any while it is forbidden.
+    let named: Vec<(String, String)> = links
+        .iter()
+        .filter_map(|href| {
+            let link = resolve(Some(&root_text), href, || ASKED).value();
+            let path = link["path"].as_str().filter(|_| link["document"] == true)?;
+            Some((href.clone(), path.to_owned()))
+        })
+        .collect();
+    assert!(named.len() > 10, "{named:?}");
+    let mut allowed = Vec::new();
+    for (href, path) in &named {
+        allowed.push((href.clone(), Some(path.clone()), false));
+        allowed.push((href.clone(), Some(format!("{path}x")), false));
+        allowed.push((href.clone(), Some(path.clone()), true));
+        allowed.push((href.clone(), None, true));
     }
 
     let ranges = [
@@ -185,7 +248,7 @@ fn links_and_media_match_typescript() {
         format!("{out_text}/again.mp4"),
         format!("{out_text}/no.mp4"),
     ] {
-        let path = resolve(Some(&root_text), &href).value()["path"]
+        let path = resolve(Some(&root_text), &href, || ASKED).value()["path"]
             .as_str()
             .unwrap_or("none")
             .to_owned();
@@ -202,6 +265,7 @@ fn links_and_media_match_typescript() {
     let input = json!({
         "root": root_text,
         "links": links,
+        "allowed": allowed,
         "media": asked.iter().map(|(query, range)| json!({ "query": query, "range": range })).collect::<Vec<_>>(),
     });
     let input_path = scratch.0.join("input.json");
@@ -224,11 +288,22 @@ fn links_and_media_match_typescript() {
 
     for (n, href) in links.iter().enumerate() {
         assert_eq!(
-            resolve(Some(&root_text), href).value(),
+            resolve(Some(&root_text), href, || ASKED).value(),
             expected["links"][n],
             "{href:?}"
         );
     }
+    let mut opened = 0;
+    for (n, (href, confirmed, blocked)) in allowed.iter().enumerate() {
+        let viewer = || Viewer {
+            confirmed: confirmed.as_deref(),
+            blocked: *blocked,
+        };
+        let got = resolve(Some(&root_text), href, viewer).value();
+        assert_eq!(got, expected["allowed"][n], "{href:?} {confirmed:?}");
+        opened += usize::from(got["confirmed"] == true);
+    }
+    assert!(opened > 5, "some are let through: {opened}");
     for (n, (query, range)) in asked.iter().enumerate() {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(query)

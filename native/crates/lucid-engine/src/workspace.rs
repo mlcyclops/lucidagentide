@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use lucid_policy::incident_store::engine_data_root;
 use lucid_settings::FileError;
+use lucid_settings::change::Object;
 use lucid_settings::sender::Reader;
 use lucid_settings::settings::Settings;
 use lucid_vault::env_name_policy::provider_config_envs;
@@ -114,6 +115,14 @@ impl Workspace {
             saved.extend(keys.keys().cloned());
         }
         Ok(saved)
+    }
+
+    /// The settings as they are in the file, without their secrets. Blocks.
+    ///
+    /// # Errors
+    /// When the settings cannot be read.
+    pub(crate) fn settings(&self) -> Result<Object, FileError> {
+        Ok(self.load()?.values)
     }
 
     /// The workspace the settings name, when it exists.

@@ -517,10 +517,12 @@ Side by side pictures and measured sizes: `docs/parity/visual/chat.md`.
 ## Links and the media player (P-CHATLINK.1, ADR-0869)
 
 `links.rs` is `openAppLink` and `openChatFile`: a link with no scheme goes to `POST /api/chat/file-link`
-and only the engine's answer opens something (Preview's user tab, the Editor, the player, or
-"Couldn't open the file" with the engine's reason). A link to the engine's own origin does nothing, as in
+and only the engine's answer opens something (Preview's user tab, the Editor, the player, a question before
+the system's own app opens a document, or "Couldn't open the file" with the engine's reason). A link to the engine's own origin does nothing, as in
 the old app; every other link with a scheme goes to `open_external`.
-`media_player.rs` is `playChatMedia`. Tests: `tests/chat_links.rs`.
+`media_player.rs` is `playChatMedia`, and the question is `documentPrompt` and `offerDocument` of
+`chat_document.ts`. The links in the cards of the Fleet agents go the same way, each in the folder of its own
+agent (`laneId`). Tests: `tests/chat_links.rs`, `tests/fleet_lane.rs`.
 
 Differences from the old app:
 
@@ -542,7 +544,10 @@ Differences from the old app:
   media itself the keyboard is in the media's frame, which says nothing to the app: Esc does not close
   then, Close does.
 - The web view shows no right-press menu of its own, in this and every other view.
-- Main only: no `laneId`, since lane turns are not in this area.
+- A document is always offered with "Open once". The old app's "Copy path" is for a browser that cannot open
+  files, and there is none here. The question takes no answer in its first half second, as the app's other
+  questions.
+- The question for an agent's document goes away when that agent does; the old app compares the message too.
 - A new session or workspace drops a pending link, question (its toast too) and player (app.ts drops them
   on a change of folder or prompt target).
 - No "Save or discard your editor changes first.": the Editor asks before it replaces unsaved text and
