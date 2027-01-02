@@ -570,7 +570,14 @@ pub(crate) fn bun_at(home: &Path, script: &str, input: &serde_json::Value) -> se
 fn bun_with(script: &str, input: &serde_json::Value, env: &[(&str, &str)]) -> serde_json::Value {
     use std::io::Write as _;
     limit_run();
-    let mut child = std::process::Command::new("bun")
+    let mut command = std::process::Command::new("bun");
+    // A terminal of LUCID hands on the folders of the LUCID that runs: a script would change the user's settings there.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("LUCID_") {
+            command.env_remove(name);
+        }
+    }
+    let mut child = command
         .args(["-e", script])
         .current_dir(repo())
         .envs(env.iter().copied())
