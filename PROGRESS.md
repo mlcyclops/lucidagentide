@@ -7349,3 +7349,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** The cost of each turn is measured instead of taken from omp's running total, in the latency log, the Engineering Report and the /goal budget cap, which used to stop loops too early; the cost ledger counts subagents and shows their part.
 - **stubbed:** nothing.
 - **next:** a record of each harness change with its predicted and its observed effect.
+
+## Release cut: v2.8.7 (stable)
+- **shipped:** The Agents panel and the agents' message board, a model per subagent from this machine's own records, and corrected cost figures and goal budgets (#1468, #1469, #1470).
+- **stubbed:** no managed key, lockdown check or audit event for the team board yet.
+- **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.

@@ -49,6 +49,29 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.8.7",
+    date: "2027-01-02",
+    title: "See every agent, and what it costs",
+    highlights: [
+      {
+        id: "agents-panel",
+        kind: "feature",
+        title: "All your agents in one panel",
+        body: "Show the agents on the right rail and press its expand button. Every agent is there with what it is doing and its subagents. Click one to read its task and follow its steps. Dock the panel, float it, or keep it open beside Ask Lucid.",
+        image: "assets/whatsnew/agents-panel.webp",
+        alt: "The Agents panel: an agent waiting on its subagents, and one subagent open with its model, its tools and its latest steps.",
+      },
+      {
+        id: "agent-board",
+        kind: "feature",
+        title: "Agents tell each other what they take on",
+        body: "The panel's Board is where agents say what they work on, so two of them do not edit the same file. Read along, and write to one agent or to all of them.",
+        image: "assets/whatsnew/agent-board.webp",
+        alt: "The Board in the Agents panel: two agents share out the work, and the user writes to one of them.",
+      },
+    ],
+  },
+  {
     version: "2.8.6",
     date: "2027-01-02",
     title: "One-line approvals and collapsed thinking",
