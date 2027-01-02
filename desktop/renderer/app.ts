@@ -179,6 +179,7 @@ import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sa
 import { hideRemoteView, initRemoteView, isRemoteViewOpen, REMOTE_SPOKES_PLUGIN, remoteViewHtml, showRemoteView, type RemoteViewTarget } from "./remote_spokes_view.ts"; // P-RS-VIEW.1 (ADR-0539)
 import { launchRemoteAdmin } from "./remote_admin_launch.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { mountAgentsRail, type AgentsRail } from "./agents_rail.ts"; // P-RAIL.AGENTS1: the rail's Agents view
+import { createAgentsPanel, type AgentsPanel } from "./agents_panel.ts"; // P-RAIL.AGENTS2 (ADR-0876)
 import { BUDDY_SETTINGS_KEY, mountAgentBuddies, readBuddySettings, saveBuddySettings, type AgentBuddies } from "./agent_buddy.ts"; // P-BUDDY.1 (ADR-0667): floating Agent buddies
 import type { BuddyIdea } from "../agent_buddy_service.ts";
 import { mountSpinupWalkers, type SpinupWalkers } from "./agent_spinup.ts"; // P-SPINUP.1 (ADR-0668): a walking mini Lucid while an agent starts
@@ -5766,6 +5767,34 @@ function syncImmersiveWithRole(role: UserRole | null): void {
   if (isAgent) void enterAgentFlow();
   else void exitAgentFlow();
 }
+/** Where a fly-out (Ask Lucid, the Agents panel) sits. */
+const DOCK_PLACE = {
+  topBar: ".titlebar",
+  zoomOf: "#app",
+  rightOf: "#inspector", // P-ASKLUCID.SPEED1b: fly out left of the right rail, over the page and its popups
+  above: ".composer-wrap", // #781: an unplaced float opens above the composer, clear of Send and the tools
+  clear: ".composer-wrap > *", // #781: it may grow to the composer's first visible part (queue, takeover, target, thumbs, row), never over one
+  // P-ASKLUCID.EDGE1: while Knowledge (or another right-edge surface) hides the rail, or the Fleet Orbit,
+  // Visualize or the Knowledge World covers it, he takes the edge and the view shrinks beside him.
+  // P-LOCAL.8: Settings too, so a docked Ask Lucid never sits on a card's controls (styles.css gives it the room).
+  // P-ASKLUCID.EDGE2: and the dialogs, for their buttons.
+  overlays: "#orbitView:not([hidden]), .viz-view:not([hidden]), #settings:not([hidden]), .modal-ov:not(.about-ov), .mkt-scrim, .goal-scrim, .figma-scrim",
+} as const;
+// P-RAIL.AGENTS2 (ADR-0876): the Agents panel, built on first use and kept for the life of the window.
+let agentsPanelHandle: AgentsPanel | null = null;
+function agentsPanel(): AgentsPanel {
+  agentsPanelHandle ??= createAgentsPanel({
+    ...DOCK_PLACE,
+    live: (open) => bridge.agentsLive(open),
+    board: () => bridge.agentBoard(),
+    say: (to, text) => bridge.agentBoardSay(to, text),
+    agentsToTeam: (on) => bridge.agentBoardToTeam(on),
+    spokes: () => bridge.remoteSpokes(),
+    perfTier: () => perfWatch.tier(),
+    opener: () => $("#railExpand"),
+  });
+  return agentsPanelHandle;
+}
 // P-ASKLUCID.1 (ADR-0581): the Ask Lucid fly-out, built on first use and kept for the life of the window.
 let askLucidPanel: AskLucidHandle | null = null;
 function askLucid(): AskLucidHandle {
@@ -5788,16 +5817,7 @@ function askLucid(): AskLucidHandle {
     onFollow: followScreenForLucid,
     markdown: renderMarkdown,
     enhance: enhanceCodeBlocks,
-    topBar: ".titlebar",
-    zoomOf: "#app",
-    rightOf: "#inspector", // P-ASKLUCID.SPEED1b: fly out left of the right rail, over the page and its popups
-    above: ".composer-wrap", // #781: an unplaced float opens above the composer, clear of Send and the tools
-    clear: ".composer-wrap > *", // #781: it may grow to the composer's first visible part (queue, takeover, target, thumbs, row), never over one
-    // P-ASKLUCID.EDGE1: while Knowledge (or another right-edge surface) hides the rail, or the Fleet Orbit,
-    // Visualize or the Knowledge World covers it, he takes the edge and the view shrinks beside him.
-    // P-LOCAL.8: Settings too, so a docked Ask Lucid never sits on a card's controls (styles.css gives it the room).
-    // P-ASKLUCID.EDGE2: and the dialogs, for their buttons.
-    overlays: "#orbitView:not([hidden]), .viz-view:not([hidden]), #settings:not([hidden]), .modal-ov:not(.about-ov), .mkt-scrim, .goal-scrim, .figma-scrim",
+    ...DOCK_PLACE,
     runAction: runAskAction,
     // P-ASKLUCID.9 (ADR-0600): the Edit image card's models (remembered choice in localStorage), the Providers
     // jump, and where an edited image opens.
@@ -20272,7 +20292,7 @@ function wire(): void {
     // topmost overlay, so Escape closes that menu first (ui.ts popover() consumes it) and Ask Lucid stays.
     if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey && (e.target as Element | null)?.closest?.(".ald") && !document.querySelector(".popover.show")) {
       e.preventDefault(); e.stopImmediatePropagation();
-      askLucidPanel?.close();
+      if (agentsPanelHandle?.dock.root.contains(e.target as Element)) agentsPanelHandle.close(); else askLucidPanel?.close();
     }
   }, true);
   $("#agentTier")!.addEventListener("change", async (event) => {
@@ -20311,7 +20331,9 @@ function wire(): void {
 
   // inspector collapse ↔ metrics rail
   $("#inspCollapse")!.addEventListener("click", () => setInspectorRail(true));
-  $("#railExpand")!.addEventListener("click", () => setInspectorRail(false));
+  // P-RAIL.AGENTS2 (ADR-0876): what expands is what the rail shows: Security and Memory for the metrics, the Agents
+  // panel for the Agents.
+  $("#railExpand")!.addEventListener("click", () => { if (agentsRail?.view() === "agents") agentsPanel().toggle(); else setInspectorRail(false); });
   // P-RAIL.AGENTS1: the Agents view of the rail. It polls fleet status itself (only while it is on screen) and
   // reads Main's folder, busy flag and the recents from state on its own clock.
   agentsRail = mountAgentsRail({
@@ -20336,6 +20358,11 @@ function wire(): void {
     // P-SCHED.MODEL1: the schedule form's model list, starting on the model the main composer uses now.
     models: { options: scheduleModels, current: () => state.model || state.config.find((c) => c.id === "model")?.currentValue || "" },
     perfTier: () => perfWatch.tier(),
+    onView: (v) => {
+      const b = $("#railExpand")!, agents = v === "agents";
+      b.setAttribute("aria-label", agents ? "Open the Agents panel" : "Expand panel");
+      b.dataset.tip = agents ? "Agents panel|What every agent is doing, and the board they write to each other on" : "Expand panel";
+    },
   });
   // P-BUDDY.1 (ADR-0667): floating Agent buddies over the main composer and each Fleet card (Agent Worlds attaches its
   // own through initViz). They poll fleet status only while the grid or Agent Worlds is on screen.
@@ -23523,6 +23550,7 @@ function applyZoom(): void {
   bridge.setZoom(state.zoom * ZOOM_BASE);
   const lvl = $("#zoomLvl"); if (lvl) lvl.textContent = `${Math.round(state.zoom * 100)}%`;
   askLucidPanel?.dock.reflow(); // P-ASKLUCID.1 (ADR-0581): the space a docked Ask Lucid reserves depends on the zoom
+  agentsPanelHandle?.dock.reflow();
   try { localStorage.setItem("lucid.zoom", String(state.zoom)); } catch { /* ignore */ }
 }
 function nudgeZoom(delta: number): void { state.zoom += delta; applyZoom(); }

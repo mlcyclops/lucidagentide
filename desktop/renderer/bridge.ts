@@ -328,6 +328,8 @@ export type { AosControl, AosSnapshot };
 /** P-AOS.1: a fleet-goal change: the new snapshot, or the engine's refusal in words. */
 export type FleetGoalReply = { ok: true; data: AosSnapshot } | { ok: false; error: string };
 // P-FLEET-BOARDS.1 (ADR-0601): the engine's boards (types only, owned by desktop/fleet_boards.ts).
+import type { LiveAgent } from "../agents_live.ts"; // P-RAIL.AGENTS2 (ADR-0876), types only, owned there
+import type { BoardParty, BoardPost, TeamView } from "../agent_board.ts"; // P-RAIL.BOARD1 (ADR-0876)
 import type { Board as BoardView, BoardLayout, Boards as BoardsView } from "../fleet_boards.ts";
 export type { BoardLayout, BoardView, BoardsView };
 export type { ProgressView, WaitView };
@@ -428,6 +430,9 @@ export type LaneEvent =
   /** P-FLEET.L8: only on /api/fleet/watch - the lane's bounded history, so a composer attaching mid-turn
    *  renders the conversation instead of an empty pane. Never emitted on a prompt stream. */
   | { type: "watch-seed"; turns: SeedRecord[] };
+/** P-RAIL.AGENTS2 (ADR-0876): every agent running now, and the message board they share. */
+export interface AgentsLiveView { now: number; agents: LiveAgent[] }
+export interface AgentBoardView { posts: BoardPost[]; sessions: BoardParty[]; team: TeamView; agentsToTeam: boolean }
 export interface FleetStatusView {
   lanes: LaneView[];
   /** P-FLEET.L2: sustained-pressure evidence. No lane cap - the fleet is unlimited; only CPU or memory
@@ -1308,6 +1313,11 @@ export interface LucidBridge {
   cancelGoal(): Promise<unknown>; // P-GOAL.2: stop a running /goal loop
   // P-FLEET.L1/L2: local lanes - concurrent headless LUCID agents in the fleet grid dashboard.
   fleetStatus(): Promise<FleetStatusView | null>;
+  // P-RAIL.AGENTS2 / P-RAIL.BOARD1 (ADR-0876): the Agents panel. `open`: the rows whose steps are wanted.
+  agentsLive(open: readonly string[]): Promise<AgentsLiveView | null>;
+  agentBoard(): Promise<AgentBoardView | null>;
+  agentBoardSay(to: string, text: string): Promise<KgwReply<{ reached: number }>>;
+  agentBoardToTeam(on: boolean): Promise<boolean | null>;
   /** P-AOS.1 (ADR-0452): the standing fleet goal, its heartbeat and the lanes as AOS-1 agents. */
   fleetGoal(): Promise<AosSnapshot | null>;
   fleetGoalSet(input: { title: string; criteria: string[]; maxUsd: number; maxHours: number }): Promise<FleetGoalReply | null>;
@@ -2471,6 +2481,10 @@ export const bridge: LucidBridge = {
   cancelGoal: () => post("/api/goal/cancel", {}),
   // P-FLEET.L1: the fleet grid's lane API. The prompt stream reuses the chat NDJSON reader.
   fleetStatus: () => getData("/api/fleet/status"),
+  agentsLive: (open) => getData(`/api/agents/live?${new URLSearchParams(open.map((o) => ["open", o]))}`),
+  agentBoard: () => getData("/api/board"),
+  agentBoardSay: (to, text) => postReply("/api/board/say", { to, text }),
+  agentBoardToTeam: async (on) => (await post("/api/board/settings", { agentsToTeam: on }))?.agentsToTeam ?? null,
   fleetGoal: () => getData("/api/fleet/goal"), // P-AOS.1 (ADR-0452)
   fleetGoalSet: (input) => post("/api/fleet/goal", input),
   fleetGoalCriterion: (id, met) => post("/api/fleet/goal/criterion", { id, met }),

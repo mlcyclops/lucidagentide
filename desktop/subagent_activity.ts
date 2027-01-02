@@ -15,7 +15,7 @@
 // (steps capped, labels clipped, big transcripts tail-read). Transcript text is model/tool output -
 // the renderer esc()'s every label; nothing here ever re-enters a prompt.
 
-import { existsSync as realExists, readdirSync as realReaddir, readFileSync as realRead, statSync as realStat } from "node:fs";
+import { closeSync, existsSync as realExists, openSync, readSync, readdirSync as realReaddir, readFileSync as realRead, statSync as realStat } from "node:fs";
 import { join } from "node:path";
 
 export interface SubagentIo {
@@ -24,13 +24,19 @@ export interface SubagentIo {
   list: (dir: string) => string[];
   mtime: (p: string) => number;
   size: (p: string) => number;
+  /** Part of a file, so a transcript of many megabytes is never read whole. Absent: the text is cut after reading. */
+  readRange?: (p: string, start: number, length: number) => string;
 }
-const REAL_IO: SubagentIo = {
+export const REAL_IO: SubagentIo = {
   exists: realExists,
   readText: (p) => realRead(p, "utf8"),
   list: (dir) => realReaddir(dir),
   mtime: (p) => { try { return realStat(p).mtimeMs; } catch { return 0; } },
   size: (p) => { try { return realStat(p).size; } catch { return 0; } },
+  readRange: (p, start, length) => {
+    const fd = openSync(p, "r");
+    try { const b = Buffer.alloc(length); return b.toString("utf8", 0, readSync(fd, b, 0, length, start)); } finally { closeSync(fd); }
+  },
 };
 
 export interface SubagentStep { kind: "thinking" | "tool" | "text"; tool?: string; label: string }
@@ -44,6 +50,18 @@ export interface SubagentRun {
   model: string | null;
   tools: number;        // total tool calls so far
   steps: SubagentStep[]; // the LAST few notable steps (thinking / tool / text), oldest→newest
+  agent: string;        // P-RAIL.AGENTS2: the kind of agent omp started ("task", "scout"); "" when not recorded
+  counts: ToolCounts;   // P-RAIL.AGENTS2: what its tool calls were
+}
+
+/** P-RAIL.AGENTS2: tool calls by what they did. */
+export interface ToolCounts { read: number; edit: number; run: number; other: number }
+const COUNT_AS: Record<string, keyof ToolCounts> = { read: "read", grep: "read", glob: "read", lsp: "read", web_search: "read", edit: "edit", write: "edit", ast_edit: "edit", bash: "run", eval: "run" };
+/** Counted on the raw line: inside a tool's output the same words have escaped quotes, so they never match. */
+export function countTools(jsonl: string): ToolCounts {
+  const n: ToolCounts = { read: 0, edit: 0, run: 0, other: 0 };
+  for (const m of jsonl.matchAll(/"type":"toolCall"(?:,"id":"[^"]*")?,"name":"([^"]+)"/g)) n[COUNT_AS[m[1]!] ?? "other"]++;
+  return n;
 }
 
 const STEP_CAP = 12;
@@ -51,6 +69,18 @@ const LABEL_CAP = 180;
 const ASSIGN_CAP = 240;
 /** Transcripts grow with tool results; only the tail matters for "what is it doing NOW". */
 const TAIL_BYTES = 2 * 1024 * 1024;
+/** ...and the head, for the session line, the agent's kind and its assignment. */
+const HEAD_BYTES = 256 * 1024;
+
+/** A transcript's text: whole, or its head and its tail when it is large. The line cut at each end is dropped. */
+export function transcriptText(file: string, size: number, io: SubagentIo): string {
+  if (size <= TAIL_BYTES) return io.readText(file);
+  const from = Math.max(HEAD_BYTES, size - TAIL_BYTES);
+  let head: string, tail: string;
+  if (io.readRange) { head = io.readRange(file, 0, HEAD_BYTES); tail = io.readRange(file, from, size - from); }
+  else { const all = io.readText(file); head = all.slice(0, HEAD_BYTES); tail = all.slice(from); }
+  return `${head.slice(0, head.lastIndexOf("\n") + 1)}${tail.slice(tail.indexOf("\n") + 1)}`;
+}
 
 /** Mirror of omp's rule (task/index.ts): the subtask artifacts dir is the parent session file minus
  *  its `.jsonl` extension. Null for anything that isn't a .jsonl session path. */
@@ -159,34 +189,47 @@ export function subagentPulse(sessionFile: string | null | undefined, since: num
   return { lastWriteAt, live };
 }
 
+const PARSED_MAX = 4000;
+const parsedRuns = new Map<string, { size: number; lastAt: number; parsed: Omit<SubagentRun, "name" | "done" | "lastAt" | "endedAt"> }>();
+
 /** List the live/finished subagent runs behind a parent session file. Missing dir / no runs → []
  *  (a parent that never delegated simply has no artifacts dir - that is not an error). */
 export function listSubagentRuns(sessionFile: string | null | undefined, io: SubagentIo = REAL_IO): SubagentRun[] {
+  return [...subagentRuns(sessionFile, io)].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The same, one run at a time and in no order, so a reader of many can let other work in between. Runs last written
+ *  before `since` are passed over unread. */
+export function* subagentRuns(sessionFile: string | null | undefined, io: SubagentIo = REAL_IO, since = 0): Generator<SubagentRun> {
   const dir = subagentArtifactsDir(sessionFile);
-  if (!dir || !io.exists(dir)) return [];
+  if (!dir || !io.exists(dir)) return;
   let entries: string[];
-  try { entries = io.list(dir); } catch { return []; }
-  const runs: SubagentRun[] = [];
+  try { entries = io.list(dir); } catch { return; }
   for (const f of entries) {
     if (!f.endsWith(".jsonl")) continue;
     const file = join(dir, f);
     const name = f.slice(0, -6);
     try {
-      let text = io.readText(file);
-      const startedAt = transcriptStartedAt(text); // before the tail cut: the header line is at the top
-      // Tail-read big transcripts: drop everything before the last TAIL_BYTES, then skip the first
-      // (possibly torn) line. The parser tolerates the missing head - assignment may be absent then.
-      if (io.size(file) > TAIL_BYTES && text.length > TAIL_BYTES) {
-        text = text.slice(-TAIL_BYTES);
-        text = text.slice(text.indexOf("\n") + 1);
+      const lastAt = io.mtime(file);
+      if (lastAt < since) continue;
+      const size = io.size(file);
+      // P-RAIL.AGENTS2: the Agents panel polls every agent's runs, most of them long finished. One that did not
+      // change is not read again. Only the real disk is remembered (a test's io has its own files).
+      const hit = io === REAL_IO ? parsedRuns.get(file) : undefined;
+      let parsed = hit?.size === size && hit.lastAt === lastAt ? hit.parsed : null;
+      if (!parsed) {
+        const text = transcriptText(file, size, io);
+        parsed = { startedAt: transcriptStartedAt(text), agent: /"type":"session_init"[^\n]*?"agent":"([\w-]{1,60})"/.exec(text)?.[1] ?? "", counts: countTools(text), ...parseSubagentTranscript(text) };
+        if (io === REAL_IO) {
+          if (parsedRuns.size >= PARSED_MAX) parsedRuns.clear();
+          parsedRuns.set(file, { size, lastAt, parsed });
+        }
       }
-      const parsed = parseSubagentTranscript(text);
       const md = join(dir, `${name}.md`);
       const done = io.exists(md);
-      runs.push({ name, done, lastAt: io.mtime(file), startedAt, endedAt: done ? io.mtime(md) : 0, ...parsed });
+      yield { name, done, lastAt, endedAt: done ? io.mtime(md) : 0, ...parsed };
     } catch { /* unreadable transcript - skip the run, never the list */ }
   }
-  return runs.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** P-WORLDS.TALK1 (ADR-0708): a finished run's report (`<name>.md` beside its transcript), keeping its LAST
