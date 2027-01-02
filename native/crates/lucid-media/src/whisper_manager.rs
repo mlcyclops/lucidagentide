@@ -244,11 +244,11 @@ type Held = ();
 /// Without a console window (Node `windowsHide`).
 #[cfg(windows)]
 fn spawn_held(cmd: &mut Command) -> std::io::Result<(Child, Held)> {
-    use lucid_base::owned_child::{SUSPENDED, hold_until_closed};
+    use lucid_base::owned_child::{Breakaway, SUSPENDED, hold_until_closed};
     use std::os::windows::{io::AsHandle as _, process::CommandExt as _};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut child = cmd.creation_flags(CREATE_NO_WINDOW | SUSPENDED).spawn()?;
-    match hold_until_closed(child.as_handle(), child.id()) {
+    match hold_until_closed(child.as_handle(), child.id(), Breakaway::Forbidden) {
         Ok(job) => Ok((child, job)),
         Err(e) => {
             let _ = child.kill();
