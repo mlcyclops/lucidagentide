@@ -30568,3 +30568,20 @@ omp asks about each browser operation, including listing tabs and taking a scree
 5. Outside of full auto, and for remote lanes, ADR-0871 holds unchanged.
 
 **Proof.** `make demo-P-AUTO.FULL3`.
+
+## ADR-0874: P-CHAT.COMPACT1, approval requests and thinking take one line until they are opened (2027-01-02)
+
+**Status:** accepted. Changes how ADR-0863 shows a request, not what it asks.
+
+**Context.** Since ADR-0863 a tool request carries the whole call, and its card showed it: up to 240 px of arguments for each, which stayed in the chat after the answer. A turn with ten browser calls was several screens of JSON. The docked command and website cards put each choice on a row of its own. The model's thinking streamed in an open box of up to 280 px, in Fleet cards without a limit. The owner asked for the one-line cards from before and for thinking that starts collapsed.
+
+**Decision.**
+1. A tool request is one line (what is asked, the tool, what it does) over its buttons. A click on the line opens the whole call, which scrolls, with the buttons still in reach. The tooltip says how many lines there are.
+2. Once answered, only the line stays, with Allowed or Denied. It still opens.
+3. The line is read from the arguments only when they are complete JSON (`approval_line.ts`). Otherwise it is the raw text on one line, so that words inside a script cannot pass for what the call does.
+4. The docked cards show about four lines of a command, which scrolls, and their choices sit side by side and wrap.
+5. Thinking starts as one line in the main chat, in Fleet cards and the Agent Worlds panel (one renderer), and for somebody who watches a shared session on a desktop. A click opens it, and it stays open while more arrives.
+
+**Proof.** `make demo-P-CHAT.COMPACT1` drives it in a real browser, wide and narrow, in both themes: a request with 400 lines went from 347 px to under 100, and to one line once answered.
+
+**Consequences.** A long request can now be allowed without having been opened. The phone page keeps showing live thinking; it has its own build.

@@ -59,6 +59,7 @@ import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (A
 import { hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
 import { BRH_SEC, BRH_SUB, BRH_TITLE, hydrateBrowserRelaySettings } from "./browser_relay_settings.ts"; // Settings > Chrome browser relay
 import { sectionizeAnswer, shouldSectionize, type AnswerSection } from "./answer_sections.ts"; // P-CHAT.A (ADR-0188): settled-turn collapsible sections
+import { approvalLine } from "./approval_line.ts"; // P-CHAT.COMPACT1 (ADR-0874)
 import { interleaveChips, chipsInterleave, toolChip, type ToolMark, type ToolChip } from "./answer_chips.ts"; // P-CHAT.B (ADR-0189) + .B.1: inline tool-event chips (only when they interleave)
 import { describeTool } from "./tool_describe.ts"; // P-PROGRESS.1: what a tool call is doing, in plain words
 import { agedProgress, DurationHistory, ETA_ESTIMATING, estimateFromSamples, etaPhrase, humanMs, NO_ESTIMATE, progressLine, QUIET_MS, STREAMING_MS, wholeEtaPhrase, withoutEstimate, type ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1: pure (DOM-free) progress view helpers
@@ -1861,8 +1862,8 @@ function createThoughts(): ThoughtsWin {
 
 // ── Reasoning stream (the agent's live "thinking") - P-ACP.1 (ADR-0027) ──
 // omp streams `agent_thought_chunk`s before the answer when thinking is on. We render them into a
-// collapsible block that sits ABOVE the answer and fills in live, then auto-collapses to a tidy
-// "Thought for Ns" summary once the answer starts (mirrors the omp TUI). It's a distinct surface
+// collapsible block that sits ABOVE the answer. It starts collapsed (ADR-0874): one "Thinking…" line that a click
+// opens to follow live, and that ends as a "Thought for Ns" summary once the answer starts. It's a distinct surface
 // from the tool-activity .thoughts window: reasoning text, not tool steps.
 interface ReasoningWin {
   el: HTMLElement;
@@ -1872,8 +1873,8 @@ interface ReasoningWin {
   finish(ms: number | null): void;
 }
 function createReasoning(): ReasoningWin {
-  const win = el(`<div class="reasoning open" data-streaming="1">
-    <button class="reasoning-head" type="button" aria-expanded="true">
+  const win = el(`<div class="reasoning" data-streaming="1">
+    <button class="reasoning-head" type="button" aria-expanded="false">
       <span class="reasoning-spin">${icon("bulb", 13)}</span>
       <span class="reasoning-cur">Thinking…</span>
       <span class="reasoning-chev">${icon("chevron", 14)}</span>
@@ -1886,7 +1887,7 @@ function createReasoning(): ReasoningWin {
   let raw = "";
   let done = false;
   const toggle = (open: boolean) => { win.classList.toggle("open", open); headBtn.setAttribute("aria-expanded", String(open)); };
-  headBtn.addEventListener("click", () => toggle(!win.classList.contains("open")));
+  headBtn.addEventListener("click", () => { toggle(!win.classList.contains("open")); body.scrollTop = body.scrollHeight; });
   return {
     el: win,
     push(text: string) {
@@ -2008,15 +2009,24 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
     });
   } else {
     const btns = e.options.map((o) => `<button class="perm-btn ${isAllowOpt(o.kind, o.optionId) ? "ok" : "no"}" data-oid="${esc(o.optionId)}">${esc(o.name)}</button>`).join("");
-    win = el(`<div class="perm" data-streaming="1">
-      <div class="perm-head">${icon("shield", 14)}<span>Approve tool call?</span></div>
-      <div class="perm-body"><b>${esc(e.tool)}</b>${e.detail ? ` · <span class="perm-d">${esc(e.detail)}</span>` : ""}</div>
+    // P-CHAT.COMPACT1 (ADR-0874): one line, the whole call on a click. Answered, the line is all that stays.
+    const detail = e.detail && e.detail !== e.tool ? e.detail : "";
+    win = el(`<div class="perm perm-line" data-streaming="1">
+      <button class="perm-head" type="button" aria-expanded="false"${detail ? "" : " disabled"}>
+        <span class="perm-state">${icon("shield", 14)}<span>Approve tool call?</span></span>
+        <b class="perm-tool">${esc(e.tool)}</b>
+        <span class="perm-sum">${esc(approvalLine(detail))}</span>
+        ${detail ? `<span class="perm-chev">${icon("chevron", 14)}</span>` : ""}
+      </button>
+      <div class="perm-body" hidden>${esc(detail)}</div>
       <div class="perm-actions">${btns}</div>
-      <div class="perm-result" hidden></div>
     </div>`);
+    const head = $(".perm-head", win) as HTMLButtonElement, body = $(".perm-body", win) as HTMLElement;
+    const lines = detail.split("\n").length;
+    if (detail) setTip(head, `Show the whole call${lines > 1 ? ` (${lines} lines)` : ""}`);
+    head.addEventListener("click", () => { body.hidden = !body.hidden; head.setAttribute("aria-expanded", String(!body.hidden)); });
   }
   const actions = $(".perm-actions", win) as HTMLElement;
-  const result = $(".perm-result", win) as HTMLElement | null;
   let answered = false;
   const choose = (oid: string | null, label: string, ok: boolean) => {
     if (answered) return;
@@ -2037,7 +2047,11 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
       return;
     }
     actions.hidden = true;
-    if (result) { result.hidden = false; result.className = `perm-result ${ok ? "ok" : "no"}`; result.innerHTML = `${icon(ok ? "check" : "close", 13)}<span>${esc(label)}</span>`; }
+    const st = $(".perm-state", win) as HTMLElement;
+    st.classList.add(ok ? "ok" : "no");
+    st.innerHTML = `${icon(ok ? "check" : "close", 13)}<span>${esc(label)}</span>`;
+    ($(".perm-body", win) as HTMLElement).hidden = true;
+    $(".perm-head", win)!.setAttribute("aria-expanded", "false");
   };
   // One option, read the way this card's own buttons are (P-VIZ.APPROVE1: Visualize's pop-out answers through it).
   // No option (null) is a deny at the engine, fail-closed.
@@ -19220,7 +19234,9 @@ function openJoinPanel(): void {
     <div class="modal-actions"><button class="btn-mini ok" data-join-connect>${icon("eye", 12)} Connect</button></div>`;
   // ADR-0222: render the host's activity - a collapsible thinking block + compact tool-call chips, then the answer.
   const toolLine = (t: JoinTool) => `<div class="join-tool">${icon("command", 11)} <b>${esc(t.name)}</b>${t.path ? ` <span class="join-tool-path">${esc(t.path)}</span>` : (t.detail ? ` <span class="join-tool-detail">${esc(t.detail.slice(0, 90))}</span>` : "")}</div>`;
-  const thinkBlock = (think: string, live: boolean) => think.trim() ? `<details class="join-think"${live ? " open" : ""}><summary>${icon("brain", 11)} thinking</summary><div class="join-think-body">${esc(think)}</div></details>` : "";
+  let liveThinkOpen = false; // the live block is drawn again on every event: what the watcher chose holds
+  body.addEventListener("toggle", (ev) => { const d = ev.target as HTMLDetailsElement; if (d.isConnected && d.matches(".join-think[data-live]")) liveThinkOpen = d.open; }, true);
+  const thinkBlock = (think: string, live: boolean) => think.trim() ? `<details class="join-think"${live ? ` data-live${liveThinkOpen ? " open" : ""}` : ""}><summary>${icon("brain", 11)} thinking</summary><div class="join-think-body">${esc(think)}</div></details>` : "";
   const assistantBody = (text: string, thinking: string | undefined, tools: JoinTool[] | undefined, live: boolean) =>
     `${thinkBlock(thinking ?? "", live)}${(tools ?? []).map(toolLine).join("")}<div class="join-text">${esc(text)}${live ? `<span class="join-cursor">▋</span>` : ""}</div>`;
   const liveHtml = () => {

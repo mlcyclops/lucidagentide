@@ -1740,15 +1740,24 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   background:var(--bg-1);width:fit-content;max-width:100%;overflow:hidden;font-family:var(--mono);font-size:12.5px;
   animation:rise var(--t) var(--ease-out)}
 .perm[data-streaming]{box-shadow:0 0 0 1px var(--accent-dim),0 6px 18px -10px rgb(var(--sh-rgb) / .5)}
-.perm-head{display:flex;align-items:center;gap:8px;padding:9px 12px 4px;color:var(--accent-2);font-weight:600}
-.perm-head .ic{flex:none}
-.perm-body{padding:0 12px 9px;color:var(--txt-2);white-space:pre-wrap;word-break:break-word}
+/* P-CHAT.COMPACT1 (ADR-0874): a request is one line (what is asked, the tool, what it does) over its buttons; a click
+   opens the whole call. Once answered only the line stays. */
+.perm-head{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:8px 12px;border:0;background:none;font:inherit;text-align:left;color:var(--txt-3);cursor:pointer}
+.perm-head:disabled{cursor:default}
+.perm-head:not(:disabled):hover{background:var(--bg-2)}
+.perm-state{flex:none;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;color:var(--accent-2);font-weight:600}
+.perm-state .ic{flex:none}
+.perm-state.ok{color:var(--green)}
+.perm-state.no{color:var(--txt-3)}
+.perm-tool{flex:none;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--cyan)}
+.perm-sum{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.perm-chev{flex:none;display:inline-flex;color:var(--txt-4);transition:transform var(--t) var(--ease)}
+.perm-head[aria-expanded="true"] .perm-chev{transform:rotate(90deg)}
+.perm-line .perm-actions{padding-top:6px}
+.perm-line:not([data-streaming]){margin:4px 0;border-left-color:var(--line)}
 /* P-ASK.2: a request can carry a whole file or script. It scrolls, so the buttons under it stay in reach. */
-.perm-body,.perm-exec .perm-url{max-height:min(30vh,240px);overflow:auto}
-.perm-body{padding-bottom:0;margin-bottom:9px}
-.perm-exec .perm-url{white-space:pre-wrap}
-.perm-body b{color:var(--cyan)}
-.perm-d{color:var(--txt-3)}
+.perm-body{margin:0 12px 9px;color:var(--txt-2);white-space:pre-wrap;word-break:break-word;max-height:min(30vh,240px);overflow:auto}
+.perm-exec .perm-url{white-space:pre-wrap;max-height:72px;overflow:auto}
 .perm-actions{display:flex;gap:7px;padding:0 12px 11px;flex-wrap:wrap}
 .perm-btn{font-family:inherit;font-size:12px;font-weight:600;border-radius:8px;padding:5px 13px;cursor:pointer;
   border:1px solid var(--line-strong);background:var(--bg-3);color:var(--txt-2);
@@ -1758,10 +1767,6 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   box-shadow:0 4px 12px -4px rgb(var(--accent-rgb) / .5)}
 .perm-btn.ok:hover{filter:brightness(1.08)}
 .perm-btn.no:hover{border-color:var(--red);color:var(--red);background:var(--red-dim)}
-.perm-result{display:flex;align-items:center;gap:7px;padding:2px 12px 11px;font-weight:600}
-.perm-result.ok{color:var(--green)}
-.perm-result.no{color:var(--txt-3)}
-.perm-result .ic{flex:none}
 /* P-EGRESS.1 (ADR-0062): per-website egress approval, DOCKED above the prompt bar. Subdued to match the
    app - outline buttons (no bright fills), amber only as a thin accent, color on hover. */
 #egressDock{max-width:min(1080px,94vw);margin:0 auto 10px;display:flex;flex-direction:column;gap:8px}
@@ -1815,6 +1820,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   background:var(--bg-2);border:1px solid var(--line);color:var(--txt-2);
   transition:color var(--t) var(--ease),border-color var(--t) var(--ease),background var(--t) var(--ease)}
 .perm-egress .perm-btn:hover{transform:none}
+/* ADR-0874: an approval's choices sit side by side and wrap, so the card leaves the chat in view. The switch sheet
+   keeps its column: its buttons carry a second line. */
+#egressDock .perm-actions-col{flex-direction:row;gap:7px}
+#egressDock .perm-btn{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 12px}
 .perm-egress .eg-allow:hover{border-color:var(--green);color:var(--txt);background:color-mix(in srgb,var(--green) 9%,transparent)}
 .perm-egress .eg-danger{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 26%,var(--line))}
 .perm-egress .eg-danger:hover{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 10%,transparent)}
@@ -6957,7 +6966,12 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* Thinking reads at --txt-2, not the --txt-4 ghost tint: at 11px inside a card the dimmest ramp step was
    unreadable (user report), and a reader following a lane's reasoning needs the words, not a hint. One
    step brighter than the main thread's .reasoning-body because the lane text is smaller. */
-.fleet-think{white-space:pre-wrap;word-break:break-word;color:var(--txt-2);font-size:11.5px;line-height:1.5;border-left:2px solid color-mix(in srgb,var(--accent) 35%,var(--line-strong));padding:1px 0 1px 8px}
+.fleet-think>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:5px;color:var(--txt-3);font-size:11px}
+.fleet-think>summary::-webkit-details-marker{display:none}
+.fleet-think>summary:hover{color:var(--txt-2)}
+.fleet-think>summary .ic{flex:none;transition:transform var(--t) var(--ease)}
+.fleet-think[open]>summary .ic{transform:rotate(90deg)}
+.fleet-think-body{white-space:pre-wrap;word-break:break-word;color:var(--txt-2);font-size:11.5px;line-height:1.5;border-left:2px solid color-mix(in srgb,var(--accent) 35%,var(--line-strong));padding:1px 0 1px 8px}
 .fleet-text{white-space:pre-wrap;word-break:break-word}
 .fleet-md{word-break:break-word}
 .fleet-md p{margin:0 0 4px}

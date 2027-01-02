@@ -76,7 +76,7 @@ export function laneOutHtml(extra = ""): string {
         <div class="fleet-out" data-fleet-out>
           <div class="fleet-out-empty" data-lane-empty hidden><span data-lane-empty-txt></span></div>
           <div data-lane-live hidden>
-            <div class="fleet-think" data-lane-think hidden></div>
+            ${thinkHtml(" data-lane-think hidden")}
             <div class="fleet-text" data-lane-text hidden><span data-lane-txt></span><span class="fleet-cursor">\u258b</span></div>
           </div>
         </div>
@@ -84,6 +84,12 @@ export function laneOutHtml(extra = ""): string {
         <button class="fleet-jump fleet-jump-end" data-lane-jump="end" type="button" aria-label="Scroll to the newest line" data-tip="Jump to the end">${icon("chevronsDown", 13)}</button>
         ${extra}
       </div>`;
+}
+
+/** A lane's thinking: one line, collapsed until the reader opens it (ADR-0874), like the main chat's. The live one is
+ *  never rebuilt, so it stays open while it streams. */
+function thinkHtml(attrs = ""): string {
+  return `<details class="fleet-think"${attrs}><summary>${icon("chevron", 11)}<span>Thinking</span></summary><div class="fleet-think-body"></div></details>`;
 }
 
 /** The chip kind's glyph. Mirrors app.ts `phaseIcon`'s categories, but keyed on answer_chips' KIND rather
@@ -175,7 +181,7 @@ export function buildTurn(t: LaneViewTurn): HTMLElement {
     if (t.files?.length) wrap.append(sentMetaEl(t.files));
   } else {
     const thinking = (t.thinking ?? "").trim();
-    if (thinking) { const th = el(`<div class="fleet-think"></div>`); th.textContent = thinking; wrap.append(th); }
+    if (thinking) { const th = el(thinkHtml()); $(".fleet-think-body", th)!.textContent = thinking; wrap.append(th); }
     for (const tool of t.tools) wrap.append(chipRow(tool));
     // A settled turn earns real markdown; only the live stream stays escaped text.
     if (t.text.trim()) { const md = el(`<div class="fleet-md"></div>`); md.innerHTML = renderMarkdown(t.text); fitTables(md); wrap.append(md); }
@@ -222,13 +228,13 @@ function paintLive(log: LaneLog, live: HTMLElement): void {
   while (keep < rows.length && keep < log.pendingTools.length && rows[keep]!.dataset.laneChip === log.pendingTools[keep]!.id) keep++;
   for (let i = keep; i < rows.length; i++) rows[i]!.remove();
   if (!show) {
-    if (think) { think.textContent = ""; think.hidden = true; }
+    if (think) { $(".fleet-think-body", think)!.textContent = ""; think.hidden = true; think.removeAttribute("open"); }
     if (txt) txt.textContent = "";
     if (text) text.hidden = true;
     return;
   }
   const thinking = log.pendingThinking.trim();
-  if (think) { think.hidden = thinking === ""; if (think.textContent !== thinking) think.textContent = thinking; }
+  if (think) { think.hidden = thinking === ""; const b = $(".fleet-think-body", think)!; if (b.textContent !== thinking) b.textContent = thinking; }
   for (let i = keep; i < log.pendingTools.length; i++) live.insertBefore(chipRow(log.pendingTools[i]!), text);
   // Shown for the whole live turn, not just once prose arrives: the block carries the blinking cursor, and
   // a tool-only stretch with no cursor reads as a dead lane.
@@ -273,7 +279,7 @@ function syncLaneJump(out: HTMLElement): void {
 /** The transcript's own line height, for the page step's line of overlap. Measured off a real rendered
  *  row rather than assumed, and falling back to the lane font's ~18px when nothing has painted yet. */
 function laneLineHeight(out: HTMLElement): number {
-  const row = out.querySelector(".fleet-text, .fleet-turn-user, .fleet-think") as Element | null;
+  const row = out.querySelector(".fleet-text, .fleet-turn-user, .fleet-think-body") as Element | null;
   const lh = row ? Number.parseFloat(getComputedStyle(row).lineHeight) : Number.NaN;
   return Number.isFinite(lh) && lh > 0 ? lh : 18;
 }
