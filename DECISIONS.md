@@ -30547,7 +30547,7 @@ omp asks about each browser operation, including listing tabs and taking a scree
 
 **Decision.**
 1. In full auto every browser call is answered without a card: scripts, clicks, attaching a tab, a file on this machine, any site. A lane lists it as auto-approved.
-2. CUI lockdown and the `/goal` dial still refuse without a card. An organization's website policy keeps its say: where one is set, a browser call it does not settle asks as before (ADR-0639: only managed policy stops full auto).
+2. CUI lockdown and the `/goal` dial still refuse without a card. An organization's website policy keeps its say: where one is set, a browser call it does not settle asks as before (ADR-0639: only managed policy stops full auto). A site on its list of allowed hosts is settled: it opens without a card. A cloud metadata address, which hands out credentials, is refused without a card.
 3. A folder grant in the main chat no longer asks in full auto. It outlives the mode, so it is refused rather than given; the user adds the folder in Settings.
 4. A page a lane reads in full auto, and a browser call of a lane's sub-agent, skipped the organization's website policy, and the sub-agent's call skipped CUI lockdown too. Both now go by the same rules as the lane's own browser calls.
 5. Outside of full auto, and for remote lanes, ADR-0871 holds unchanged.

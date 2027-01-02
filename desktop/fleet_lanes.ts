@@ -1448,7 +1448,8 @@ export class FleetLaneManager {
     const egress = managedConfig().config?.security?.egress;
     return lane.webReads.decide(targets, rule, async (t) => {
       // ADR-0872: full auto-mode does not answer for a site the organization's policy closes. A person decides.
-      if (lane.autoApprove && !lane.remote && !fullAutoEgress(t.url, egress)) return this.#askUser(lane, shownPart(`Open ${t.url}`, 300), "fetch", undefined, true);
+      // Without a policy only a cloud metadata address is left over, and that is a no, never a card.
+      if (lane.autoApprove && !lane.remote && !fullAutoEgress(t.url, egress)) return !!egress && this.#askUser(lane, shownPart(`Open ${t.url}`, 300), "fetch", undefined, true);
       const allow = { optionId: "allow", kind: "allow_once" };
       const reply = await lane.client.onRequest("session/request_permission", {
         tool, detail: `Open ${t.url}`, toolCall: { kind: "fetch", rawInput: { url: t.url } }, options: [allow, { optionId: "reject", kind: "reject_once" }],
@@ -1462,8 +1463,10 @@ export class FleetLaneManager {
   async #browserCall(lane: Lane, input: unknown, details: string): Promise<boolean | null> {
     const browser = browserPermission(input);
     const egress = managedConfig().config?.security?.egress;
-    // Full auto-mode answers, unless the organization's website policy has a say (`open` false).
+    // Full auto-mode answers, unless the organization's website policy has a say (`open` false). Without a policy only a
+    // cloud metadata address is not open, and that is a no, never a card.
     const ask = async (summary: string, kind: string, open: boolean): Promise<boolean> => {
+      if (lane.autoApprove && !open && !egress) return false;
       if (!lane.autoApprove || !open) return this.#askUser(lane, summary, kind, undefined, !open);
       this.#emit(lane, { type: "auto-approved", summary, mode: "auto" });
       return true;

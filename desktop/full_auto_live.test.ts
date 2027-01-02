@@ -127,7 +127,8 @@ try {
   }
   // ADR-0872: the browser and a folder grant, in the middle of a turn: [full auto or not, allowed, cards].
   const browserCalls = { script: { action: "run", code: "document.title" }, chain: { action: "call", name: "br1", chain: [{ method: "evaluate", args: [{}] }] },
-    site: { action: "open", url: "https://maps.test/a" }, siteScript: { action: "open", url: "https://maps.test/b", init_scripts: ["1"] } };
+    site: { action: "open", url: "https://maps.test/a" }, siteScript: { action: "open", url: "https://maps.test/b", init_scripts: ["1"] },
+    metadata: { action: "open", url: "http://169.254.169.254/latest" } };
   for (const mode of ["agent", "auto"]) {
     await backend.setUiMode(mode);
     const cards = [], answers = {};
@@ -230,9 +231,9 @@ test("with the switch of Share off, a guest of a shared session is not in the us
 });
 
 test("the main chat's browser: Agent asks about scripts and sites, full auto asks about nothing and gives no folder away", () => {
-  const all = (allowed: boolean) => JSON.stringify({ script: allowed, chain: allowed, site: allowed, siteScript: allowed, folder: false });
+  const all = (allowed: boolean) => JSON.stringify({ script: allowed, chain: allowed, site: allowed, siteScript: allowed, metadata: false, folder: false });
   expect(seen.browser_agent?.[0]).toBe(all(false));
-  expect(seen.browser_agent?.filter((c) => c === "browser")).toHaveLength(4);
+  expect(seen.browser_agent?.filter((c) => c === "browser")).toHaveLength(5);
   expect(seen.browser_auto).toEqual([all(true)]);
 });
 

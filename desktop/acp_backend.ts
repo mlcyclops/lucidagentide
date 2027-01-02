@@ -1661,6 +1661,11 @@ class Backend {
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
                 return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
               }
+              // ADR-0872: without an organization's policy only a cloud metadata address is left over. Full auto never asks.
+              if (this.fullAuto && !managedConfig().config?.security?.egress) {
+                emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: "egress", reason: `full auto does not open a cloud metadata address · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
+                return { outcome: { outcome: "cancelled" } };
+              }
               // P-NETWL.5 (ADR-0108): a web_search call (omp's default search providers, no arbitrary browse)
               // auto-approves when the user's posture allows web search - the pre-checked personal default.
               if (isWebSearch && egressPosture().allowWebSearch) {
@@ -1977,6 +1982,8 @@ class Backend {
       if (r.verdict === "block") return r;
       if (this.dialStops("web-fetch", tool)) return { verdict: "block", reason: "this goal may not open web pages (its dial for Web fetch)" };
       if (this.fullAuto && fullAutoEgress(t.url, managedConfig().config?.security?.egress)) { diag(t, "allow(full-auto)"); return { ...r, verdict: "allow" }; }
+      // ADR-0872: without an organization's policy only a cloud metadata address is left over. Full auto never asks.
+      if (this.fullAuto && !managedConfig().config?.security?.egress) { diag(t, "block(full-auto)"); return { verdict: "block", reason: "full auto does not open a cloud metadata address" }; }
       if (r.verdict === "ask") return r;
       if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
       diag(t, "allow(standing)");

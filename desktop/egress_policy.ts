@@ -80,8 +80,9 @@ function alwaysAsks(store: EgressStore, host: string): boolean {
  *  host, one outside its list, or all when it forbids "allow everything". The user's own pins do not count. `url` is
  *  null for a call that names no site (a search, a file on this machine). */
 export function fullAutoEgress(url: string | null, managed: ManagedEgressPolicy | undefined): boolean {
-  const store = clampEgress({ dangerMode: true }, managed);
-  return url === null ? store.dangerMode === true : egressVerdict(store, url) === "allow";
+  if (url === null) return clampEgress({ dangerMode: true }, managed).dangerMode === true;
+  const host = extractHost(url), policy = readableEgress(managed);
+  return !!host && !isMetadataHost(host) && !policy?.disableDangerMode && managedHostProblem(policy, url) === null;
 }
 
 /** Pure update: fold a user's choice for `url` into the store. Returns a NEW store (never mutates). */
