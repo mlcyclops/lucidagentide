@@ -34,5 +34,5 @@ test("a free answer costs 0; no answer, no session and no file are unknown, not 
   expect(await costSince(session([paid(3, 0)]), T)).toBe(0);
   expect(await costSince(session([paid(-3, 4)]), T)).toBeNull();
   expect(await costSince(undefined, T)).toBeNull();
-  expect(await costSince(join(tmpdir(), "no-such-session.jsonl"), T)).toBeNull();
+  expect(await costSince(`${session([])}.gone.jsonl`, T)).toBeNull();
 });
