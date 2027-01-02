@@ -29,6 +29,9 @@ const KNOWN: &[&str] = &[
     "tools/",
 ];
 
+/// Holds the Bun version that the checks running Bun install (`.github/actions/setup-bundled-bun`).
+const BUN_PIN: &str = "native/packaging/scripts/fetch-runtimes.ts";
+
 struct Check {
     name: &'static str,
     /// Starts of the paths its result depends on.
@@ -59,7 +62,11 @@ const CHECKS: &[Check] = &[
         name: "settings",
         paths: &[
             "native/Cargo.lock",
+            BUN_PIN,
             "desktop/",
+            // The engine compiles the list of owners in; the Bun tests and a Rust test read the other two.
+            "docs/parity/engine-owners.json",
+            "docs/parity/settings-path",
             "harness/",
             "scanner-sidecar/",
             "tools/",
@@ -69,11 +76,13 @@ const CHECKS: &[Check] = &[
     Check {
         name: "owners",
         paths: &[
+            BUN_PIN,
             "desktop/",
             "docs/parity/engine-owners.json",
             "harness/",
-            "tools/engine_owners",
-            "tools/memory_data.ts",
+            // The engine it starts runs the scanner and scripts of tools/.
+            "scanner-sidecar/",
+            "tools/",
         ],
         crates: &[],
     },
@@ -83,20 +92,28 @@ const CHECKS: &[Check] = &[
         paths: &[
             "desktop/exe_path.ts",
             "harness/scripts/appcontainer_smoke.ps1",
-            "native/packaging/scripts/fetch-runtimes.ts",
+            BUN_PIN,
             "tools/appcontainer/",
         ],
         crates: &[],
     },
+    // The probe starts the real scanner.
     Check {
         name: "gate",
-        paths: &["desktop/", "harness/", "tools/"],
+        paths: &[
+            BUN_PIN,
+            "desktop/",
+            "harness/",
+            "scanner-sidecar/",
+            "tools/",
+        ],
         crates: &[],
     },
     Check {
         name: "omp_start",
         paths: &[
             "native/Cargo.lock",
+            BUN_PIN,
             "desktop/",
             "harness/",
             "scanner-sidecar/",
@@ -224,6 +241,24 @@ mod tests {
             ["settings", "omp_start"]
         );
         assert_eq!(
+            checks(&[BUN_PIN]),
+            ["settings", "owners", "smoke", "gate", "omp_start"]
+        );
+        assert_eq!(
+            checks(&["scanner-sidecar/server.py"]),
+            ["scanner", "settings", "owners", "gate", "omp_start"]
+        );
+        assert_eq!(
+            checks(&["docs/parity/engine-owners.json"]),
+            ["settings", "owners"]
+        );
+        for path in [
+            "docs/parity/settings-path.md",
+            "docs/parity/settings-path-examples.json",
+        ] {
+            assert_eq!(checks(&[path]), ["settings"], "{path}");
+        }
+        assert_eq!(
             checks(&["desktop/exe_path.ts"]),
             [
                 "scanner",
@@ -236,7 +271,14 @@ mod tests {
         );
         assert_eq!(
             checks(&["tools/appcontainer/lucid_appcontainer.ts"]),
-            ["scanner", "settings", "smoke", "gate", "omp_start"]
+            [
+                "scanner",
+                "settings",
+                "owners",
+                "smoke",
+                "gate",
+                "omp_start"
+            ]
         );
     }
 

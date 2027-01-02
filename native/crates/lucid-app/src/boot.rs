@@ -1764,14 +1764,16 @@ pub(crate) mod tests {
 
     impl Drop for Idle {
         fn drop(&mut self) {
-            if self.runs() {
+            // While a failed test unwinds, nothing here may panic: that aborts the program and the results of all its
+            // other tests are lost. The process ends by itself after a minute.
+            if !std::thread::panicking() && self.runs() {
                 self.stop();
             }
         }
     }
 
     fn processes() -> Vec<ProcRow> {
-        SystemProcesses::new()
+        SystemProcesses::alone()
             .list(None, Duration::from_secs(5))
             .expect("process list")
     }

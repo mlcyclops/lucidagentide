@@ -60,7 +60,8 @@ pub(crate) fn is_document(path: &str) -> bool {
     if path.starts_with("docs/parity/captures/") || path.starts_with("docs/parity/triage/") {
         return true;
     }
-    let is_markdown = path.strip_suffix(".md").is_some();
+    // `lucid-settings/tests/protocol.rs` compares its lists with the table in this one.
+    let is_markdown = path.strip_suffix(".md").is_some() && path != "docs/parity/settings-path.md";
     let is_test_input = || path.split('/').any(|p| p == "fixtures" || p == "snapshots");
     is_markdown
         && (!path.contains('/')

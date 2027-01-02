@@ -137,7 +137,7 @@ impl App {
         let mut sup = Supervisor::new(
             spawner,
             LoopbackNet,
-            SystemProcesses::new(),
+            SystemProcesses::alone(),
             EngineTarget {
                 plan: put_in_front(door, direct, port, &main, &token()),
                 port,
@@ -194,7 +194,7 @@ impl App {
 }
 
 fn table() -> Vec<ProcRow> {
-    let mut procs = SystemProcesses::new();
+    let mut procs = SystemProcesses::alone();
     procs
         .list(None, Duration::from_secs(20))
         .expect("the process list")
@@ -256,7 +256,7 @@ impl Programs {
 
 /// Ends exactly this process, hard.
 fn kill(row: &ProcRow) {
-    SystemProcesses::new().signal(row, Signal::Kill);
+    SystemProcesses::alone().signal(row, Signal::Kill);
 }
 
 /// A stand-in for the dictation server.

@@ -13,9 +13,10 @@
 // or new test file outside the ignored trees is run, each handed to bun as an exact `./path`, and the report of each
 // batch has to name exactly the files it was given.
 //
-// A failed test runs once more, its file alone, after all batches (as `cargo xtask test-queue` does for Rust): one
-// that passes there needed more of the machine than it got and is named as unsteady, one that fails again is red.
-// No second run for a test that looks for a race, nor when more than a few files failed.
+// A test that failed only because a wait ran out runs once more, its file alone, after all batches (as `cargo xtask
+// test-queue` does for Rust): one that passes there needed more of the machine than it got and is named as unsteady,
+// one that fails again is red. No second run for a failed expectation or a thrown error, for a test that looks for a
+// race, nor when more than a few files failed.
 //
 // A skipped test is only accepted with a reason: tools/engine_tests_left_out.json names each one. A skip that no
 // entry names fails the run, so a test cannot fall silent unseen. At the end: how many ran, how many were left
@@ -45,13 +46,27 @@ const TEST_TIMEOUT_MS = 30_000;
 /** Far over the slowest batch (under three minutes). The job itself ends after 20 minutes. */
 const BATCH_TIMEOUT_MS = 15 * 60_000;
 
-export interface Case { file: string; name: string; state: "passed" | "failed" | "skipped" }
+/** `wait`: it failed, and only because a wait ran out. */
+export interface Case { file: string; name: string; state: "passed" | "failed" | "skipped"; wait?: true }
 /** One reason for skipped tests of one file. `match`: a part of the test's full name ("describe > test"), or
  *  several. An entry never covers a whole file: a skip its `match` does not name fails the run. */
 export interface LeftOut { file: string; match: string | string[]; reason: string }
 
 const unescapeXml = (s: string): string =>
   s.replace(/&(quot|apos|lt|gt|amp|#(\d+));/g, (_, n: string, code?: string) => (code ? String.fromCharCode(Number(code)) : ({ quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" })[n]!));
+
+/** What a thrown error of a wait that ran out says (native/xtask/src/queue.rs WAITS). */
+const WAITED = /timed out|timeout|in time|still waiting|deadline has elapsed/i;
+
+/** Bun's own time limit of a test, or a plain error that says a wait ran out. An expectation that failed is an
+ *  AssertionError and a crash has another type: neither is a matter of a busy machine. */
+function waited(chunk: string): boolean {
+  const failures = [...chunk.matchAll(/<(?:failure|error)\b([^>]*)>/g)].map((m) => m[1]!);
+  return failures.length > 0 && failures.every((a) => {
+    const type = /\btype="([^"]*)"/.exec(a)?.[1];
+    return type === "TimeoutError" || (type === "Error" && WAITED.test(unescapeXml(/\bmessage="([^"]*)"/.exec(a)?.[1] ?? "")));
+  });
+}
 
 /** A bun junit report: seconds per test file, and every test with how it ended. */
 export function parseJunit(xml: string): { seconds: Map<string, number>; cases: Case[] } {
@@ -64,7 +79,8 @@ export function parseJunit(xml: string): { seconds: Map<string, number>; cases: 
     const head = /^name="([^"]*)" classname="([^"]*)"[^>]*? file="([^"]*)"/.exec(chunk);
     if (!head) throw new Error(`unreadable testcase in the junit report: ${chunk.slice(0, 120)}`);
     const name = [head[2]!, head[1]!].filter(Boolean).map(unescapeXml).join(" > ");
-    cases.push({ file: unescapeXml(head[3]!), name, state: chunk.includes("<failure") || chunk.includes("<error") ? "failed" : chunk.includes("<skipped") ? "skipped" : "passed" });
+    const state = chunk.includes("<failure") || chunk.includes("<error") ? "failed" : chunk.includes("<skipped") ? "skipped" : "passed";
+    cases.push({ file: unescapeXml(head[3]!), name, state, ...(state === "failed" && waited(chunk) ? { wait: true as const } : {}) });
   }
   return { seconds, cases };
 }
@@ -157,18 +173,20 @@ async function runBatch(index: number, files: string[], work: string, prefix: st
 
 /** More failed files than this are no matter of a busy machine (native/xtask/src/queue.rs FEW). */
 export const FEW = 5;
-/** One loss in many rounds is what such a test is there to find. */
-const RACE = /(?<![a-z])rac(?:e|es|ing)(?![a-z])/i;
+/** One loss in many rounds is what such a test is there to find, and the loss can show as a wait. Matched against
+ *  the words of a file or test name. */
+const RACE = /\b(?:race|races|racing|concurrent|concurrently|lost|at once|same time|two processes|two writers)\b/i;
+const looksForRaces = (name: string): boolean => RACE.test(name.replace(/[^a-z0-9]+/gi, " "));
 
-/** Runs the file of each failed test once more, alone, and parts the failed tests into those that failed again (or
- *  got no second run) and those that passed there. */
+/** Runs the file of each failed test that may run again once more, alone, and parts the failed tests into those that
+ *  failed (again) and those that passed there. */
 export async function again(failed: Case[], run: (file: string) => Promise<Pick<BatchResult, "cases" | "problems" | "log">>): Promise<{ still: Case[]; unsteady: Case[] }> {
   const still: Case[] = [], unsteady: Case[] = [];
   const files = [...new Set(failed.map((c) => c.file))];
   const few = files.length <= FEW;
   for (const file of files) {
     const mine = failed.filter((c) => c.file === file);
-    const chance = few ? mine.filter((c) => !RACE.test(c.file) && !RACE.test(c.name)) : [];
+    const chance = few ? mine.filter((c) => c.wait && !looksForRaces(c.file) && !looksForRaces(c.name)) : [];
     still.push(...mine.filter((c) => !chance.includes(c)));
     if (!chance.length) continue;
     const r = await run(file);
