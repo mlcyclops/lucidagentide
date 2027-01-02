@@ -338,9 +338,9 @@ mod tests {
 
     #[test]
     fn omp_stays_until_it_says_that_nothing_is_open() {
-        let work = OpenWork::new(Duration::from_millis(100));
+        let work = OpenWork::new(Duration::from_millis(600));
         let [_, (_, spawn), (_, every)] = work.starts("http://x".into()).expect("random");
-        assert_eq!(every, "50");
+        assert_eq!(every, "300");
         assert!(work.keeps(Some("s")).is_some(), "silence keeps it");
         assert!(!work.note(&report("other", "s", &[]), Some("s")));
         assert!(
@@ -350,8 +350,11 @@ mod tests {
         let says = |open: &'static [&str]| {
             thread::scope(|threads| {
                 let asked = threads.spawn(|| work.keeps(Some("s")));
-                thread::sleep(Duration::from_millis(40));
-                assert!(work.note(&report(&spawn, "s", open), Some("s")));
+                // Again and again, as omp does: a report from before the question is no answer to it.
+                while !asked.is_finished() {
+                    assert!(work.note(&report(&spawn, "s", open), Some("s")));
+                    thread::sleep(Duration::from_millis(10));
+                }
                 asked.join().expect("asked")
             })
         };
@@ -361,7 +364,7 @@ mod tests {
         );
         // An empty answer right after does not take that back.
         assert!(says(&[]).is_some());
-        thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_secs(1));
         assert_eq!(says(&[]), None);
         assert!(work.keeps(None).is_some(), "no session, no answer");
     }

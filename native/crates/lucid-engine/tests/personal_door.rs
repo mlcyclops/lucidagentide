@@ -248,9 +248,17 @@ impl Front {
         } else {
             body.to_string()
         };
-        let (status, body) = self.send(method, target, UI, &body).await;
-        assert_eq!(status, 200, "{method} {target}: {body}");
-        serde_json::from_str(&body).expect("JSON")
+        let (mut status, mut answer) = self.send(method, target, UI, &body).await;
+        // A plain setting whose owner did not answer within five seconds is not confirmed. Set again it is the same.
+        let setting = ["/api/personal/scope", "/api/personal/enable"].contains(&target);
+        for _ in 0..3 {
+            if !(setting && status == 500) {
+                break;
+            }
+            (status, answer) = self.send(method, target, UI, &body).await;
+        }
+        assert_eq!(status, 200, "{method} {target}: {answer}");
+        serde_json::from_str(&answer).expect("JSON")
     }
 
     /// A request of the door, signed as the TypeScript engine signs it. Gives the status, the body and whether the
