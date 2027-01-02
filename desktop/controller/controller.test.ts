@@ -14,7 +14,7 @@ import type { TelemetryEvent } from "../../harness/telemetry/events.ts";
 import type { LaneView } from "../fleet_lanes.ts";
 import { apiAuthorized } from "../origin_guard.ts";
 import { ControllerLaneStore } from "./lane_store.ts";
-import { CONTROLLER_ROUTES, controllerPreamble, handleController, LANES_ELSEWHERE_ERROR, ownControllerLanes, type ControllerDeps } from "./routes.ts";
+import { CONTROLLER_ROUTES, controllerPreamble, handleController, laneElsewhere, LANES_ELSEWHERE_ERROR, ownControllerLanes, type ControllerDeps } from "./routes.ts";
 import { CHANGE_WAIT_MS, PairingStore, StoreBusy, type Pairing } from "./store.ts";
 
 let dir: string;
@@ -514,6 +514,11 @@ describe("two LUCIDs on one data folder", () => {
     expect(r.spawns).toEqual([]);
     expect(r.store.byId(pairing.id)?.lanes).toEqual(["lane-0000000c"]);
     expect(r.deps.lanes.get("lane-0000000c")?.id).toBe("lane-0000000c");
+    // Its session is taken as long as that agent runs, and by no other lane of ours.
+    expect(laneElsewhere(r.deps, "sess-c")?.name).toBe("left");
+    expect(laneElsewhere(r.deps, "sess-x")).toBeNull();
+    expect(laneElsewhere({ ...r.deps, heldElsewhere: () => false }, "sess-c")).toBeNull();
+    expect(laneElsewhere({ ...r.deps, fleet: { ...r.deps.fleet, laneRunning: () => false } }, "sess-c")).toBeNull();
     // A second one whose holder ends while the restore still starts another lane comes back too.
     r.deps.lanes.put({ id: "lane-0000000e", pairingId: pairing.id, name: "early", cwd: ws, model: "m", sessionId: "sess-e", turns: 0, transcript: [] });
     r.store.addLane(pairing.id, "lane-0000000e");

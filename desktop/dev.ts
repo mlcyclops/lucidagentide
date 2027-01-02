@@ -696,7 +696,7 @@ function markWorkspaceSetupAsked(path: string): void {
 }
 import { EVENTS_LOG_PATH, recordSkillActivated } from "./skills_log.ts";
 import { groupLock } from "./common_lock.ts";
-import { auditTierVerdict, CONTROLLER_ROUTES, forgetControllerLane, handleController, ownControllerLanes, type ControllerDeps, type HeldLanes } from "./controller/routes.ts"; // P-CTRL.2 (ADR-0438); lane lifecycle ADR-0500/0501
+import { auditTierVerdict, CONTROLLER_ROUTES, forgetControllerLane, handleController, laneElsewhere, ownControllerLanes, type ControllerDeps, type HeldLanes } from "./controller/routes.ts"; // P-CTRL.2 (ADR-0438); lane lifecycle ADR-0500/0501
 import { ControllerLaneStore } from "./controller/lane_store.ts"; // ADR-0501: controller lanes survive a restart
 import { OFF_TASK_SYSTEM, offTaskPrompt, parseOffTask } from "./controller/remote_policy.ts"; // P-CTRL-REMOTE.1 (ADR-0531)
 import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2: the hashed pairing store
@@ -2151,6 +2151,7 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   argv: fleetLaneArgv, masterModel: () => backend.activeModelName() || chosenModel() || lastChatModel(), recordLaneSession: appendLaneLedger,
   contain: containLaneSpawn, // P-SANDBOX.21 (ADR-0826): lanes run in the main session's sandbox
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
+  sessionElsewhere: (id) => laneElsewhere(controllerDeps, id)?.name ?? null,
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
   env: (laneId, cwd) => {
     const wsSecrets = workspaceSecretEnv(cwd); // P-VAULT-ENV.1; vaultRedactEnv: the lane's tool results hide them (security review)
@@ -2403,6 +2404,8 @@ function ownSessionIds(): Set<string> {
   const own = backend.heldSession(); // a goal of this engine, while the chat is the Rust engine's
   if (own) ids.add(own);
   for (const l of fleet.owners()) if (l.sessionId) ids.add(l.sessionId);
+  // Holders off: a controller lane may still run outside this engine's fleet.
+  if (controllerDeps.heldElsewhere) for (const l of controllerDeps.lanes.all()) if (l.sessionId) ids.add(l.sessionId);
   return ids;
 }
 /** Publish what this engine holds (live_sessions.ts). An id is `stopped` when only stopped lanes hold it. */
@@ -2875,6 +2878,8 @@ const switchRefused = (busy: string, sessionId: string | null) =>
  *  spoke instead; no flag overrides it, because two processes on one session corrupt its history. */
 const sessionHeld = (lane: SessionLiveSpoke) =>
   Response.json({ ok: false, heldBy: { laneId: lane.laneId, name: lane.name, status: lane.status }, error: `This session is running in agent "${lane.name}". Attach to that agent instead.` }, { status: 409, headers: { "cache-control": "no-store" } });
+
+const runsElsewhere = (name: string): string => `This session is still running in agent "${name}", which an earlier LUCID started. It is free once that agent has ended.`;
 
 // P-SEC.1 (ADR-0209): a caught exception's message/stack must never flow into a client response
 // (CWE-209/497 — CodeQL js/stack-trace-exposure). This control plane is loopback-only (ADR-0022 H1), so the
@@ -6392,6 +6397,9 @@ return Bun.serve({
         // stops Main's own work, it does not take a session away from a spoke.
         const held = spokeHolding(String(id));
         if (held) return sessionHeld(held);
+        // No `heldBy`: this engine has no such agent to attach to.
+        const away = laneElsewhere(controllerDeps, String(id));
+        if (away) return Response.json({ ok: false, error: runsElsewhere(away.name) }, { status: 422, headers: { "cache-control": "no-store" } });
         const busy = force === true ? null : backend.switchBlocker();
         if (busy) return switchRefused(busy, backend.currentSessionId());
         // P-SESS-ARCHIVE.1 (ADR-0517): omp loads only from the sessions folder, and a load it cannot find is
@@ -6439,6 +6447,8 @@ return Bun.serve({
         // P-SWITCH.2: deleting the file under a running spoke would leave it appending to nothing.
         const held = spokeHolding(sid);
         if (held) return json({ ok: true, data: { ok: false, error: `This session is running in agent "${held.name}". Stop that agent first, then delete it.` } });
+        const away = laneElsewhere(controllerDeps, sid);
+        if (away) return json({ ok: true, data: { ok: false, error: runsElsewhere(away.name) } });
         // If it's the live session, close it first so omp releases the file handle (Windows
         // locks open files), then start fresh. newSession() does session/close + ensureSession.
         if (backend.currentSessionId() === sid) await backend.newSession().catch(() => {});
@@ -8560,6 +8570,8 @@ return Bun.serve({
         if (!b.ok) return Response.json({ ok: false, error: b.error }, { status: 400 });
         const held = spokeHolding(b.value.sessionId); // P-SWITCH.2 (ADR-0404)
         if (held) return json({ ok: true, data: { ok: false, error: `That session is running in agent "${held.name}", so it was not reopened in Main.` } });
+        const away = laneElsewhere(controllerDeps, b.value.sessionId);
+        if (away) return json({ ok: true, data: { ok: false, error: runsElsewhere(away.name) } });
         return json({ ok: true, data: await backend.resumeSession(b.value.sessionId) });
       }
       if (p === "/api/recovery/recover" && req.method === "POST") return json({ ok: true, data: await backend.recoverMaster() });

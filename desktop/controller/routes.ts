@@ -521,6 +521,14 @@ function samePolicy(
   return policy.remote !== null && policy.remote.approvalMs === remote.approvalHours * 3_600_000 && policy.remote.offTask === remote.offTask;
 }
 
+/** The controller lane whose agent still runs on omp session `id` under a holder this engine does not take back. It is
+ *  not in this engine's fleet, but the session is taken: opening it here would put a second omp on it (ADR-0404). */
+export function laneElsewhere(deps: Pick<ControllerDeps, "lanes" | "fleet" | "heldElsewhere">, id: string): ControllerLane | null {
+  const held = deps.heldElsewhere;
+  if (!held || !id) return null;
+  return deps.lanes.all().find((l) => l.sessionId === id && deps.fleet.laneRunning(l.id) === null && held(l.id)) ?? null;
+}
+
 /** ADR-0501: at engine boot, bring every recorded controller lane back, idle, under its own lane id, on its own
  *  omp session (session/load when omp offers it; otherwise a fresh session that carries the recorded transcript
  *  as memory, the P-FLEET.L4 fallback). A turn that was running when the engine died is NOT re-run: it is closed

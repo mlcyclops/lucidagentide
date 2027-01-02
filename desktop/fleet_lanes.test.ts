@@ -900,6 +900,13 @@ test("spawn and every recovery NAME the session in the ledger; the view exposes 
   expect(records[1]!.laneId).toBe(r.lane!.id); // same logical lane, whole lineage in the ledger
 }, TIMEOUT);
 
+test("no lane opens a session an agent outside this engine still runs on", async () => {
+  delete process.env.FAKE_ACP_MODE;
+  live = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy, sessionElsewhere: (id) => (id === "sess-c" ? "left" : null) });
+  const r = await live.spawn({ cwd: import.meta.dir, name: "again", resume: { sessionId: "sess-c", transcript: [], turns: 0 } });
+  expect(r).toMatchObject({ ok: false, reason: 'its session is already running in agent "left".' });
+});
+
 // ── P-SWITCH.3 (ADR-0410): a spoke is born under the master session of the moment and keeps it ──────
 
 test("a spoke keeps the hub it was born under after the master starts a new session; the ledger names it", async () => {
