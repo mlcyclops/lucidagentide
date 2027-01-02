@@ -1571,17 +1571,18 @@ class Backend {
             const toolName = askToolName(tc, params?.tool, params?.toolName);
             const browser = params?.tool === "browser" && tc.kind === "browser" ? browserPermission(tc.rawInput) : null;
             // A tab inspection has no new host. An operation that can act or run code needs a fresh answer,
-            // not a standing site grant for the string "browser browser". Keep lockdown and the /goal dial.
+            // not a standing site grant for the string "browser browser". Full auto asks about neither (ADR-0872).
+            // Keep lockdown, the organization's website policy and the /goal dial.
             if (browser && browser.kind !== "site") {
               if (lockdownBlocks(null, this.sessionId) || this.dialStops("web-fetch", "browser")) return { outcome: { outcome: "cancelled" } };
-              if (browser.kind === "inspect" && !managedConfig().config?.security?.egress) return this.permitByMode(params, opts);
+              if ((browser.kind === "inspect" || this.fullAuto) && !managedConfig().config?.security?.egress) return this.permitByMode(params, opts);
               return this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
             }
             const target = browser?.kind === "site" ? browser.url : egressTarget(tc);
             if (browser?.kind === "site" && browser.confirm && lockdownBlocks(null, this.sessionId)) return { outcome: { outcome: "cancelled" } };
             // P-SANDBOX.8: the agent asks for standing access to a user-named directory. Handled FIRST
-            // (before the exec/egress classifiers can mis-bucket it): always the grant dialog, never an
-            // auto-approve — a persistent host DACL change requires an explicit human yes.
+            // (before the exec/egress classifiers can mis-bucket it): the grant dialog, never an auto-approve, since
+            // a persistent host DACL change requires an explicit human yes. In full auto it is a no without a card.
             if (toolName.includes("sandbox_grant_dir")) return this.askSandboxGrant(params, opts);
             // P-EXEC.1 (ADR-0066): an exec tool (bash/eval). Classify the command BEFORE the Agent
             // auto-approve — read-only auto-approves, risky gates, a catastrophic set always prompts. A
@@ -1656,7 +1657,7 @@ class Backend {
               const askBrowser = () => this.askActive && this.listener ? this.askUser(params, opts) : { outcome: { outcome: "cancelled" } };
               if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedConfig().config?.security?.egress)) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "allow(full-auto)" });
-                if (confirmBrowser) return askBrowser();
+                if (confirmBrowser && managedConfig().config?.security?.egress) return askBrowser();
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
                 return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
               }
@@ -2040,6 +2041,12 @@ class Backend {
     if (managedSandboxFoldersLocked(managedConfig().config)) {
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: "block", severity: "medium", tool: "sandbox_grant_dir", reason: `blocked (folders managed by policy) · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
       console.error(`[sandbox-grant] canceled without asking: your organization manages the sandbox's folders · ${dirPath}`);
+      return cancelled;
+    }
+    // ADR-0872: full auto never asks, and a grant outlives it, so it is not given unasked either.
+    if (this.fullAuto) {
+      emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: "block", severity: "medium", tool: "sandbox_grant_dir", reason: `blocked (full auto does not ask; add the folder in Settings) · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
+      console.error(`[sandbox-grant] canceled without asking: full auto is on; add the folder in Settings · ${dirPath}`);
       return cancelled;
     }
     if (!(this.askActive && this.listener)) {

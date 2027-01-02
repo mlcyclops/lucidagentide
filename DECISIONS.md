@@ -30538,3 +30538,18 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 ## ADR-0871: P-BROWSER.APPROVAL, website permissions name a destination, not the browser (2026-12-29)
 
 omp asks about each browser operation, including listing tabs and taking a screenshot. Using the tool name as a destination gave users a website card for `browser browser`; a standing website choice cannot match it. Route structured opens and navigations through the existing site rules. In Agent mode, allow a narrow set of reads of an existing tab without pretending they visit a site. Unknown operations, scripts, explicit attachment of another tab and screenshots that name a file need their own confirmation. Keep CUI lockdown, managed egress, and remote Fleet approvals in force. Never answer omp with a session-wide grant.
+
+## ADR-0872: P-AUTO.FULL3, full auto asks about no browser call either (2027-01-01)
+
+**Status:** accepted. Amends ADR-0871 and point 3 of ADR-0865.
+
+**Context.** ADR-0871 gave browser calls a path of their own and put it before the full auto check, in the main chat and in Fleet lanes. So a lane in full auto-mode stopped with a card for each browser script, click or unlisted site, and the main chat for each script. The owner: in full auto he never wants to approve anything.
+
+**Decision.**
+1. In full auto every browser call is answered without a card: scripts, clicks, attaching a tab, a file on this machine, any site. A lane lists it as auto-approved.
+2. CUI lockdown and the `/goal` dial still refuse without a card. An organization's website policy keeps its say: where one is set, a browser call it does not settle asks as before (ADR-0639: only managed policy stops full auto).
+3. A folder grant in the main chat no longer asks in full auto. It outlives the mode, so it is refused rather than given; the user adds the folder in Settings.
+4. A page a lane reads in full auto, and a browser call of a lane's sub-agent, skipped the organization's website policy, and the sub-agent's call skipped CUI lockdown too. Both now go by the same rules as the lane's own browser calls.
+5. Outside of full auto, and for remote lanes, ADR-0871 holds unchanged.
+
+**Proof.** `make demo-P-AUTO.FULL3`.

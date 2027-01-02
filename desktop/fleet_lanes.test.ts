@@ -8,9 +8,12 @@
 // never orphans an ask.
 
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHANNEL_ENV } from "../harness/omp/engine_channel.ts";
 import { FleetLaneManager, type LaneEvent } from "./fleet_lanes.ts";
+import { __resetManagedCache } from "./managed_config.ts";
 import type { SystemSnapshot } from "./system_profile.ts";
 import { DurationHistory } from "./turn_progress.ts";
 import { WriteClaims } from "./write_claims.ts";
@@ -322,14 +325,13 @@ test("a lane's web search follows the main session's rules", async () => {
   expect((await approvalForm("web_search")).asked).toHaveLength(1);
 }, TIMEOUT);
 
-test("a Fleet browser obeys the site rule and does not grant browser scripts through auto mode", async () => {
+test("a Fleet browser asks by the site rule and about scripts, and full auto asks about neither", async () => {
   let verdict: "allow" | "ask" | "block" = "allow";
   live = new FleetLaneManager({
     argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
     webReadRule: () => verdict === "block" ? { verdict, reason: "lockdown" } : { verdict, decision: { verdict: "prompt", via: "host" } },
   });
   const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
-  live.setAuto(id, true);
   const ask = async (input: object) => {
     const cards: string[] = [];
     let reply = "";
@@ -345,7 +347,73 @@ test("a Fleet browser obeys the site rule and does not grant browser scripts thr
   expect(await ask(site)).toMatchObject({ cards: [`Open ${site.url}`], reply: expect.stringContaining("decline") });
   verdict = "block";
   expect(await ask(site)).toMatchObject({ cards: [], reply: expect.stringContaining("decline") });
-  expect(await ask({ action: "run", code: "document.title" })).toMatchObject({ cards: [expect.stringContaining("document.title")], reply: expect.stringContaining("decline") });
+  const script = { action: "run", code: "document.title" };
+  expect(await ask(script)).toMatchObject({ cards: [expect.stringContaining("document.title")], reply: expect.stringContaining("decline") });
+
+  // ADR-0872: full auto never asks. The second call is the one that stopped a lane on 2027-01-01.
+  live.setAuto(id, true);
+  const ran = { cards: [], reply: expect.stringContaining('"value":"Approve"') };
+  expect(await ask(script)).toMatchObject(ran);
+  expect(await ask({ action: "call", name: "br1", chain: [{ method: "evaluate", args: [{ __omp_fn: "(id) => id" }] }] })).toMatchObject(ran);
+  expect(await ask(site)).toMatchObject({ cards: [], reply: expect.stringContaining("decline") }); // lockdown still blocks
+  verdict = "ask";
+  expect(await ask(site)).toMatchObject(ran);
+  expect(await ask({ ...site, init_scripts: ["1"] })).toMatchObject(ran);
+  expect(await ask({ action: "open", url: "file:///C:/a.html" })).toMatchObject(ran);
+}, TIMEOUT);
+
+// ADR-0872: a page read and a sub-agent's browser call of a lane in full auto stay under the organization's policy.
+async function autoUnderPolicy<T>(policy: object, body: (id: string, cards: () => Promise<string>) => Promise<T>): Promise<T> {
+  const saved = process.env.LUCID_MANAGED_CONFIG, dir = mkdtempSync(join(tmpdir(), "lucid-lane-policy-"));
+  writeFileSync(join(dir, "policy.json"), JSON.stringify(policy), { mode: 0o600 });
+  process.env.LUCID_MANAGED_CONFIG = join(dir, "policy.json");
+  __resetManagedCache();
+  try {
+    live = manager();
+    const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+    live.setAuto(id, true);
+    return await body(id, async () => {
+      for (;;) {
+        const open = (await live!.status()).lanes[0]!.pendingApproval;
+        if (open) { live!.answer(id, open.id, false); return open.summary; }
+        await Bun.sleep(20);
+      }
+    });
+  } finally {
+    if (saved === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = saved;
+    __resetManagedCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("full auto does not open a site the organization closed, for a page read or a sub-agent's browser", async () => {
+  await autoUnderPolicy({ security: { egress: { deniedHosts: ["closed.test"] } } }, async (id, denyCard) => {
+    const read = (url: string) => live!.webRead(id, "read", [{ url, direct: false, reader: true }]);
+    expect(await read("https://open.test/1")).toEqual({ allow: true, reason: "" }); // not anySite: a redirect is checked too
+    const page = read("https://closed.test/1");
+    expect(await denyCard()).toBe("Open https://closed.test/1");
+    expect(await page).toMatchObject({ allow: false });
+    const tab = live!.approveCall(id, "browser", { action: "open", url: "https://closed.test/2" });
+    expect(await denyCard()).toBe("Open https://closed.test/2");
+    expect(await tab).toMatchObject({ allow: false });
+    expect(await live!.approveCall(id, "browser", { action: "open", url: "https://open.test/2" })).toMatchObject({ allow: true });
+  });
+}, TIMEOUT);
+
+test("under CUI lockdown a sub-agent of a lane in full auto gets no browser, and nobody is asked", async () => {
+  await autoUnderPolicy({ asksageOnly: true }, async (id) => {
+    for (const input of [{ action: "open", url: "https://open.test" }, { action: "run", code: "1" }]) {
+      expect(await live!.approveCall(id, "browser", input)).toMatchObject({ allow: false });
+    }
+    expect((await live!.status()).lanes[0]!.pendingApproval).toBeFalsy();
+  });
+}, TIMEOUT);
+
+test("without a policy, full auto opens any page and runs a sub-agent's browser script", async () => {
+  await autoUnderPolicy({}, async (id) => {
+    expect(await live!.webRead(id, "read", [{ url: "https://any.test", direct: false, reader: true }])).toMatchObject({ allow: true, anySite: true });
+    expect(await live!.approveCall(id, "browser", { action: "run", code: "1" })).toMatchObject({ allow: true });
+  });
 }, TIMEOUT);
 
 test("a remote lane sends a write to a person, never through on its own", async () => {
