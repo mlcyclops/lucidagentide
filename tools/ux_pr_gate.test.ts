@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { UX_CHECKLIST, checkboxes, evaluateUxGate, isUiPath, loadPromptBars, naReason, parseAddedLines, promptBarsLine, uxSection } from "./ux_pr_gate.ts";
+import { UX_CHECKLIST, checkboxes, evaluateUxGate, isUiPath, loadPromptBars, naReason, parseAddedLines, promptBarsLine, stackPulls, uxSection } from "./ux_pr_gate.ts";
 
 const EM = "\u2014";
 const TEMPLATE = readFileSync(join(import.meta.dir, "..", ".github", "pull_request_template.md"), "utf8");
@@ -168,6 +168,22 @@ describe("prompt bars (P-PROMPTBARS.1, invariant #13)", () => {
       .map((f) => `desktop/renderer/${f}`);
     expect(builders.filter((f) => !known.has(f))).toEqual([]);
   }, 30_000); // reads every renderer module (app.ts alone is ~23k lines); bun's 5s default timed out under a loaded full run
+});
+
+describe("stackPulls: one label on the top PR stands for the whole stack", () => {
+  const pull = (number: number, stack: { number: number } | null) => ({ number, state: "open", body: `body ${number}`, base: { ref: "b" }, head: { sha: "s" }, stack });
+  const api = (stack: { number: number; state: string }[]) => async (path: string) =>
+    path === "stacks/9" ? { pull_requests: stack } : pull(Number(path.split("/")[1]), path === "pulls/7" ? null : { number: 9 });
+  const open = (number: number) => ({ number, state: "open" });
+
+  test("every open PR below the labelled one, lowest first, with its own body; none above it", async () => {
+    const prs = await stackPulls(3, api([{ number: 1, state: "closed" }, open(2), open(3), open(4)]));
+    expect(prs.map((p) => [p.number, p.body])).toEqual([[2, "body 2"], [3, "body 3"]]);
+  });
+  test("a PR outside a stack is checked alone; a stack that does not list the PR is an error, not a pass", async () => {
+    expect((await stackPulls(7, api([]))).map((p) => p.number)).toEqual([7]);
+    await expect(stackPulls(3, api([open(2)]))).rejects.toThrow("does not list #3");
+  });
 });
 
 describe("pull_request_template.md stays in sync with the gate", () => {

@@ -37,6 +37,15 @@ export interface CheckoutRegistryDeps {
   now?: () => number;
 }
 
+/** The longest gate request body the engine reads. */
+export const GATE_BODY_MAX = 1024 * 1024;
+
+/** What one gate call weighs at most: the sweeping git calls plus the paths they name, and the characters of those
+ *  paths and `-C` folders. Each is resolved on disk and compared with every dirty file on the engine's only thread,
+ *  while the hook waits 1.5 s for the verdict. */
+export const GATE_NAMES_MAX = 500;
+export const GATE_PATH_CHARS_MAX = 32 * 1024;
+
 /** How long one `git status` answer stands in for the next ones. */
 const STATUS_TTL_MS = 2_000;
 /** Cache bounds. Directory lookups are per distinct directory (the checkin_peers tool accepts any
@@ -169,6 +178,14 @@ export class CheckoutRegistry {
   async gate(meId: string, cwd: string, command: string): Promise<{ block: boolean; reason?: string }> {
     const sweeps = gitSweeps(command);
     if (sweeps.length === 0) return { block: false };
+    let names = 0;
+    let chars = 0;
+    for (const s of sweeps) {
+      names += 1 + (s.paths?.length ?? 0);
+      chars += s.dir?.length ?? 0;
+      for (const p of s.paths ?? []) chars += p.length;
+    }
+    if (names > GATE_NAMES_MAX || chars > GATE_PATH_CHARS_MAX) return { block: true, reason: `this command names too many paths or git calls to check (at most ${GATE_NAMES_MAX}, and ${GATE_PATH_CHARS_MAX / 1024} KB of paths). Split it into shorter commands.` };
     // A `git -C <dir>` sweep lands in <dir>'s checkout, not the caller's: a session sitting outside a
     // checkout and reaching in with -C is gated on the tree it reaches into. One decision per root.
     const byRoot = new Map<string, { sweep: GitSweep; scope: string[] | null }[]>();

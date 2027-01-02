@@ -5,6 +5,8 @@
 //
 //   bun run tools/ux_pr_gate.ts --base <ref> --head <ref> --body-file <path>
 //   bun run tools/ux_pr_gate.ts                      # base origin/master, head HEAD, body from $PR_BODY
+//   bun run tools/ux_pr_gate.ts --stack <pr>         # that PR and every open PR below it in its stack, each with its
+//                                                    # own body and its own diff ($GH_TOKEN, branches fetched)
 //
 // When the PR changes any UI surface (desktop/renderer/** except tests, bundles and vendor; desktop/*.html;
 // mockups/**), the PR body must carry the "## UX review" section from .github/pull_request_template.md with
@@ -237,7 +239,22 @@ export function evaluateUxGate(input: UxGateInput): UxGateResult {
   return { ok: errors.length === 0, uiFiles, mode, errors, emDashes, promptBars };
 }
 
-// ---------------------------------------------------------------- CLI (the only part that runs git)
+/** What the gate needs of a pull request, as the GitHub API returns it. */
+export interface Pull { number: number; state: string; body: string | null; base: { ref: string }; head: { sha: string }; stack?: { number: number } | null }
+
+/** PR `top` and every open PR below it in its stack, lowest first. One label on the top PR stands for the whole stack,
+ *  and each PR answers for its own changes: the top one's "N/A" says nothing about a screen changed below it. */
+export async function stackPulls(top: number, get: (path: string) => Promise<unknown>): Promise<Pull[]> {
+  const pull = await get(`pulls/${top}`) as Pull;
+  if (!pull.stack) return [pull];
+  const stack = await get(`stacks/${pull.stack.number}`) as { pull_requests: { number: number; state: string }[] };
+  const at = stack.pull_requests.findIndex((p) => p.number === top);
+  if (at < 0) throw new Error(`stack ${pull.stack.number} does not list #${top}`);
+  const below = stack.pull_requests.slice(0, at).filter((p) => p.state === "open");
+  return [...await Promise.all(below.map((p) => get(`pulls/${p.number}`) as Promise<Pull>)), pull];
+}
+
+// ---------------------------------------------------------------- CLI (the only part that runs git or the network)
 
 function git(args: string[]): string {
   const r = Bun.spawnSync(["git", "-c", "core.quotePath=false", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -250,14 +267,18 @@ function flag(args: readonly string[], name: string): string | undefined {
   return i >= 0 ? args[i + 1] : undefined;
 }
 
-if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const base = flag(args, "--base") ?? process.env.BASE_SHA ?? "origin/master";
-  const head = flag(args, "--head") ?? process.env.HEAD_SHA ?? "HEAD";
-  const bodyFile = flag(args, "--body-file");
-  const prBody = bodyFile ? readFileSync(bodyFile, "utf8") : (process.env.PR_BODY ?? "");
-  const range = `${base}...${head}`;
+async function github(path: string): Promise<unknown> {
+  const repo = process.env.GITHUB_REPOSITORY ?? "mlcyclops/lucidagentide";
+  const r = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
+    headers: { accept: "application/vnd.github+json", ...(process.env.GH_TOKEN ? { authorization: `Bearer ${process.env.GH_TOKEN}` } : {}) },
+  });
+  if (!r.ok) throw new Error(`GitHub API ${path}: HTTP ${r.status}`);
+  return r.json();
+}
 
+/** Runs the gate on `base...head` with `prBody`, prints the outcome under `name`, and says whether it passed. */
+function check(name: string, base: string, head: string, prBody: string): boolean {
+  const range = `${base}...${head}`;
   const changedFiles = git(["diff", "--name-only", "--no-renames", range]).split("\n").filter((l) => l.trim() !== "");
   const uiChanged = changedFiles.filter(isUiPath);
   const addedLines = uiChanged.length > 0
@@ -268,14 +289,29 @@ if (import.meta.main) {
   const gha = process.env.GITHUB_ACTIONS === "true";
   if (gha) for (const hit of result.emDashes) console.log(`::error file=${hit.file},line=${hit.line}::em dash (U+2014) in an added UI line`);
 
-  if (result.mode === "skip") console.log("ux-pr-gate: no UI surface changed; checklist not required.");
-  else console.log(`ux-pr-gate: ${result.uiFiles.length} UI file(s) changed; ${result.mode === "na" ? "UX: N/A declared" : "UX review checklist evaluated"}.`);
-  if (result.promptBars.length) console.log(`ux-pr-gate: prompt-bar code changed (${result.promptBars.join("; ")}); the "Prompt bars:" line was evaluated.`);
+  if (result.mode === "skip") console.log(`${name}: no UI surface changed; checklist not required.`);
+  else console.log(`${name}: ${result.uiFiles.length} UI file(s) changed; ${result.mode === "na" ? "UX: N/A declared" : "UX review checklist evaluated"}.`);
+  if (result.promptBars.length) console.log(`${name}: prompt-bar code changed (${result.promptBars.join("; ")}); the "Prompt bars:" line was evaluated.`);
   if (result.ok) {
-    console.log("ux-pr-gate: pass.");
+    console.log(`${name}: pass.`);
   } else {
-    for (const e of result.errors) console.error(gha ? `::error::${e}` : `x ${e}`);
-    console.error(`ux-pr-gate: FAIL (${result.errors.length} problem(s)). See docs/UX-PR-CHECKLIST.md.`);
-    process.exit(1);
+    for (const e of result.errors) console.error(gha ? `::error::${name}: ${e}` : `x ${e}`);
+    console.error(`${name}: FAIL (${result.errors.length} problem(s)). See docs/UX-PR-CHECKLIST.md.`);
   }
+  return result.ok;
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  let ok = true;
+  if (args.includes("--stack")) {
+    const top = Number(flag(args, "--stack"));
+    if (!Number.isInteger(top) || top <= 0) throw new Error("--stack needs a pull request number");
+    for (const p of await stackPulls(top, github)) ok = check(`ux-pr-gate #${p.number}`, `origin/${p.base.ref}`, p.head.sha, p.body ?? "") && ok;
+  } else {
+    const bodyFile = flag(args, "--body-file");
+    ok = check("ux-pr-gate", flag(args, "--base") ?? process.env.BASE_SHA ?? "origin/master", flag(args, "--head") ?? process.env.HEAD_SHA ?? "HEAD",
+      bodyFile ? readFileSync(bodyFile, "utf8") : (process.env.PR_BODY ?? ""));
+  }
+  if (!ok) process.exit(1);
 }

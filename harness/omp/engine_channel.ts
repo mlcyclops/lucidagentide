@@ -63,9 +63,10 @@ export function channelProof(key: string, requestMac: string, status: number, bo
 }
 
 /** The answer did not come from an engine that holds this lane's channel (a squatter on the port, or an engine
- *  that does not know the lane). Callers that guard something fail closed on it. */
+ *  that does not know the lane). Callers that guard something fail closed on it. `status` is the unproven answer's:
+ *  good for wording a refusal (the server turns an oversized request away before the engine can sign), never for trust. */
 export class ChannelProofError extends Error {
-  constructor(where: string) {
+  constructor(where: string, readonly status: number) {
     super(`the answer from ${where} did not prove it came from the LUCID engine that holds this lane`);
     this.name = "ChannelProofError";
   }
@@ -102,6 +103,6 @@ export async function engineFetch(url: string, init: RequestInit = {}, env: Reco
   headers.set(CHANNEL_MAC_HEADER, mac);
   const res = await fetch(target.toString(), { ...init, method, headers }); // a string or bytes body sends exactly `body`
   const reply = Buffer.from(await res.arrayBuffer());
-  if (!tokenValid(res.headers.get(CHANNEL_PROOF_HEADER), channelProof(key, mac, res.status, reply))) throw new ChannelProofError(target.host);
+  if (!tokenValid(res.headers.get(CHANNEL_PROOF_HEADER), channelProof(key, mac, res.status, reply))) throw new ChannelProofError(target.host, res.status);
   return new Response(res.status === 204 || res.status === 304 ? null : reply, { status: res.status, statusText: res.statusText, headers: res.headers });
 }

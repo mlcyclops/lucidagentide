@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { CheckoutRegistry, gitDirtyPaths, parsePorcelainZ, type CheckoutSession } from "./checkout_registry.ts";
+import { CheckoutRegistry, GATE_NAMES_MAX, GATE_PATH_CHARS_MAX, gitDirtyPaths, parsePorcelainZ, type CheckoutSession } from "./checkout_registry.ts";
 
 let root = "";
 let other = "";
@@ -198,4 +198,19 @@ describe("gitDirtyPaths on an agent-writable checkout", () => {
       expect(existsSync(marker)).toBe(true); // the filter is real
     } finally { rmSync(base, { recursive: true, force: true }); }
   }, 60_000);
+});
+
+describe("what one gate call weighs is bounded", () => {
+  test("more paths or git calls than the gate weighs, or longer paths, are refused before any is resolved", async () => {
+    const reg = registry([], { "*": [] });
+    const refused = async (command: string): Promise<boolean> => (await reg.gate("master", root, command)).block;
+    expect(await refused(`git add -A${" a".repeat(GATE_NAMES_MAX - 1)}`)).toBe(false);
+    expect(await refused(`git add -A${" a".repeat(GATE_NAMES_MAX)}`)).toBe(true);
+    expect(await refused("git add -A;".repeat(GATE_NAMES_MAX))).toBe(false);
+    expect(await refused("git add -A;".repeat(GATE_NAMES_MAX + 1))).toBe(true);
+    expect(await refused(`git add -A ${"a".repeat(GATE_PATH_CHARS_MAX + 1)}`)).toBe(true);
+    expect(await refused(`git -C ${"a/".repeat(GATE_PATH_CHARS_MAX)} add -A`)).toBe(true);
+    // Text that names no sweeping call is not counted.
+    expect(await refused(`git status # ${"a ".repeat(GATE_PATH_CHARS_MAX)}`)).toBe(false);
+  });
 });
