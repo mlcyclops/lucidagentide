@@ -1389,6 +1389,8 @@ export function resultWindowOverlayFile(): string { return join(dirname(ompState
 /** P-MODEL.11 (ADR-0602): the omp `--config` overlay carrying `task.perCallModel` (per_call_model.ts). Same
  *  directory and isolation seam as the judgment overlay. */
 export function perCallModelOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-per-call-model.yml"); }
+/** P-MODEL.14 (ADR-0875): the model scorecard, as the engine plans from it (.json) and as the agent reads it (.md). */
+export function modelScorecardFile(ext: "json" | "md"): string { return join(dirname(ompStateFile()), `lucid-model-scorecard.${ext}`); }
 /** ADR-0221: the stored embeddings config (non-secret), or null when semantic search was never set up. */
 export type StoredEmbeddingsConfig = NonNullable<GuiSettings["embeddings"]>;
 export function embeddingsConfig(): StoredEmbeddingsConfig | null { return load().embeddings ?? null; }

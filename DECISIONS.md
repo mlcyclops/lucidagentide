@@ -30585,3 +30585,26 @@ omp asks about each browser operation, including listing tabs and taking a scree
 **Proof.** `make demo-P-CHAT.COMPACT1` drives it in a real browser, wide and narrow, in both themes: a request with 400 lines went from 347 px to under 100, and to one line once answered.
 
 **Consequences.** A long request can now be allowed without having been opened. The phone page keeps showing live thinking; it has its own build.
+
+## ADR-0875: P-MODEL.14, a model per subagent from how the models did here (2027-01-02)
+
+**Status:** accepted. Amends ADR-0602: its switch now also names the models a call may choose.
+
+**Context.** The owner switches models often and asked which ones do better work, with fewer failed tool calls, and at what cost, in a form the orchestrating agent reads to choose a model per subagent and to raise cost with him first. Three things stood in the way.
+- The Engineering Report's model metrics (ADR-0187, ADR-0190) are written only when somebody presses its button on a turn. On this machine that had never happened, so there was no record to compare.
+- A plain failure rate misleads. Over 30 days 4,495 failed calls were approvals asked of sub-agents that had nobody to answer (ended by ADR-0865; none since 2026-12-29). They made Sonnet 5.5 look like it failed 87% of its bash calls.
+- ADR-0602 said that with the switch on an agent may pick "from the models omp can already route to". omp's rule is narrower (`task/model-approval.ts`): a model some role in the operator's layers names, the parent's own, or the agent file's own. LUCID wrote no such role, so a cheaper model was refused.
+
+**Decision.**
+1. `tools/model_scorecard.ts` measures every model from the transcripts omp already keeps: one run per subagent and per turn of a main session, 30 days back. It keeps counts, times and dollars, never words or paths. The engine runs it as a child process, one at a time, only when a plan is asked for and the scorecard is a day old (40 s for 3,600 transcripts, then only the changed ones).
+2. `harness/brief/model_scorecard.ts` (pure) decides. A failed call counts against a model only when the model caused it; refusals, the network and a red test are apart. Rates are compared by their 95% bound. A model is chosen over the session's only with 15 runs at that kind of work, under 5% mistaken calls, under 10% of runs lost to its provider, for a build a check pass rate near the best one's, and a cost at least 20% lower both on its record and at list price. Both, because a model given short jobs has cheap calls: GPT-6.3 Astra costs 44% less per call here and lists at twice the price.
+3. Reviews and designs stay on the session's model. Nothing recorded shows whether they were right.
+4. The `model_plan` tool (master and lanes) takes the subagent tasks and answers with a model and a cost for each, the total against the session's model, and concerns: dearer than staying, $10 or more, a higher list price, another provider's bill, a thin record. With a concern the agent asks the user first; in full auto it says so and goes on, because full auto does not ask (ADR-0872). The same figures are in `~/.omp/lucid-model-scorecard.md`.
+5. While the switch is on, the spawn overlay gives each measured model that omp has offered here a role of its own (at most 8), which is what omp accepts as a grant. Off, AskSage lockdown or a managed model policy name none. The switch stays the user's and stays off by default.
+6. The guidance is in the tool's description. The delegation policy is part of the frozen prefix, which did not change.
+
+**Proof.** `make demo-P-MODEL.14`: omp's own approval refuses a measured model without the grants and accepts it with them, and a scripted model in the real engine asks for and receives a plan.
+
+**Consequences.** The choice is advice: nothing stops an agent that names a granted model without asking for a plan. The work was not assigned at random, so a model given hard tasks looks worse than it is; the scorecard says so. A model first measured today is granted at the next start. Labels for failures come from a fixed list, so no tool output reaches the prompt this way.
+
+**Found and not changed here.** `lucid-latency.jsonl` stores a session's running total as each turn's cost, so any sum over it is too high (25,434 against 2,860 dollars here). The usage ledger reads main sessions only and misses what subagents spend, 71% of the last 30 days.

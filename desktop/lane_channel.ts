@@ -40,6 +40,7 @@ export const CHANNEL_ROUTES: Readonly<Record<string, ChannelSpeaker | null>> = {
   "/api/agent/web-read": { in: "body", field: "target", is: "lane" }, // P-EGRESS.3: the question lands on this lane's card
   "/api/agent/tool-approval": { in: "body", field: "target", is: "lane" }, // P-AUTO.FULL2: a sub-agent's command, on this lane's card
   "/api/judgment/trace": { in: "body", field: "target", is: "lane" },
+  "/api/agent/model-plan": { in: "body", field: "target", is: "lane" }, // P-MODEL.14: priced against this lane's model
   "/api/tool/meta": null,
   "/api/usage/limits/report": null, // P-USAGE.1 (ADR-0790): rate-limit headers only; names no session
   "/api/kb/retrieve": null, "/api/kg/recall": null, "/api/kg/retain": null,
