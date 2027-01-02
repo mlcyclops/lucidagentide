@@ -47,6 +47,7 @@ export function acpLogPath(): string {
   return join(homedir(), ".omp", "lucid-acp.log");
 }
 const ACP_LOG_MAX = 512 * 1024;
+const ERR_LINE_MAX = 64 * 1024;
 const ACP_LOG_KEEP = 256 * 1024;
 /** Append, and past ACP_LOG_MAX keep the newest ACP_LOG_KEEP bytes. Every step goes through ONE descriptor,
  *  so the size checked is the size of the file rewritten (no path re-resolved between check and use). Writes
@@ -149,7 +150,7 @@ export class ACPClient {
   onNotify: (method: string, params: any) => void = () => {};
   /** agent→client requests we must answer (e.g. "session/request_permission"). */
   onRequest: (method: string, params: any) => Promise<any> = async () => ({});
-  /** raw stderr (used to catch the gate's "[BLOCKED …]" line). */
+  /** stderr in whole lines, one or more at a time (used to catch the gate's "[BLOCKED …]" line). */
   onStderr: (chunk: string) => void = () => {};
   onExit: (code: number | null) => void = () => {};
 
@@ -178,13 +179,21 @@ export class ACPClient {
   /** P-HOLDER.1: an engine before this one opened `session` on the agent this client attaches to. */
   adoptSession(session: string): void { this.starts?.adopt(session); }
 
-  /** Newest stderr text: into the log, the tail for error texts, and on to the owner. */
+  /** The begin of a stderr line whose rest has not arrived. */
+  private errLine = "";
+  private errDecoder = new StringDecoder("utf8");
+
+  /** Newest stderr text: into the log, the tail for error texts, and in whole lines on to the owner. */
   private takeStderr(chunk: string): void {
     const s = this.starts ? this.starts.read(chunk) : chunk;
     if (!s) return;
     this.errTail = (this.errTail + s).slice(-4096);
     acpLog(s);
-    this.onStderr(s);
+    const text = this.errLine + s;
+    // A line without an end is not held for ever, and after the end nothing more may come.
+    const cut = this.dead || text.length > ERR_LINE_MAX ? text.length : text.lastIndexOf("\n") + 1;
+    this.errLine = text.slice(cut);
+    if (cut) this.onStderr(text.slice(0, cut));
   }
 
   /** The folder and environment this client's process starts with. */
@@ -202,7 +211,7 @@ export class ACPClient {
     this.proc = spawn(this.cmd, this.args, { ...this.launch(), stdio: ["pipe", "pipe", "pipe"], windowsHide });
     acpLog(`\n[acp spawn ${new Date().toISOString()} cmd=${this.cmd} cwd=${this.cwd}]\n`);
     this.proc.stdout!.on("data", (d) => this.onData(String(d)));
-    this.proc.stderr!.on("data", (d) => this.takeStderr(String(d)));
+    this.proc.stderr!.on("data", (d) => this.takeStderr(this.errDecoder.write(d as Buffer)));
     this.proc.stdin!.on("error", () => { /* EPIPE once the child is gone; the exit handler drains */ });
     // A spawn failure (ENOENT, EACCES) emits "error" and NO "exit". Both must drain `pending`,
     // otherwise every in-flight request stays unsettled forever (the import-hang bug).
@@ -239,7 +248,7 @@ export class ACPClient {
     this.held = io;
     this.heldEnd = io.offset;
     io.onStdout = (chunk, end) => { this.heldEnd = end; this.onData(this.decoder.write(chunk)); };
-    io.onStderr = (chunk) => this.takeStderr(chunk.toString("utf8"));
+    io.onStderr = (chunk) => this.takeStderr(this.errDecoder.write(chunk));
     io.onExit = (code) => {
       const hint = code ? this.lastStderrLine() : "";
       this.die(`acp: agent process exited (code ${code})${hint ? ` - last stderr: ${hint}` : ""}`, code);
@@ -338,6 +347,7 @@ export class ACPClient {
     if (this.dead) return;
     this.dead = reason;
     this.starts?.end();
+    if (this.errLine) { this.onStderr(this.errLine); this.errLine = ""; }
     const waiting = [...this.pending.values()];
     this.pending.clear();
     for (const p of waiting) p.cleanup();

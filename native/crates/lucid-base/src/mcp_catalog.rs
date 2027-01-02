@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::LazyLock;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::jsnode::js_trim;
@@ -147,6 +147,29 @@ pub struct McpCatalogEntry {
     pub note: Option<String>,
     /// Where it came from.
     pub source: McpCatalogSource,
+}
+
+impl McpCatalogEntry {
+    /// The entry as the TypeScript engine writes it.
+    pub fn to_json(&self) -> Value {
+        let mut out = json!({
+            "id": self.id,
+            "name": self.name,
+            "vendor": self.vendor,
+            "category": self.category.as_str(),
+            "url": self.url,
+            "transport": self.transport.as_str(),
+            "auth": self.auth.as_str(),
+            "docsUrl": self.docs_url,
+            "officialDomains": self.official_domains,
+            "verifiedOn": self.verified_on,
+        });
+        if let Some(note) = &self.note {
+            out["note"] = json!(note);
+        }
+        out["source"] = json!(self.source.as_str());
+        out
+    }
 }
 
 impl fmt::Debug for McpCatalogEntry {

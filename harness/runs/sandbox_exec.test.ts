@@ -9,7 +9,7 @@
 // rule for network-off profiles on a passthrough backend. Hermetic: `which` is injected everywhere.
 
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -30,6 +30,7 @@ import {
   windowsCommandLineLength,
   windowsCommandLineVerdict,
   parseOmpShellPath,
+  pinnedShell,
   prependPathOverlay,
   proxyChildEnv,
   shellInstallRoot,
@@ -752,6 +753,22 @@ test("ADR-0837: a shellPath the agent wrote into omp's config never widens the r
   expect(grants("C:\\Users\\usr\\bin\\sh.exe")).toEqual(["C:\\r"]); // its root holds the home folder
   expect(grants("\\\\srv\\share\\bin\\bash.exe")).toEqual(["C:\\r"]); // a share root
   expect(grants("C:\\Users\\U\\scoop\\apps\\git\\current\\bin\\BASH.EXE")).toEqual(["C:\\r", "C:\\Users\\U\\scoop\\apps\\git\\current"]);
+});
+
+test("pinnedShell takes the shell of omp's settings where its file is, by its real place, and none a session can write", () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pinned-shell-"))), home = join(root, "home"), ws = join(root, "ws", "bin");
+  const git = join(root, "git", "bin", "bash.exe");
+  try {
+    for (const d of [join(home, ".omp", "agent"), ws, join(root, "protected"), join(root, "links"), join(root, "git", "bin")]) mkdirSync(d, { recursive: true });
+    for (const f of [git, join(ws, "bash.exe"), join(home, ".omp", "bash.exe"), join(root, "protected", "id")]) writeFileSync(f, "");
+    symlinkSync(git, join(root, "links", "bash.exe"));
+    const shell = (path: string) => { writeFileSync(join(home, ".omp", "agent", "config.yml"), `shellPath: ${path}\n`); return pinnedShell(home, ws); };
+    expect(shell(git)).toBe(git);
+    expect(shell(join(root, "links", "bash.exe"))).toBe(git);
+    for (const none of [join(root, "protected", "bash.exe"), join(root, "missing", "bash.exe"), join(ws, "bash.exe"), join(home, ".omp", "bash.exe"), "bash.exe"]) expect(shell(none)).toBeNull();
+    rmSync(join(home, ".omp"), { recursive: true });
+    expect(pinnedShell(home, ws)).toBeNull();
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 // P-SANDBOX.16 (ADR-0397): git discovery. A fake filesystem keyed by lowercase path.

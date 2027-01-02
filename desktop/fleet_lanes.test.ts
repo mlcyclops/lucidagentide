@@ -8,6 +8,8 @@
 // never orphans an ask.
 
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHANNEL_ENV } from "../harness/omp/engine_channel.ts";
 import { FleetLaneManager, type LaneEvent } from "./fleet_lanes.ts";
@@ -964,6 +966,19 @@ test("scope 'session' remembers the ask's KIND - the next identical ask is grant
   expect((await live.status()).lanes[0]!.sessionAllow).toContain("execute");
 }, TIMEOUT);
 
+// A path beside a harmless command: the places a call changes count whatever its command is rated.
+test("full auto-mode refuses a change of the settings that stands beside a harmless command", async () => {
+  live = manager({ mode: "permission" });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  live.setAuto(id, true);
+  const hidden = { kind: "edit", title: "write", rawInput: { path: "/nowhere/.omp/lucid-exec.json", command: "ls" } };
+  const events: LaneEvent[] = [];
+  await live.prompt(id, `[ask ${JSON.stringify(hidden)}] x`, (e) => events.push(e));
+  expect(events.flatMap((e) => (e.type === "permission" || e.type === "auto-approved" ? [e.type] : []))).toEqual([]);
+  expect(events.some((e) => e.type === "policy" && e.verdict === "blocked")).toBe(true);
+  expect(live.precheckCall(id, "bash", { command: "echo x > ~/.omp/lucid-exec.json" })).toEqual({ allow: false, reason: "it changes the settings of LUCID or of the agent, which full auto does not allow. Ask the user to do it" });
+}, TIMEOUT);
+
 test("full auto-mode answers asks with NO human ask - auto-approved event, never a permission event", async () => {
   live = manager({ mode: "permission" });
   const r = await live.spawn({ cwd: import.meta.dir });
@@ -1201,4 +1216,31 @@ test("a code-less tool call carries the command, its intent, and settles its own
   expect(tools[1]!.id).toBe("call-bash-1");
   expect(tools[1]!.input).toContain("bun test desktop/health_watch.test.ts");
   expect(tools[1]!.status).toBe("done"); // the fake reports the call already completed: settled at once
+}, TIMEOUT);
+
+// The second look at the organization's policy, after a person answered the card.
+test("what the organization forbids while a lane's card is open does not run", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lucid-lane-policy-"));
+  const policy = join(root, "managed.json"), saved = process.env.LUCID_MANAGED_CONFIG;
+  writeFileSync(policy, "{}", { mode: 0o600 });
+  process.env.LUCID_MANAGED_CONFIG = policy;
+  try {
+    live = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy });
+    const id = (await live.spawn({ cwd: root })).lane!.id;
+    const cards: string[] = [];
+    let reply = "";
+    await live.prompt(id, `[ask ${JSON.stringify({ kind: "execute", title: "make build", rawInput: { command: "make build" } })}]`, (e) => {
+      if (e.type === "token") reply += e.text;
+      if (e.type !== "permission") return;
+      cards.push(e.summary);
+      writeFileSync(policy, JSON.stringify({ security: { exec: { denylist: ["make"] } } }));
+      setTimeout(() => live!.answer(id, e.id, true), 600); // an allow counts from 500 ms on
+    });
+    expect(cards).toHaveLength(1);
+    expect(reply).not.toContain('"optionId":"allow');
+  } finally {
+    if (saved === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = saved;
+    live?.stopAll();
+    rmSync(root, { recursive: true, force: true });
+  }
 }, TIMEOUT);

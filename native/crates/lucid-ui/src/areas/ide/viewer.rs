@@ -4,6 +4,7 @@
 //! The open document and its body: line numbers beside highlighted text, editable after Edit,
 //! and the `Ln, Col` / status footer (`desktop/renderer/ide_panel.ts`).
 
+use lucid_ui_kit::widgets::clipboard_menu;
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
@@ -364,13 +365,17 @@ impl Viewer {
                             let mut view: &str = if editing { "" } else { text.as_str() };
                             let buf: &mut dyn TextBuffer =
                                 if editing { &mut *text } else { &mut view };
-                            let out = egui::TextEdit::multiline(buf)
+                            let mut out = egui::TextEdit::multiline(buf)
                                 .id_salt("ide-text")
                                 .code_editor()
                                 .frame(egui::Frame::NONE)
                                 .desired_width(f32::INFINITY)
                                 .layouter(&mut layouter)
                                 .show(ui);
+                            // Read-only views have no Cut or Paste to offer.
+                            if editing {
+                                clipboard_menu(&mut out.response, text);
+                            }
                             changed = out.response.changed();
                             ui.ctx().accesskit_node_builder(out.response.id, |node| {
                                 node.set_label(title.as_str());

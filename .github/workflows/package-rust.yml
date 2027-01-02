@@ -1,12 +1,22 @@
 name: Package the Rust app
 
-# Builds the Rust app to install, for three systems, and keeps the files for two weeks. By hand only:
+# Builds the Rust app to install, for three systems, tries the installers and keeps the files for two weeks. By hand
+# only:
 #   git push origin HEAD:refs/heads/package/<name>
-# and delete the branch after. (workflow_dispatch would need this file on the default branch.)
+# and delete the branch after. (workflow_dispatch would need this file on the default branch.) Windows files are
+# signed only from a branch package/sign-<name>, and only when the Azure secrets are there; else they are unsigned,
+# and the run says so.
 #
-# All three are built on our own runners. Linux is built on Ubuntu 24.04, so the packages need glibc 2.39 or
-# newer (Ubuntu 24.04, Debian 13, Fedora 40). macOS is built on our ARM runner; there is no Intel build. The Mac
-# and Windows machines stay between runs, so the last step deletes the build there.
+# Each system builds the release (takes the released app's place, with latest*.yml for the updater). macOS and Linux
+# also build the preview (runs beside the released app) and start it; Windows, which all later jobs wait for, does so
+# only from package/sign*, package/release* or package/preview*. Nothing is published.
+#
+# All three are built on our own runners. Linux is built against Ubuntu 22.04's libraries, so the packages need
+# glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). macOS is built on our ARM runner; there is no Intel build. The Mac
+# and Windows machines stay between runs, so the last step deletes the build there. The installers are tried on our own
+# runners too: each Linux job has a fresh container (the rpm in an unpacked Fedora by chroot, as a runner can run no
+# container of its own); the Windows test installs for real, in two jobs on two machines (a runner is a machine of its
+# own and takes one job at a time), and removes everything before and after.
 
 on:
   push:
@@ -24,12 +34,19 @@ env:
   CARGO_INCREMENTAL: "0"
   # The Windows machine stays and its runners share one rustup: another job may change the default toolchain.
   RUSTUP_TOOLCHAIN: "1.100"
+  # The release profile (full LTO, one unit) works through the whole app on one core, twice per run: 27 of 46
+  # minutes on Windows. A trial package takes the quick one; package/sign* and package/release* keep the real one.
+  CARGO_PROFILE_RELEASE_LTO: ${{ (startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release')) && 'fat' || 'thin' }}
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ (startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release')) && '1' || '16' }}
+  # The last release of the Electron app, which the installers have to replace.
+  ELECTRON_RELEASED: "2.8.4"
+  PREVIEW: ${{ startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release') || startsWith(github.ref_name, 'package/preview') }}
 
 jobs:
   package:
     name: ${{ matrix.system }}
     runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -51,33 +68,323 @@ jobs:
           toolchain: "1.100"
       - name: Bun, the version the package holds
         shell: bash
-        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' desktop/build/fetch-runtimes.ts)" >> "$GITHUB_ENV"
+        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' native/packaging/scripts/fetch-runtimes.ts)" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
+      # whisper.cpp is built from source there. One of our Macs is somebody's own: nothing is installed on it.
+      - name: CMake for the speech-to-text build (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v cmake >/dev/null && exit 0
+          archive="$RUNNER_TEMP/cmake.tar.gz"
+          curl -fsSL -o "$archive" https://github.com/Kitware/CMake/releases/download/v3.31.9/cmake-3.31.9-macos-universal.tar.gz
+          echo "eb9d0b2b6a5b900e2f5811326a86ea393a146e4cb2384d15512c226e9c98f8bf  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cmake-3.31.9-macos-universal/CMake.app/Contents/bin" >> "$GITHUB_PATH"
       - name: WebKitGTK, ALSA headers, and a screen to start the app on (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev libxkbcommon-x11-0 xvfb bubblewrap xdg-dbus-proxy file binutils
+      - name: Ubuntu 22.04's libraries to link against, the oldest system the packages run on (Linux)
+        if: runner.os == 'Linux'
+        run: sh native/packaging/linux/jammy_sysroot.sh "$RUNNER_TEMP/jammy" >> "$GITHUB_ENV"
       # Checks on the way that the package takes only the omp of the lock file that the gate probe has passed, that the
       # built app uses its own Bun, omp and Python, and that it refuses without one of them.
-      - name: Build the package
+      - name: Build the preview
+        if: runner.os != 'Windows' || env.PREVIEW == 'true'
         shell: bash
         working-directory: native
         run: |
           set -o pipefail
           cargo xtask package ${{ matrix.system }} | tee package.log
-          { echo "### ${{ matrix.system }}"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### ${{ matrix.system }}, preview"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Start it, wait for its engine, and run its lucid
+        if: runner.os != 'Windows' || env.PREVIEW == 'true'
         shell: bash
-        run: tools/package_start.sh native/target/package
+        # Windows: in the job's own temp folder. Our runners stay between jobs, and what one of them left on the
+        # user's temp folder (a sandbox's right to change it) makes `lucid` refuse a package there.
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then export TMPDIR; TMPDIR=$(cygpath -u "$RUNNER_TEMP"); fi
+          tools/package_start.sh native/target/package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os != 'Windows' || env.PREVIEW == 'true'
         with:
           name: lucid-agent-rust-${{ matrix.system }}
           path: native/target/package/LucidAgent-rust-*
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+
+      - name: Build the release
+        shell: bash
+        working-directory: native
+        # Windows: the installers made here are thrown away (the signing job packs the real ones), so pack them fast.
+        env:
+          LUCID_PACK_FAST: "1"
+        run: |
+          set -o pipefail
+          cargo xtask package ${{ matrix.system }} --release | tee release.log
+          { echo "### ${{ matrix.system }}, release"; sed -n '/^| part/,$p' release.log; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The Mac app keeps the released app's identity and starts its own programs (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          ditto -x -k native/target/package/LucidAgent-mac-arm64.zip "$work"
+          app="$work/LucidAgentIDE.app"
+          codesign --verify --deep --strict "$app"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = com.lucidagentide.desktop ]
+          [ "$(cat "$app/Contents/Resources/install-kind")" = mac-zip ]
+          env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/MacOS/LucidAgentIDE" --check-install
+          env -i HOME="$work/home" PATH=/usr/bin:/bin "$app/Contents/Resources/repo/bin/lucid" --no-engine --version
+      # The Windows installers of the release come from the signing job, which takes the app's folder.
+      - name: The app's folder for the signing job (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: tar -cf native/target/unsigned.tar -C native/target/package LucidAgentIDE app.ico latest.yml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os == 'Windows'
+        with:
+          name: lucid-agent-unsigned-windows
+          path: native/target/unsigned.tar
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os != 'Windows'
+        with:
+          name: lucid-agent-release-${{ matrix.system }}
+          path: |
+            native/target/package/LucidAgent-mac-arm64.zip
+            native/target/package/LucidAgent-x86_64.AppImage
+            native/target/package/lucidagentide-desktop_*.deb
+            native/target/package/lucidagentide-desktop-*.rpm
+            native/target/package/latest*.yml
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      # After the uploads, so that the packages are there whatever these say. They need WebKitGTK and a screen
+      # (native/crates/lucid-webview/PORTING.md, "The agent's browser").
+      - name: The agent's browser on real pages (Linux)
+        if: runner.os == 'Linux'
+        working-directory: native
+        env:
+          RUSTFLAGS: --cfg lucid_webkitgtk
+        run: |
+          xvfb-run -a cargo test --locked -p lucid-webview --test page_window -- --ignored
+          # The agent's browser loads no page without a sandbox around it, and a runner that is a container itself may
+          # not make one. The two tests then run by hand on a computer (PORTING.md), and this says so.
+          if ! bwrap --unshare-pid --ro-bind / / --proc /proc --dev /dev /usr/bin/true; then
+            echo "::warning title=Agent's browser not tested::bubblewrap makes no sandbox on this runner; run agent_window and a_goal_is_worked by hand"
+            exit 0
+          fi
+          xvfb-run -a cargo test --locked -p lucid-webview --test agent_window -- --ignored
+          xvfb-run -a cargo test --locked -p lucid-app --bin lucid-app a_goal_is_worked -- --ignored
       - name: delete the build (macOS, Windows)
         if: always() && runner.os != 'Linux'
         shell: bash
         run: rm -rf native/target
+
+  # Signs the Windows release in a job of its own: it builds nothing and runs no build script, downloads its tools
+  # anew and checks them against pins, and only the steps that sign see the secrets. On a package/sign-* branch with
+  # the secrets it signs with Azure Artifact Signing; else with a certificate made for the run, so that every run
+  # goes the same way.
+  sign-windows:
+    name: sign the Windows release
+    needs: package
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, windows, r630-win]
+    environment: signing
+    timeout-minutes: 45
+    # A trial run's installers are only tried, never shipped: a fast compression. Release and signing runs keep the
+    # full one.
+    env:
+      PS: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+      LUCID_PACK_FAST: ${{ !(startsWith(github.ref_name, 'package/sign') || startsWith(github.ref_name, 'package/release')) && '1' || '' }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: sign
+    steps:
+      - name: an empty folder for this run
+        working-directory: .
+        run: |
+          rm -rf sign
+          echo "TOOLS=$RUNNER_TEMP/lucid-sign-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: sign
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lucid-agent-unsigned-windows
+          path: sign/in
+      - name: Unpack the app's folder
+        run: tar -xf in/unsigned.tar -C in && rm in/unsigned.tar
+      - name: Which certificate
+        env:
+          ASKED: ${{ startsWith(github.ref, 'refs/heads/package/sign-') && '1' || '' }}
+          HAVE: ${{ secrets.AZURE_CLIENT_ID != '' && '1' || '' }}
+        run: |
+          if [[ -n "$ASKED" && -n "$HAVE" ]]; then
+            echo "THROWAWAY=" >> "$GITHUB_ENV"
+          elif [[ -n "$ASKED" ]]; then
+            echo "::error::a signing run without the signing secrets"; exit 1
+          else
+            echo "THROWAWAY=-Throwaway" >> "$GITHUB_ENV"
+            echo "::notice title=Not signed::this run signs the Windows release with a certificate of its own"
+          fi
+      - name: Download the signing tools
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Stage
+      - name: Sign the programs
+        env:
+          AZURE_TENANT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder in/LucidAgentIDE $THROWAWAY
+      - name: Record the signed programs, and write the uninstaller to sign it
+        run: >-
+          $PS -File native/packaging/windows/pack.ps1 -App in/LucidAgentIDE -Out out -Icon in/app.ico
+          -Tools "$TOOLS/pack" -Record -UninstallerOut "$TOOLS/uninstaller/uninstaller.exe"
+      - name: Sign the uninstaller
+        env:
+          AZURE_TENANT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder "$TOOLS/uninstaller" $THROWAWAY
+      - name: Pack the installers
+        run: >-
+          $PS -File native/packaging/windows/pack.ps1 -App in/LucidAgentIDE -Out out -Icon in/app.ico
+          -Tools "$TOOLS/pack" -SignedUninstaller "$TOOLS/uninstaller/uninstaller.exe"
+      - name: Sign the installers
+        env:
+          AZURE_TENANT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.THROWAWAY == '' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: $PS -File native/packaging/windows/sign.ps1 -Tools "$TOOLS" -Folder out $THROWAWAY
+      - name: The feed names the signed Setup
+        run: |
+          cp in/latest.yml out/latest.yml
+          $PS -File native/packaging/windows/feed.ps1 -Feed out/latest.yml -Setup out/LucidAgent-Setup.exe
+      - name: Check the Authenticode signatures
+        if: env.THROWAWAY == ''
+        run: >-
+          $PS -Command "& ./native/packaging/windows/verify-win-signatures.ps1 -ReleaseDir out
+          -InstallerExtensions '.exe','.msi' -UnpackedDir in/LucidAgentIDE -MoreExtensions '.ps1'"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lucid-agent-release-windows
+          path: |
+            sign/out/LucidAgent-Setup.exe
+            sign/out/LucidAgent-*-x64.msi
+            sign/out/latest.yml
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: delete this run's files
+        if: always()
+        working-directory: .
+        run: rm -rf sign "$TOOLS"
+
+  installers-windows:
+    name: try the Windows installers (${{ matrix.groups }})
+    needs: [package, sign-windows]
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, windows, r630-win]
+    # Each of its Setup runs unpacks the whole app; each case has a limit of its own.
+    timeout-minutes: 90
+    # It installs for real, on a runner that takes one job at a time. The two jobs together run every group of
+    # test_installers.ps1 (native/packaging/windows/groups.test.ts).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { groups: update, only: "update" }
+          - { groups: others, only: "picked,disk,back,over-msi,msi" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lucid-agent-release-windows
+          path: release
+      - name: Remove what an earlier test may have left
+        shell: powershell
+        run: ./native/packaging/windows/test_remove.ps1
+      - name: Install, update, uninstall
+        shell: powershell
+        run: ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED -Only ${{ matrix.only }}
+      - name: Remove everything the test installed
+        if: always()
+        shell: powershell
+        run: ./native/packaging/windows/test_remove.ps1
+      - name: delete the downloaded installers
+        if: always()
+        shell: bash
+        run: rm -rf release
+
+  installers-linux:
+    name: try the ${{ matrix.kind }}
+    needs: package
+    if: ${{ !cancelled() }}
+    # A fresh container for each job: installing into it is fine.
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: deb, old: "lucidagentide-desktop_2.8.4_amd64.deb" }
+          - { kind: deb-22.04, old: "lucidagentide-desktop_2.8.4_amd64.deb" }
+          - { kind: rpm, old: "lucidagentide-desktop-2.8.4.x86_64.rpm" }
+          - { kind: appimage, old: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lucid-agent-release-linux
+          path: release
+      - name: The released package, to upgrade from
+        if: matrix.old != ''
+        env:
+          OLD: ${{ matrix.old }}
+        run: |
+          mkdir -p old
+          curl -fsSL -o "old/$OLD" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$ELECTRON_RELEASED/$OLD"
+      - name: Install, upgrade over the released package, remove (deb)
+        if: matrix.kind == 'deb'
+        run: |
+          sudo sh native/packaging/linux/test_deb_update.sh release "old/${{ matrix.old }}"
+          sudo sh native/packaging/linux/test_packages.sh release deb "old/${{ matrix.old }}"
+      - name: Update as the released app does it, then install, upgrade, remove (deb, on Ubuntu 22.04 by chroot)
+        if: matrix.kind == 'deb-22.04'
+        run: |
+          root="$RUNNER_TEMP/jammy"
+          sudo sh native/packaging/linux/jammy_root.sh "$root"
+          sudo mkdir "$root/work"
+          sudo cp -a release old native/packaging/linux/test_deb_update.sh native/packaging/linux/test_packages.sh "$root/work"
+          sudo chroot "$root" /bin/sh -c 'cd /work && sh test_deb_update.sh release "old/${{ matrix.old }}" && sh test_packages.sh release deb "old/${{ matrix.old }}"'
+      # A runner can run no container, so an unpacked Fedora and chroot; dnf crashes under proot. There is no /proc,
+      # so the engine cannot run there: the deb and the AppImage run the same app.
+      - name: Install, upgrade over the released package, remove (rpm, in an unpacked Fedora)
+        if: matrix.kind == 'rpm'
+        run: |
+          sudo apt-get update && sudo apt-get install -y jq
+          root="$RUNNER_TEMP/fedora"
+          sh native/packaging/linux/fedora_root.sh "$root"
+          mkdir "$root/work"
+          cp -a release old native/packaging/linux/test_packages.sh "$root/work"
+          sudo chroot "$root" /bin/sh -c 'cd /work && sh test_packages.sh release rpm "old/${{ matrix.old }}"'
+      - name: Start it (AppImage)
+        if: matrix.kind == 'appimage'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libgl1 libegl1 libasound2t64
+          sudo sh native/packaging/linux/test_packages.sh release appimage

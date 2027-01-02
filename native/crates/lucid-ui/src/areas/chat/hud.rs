@@ -532,6 +532,14 @@ pub enum HudAction {
     StopCall,
 }
 
+/// The leading mark of the status strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Running,
+    Done,
+    Refused,
+}
+
 /// One turn's HUD.
 #[derive(Debug)]
 #[expect(
@@ -541,6 +549,8 @@ pub enum HudAction {
 pub struct Hud {
     started: f64,
     ended: Option<f64>,
+    /// The provider refused the turn: it ended, and it is not done.
+    refused: Option<()>,
     phase: String,
     phase_at: f64,
     think_line: &'static str,
@@ -568,6 +578,7 @@ impl Hud {
         Self {
             started: now,
             ended: None,
+            refused: None,
             phase: pick_line(LineKind::Warm, intent, seed).to_owned(),
             phase_at: f64::NEG_INFINITY,
             think_line: pick_line(LineKind::Think, intent, seed),
@@ -763,6 +774,12 @@ impl Hud {
         self.set_phase("Done", now);
         self.ended = Some(now);
         self.detail_open = false;
+    }
+
+    /// The turn that just finished was refused by the provider: the strip says so.
+    pub fn refuse(&mut self, now: f64) {
+        self.set_phase("Refused", now);
+        self.refused = Some(());
     }
 
     /// Context tokens, output tokens and the cost in dollars, as last reported.
@@ -1076,6 +1093,7 @@ impl Hud {
         let h = if running { 18.0 } else { 12.0 };
         let phase = self.phase.clone();
         let done = self.ended.is_some();
+        let refused = self.refused;
         let mut tools = |ui: &mut Ui, first: f32| {
             ui.add_space(first);
             if self.details_shown()
@@ -1105,7 +1123,12 @@ impl Hud {
         };
         let line = Layout::left_to_right(Align::Center);
         ui.allocate_ui_with_layout(vec2(room, h), line, |ui| {
-            Self::status_icon(ui, done);
+            let mark = match (done, refused) {
+                (_, Some(())) => Mark::Refused,
+                (true, None) => Mark::Done,
+                (false, None) => Mark::Running,
+            };
+            Self::status_icon(ui, mark);
             HUD.line_label(ui, &clock, l.txt_2);
             HUD.line_label(ui, "\u{b7}", alpha(l.txt_2, 0.6));
             #[expect(
@@ -1115,7 +1138,12 @@ impl Hud {
             )]
             let ink = l.txt_2.gamma_multiply(swap as f32);
             if !phase.is_empty() {
-                let w = phase_w.min((room - taken - GAP).max(30.0));
+                // "Refused" is the outcome: it keeps its width, the counters after it give way.
+                let w = if refused.is_some() {
+                    phase_w
+                } else {
+                    phase_w.min((room - taken - GAP).max(30.0))
+                };
                 ui.allocate_ui_with_layout(vec2(w, h), line, |ui| {
                     ui.set_min_width(w);
                     HUD.line_label(ui, &phase, ink);
@@ -1199,13 +1227,19 @@ impl Hud {
     }
 
     /// The leading mark: a breathing bolt while the turn runs, a check once settled.
-    #[expect(clippy::fn_params_excessive_bools, reason = "the turn's one flag")]
-    fn status_icon(ui: &mut Ui, done: bool) {
+    fn status_icon(ui: &mut Ui, mark: Mark) {
         let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
         let l = look(ui.ctx());
-        if done {
-            paint_icon(ui.painter(), rect, "check", l.green);
-            return;
+        match mark {
+            Mark::Done => {
+                paint_icon(ui.painter(), rect, "check", l.green);
+                return;
+            }
+            Mark::Refused => {
+                paint_icon(ui.painter(), rect, "alertBadge", l.red);
+                return;
+            }
+            Mark::Running => {}
         }
         let share = if reduced_motion(ui.ctx()) {
             1.0
@@ -1224,7 +1258,10 @@ impl Hud {
 
     /// `.checkin-card`.
     fn checkin_ui(&mut self, ui: &mut Ui, now: f64, staged: usize) -> Option<HudAction> {
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        // A menu over the card takes Esc first.
+        if !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.checkin_open = false;
             return None;
         }

@@ -213,7 +213,7 @@ pub(crate) fn posix_dirname(p: &str) -> String {
 }
 
 /// `decodeURIComponent`: every `%XX` run must be UTF-8; `None` where JS throws `URIError`.
-pub(crate) fn decode_uri_component(s: &str) -> Option<String> {
+pub fn decode_uri_component(s: &str) -> Option<String> {
     let mut parts = s.split('%');
     let mut out = parts.next().unwrap_or("").as_bytes().to_vec();
     for part in parts {

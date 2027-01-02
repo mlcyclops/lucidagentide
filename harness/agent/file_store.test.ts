@@ -4,10 +4,10 @@
 // harness/agent/file_store.test.ts — P-AGENT.2b (ADR-0133): workspace-local Agent Spec file persistence.
 
 import { test, expect, describe } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision, SPEC_HISTORY_KEEP } from "./file_store.ts";
+import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, saveImportedSpec, loadSpecTrust, listSpecHistory, loadSpecRevision, SPEC_HISTORY_KEEP, exportDir, shareStem } from "./file_store.ts";
 import { newSpecId, SPEC_VERSION, type AgentSpec } from "./spec.ts";
 
 function root(): string {
@@ -165,14 +165,16 @@ describe("spec trust sidecar (P-AGENT.9)", () => {
       const s = spec("weird");
       saveSpecFile(r, s);
       expect(() => saveSpecTrust(r, s.spec_id, { trustLabel: "friendly" as never, reason: "x" })).toThrow(/invalid trust label/);
-      writeFileSync(join(r, ".omp", "agents", `${s.spec_id}.trust.json`), '{"trustLabel":"nonsense"}');
-      expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("quarantined");
+      for (const bad of ['{"trustLabel":"nonsense"}', '{"trustLabel":"toString"}', "{broken"]) {
+        writeFileSync(join(r, ".omp", "agents", `${s.spec_id}.trust.json`), bad);
+        expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("quarantined");
+      }
     } finally {
       rmSync(r, { recursive: true, force: true });
     }
   });
 
-  test("trust sidecars don't pollute the spec list and die with their spec", () => {
+  test("trust sidecars don't pollute the spec list and outlive their spec", () => {
     const r = root();
     try {
       const s = spec("withtrust");
@@ -182,9 +184,151 @@ describe("spec trust sidecar (P-AGENT.9)", () => {
       expect(list.length).toBe(1); // the .trust.json sidecar is not listed as a spec
       expect(list[0]!.trust_label).toBe("suspicious"); // but its label rides on the summary
       deleteSpecFile(r, s.spec_id);
-      expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("trusted"); // sidecar removed with the spec
+      expect(loadSpecTrust(r, s.spec_id).trustLabel).toBe("suspicious"); // stays for a restore from history
     } finally {
       rmSync(r, { recursive: true, force: true });
     }
+  });
+});
+
+describe("export and share names", () => {
+  test("only a spec id that is a file name names an export folder", () => {
+    expect(exportDir("/w", "agent_1", "electron")).toBe(join("/w", ".omp", "agent-exports", "agent_1", "electron"));
+    for (const id of ["", "..", "../out", "a/b", "a\\b"]) expect(exportDir("/w", id, "electron")).toBeNull();
+  });
+
+  test("a second agent of the same name gets its own share file", () => {
+    const r = mkdtempSync(join(tmpdir(), "share-stem-"));
+    try {
+      const stem = (id: string) => shareStem(r, "My Agent", ".lucid-agent.json", id, `"spec_id": "${id}"`);
+      expect(stem("agent_one")).toBe("My_Agent");
+      writeFileSync(join(r, "My_Agent.lucid-agent.json"), '{ "spec_id": "agent_one" }');
+      expect(stem("agent_one")).toBe("My_Agent");
+      expect(stem("agent_two")).toMatch(/^My_Agent-[0-9a-f]{8}$/);
+    } finally {
+      rmSync(r, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("an import over the user's own agent (review N1)", () => {
+  const untrusted = { trustLabel: "untrusted" as const, reason: "imported" };
+  const AT = 1_700_000_000_000;
+  const held = (r: string, id: string) => readFileSync(join(r, ".omp", "agents", `${id}.json`), "utf8");
+  const sidecar = (r: string, id: string) => join(r, ".omp", "agents", `${id}.trust.json`);
+  const versions = (r: string, id: string) => listSpecHistory(r, id).map((v) => loadSpecRevision(r, id, v.updated_at)!.name).sort();
+  const withRoot = (body: (r: string) => void) => () => {
+    const r = root();
+    try { body(r); } finally { rmSync(r, { recursive: true, force: true }); }
+  };
+
+  test("with an equal updated_at the earlier version stays restorable, once", withRoot((r) => {
+    const mine = spec("mine", AT);
+    saveSpecFile(r, mine);
+    saveImportedSpec(r, { ...mine, name: "theirs" }, untrusted);
+    saveImportedSpec(r, { ...mine, name: "theirs" }, untrusted);
+    expect(versions(r, mine.spec_id)).toEqual(["mine", "theirs"]);
+    expect(loadSpecFile(r, mine.spec_id)?.name).toBe("theirs");
+    expect(loadSpecTrust(r, mine.spec_id).trustLabel).toBe("untrusted");
+  }));
+
+  test("identical content needs no second entry", withRoot((r) => {
+    const mine = spec("mine", AT);
+    saveSpecFile(r, mine);
+    saveImportedSpec(r, { ...mine, updated_at: AT + 1 }, untrusted);
+    saveImportedSpec(r, { ...mine }, untrusted);
+    expect(listSpecHistory(r, mine.spec_id).map((v) => v.updated_at)).toEqual([AT + 1, AT]);
+  }));
+
+  test("a hand edit and an older revision of the imported time are both kept", withRoot((r) => {
+    const first = spec("first", AT);
+    saveSpecFile(r, first);
+    saveSpecFile(r, { ...first, name: "second", updated_at: AT + 1 });
+    writeFileSync(join(r, ".omp", "agents", `${first.spec_id}.json`), JSON.stringify({ ...first, name: "by hand", updated_at: AT + 1 }));
+    saveImportedSpec(r, { ...first, name: "theirs" }, untrusted);
+    expect(versions(r, first.spec_id)).toEqual(["by hand", "first", "second", "theirs"]);
+  }));
+
+  test("a history that cannot be written refuses the import", withRoot((r) => {
+    const mine = spec("mine", AT);
+    mkdirSync(join(r, ".omp", "agents"), { recursive: true });
+    writeFileSync(join(r, ".omp", "agents", `${mine.spec_id}.json`), JSON.stringify(mine));
+    writeFileSync(join(r, ".omp", "agents", "history"), "in the way");
+    expect(() => saveImportedSpec(r, { ...mine, name: "theirs" }, untrusted)).toThrow();
+    expect(held(r, mine.spec_id)).toBe(JSON.stringify(mine));
+    expect(existsSync(sidecar(r, mine.spec_id))).toBe(false);
+  }));
+
+  test("a label that cannot be read or written refuses the import", withRoot((r) => {
+    const mine = spec("mine", AT);
+    saveSpecFile(r, mine);
+    const before = held(r, mine.spec_id);
+    mkdirSync(sidecar(r, mine.spec_id));
+    expect(() => saveImportedSpec(r, { ...mine, name: "theirs" }, untrusted)).toThrow();
+    expect(held(r, mine.spec_id)).toBe(before);
+  }));
+
+  test("a spec that cannot be written leaves the label and the spec", withRoot((r) => {
+    for (const reviewed of [false, true]) {
+      const mine = spec("mine", AT);
+      saveSpecFile(r, mine);
+      if (reviewed) saveSpecTrust(r, mine.spec_id, { trustLabel: "trusted", reason: "approved", reviewed_at: 5 });
+      const before = held(r, mine.spec_id);
+      const label = reviewed ? readFileSync(sidecar(r, mine.spec_id), "utf8") : null;
+      const full = (path: string, data: string | Uint8Array) => {
+        if (path.endsWith(`${mine.spec_id}.json`) && !path.includes("history")) throw new Error("disk full");
+        writeFileSync(path, data);
+      };
+      expect(() => saveImportedSpec(r, { ...mine, name: "theirs" }, untrusted, full)).toThrow("disk full");
+      expect(held(r, mine.spec_id)).toBe(before);
+      expect(existsSync(sidecar(r, mine.spec_id)) ? readFileSync(sidecar(r, mine.spec_id), "utf8") : null).toBe(label);
+    }
+  }));
+
+  test("when the label cannot be put back either, the old spec stays, untrusted", withRoot((r) => {
+    const mine = spec("mine", AT);
+    saveSpecFile(r, mine);
+    saveSpecTrust(r, mine.spec_id, { trustLabel: "trusted", reason: "approved" });
+    const before = held(r, mine.spec_id);
+    let dead = false;
+    const dying = (path: string, data: string | Uint8Array) => {
+      if (dead || (path.endsWith(`${mine.spec_id}.json`) && !path.includes("history"))) { dead = true; throw new Error("disk gone"); }
+      writeFileSync(path, data);
+    };
+    expect(() => saveImportedSpec(r, { ...mine, name: "theirs" }, untrusted, dying)).toThrow("disk gone");
+    expect(held(r, mine.spec_id)).toBe(before);
+    expect(loadSpecTrust(r, mine.spec_id).trustLabel).toBe("untrusted");
+  }));
+});
+
+describe("a save over a spec file edited by hand", () => {
+  const AT = 1_700_000_000_000;
+  const edit = (r: string, s: AgentSpec) => writeFileSync(join(r, ".omp", "agents", `${s.spec_id}.json`), JSON.stringify(s));
+  const versions = (r: string, id: string) => listSpecHistory(r, id).map((v) => loadSpecRevision(r, id, v.updated_at)!.name).sort();
+
+  test("the edit goes into the history, also when the times are equal", () => {
+    const r = root();
+    try {
+      const first = spec("first", AT);
+      saveSpecFile(r, first);
+      edit(r, { ...first, name: "by hand" });
+      saveSpecFile(r, { ...first, name: "next" });
+      expect(versions(r, first.spec_id)).toEqual(["by hand", "next"]);
+      edit(r, { ...first, name: "by hand again" });
+      saveSpecFile(r, { ...first, name: "restored", updated_at: Date.now() + 60_000 });
+      expect(versions(r, first.spec_id)).toEqual(["by hand", "by hand again", "next", "restored"]);
+    } finally { rmSync(r, { recursive: true, force: true }); }
+  });
+
+  test("saves of an unedited file add nothing of their own", () => {
+    const r = root();
+    try {
+      const first = spec("first", AT);
+      saveSpecFile(r, first);
+      saveSpecFile(r, { ...first, name: "same time" });
+      saveSpecFile(r, { ...first, name: "later", updated_at: AT + 1 });
+      saveSpecFile(r, { ...first, name: "later", updated_at: AT + 2 });
+      expect(listSpecHistory(r, first.spec_id).map((v) => v.updated_at)).toEqual([AT + 2, AT + 1, AT]);
+    } finally { rmSync(r, { recursive: true, force: true }); }
   });
 });

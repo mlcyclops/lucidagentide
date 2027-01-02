@@ -22,7 +22,8 @@ use common::{AGAIN, Conn, Folder, connect_when_up, door, free_port, repo, soon, 
 use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::{
-    Block, CallError, CommandEvent, CommandMode, InternalCalls, ReachoutKind,
+    Block, CallError, ChatAsk, CommandEvent, CommandMode, CreatorMode, EndedTurn, InternalCalls,
+    Ran, ReachoutKind,
 };
 use lucid_engine::link::SocketFolder;
 use lucid_engine::old_engine::DataFolder;
@@ -70,6 +71,7 @@ let session = "s1";
 const calls = {
   token: line.internalToken,
   restartAgent: () => { note("calls", "restart"); session = null; },
+  workspaceChanged: () => note("calls", "workspace"),
   reloadCredentials: () => note("calls", "reload"),
   recordBlock: (b) => { note("calls", JSON.stringify(b)); return { id: "b1" }; },
   securityEvent: (e) => note("calls", JSON.stringify(e)),
@@ -84,7 +86,15 @@ const calls = {
     return [{ ...one, nativeInvocation: "/skill:one", hide: false }, one];
   },
   skillNames: async () => ["one"],
-  currentSession: () => session,
+  prepareAgent: async (workspace) => {
+    if (workspace.endsWith("broken")) throw new Error("its skills cannot be read");
+    return { skills: workspace + "/skills.json", env: { LUCID_KB_RETRIEVE_URL: "http://127.0.0.1:1/x?t=agent" }, mcpServers: [{ name: "one", key: "sk-1" }] };
+  },
+  chatPreamble: async (session, creator) => session + " " + creator,
+  chatAsk: async (asked, model) => asked.no ? { refused: "not " + model } : { text: model + asked.text, shown: asked.text, note: "" },
+  chatEnded: (turn) => note("calls", JSON.stringify(turn)),
+  isUsageLimit: (error) => error.includes("limit"),
+  currentSession: () => ({ sessionId: session, stored: false, ui: "agent" }),
   busy: () => {
     const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
     if (how === "refuse") throw new Error("this test refuses the answer");
@@ -157,13 +167,15 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 #[cfg(unix)]
 const INCIDENTS_USAGE_AND_KNOWLEDGE_IN_RUST: &str =
     r#"{ "incidents": "rust", "usage": "rust", "knowledge": "rust" }"#;
 const ROUNDS: usize = 15;
+/// What the log says of a change that is put off while a request, or work of the front door itself, is not over.
+const AT_WORK: &str = "a request to LUCID is still at work";
 
 async fn write(addr: SocketAddr, id: usize) -> (u16, String) {
     let id = format!("\"{id}\"");
@@ -300,7 +312,6 @@ async fn owners_that_cannot_be_used_stop_the_start() {
         (Some(r#"{ "games": "rust" }"#), "there is no group"),
         (Some(r#"{ "skills": "nobody" }"#), "unknown variant"),
         (Some(r#"{ "center": "rust" }"#), "cannot run without"),
-        (Some(r#"{ "settings": "rust" }"#), "cannot run without"),
     ] {
         if let Some(text) = text {
             std::fs::write(file, text).expect("written");
@@ -474,7 +485,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -1352,6 +1363,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
     client
         .send(post(&front, "/api/usage/limits/report", report))
         .await;
+    let sent = std::time::Instant::now();
     tokio::time::sleep(Duration::from_millis(300)).await;
     front.give("a", USAGE_BACK).await;
     let mut answered = 0;
@@ -1361,7 +1373,8 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
         loop {
             tokio::select! {
                 head = &mut done => break head.expect("answered"),
-                () = tokio::time::sleep(Duration::from_millis(500)) => {
+                // Not in the write's last second: the engine may end as soon as it is answered.
+                () = tokio::time::sleep(Duration::from_millis(500)), if sent.elapsed() < Duration::from_secs(4) => {
                     let request = format!("GET {WRITE} HTTP/1.1\r\nHost: {}\r\n\r\n", front.addr);
                     let (code, _, body) = connect_when_up(front.addr).await.ask(request).await;
                     let body = String::from_utf8_lossy(&body);
@@ -1374,7 +1387,7 @@ async fn the_engine_goes_on_while_a_request_of_a_group_that_goes_is_at_work() {
     let body = client.body(&head).await;
     let body = String::from_utf8_lossy(&body);
     assert_eq!(common::status(&head), 200, "{body}");
-    assert!(answered >= 5, "{answered}");
+    assert!(answered >= 3, "{answered}");
     front.up(2).await;
     assert_eq!(front.usage_by().await, Owner::Typescript);
     front.stop().await;
@@ -1455,7 +1468,8 @@ async fn a_brief_the_picker_and_the_podcast_end_before_their_group_goes() {
         workspace(&data.0);
         let hold = data.0.join("hold");
         std::fs::write(&hold, "").expect("written");
-        let owners = r#"{ "reports": "rust" }"#;
+        // The engine names the saved keys, so the settings are its own.
+        let owners = r#"{ "reports": "rust", "settings": "typescript" }"#;
         let mut front = Front::start(&data.0, "a", free_port(), owners).await;
         front.up(1).await;
         let mut client = connect_when_up(front.addr).await;
@@ -1522,17 +1536,69 @@ async fn the_deletion_of_old_incidents_ends_before_the_group_goes() {
         RECORD_WITHOUT_THE_GROUP,
         &json!({ "dir": dir, "count": count }),
     );
-    assert_eq!(list_incidents(Some(&dir)).len(), count);
-    // The deletion waits for it, for 2 s.
+    let recorded = list_incidents(Some(&dir));
+    assert_eq!(recorded.len(), count);
+    // The deletion reads them all first: one that is a pipe holds it for as long as this test likes.
+    #[cfg(unix)]
+    let (record, text) = {
+        let record = dir.join(format!("{}.json", recorded[0].id));
+        let text = std::fs::read(&record).expect("there");
+        std::fs::remove_file(&record).expect("it is ours");
+        let made = std::process::Command::new("mkfifo").arg(&record).status();
+        assert!(made.expect("mkfifo runs").success());
+        (record, text)
+    };
+    // Windows has none: there the deletion is held at the lock of the folder, for which it waits 2 s.
+    #[cfg(windows)]
     let writing = held(&dir, "incidents-write");
     let owners = r#"{ "incidents": "rust" }"#;
     let mut front = Front::start(&data.0, "a", free_port(), owners).await;
-    front.up(1).await;
+    // The pipe opens for writing once the deletion reads it. A thread of its own, which nothing waits for.
+    #[cfg(unix)]
+    let writer = {
+        let (opened, writer) = oneshot::channel();
+        let pipe = record.clone();
+        std::thread::spawn(move || opened.send(std::fs::File::options().write(true).open(pipe)));
+        let writer = soon("the deletion", writer).await.expect("opened");
+        front.up(1).await;
+        writer.expect("a writer")
+    };
+    // The 2 s run from the start of the deletion, so the engine is not waited for.
+    #[cfg(windows)]
+    front
+        .until("the groups", |log| {
+            log.contains("the TypeScript engine starts")
+        })
+        .await;
     front.give("a", INCIDENTS_BACK).await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    front
+        .until("the change to wait", |log| log.contains(AT_WORK))
+        .await;
     assert!(!free(&data.0, "incidents"), "the group stays meanwhile");
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        // A file again before the deletion goes on, for whoever reads it next.
+        std::fs::remove_file(&record).expect("it is ours");
+        std::fs::write(&record, &text).expect("written");
+        let mut writer = writer;
+        writer.write_all(&text).expect("read");
+    }
+    #[cfg(windows)]
     drop(writing);
-    front.up(2).await;
+    // A report deletes nothing, so what is gone now was deleted by the front door when it got the group.
+    soon("the group to go", async {
+        loop {
+            let request = read(&front, "/api/incidents/report?id=none");
+            let (_, _, body) = connect_when_up(front.addr).await.ask(request).await;
+            let body: Value = serde_json::from_slice(&body).expect("JSON");
+            if body["by"] == "typescript" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
     assert_eq!(list_incidents(Some(&dir)).len(), INCIDENT_KEEP);
     front.stop().await;
 }
@@ -1747,6 +1813,23 @@ const COUNT: &str = "/api/code-activity?count=1";
 /// Gives the folder of that `git`.
 #[cfg(unix)]
 fn slow_git(data: &Path, seconds: u32) -> PathBuf {
+    git_that(data, &format!("sleep {seconds}"))
+}
+
+/// [`slow_git`] that goes on while the file `git-hold` of `data` is there, and makes `git-ran` once it is asked.
+#[cfg(unix)]
+fn held_git(data: &Path) -> PathBuf {
+    let (ran, hold) = (data.join("git-ran"), data.join("git-hold"));
+    std::fs::write(&hold, "").expect("written");
+    let (ran, hold) = (ran.display(), hold.display());
+    git_that(
+        data,
+        &format!(": > '{ran}'\nwhile [ -e '{hold}' ]; do sleep 0.05; done"),
+    )
+}
+
+#[cfg(unix)]
+fn git_that(data: &Path, does: &str) -> PathBuf {
     // Only a repository under the home folder is counted.
     let (repo, bin) = (data.join("home/repo"), data.join("bin"));
     let sessions = data.join("home/.omp/agent/sessions/w");
@@ -1756,7 +1839,7 @@ fn slow_git(data: &Path, seconds: u32) -> PathBuf {
     let session = json!({ "type": "session", "cwd": repo });
     std::fs::write(sessions.join("1.jsonl"), format!("{session}\n")).expect("written");
     let git = bin.join("git");
-    exec_file::executable(&git, format!("#!/bin/sh\nsleep {seconds}\nexit 1\n"));
+    exec_file::executable(&git, format!("#!/bin/sh\n{does}\nexit 1\n"));
     bin
 }
 
@@ -1894,8 +1977,9 @@ async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
     let began = std::time::Instant::now();
     front.give("a", USAGE_IN_RUST).await;
     front.up(2).await;
+    // One wait is 10 s (`OLD_ENGINE_WAIT`).
     assert!(
-        began.elapsed() < Duration::from_secs(15),
+        began.elapsed() < Duration::from_secs(19),
         "{:?}",
         began.elapsed()
     );
@@ -1909,7 +1993,8 @@ async fn an_orphaned_engine_that_stands_still_is_waited_for_once() {
 #[tokio::test]
 async fn an_engine_that_dies_while_a_change_waits_is_up_again_before_the_change() {
     let data = Folder::new();
-    let git = slow_git(&data.0, 8);
+    // A count that goes on until this test lets it end.
+    let git = held_git(&data.0);
     let mut front = Front::start_with(&data.0, "a", free_port(), USAGE_IN_RUST, Some(&git)).await;
     front.up(1).await;
     let mut client = connect_when_up(front.addr).await;
@@ -1919,18 +2004,21 @@ async fn an_engine_that_dies_while_a_change_waits_is_up_again_before_the_change(
             front.addr
         ))
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    soon("the count", async {
+        while !data.0.join("git-ran").exists() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
     front.give("a", USAGE_BACK).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let began = std::time::Instant::now();
+    front
+        .until("the change to wait", |log| log.contains(AT_WORK))
+        .await;
     std::fs::write(data.0.join("die"), "").expect("written");
+    // The count is not over, so the engine does not wait for it to come up again.
     front.up(2).await;
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
     assert!(!free(&data.0, "usage"), "with the owners it had");
+    std::fs::remove_file(data.0.join("git-hold")).expect("removed");
     let head = soon("the count", client.head()).await.expect("answered");
     assert_eq!(common::status(&head), 200, "{head}");
     front.up(3).await;
@@ -2050,6 +2138,8 @@ impl Running {
                 ..Told::default()
             },
             internal_token: Some(TOKEN.to_owned()),
+            chat: Arc::default(),
+            personal_key: None,
         };
         let command = EngineCommand {
             program: "bun".into(),
@@ -2123,6 +2213,113 @@ fn engine_args(data: &Path) -> Vec<String> {
     vec!["-e".to_owned(), format!("{env}{script}"), data, desktop]
 }
 
+async fn a_turn_is_told(calls: &InternalCalls, done: &Path) {
+    let before = calls.chat_preamble("s 1", CreatorMode::On).await;
+    assert_eq!(before, Ok("s 1 true".to_owned()), "both are handed on");
+    let message = |body: Value| body.as_object().expect("an object").clone();
+    assert_eq!(
+        calls.chat_ask("p/m", &message(json!({ "no": 1 }))).await,
+        Ok(ChatAsk::Refused {
+            refused: "not p/m".to_owned()
+        }),
+        "why it goes nowhere"
+    );
+    assert_eq!(
+        calls.chat_ask("m ", &message(json!({ "text": "x" }))).await,
+        Ok(ChatAsk::Ready {
+            text: "m x".to_owned(),
+            shown: "x".to_owned(),
+            note: String::new(),
+            goal: None,
+        }),
+        "what it is for whom"
+    );
+    for (error, limited) in [("a limit", true), ("no route", false)] {
+        assert_eq!(calls.is_usage_limit(error).await, Ok(limited), "{error}");
+    }
+    let turn = EndedTurn {
+        session: "s1".to_owned(),
+        asked: "a question".to_owned(),
+        // More than any other call may hold.
+        answer: "x".repeat(200_000),
+        model: "p/m".to_owned(),
+        ran: Some(Ran {
+            started_at: 5,
+            took_ms: 9,
+            first_ms: None,
+            ok: true,
+            tokens_in: Some(7.0),
+            cost_usd: None,
+        }),
+    };
+    assert_eq!(calls.chat_ended(&turn).await, Ok(()), "taken");
+    let last = lines(done).pop().expect("noted");
+    let noted: Value = serde_json::from_str(&last).expect("JSON");
+    assert_eq!(noted["answer"], turn.answer, "whole");
+    let ran = json!({ "startedAt": 5, "tookMs": 9, "ok": true, "tokensIn": 7 });
+    assert_eq!(noted["ran"], ran, "what is known of it");
+    let shown = format!("{turn:?}");
+    assert!(!shown.contains("a question"), "no text in a log");
+}
+
+async fn an_agent_is_prepared(calls: &InternalCalls, data: &Path) {
+    let prepared = calls.prepare_agent(data).await.expect("prepared");
+    assert_eq!(prepared.skills, data.join("skills.json"), "its skills");
+    let link = "http://127.0.0.1:1/x?t=agent".to_owned();
+    assert_eq!(
+        prepared.env,
+        [("LUCID_KB_RETRIEVE_URL".to_owned(), link)].into(),
+        "the addresses for it"
+    );
+    let servers = serde_json::json!([{ "name": "one", "key": "sk-1" }]);
+    assert_eq!(prepared.mcp_servers, servers, "its tool servers");
+    let shown = format!("{prepared:?}");
+    assert!(
+        !shown.contains("t=agent") && !shown.contains("sk-1"),
+        "names only"
+    );
+    let broken = calls.prepare_agent(&data.join("broken")).await;
+    assert_eq!(
+        broken.map(|p| p.skills),
+        Err(CallError::Refused("internal error".to_owned())),
+        "no start without its skills"
+    );
+}
+
+/// Whatever the token.
+async fn the_public_port_passes_none_on(port: u16) {
+    let mut client = Conn::open((Ipv4Addr::LOCALHOST, port).into()).await;
+    for path in [
+        "/internal/agent/prepare",
+        "/internal/agent/restart",
+        "/internal/chat/ask",
+        "/internal/chat/ended",
+        "/internal/chat/preamble",
+        "/internal/chat/startup-model",
+        "/internal/chat/usage-limit",
+        "/internal/workspace/changed",
+        "/internal/credentials/reload",
+        "/internal/security/block",
+        "/internal/session",
+        "/internal/busy",
+        "/internal/workspace/clone",
+        "/internal/security/event",
+        "/internal/command/event",
+        "/internal/complete",
+        "/internal/skills/discover",
+        "/internal/history/live",
+        "/internal/history/steps",
+        "/x/../internal/session",
+        "/%2e/internal/session",
+    ] {
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-lucid-internal: {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        );
+        assert_eq!(client.ask(request).await.0, 403, "{path}");
+        client = Conn::open((Ipv4Addr::LOCALHOST, port).into()).await;
+    }
+}
+
 #[tokio::test]
 async fn each_internal_call_does_its_work_and_only_with_its_token() {
     let data = Folder::new();
@@ -2157,28 +2354,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         assert_eq!(calls.command_event(CREATED).await, refused);
         assert!(calls.discover_skills(&project).await.is_err());
     }
-    // Neither does the public port pass them on, whatever the token.
-    let mut client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
-    for path in [
-        "/internal/agent/restart",
-        "/internal/credentials/reload",
-        "/internal/security/block",
-        "/internal/session",
-        "/internal/busy",
-        "/internal/workspace/clone",
-        "/internal/security/event",
-        "/internal/command/event",
-        "/internal/skills/discover",
-        "/x/../internal/session",
-        "/%2e/internal/session",
-    ] {
-        let request = format!(
-            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nx-lucid-internal: {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
-            running.port
-        );
-        assert_eq!(client.ask(request).await.0, 403, "{path}");
-        client = Conn::open((Ipv4Addr::LOCALHOST, running.port).into()).await;
-    }
+    the_public_port_passes_none_on(running.port).await;
     let done = data.0.join("calls");
     assert_eq!(lines(&done), [""; 0], "nothing was done");
 
@@ -2198,9 +2374,16 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.clone_repository("good").await, Ok(data.0.clone()));
     let refused = CallError::Refused("no such repository".to_owned());
     assert_eq!(calls.clone_repository("bad").await, Err(refused));
+    assert_eq!(calls.workspace_changed().await, Ok(()));
+    assert_eq!(lines(&done).last().map(String::as_str), Some("workspace"));
 
     events_are_noted(&calls, &done).await;
     skills_are_found(&calls, &data.0).await;
+    an_agent_is_prepared(&calls, &data.0).await;
+    a_turn_is_told(&calls, &done).await;
+    let told = lines(&done);
+    let different: std::collections::HashSet<_> = told.iter().collect();
+    assert_eq!(different.len(), told.len(), "each call once: {told:?}");
     assert!(!format!("{calls:?}").contains(TOKEN));
     // Whatever the client had there is replaced.
     let mut headers = hyper::HeaderMap::new();
@@ -2223,7 +2406,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         .restart_agent()
         .await;
     assert!(matches!(gone, Err(CallError::NotSent(_))), "{gone:?}");
-    assert_eq!(lines(&done).len(), 6, "nothing was asked twice");
+    assert_eq!(lines(&done), told, "nothing was asked twice");
 }
 
 /// The engine is not ended for the change while a record is on its way, which would leave nobody knowing what became of

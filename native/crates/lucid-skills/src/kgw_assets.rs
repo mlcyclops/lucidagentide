@@ -395,7 +395,8 @@ fn reserved_device(stem: &str) -> bool {
 /// `sanitizeAttachName` of `desktop/attachments.ts`: the last path segment without control,
 /// bidi-override or Windows-forbidden characters and without trailing dots or spaces, a reserved device
 /// name prefixed, cut to 120 with the extension kept.
-fn sanitize_name(raw: &str) -> Option<String> {
+#[must_use]
+pub fn sanitize_attach_name(raw: &str) -> Option<String> {
     let last = raw.rsplit(['/', '\\']).next().unwrap_or_default();
     let dropped = |c: &char| {
         matches!(
@@ -539,7 +540,7 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
             mb(TOTAL_BYTES)
         ));
     }
-    let name = sanitize_name(input.name)
+    let name = sanitize_attach_name(input.name)
         .unwrap_or_else(|| format!("{}.{}", sniff.kind.as_str(), sniff.ext));
     #[expect(
         clippy::as_conversions,
@@ -780,7 +781,7 @@ pub fn save_chat_upload(
 
 #[cfg(test)]
 mod tests {
-    use super::{create_private, sanitize_name};
+    use super::{create_private, sanitize_attach_name};
 
     #[test]
     fn an_upload_never_opens_a_file_that_is_there() {
@@ -805,14 +806,14 @@ mod tests {
             ("com10", Some("com10")),
             (".con", Some(".con")),
         ] {
-            assert_eq!(sanitize_name(raw).as_deref(), want, "{raw:?}");
+            assert_eq!(sanitize_attach_name(raw).as_deref(), want, "{raw:?}");
         }
-        let long = sanitize_name(&format!("{}.PNG", "x".repeat(200))).expect("kept");
+        let long = sanitize_attach_name(&format!("{}.PNG", "x".repeat(200))).expect("kept");
         assert_eq!(long, format!("{}.png", "x".repeat(116)));
         // no half of a surrogate pair at the cut, and no long "extension"
-        let pair = sanitize_name(&format!("{}🦀z", "x".repeat(119))).expect("kept");
+        let pair = sanitize_attach_name(&format!("{}🦀z", "x".repeat(119))).expect("kept");
         assert_eq!(pair, "x".repeat(119));
-        let tail = sanitize_name(&format!("a.{}", "y".repeat(200))).expect("kept");
+        let tail = sanitize_attach_name(&format!("a.{}", "y".repeat(200))).expect("kept");
         assert_eq!(tail.len(), 120);
     }
 }

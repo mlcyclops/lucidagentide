@@ -149,7 +149,7 @@ fn ts_workspace_token_host_scopes_the_auth_header_to_the_host_of_the_address() {
             "http.https://example.com:8443/.extraHeader",
         ),
     ] {
-        let (_, added) = clone_command(url, "/dst", Some("tok1"), &env(&[]));
+        let (_, added) = clone_command(url, "/dst", Some(&Login::token("tok1")), &env(&[]));
         assert_eq!(added["GIT_CONFIG_KEY_0"], key);
         assert!(added["GIT_CONFIG_VALUE_0"].starts_with("Authorization: Basic "));
     }
@@ -206,7 +206,12 @@ fn git_clone(t: &Tmp, url: &str, global: &str) -> String {
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
     .collect();
-    let (argv, added) = clone_command(url, dest.to_str().unwrap(), Some("tok1"), &base);
+    let (argv, added) = clone_command(
+        url,
+        dest.to_str().unwrap(),
+        Some(&Login::token("tok1")),
+        &base,
+    );
     let out = Command::new("git")
         .args(argv)
         .envs(&base)
@@ -314,7 +319,7 @@ const WIDGET: &str = "https://example.org/acme/widget.git";
 
 #[test]
 fn ts_workspace_host_decision_carries_the_auth_header_in_the_environment_never_in_argv() {
-    let (argv, added) = clone_command(WIDGET, "/dst", Some("tok1"), &env(&[]));
+    let (argv, added) = clone_command(WIDGET, "/dst", Some(&Login::token("tok1")), &env(&[]));
     assert_eq!(argv, ["clone", WIDGET, "/dst"]);
     let basic = "eC1hY2Nlc3MtdG9rZW46dG9rMQ==";
     let header = format!("Authorization: Basic {basic}");
@@ -347,7 +352,7 @@ fn ts_workspace_host_decision_adds_to_config_entries_already_in_the_environment(
         ("GIT_CONFIG_KEY_0", "core.askPass"),
         ("GIT_CONFIG_VALUE_0", ""),
     ]);
-    let (_, added) = clone_command(WIDGET, "/dst", Some("tok1"), &base);
+    let (_, added) = clone_command(WIDGET, "/dst", Some(&Login::token("tok1")), &base);
     assert_eq!(added["GIT_CONFIG_COUNT"], "5");
     assert_eq!(
         added["GIT_CONFIG_KEY_1"],
@@ -424,7 +429,7 @@ fn ts_workspace_host_decision_a_trailing_dot_is_not_a_remote() {
 #[test]
 fn ts_workspace_clone_redirect_the_origin_drops_the_default_port() {
     let url = "https://example.com:443/acme/widget.git";
-    let (_, added) = clone_command(url, "/dst", Some("tok1"), &env(&[]));
+    let (_, added) = clone_command(url, "/dst", Some(&Login::token("tok1")), &env(&[]));
     assert_eq!(
         added["GIT_CONFIG_KEY_0"],
         "http.https://example.com/.extraHeader"
@@ -518,7 +523,11 @@ const TOKEN: &str = "Tok1abc";
 fn follow(name: &str, to: &str) -> Followed {
     let from = format!("/{name}/info/refs");
     let moves = [(from.as_str(), to)];
-    follow_same_origin(&format!("http://127.0.0.1:1/{name}"), TOKEN, &table(&moves))
+    follow_same_origin(
+        &format!("http://127.0.0.1:1/{name}"),
+        &Login::token(TOKEN),
+        &table(&moves),
+    )
 }
 
 fn refusal(f: Followed) -> String {
@@ -958,7 +967,10 @@ fn ts_workspace_a_non_auth_error_passes_through() {
 fn char_clone_token_redact_takes_every_spelling_and_debug_prints_no_token() {
     let token = "Ab/c+d";
     let text = "ab/C+D Ab%2Fc%2Bd 41622f632b64 eC1hY2Nlc3MtdG9rZW46QWIvYytk QWIvYytk";
-    assert_eq!(redact(text, Some(token)), "*** *** *** *** ***");
+    assert_eq!(
+        redact(text, Some(&Login::token(token))),
+        "*** *** *** *** ***"
+    );
     let decided = clone_token(
         "https://example.org/a/b",
         Some("s3cret"),
@@ -966,7 +978,7 @@ fn char_clone_token_redact_takes_every_spelling_and_debug_prints_no_token() {
         &env(&[]),
     )
     .unwrap();
-    assert_eq!(decided.token.as_deref(), Some("s3cret"));
+    assert_eq!(decided.login, Some(Login::token("s3cret")));
     assert!(
         !format!(
             "{decided:?} {:?}",
@@ -977,6 +989,77 @@ fn char_clone_token_redact_takes_every_spelling_and_debug_prints_no_token() {
             )
         )
         .contains("s3cret")
+    );
+}
+
+#[test]
+fn char_clone_token_a_login_from_the_address_is_sent_as_given() {
+    let sent = |url: &str, typed: Option<&str>| {
+        let decided = clone_token(url, typed, Some("github.com"), &env(&[])).unwrap();
+        let (_, added) = clone_command(url, "/dst", decided.login.as_ref(), &env(&[]));
+        added.get("GIT_CONFIG_VALUE_0").cloned()
+    };
+    // "deploy-1:made@up"
+    assert_eq!(
+        sent("https://deploy-1:made%40up@github.com/a/b", None).as_deref(),
+        Some("Authorization: Basic ZGVwbG95LTE6bWFkZUB1cA==")
+    );
+    // A typed token wins: "x-access-token:tok1".
+    assert_eq!(
+        sent("https://deploy-1:made-up@github.com/a/b", Some("tok1")).as_deref(),
+        Some("Authorization: Basic eC1hY2Nlc3MtdG9rZW46dG9rMQ==")
+    );
+    assert_eq!(sent("http://deploy-1:made-up@github.com/a/b", None), None);
+    assert_eq!(sent("https://org-name@github.com/a/b", None), None);
+    let login = clone_token(
+        "https://deploy-1:made-up@github.com/a/b",
+        None,
+        None,
+        &env(&[]),
+    )
+    .unwrap()
+    .login;
+    let said = "made-up bWFkZS11cA== ZGVwbG95LTE6bWFkZS11cA==";
+    assert_eq!(redact(said, login.as_ref()), "*** *** ***");
+    assert!(!format!("{login:?}").contains("made"));
+}
+
+#[test]
+fn char_clone_token_another_port_is_another_repository() {
+    let origin = "https://git.invalid/alice/tools.git";
+    for same in [
+        "https://git.invalid:443/alice/tools",
+        "http://git.invalid/alice/tools",
+        "ssh://git@git.invalid:2222/alice/tools",
+    ] {
+        assert!(same_repository(origin, same), "{same}");
+    }
+    assert!(!same_repository(
+        origin,
+        "https://git.invalid:8443/alice/tools.git"
+    ));
+}
+
+#[test]
+fn char_clone_token_only_folders_of_killed_clones_of_this_name_are_named() {
+    let root = Tmp::new("clone-leftovers");
+    let dest = root.path().join("tools");
+    assert_eq!(leftovers_note(&dest), None);
+    for name in [
+        ".tools.clone-ba9876543210",
+        ".tools.clone-0123456789ab",
+        ".other.clone-0123456789ab",
+        ".tools.clone-notes",
+        "tools",
+    ] {
+        std::fs::create_dir(root.path().join(name)).unwrap();
+    }
+    assert_eq!(
+        leftovers_note(&dest).unwrap(),
+        format!(
+            "clone: folders of an unfinished clone, not deleted, in {}: .tools.clone-0123456789ab, .tools.clone-ba9876543210",
+            root.path().display()
+        )
     );
 }
 

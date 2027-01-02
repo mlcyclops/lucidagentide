@@ -20,7 +20,8 @@ fn text(v: &Value) -> &str {
 fn channels(lanes: &Value) -> LaneChannels {
     let channels = LaneChannels::new();
     for lane in lanes.as_array().expect("lanes") {
-        channels.register(text(&lane[0]), text(&lane[1]));
+        // A malformed key is refused, here as there.
+        let _ = channels.register(text(&lane[0]), text(&lane[1]));
     }
     channels
 }
@@ -102,7 +103,7 @@ pub(crate) fn run(m: &Value) {
         let lane = text(&i["lane"]);
         let channels = LaneChannels::new();
         let key = "0f".repeat(32);
-        channels.register(lane, &key);
+        channels.register(lane, &key).expect("registered");
         let target = ChannelTarget::parse(text(&i["url"])).expect("a target");
         let body = text(&i["body"]).as_bytes();
         // Authenticated the real way, so the request in hand is the lane's.

@@ -6,6 +6,7 @@
 //! The file holds escaped text and the hash of the raw one, never the raw text. The event log gets
 //! counts and hashes only. Nothing here can fail a turn.
 
+use lucid_policy::hidden::hidden_code_point;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
@@ -44,21 +45,12 @@ fn sha256(text: &str) -> String {
     out
 }
 
-/// `isDangerousCodepoint` of `harness/export/safe_export.ts`.
-fn hidden(c: char) -> bool {
-    matches!(c,
-        '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{7f}'
-        | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' | '\u{180e}' | '\u{ad}'
-        | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{61c}'
-        | '\u{e0000}'..='\u{e007f}')
-}
-
 /// `escapeMarkdown` of `harness/export/safe_export.ts`.
 pub(super) fn escape_markdown(text: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if hidden(c) {
+        if hidden_code_point(u32::from(c)) {
             let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
         } else {
             if "\\`*_{}[]()#+-!|<>".contains(c) {

@@ -5,6 +5,10 @@
 
 /// `PREVIEW_SANDBOX` (`desktop/preview_resolve.ts:33`): the app preview.
 pub const PREVIEW_SANDBOX: &str = "allow-scripts allow-forms allow-modals";
+/// A developer's server on this computer: a page of an origin of its own (the server's), so
+/// module scripts, `fetch` to itself and its storage work. Never for a document the app serves,
+/// and never for a port of LUCID's own.
+pub const LOCAL_SERVER_SANDBOX: &str = "allow-scripts allow-same-origin allow-forms allow-modals";
 /// `PLUGIN_FRAME_SANDBOX` (`desktop/renderer/app.ts:19066`): plugin tabs.
 pub const PLUGIN_FRAME_SANDBOX: &str =
     "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";

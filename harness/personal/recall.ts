@@ -29,7 +29,8 @@ export function buildRecallFromGraph(g: PersonalGraph, opts: { limit?: number } 
   const byKind = new Map<string, string[]>();
   for (const f of facts) {
     const label = String(kindOf.get(f.entity_id) ?? "fact").replace(/^user:/, "");
-    (byKind.get(label) ?? byKind.set(label, []).get(label)!).push(escapeMarkdown(f.statement));
+    // A statement stays on its own line: a newline in it would start a line of the block that no fact stands behind.
+    (byKind.get(label) ?? byKind.set(label, []).get(label)!).push(escapeMarkdown(f.statement).replace(/\n/g, " "));
   }
   const lines = [...byKind.keys()]
     .sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99))

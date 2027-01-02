@@ -24,5 +24,8 @@ sha2 = "0.10"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
+[dev-dependencies]
+flate2 = "1"
+
 [lints]
 workspace = true

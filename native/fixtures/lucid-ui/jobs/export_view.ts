@@ -133,8 +133,8 @@ function cases(): Table {
     [job({ autoApprove: true, maxMinutes: 720, missed: "skip", prompt: "x".repeat(200) }), false], [job({ prompt: "y".repeat(180) }), false],
     [job({ name: "<b>&\"q\"", prompt: "a <tag> & b" }), false], [job({ nextFireAt: null }), false],
     [job({ history: [
-      { startedAt: now - 2 * H, endedAt: now - 2 * H + 25 * 60_000, outcome: "ok", laneId: "l1" },
-      { startedAt: now - 26 * H, endedAt: now - 26 * H + 10_000, outcome: "error", note: "lane stopped" },
+      { startedAt: now - 2 * H, endedAt: now - 2 * H + 25 * 60_000, outcome: "ok", laneId: "l1", report: "/r/<a> & b.html" },
+      { startedAt: now - 26 * H, endedAt: now - 26 * H + 10_000, outcome: "error", note: "lane stopped", report: "/r/run.sh" },
       { startedAt: now - 50 * H, outcome: "waiting" }, { startedAt: now - 74 * H, endedAt: now - 74 * H, outcome: "timeout" },
       { startedAt: now - 98 * H, endedAt: now - 98 * H + 90 * 60_000, outcome: "cancelled", note: "user" },
       { startedAt: now - 122 * H, endedAt: now - 121 * H, outcome: "ok" },

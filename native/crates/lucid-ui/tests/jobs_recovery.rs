@@ -716,6 +716,50 @@ fn evidence_notice(theme_id: &str, size: Vec2, tag: &str) {
     );
 }
 
+/// The notice wraps beside its buttons at every size, and a real press reaches them: the report
+/// dialog opens, takes Esc and gives the focus back.
+#[test]
+fn the_notice_is_whole_and_pressable_at_every_size() {
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in [
+            NARROW,
+            WIDE,
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
+        ] {
+            let mut h = harness_sized(theme_id, size);
+            h.state().route("/api/session-health", DEAD_HEALTH);
+            h.state().route("/api/chat/status", IDLE);
+            h.state().route(
+                "/api/recovery/recover",
+                r#"{"ok":true,"data":{"ok":false,"sessionId":null,"reason":"x"}}"#,
+            );
+            let list =
+                serde_json::json!({ "ok": true, "data": [incident_json(GOOD_URL)] }).to_string();
+            h.state().route("/api/incidents", &list);
+            trigger(&mut h, Trigger::Reconnecting, WAIT);
+            step(&mut h, 3000);
+            let words = h
+                .get_by_label_contains("An incident report was saved")
+                .rect();
+            let button = h.get_by_label("Submit report").rect();
+            assert!(words.right() <= button.left(), "{words:?} {button:?}");
+            h.get_by_label("Submit report").click();
+            h.run_steps(3);
+            assert!(has(&h, "GitHub issues are public."), "{theme_id} {size:?}");
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme_id} {size:?}: {report:?}");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            assert!(!has(&h, "GitHub issues are public."));
+            assert!(
+                h.get_by_label("Submit report").is_focused(),
+                "focus returns"
+            );
+        }
+    }
+}
+
 fn evidence_dialog(theme_id: &str, size: Vec2, tag: &str) {
     let mut h = open_dialog(GOOD_URL, RecoverySupervisor::desktop());
     h.set_size(size);

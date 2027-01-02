@@ -92,7 +92,7 @@ function userDataDir(): string {
  *  `python` or a pre-existing scanner venv, the gated ACP agent could not start.
  *
  *  Two bundled layouts, because the launcher runs from both: a packaged tree puts `repo` and `runtimes`
- *  side by side under `resources/`, while a dev checkout has `desktop/runtimes/` (build/fetch-runtimes
+ *  side by side under `resources/`, while a dev checkout has `desktop/runtimes/` (native/packaging/scripts/fetch-runtimes
  *  writes there). POSIX prefers `bin/python3` and falls back to the versioned `bin/python3.12`, the real
  *  binary the aliases symlink to, matching runtime.ts bundledPython(). */
 function scannerPythonCandidates(repo: string): string[] {

@@ -9,7 +9,8 @@
 // maps an ENTRY into one of them to an event. The rules (after Orca's agent status notifications):
 //   - entering needs-approval notifies "needs-approval";
 //   - becoming likely stuck notifies "stuck" (newlyStuck: a lane that recovers and stalls again counts again);
-//   - entering awaiting-input notifies "needs-input" (a lane that came up, or came back, and waits for a prompt);
+//   - entering awaiting-input notifies "needs-input" (a lane that came up, or came back, and waits for a prompt), but not
+//     one that never finished a turn: nobody prompted it, so it waits on nobody;
 //   - a running turn that settles as done notifies "done", also when a whole turn ran between two looks (turns grew);
 //   - a FAILED turn (error) or a CANCELED one (in this fleet a cancel lands a running lane in awaiting-input) raises
 //     no OS notification: the event carries notify:false, so it is only an unread mark in the bell;
@@ -76,7 +77,7 @@ export function attentionTransitions(prev: AttentionSnapshot, lanes: readonly At
     if (!before && opts.baselineBefore !== undefined && (lane.createdAt ?? at) < opts.baselineBefore) continue;
     const was = before?.status ?? "starting";
     const kind = entryKind(was, status, turns > (before?.turns ?? 0), freshStuck.has(lane.id));
-    if (!kind) continue;
+    if (!kind || (kind === "needs-input" && CAME_UP[was] === true && turns === 0)) continue;
     // a failure and a canceled turn are unread marks only
     const notify = kind === "failed" ? false : kind !== "needs-input" || CAME_UP[was] === true;
     events.push({ lane_id: lane.id, lane_name: lane.name, kind, at, notify });

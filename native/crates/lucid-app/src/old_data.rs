@@ -78,8 +78,42 @@ const LEFT: [&str; 48] = [
     "Trust Tokens-journal",
 ];
 
+/// The name of the job list, as `packaged::SHARED` lists it and `desktop/scheduled_jobs.ts` writes it.
+const JOBS_FILE: &str = "lucid-scheduled-jobs.json";
+
+/// The job list of this user, as the engine and `lucid job` read it: `LUCID_SCHEDULED_JOBS_FILE`, else
+/// `<home>/.omp/lucid-scheduled-jobs.json`.
+pub(crate) fn jobs_file(home: &Path) -> PathBuf {
+    std::env::var_os("LUCID_SCHEDULED_JOBS_FILE")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| home.join(".omp").join(JOBS_FILE), PathBuf::from)
+}
+
+/// Whether the job list holds at least one job, as `ScheduledJob` in `desktop/scheduled_jobs.ts` takes it.
+/// Both shapes count: a bare list, or an object with a `jobs` list. A store that cannot be read holds no job.
+pub(crate) fn has_jobs(store: &Path) -> bool {
+    let Ok(bytes) = fs::read(store) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    let jobs = value.get("jobs").unwrap_or(&value).as_array();
+    // The same fields `isJob` in `desktop/scheduled_jobs.ts` asks for.
+    jobs.is_some_and(|jobs| {
+        jobs.iter().any(|job| {
+            ["/id", "/name", "/prompt", "/cron", "/target/cwd"]
+                .iter()
+                .all(|k| job.pointer(k).is_some_and(serde_json::Value::is_string))
+        })
+    })
+}
+
 /// At the first start of this app with the folder `data`: a copy of what the released app keeps in the folder
 /// beside it. Returns whether something was copied.
+///
+/// When something was copied, this is the start after the update: the scheduled jobs ran nowhere between the
+/// update and this start (`lucid job` refuses while only the old app's folder exists), so the caller says so once.
 ///
 /// # Errors
 /// What the user reads when it cannot be done: the app then does not start, and the next start tries again.
@@ -204,6 +238,25 @@ fn at(path: &Path, e: &io::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_list_with_a_whole_job_holds_jobs() {
+        let store = std::env::temp_dir().join(format!("lod-jobs-{}.json", std::process::id()));
+        let job = r#"{"id":"1","name":"n","prompt":"p","cron":"* * * * *","target":{"cwd":"/w"}}"#;
+        for (text, holds) in [
+            (format!("[{job}]"), true),
+            (format!(r#"{{"jobs":[{job}]}}"#), true),
+            ("[]".to_owned(), false),
+            (r#"{"jobs":[]}"#.to_owned(), false),
+            (r#"[{"id":"1"}]"#.to_owned(), false),
+            ("damaged".to_owned(), false),
+        ] {
+            fs::write(&store, &text).unwrap();
+            assert_eq!(has_jobs(&store), holds, "{text}");
+        }
+        fs::remove_file(&store).unwrap();
+        assert!(!has_jobs(&store), "no file");
+    }
 
     /// A per-user folder with the released app's data in it, removed at the end.
     struct Home(PathBuf);

@@ -776,6 +776,7 @@ fn diff_live_turn() {
                     let end = o.get("end").map(|e| turn_recovery::TurnEnd {
                         model: os(&e["model"]),
                         usage_limit: e["usageLimit"].as_bool(),
+                        provider_status: None,
                     });
                     t.finish(end);
                 }

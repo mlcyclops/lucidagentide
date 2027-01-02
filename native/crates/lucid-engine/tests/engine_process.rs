@@ -1200,7 +1200,7 @@ async fn the_whisper_server_it_started_ends_with_it() {
     let data = Folder::new();
     let server = stand_in_server(&data.0, Duration::ZERO);
     let owners = data.0.join("owners.json");
-    std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
+    std::fs::write(&owners, r#"{"voice":"rust","settings":"typescript"}"#).expect("written");
     let port = free_port().to_string();
     let env = [
         ("LUCID_WHISPER_BIN", server.to_str().expect("UTF-8")),
@@ -1357,7 +1357,7 @@ async fn nothing_starts_a_server_before_the_group_is_held() {
     let data = Folder::new();
     let server = stand_in_server(&data.0, Duration::ZERO);
     let owners = data.0.join("owners.json");
-    std::fs::write(&owners, r#"{"voice":"rust"}"#).expect("written");
+    std::fs::write(&owners, r#"{"voice":"rust","settings":"typescript"}"#).expect("written");
     let port = free_port();
     let _door = hold(&data.0, port);
     let _voice = lucid_base::common_lock::group_lock(&data.0, "voice", Duration::ZERO)

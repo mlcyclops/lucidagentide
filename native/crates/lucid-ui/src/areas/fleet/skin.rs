@@ -335,7 +335,7 @@ pub(super) fn text_area(
                 .max_height(most)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.add(
+                    let mut r = ui.add(
                         egui::TextEdit::multiline(text)
                             .id(lucid_ui_kit::widgets::field_id(ui, name))
                             .frame(egui::Frame::NONE)
@@ -344,7 +344,9 @@ pub(super) fn text_area(
                             .desired_rows(rows)
                             .desired_width(f32::INFINITY)
                             .hint_text(hint),
-                    )
+                    );
+                    lucid_ui_kit::widgets::clipboard_menu(&mut r, text);
+                    r
                 })
                 .inner
         });

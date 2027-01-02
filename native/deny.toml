@@ -26,6 +26,12 @@ allow = [
 ]
 # Permissive only: no GPL-family, proprietary, or LicenseRef-* licenses.
 
+# Mozilla's list of certificate authorities, as data. rustls-platform-verifier names it for systems LUCID isn't built
+# for; no package of LUCID holds it.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 ignore = true
 

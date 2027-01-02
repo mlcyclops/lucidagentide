@@ -30,6 +30,23 @@ pub enum Value {
     Object(Vec<(String, Value)>),
 }
 
+/// The same value as `serde_json` has it.
+impl From<&Value> for serde_json::Value {
+    fn from(v: &Value) -> Self {
+        match v {
+            Value::Null => Self::Null,
+            Value::Bool(b) => Self::Bool(*b),
+            // A non-finite number (`1e999`) has no JSON form: `JSON.stringify` writes null too.
+            Value::Number(n) => Self::from(*n),
+            Value::String(s) => Self::String(s.clone()),
+            Value::Array(a) => a.iter().map(Self::from).collect(),
+            Value::Object(m) => {
+                Self::Object(m.iter().map(|(k, v)| (k.clone(), v.into())).collect())
+            }
+        }
+    }
+}
+
 impl Value {
     /// Parse `s` like `JSON.parse`.
     ///

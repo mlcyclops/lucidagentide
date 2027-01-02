@@ -40,6 +40,7 @@ impl Engine for Turns {
             text: Some("Finished.".into()),
             model: None,
             usage_limit: None,
+            provider_status: None,
         });
         sink.finish(Ok(()));
         stream

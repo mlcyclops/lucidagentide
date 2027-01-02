@@ -2,17 +2,55 @@
 html,body{margin:0;height:100%;overflow:hidden}
 #view{position:absolute;inset:0;overflow:auto;display:flex;align-items:flex-start;overscroll-behavior:contain;outline:none}
 #stage{flex:none;display:flex;position:relative;margin:auto}
-#stage iframe{flex:1;min-width:0;width:100%;height:100%;border:0;background:#fff;display:block}
+#stage iframe{position:absolute;left:0;top:0;border:0;background:#fff;display:block;transform-origin:0 0}
 .device #view{padding:14px}
 .device #stage iframe{border-radius:18px;box-shadow:0 12px 38px -12px rgb(0 0 0/.5),0 0 0 1px rgb(128 128 128/.4)}
 #pan{position:absolute;inset:0;cursor:grab;touch-action:none;user-select:none}
 #pan[hidden]{display:none}
 #pan.dragging{cursor:grabbing}
-</style></head><body><div id="view" tabindex="0"><div id="stage"></div></div><div id="pan" hidden></div><script>
+.pick{position:absolute;pointer-events:none;box-sizing:border-box;z-index:1}
+#pickbox{border:2px solid #4f8cff;background:rgb(79 140 255/.14);border-radius:2px}
+#picktag{background:#14171f;color:#fff;font:600 11px/16px ui-monospace,monospace;padding:1px 6px;border-radius:4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.pick[hidden]{display:none}
+</style></head><body><div id="view" tabindex="0"><div id="stage"><div id="pickbox" class="pick" hidden></div><div id="picktag" class="pick" hidden></div></div></div><div id="pan" hidden></div><script>
 'use strict';
 (function(){
-  var view=document.getElementById('view'), stage=document.getElementById('stage'), pan=document.getElementById('pan'), page=null, zoom=1;
-  function say(m){ window.ipc.postMessage(JSON.stringify(m)); }
+  var view=document.getElementById('view'), stage=document.getElementById('stage'), pan=document.getElementById('pan'), page=null, zoom=1, lay=null;
+  // The zoom is a transform of the frame: WebKitGTK does not zoom what a frame shows with CSS `zoom`.
+  function fit(){
+    if(!page||!lay) return;
+    page.style.width=lay.w+'px'; page.style.height=lay.h+'px'; page.style.transform='scale('+lay.zoom+')';
+  }
+  var box=document.getElementById('pickbox'), tag=document.getElementById('picktag'), picking=false, muted=false;
+  // The host takes only what carries this view's ticket: the page inside cannot read it.
+  var ticket='__LUCID_TICKET__';
+  function say(m){ m.lucidTicket=ticket; window.ipc.postMessage(JSON.stringify(m)); }
+  function tellMute(){ if(page&&page.contentWindow) page.contentWindow.postMessage({__lucid:'preview-mute',on:muted},'*'); }
+  function unpick(){ box.hidden=true; tag.hidden=true; }
+  function num(v){ return typeof v==='number'&&isFinite(v)?v:0; }
+  // The element's rect is in the page's own pixels; the outline is drawn zoomed, over the frame.
+  function place(r){
+    var x=num(r&&r.x), y=num(r&&r.y), w=Math.max(0,num(r&&r.w)), h=Math.max(0,num(r&&r.h));
+    box.style.left=x*zoom+'px'; box.style.top=y*zoom+'px'; box.style.width=w*zoom+'px'; box.style.height=h*zoom+'px';
+    return {x:x,y:y,w:w,h:h};
+  }
+  function hover(d){
+    var r=place(d.rect);
+    box.hidden=false; tag.hidden=false;
+    tag.textContent=String(d.label||'').slice(0,80)+'  '+Math.round(r.w)+' x '+Math.round(r.h);
+    var top=r.y*zoom;
+    tag.style.left=Math.max(0,Math.min(r.x*zoom,stage.clientWidth-tag.offsetWidth))+'px';
+    tag.style.top=(top>=tag.offsetHeight+4?top-tag.offsetHeight-2:Math.min((r.y+r.h)*zoom+2,stage.clientHeight-tag.offsetHeight))+'px';
+  }
+  // Where the picked element shows in this view, for the photograph: what the page says about that is ignored.
+  function shown(rect){
+    place(rect); box.hidden=false;
+    var b=box.getBoundingClientRect(), v=view.getBoundingClientRect();
+    var l=Math.max(b.left,v.left,0), t=Math.max(b.top,v.top,0);
+    var rt=Math.min(b.right,v.right,window.innerWidth), bt=Math.min(b.bottom,v.bottom,window.innerHeight);
+    unpick();
+    return {x:l,y:t,w:Math.max(0,rt-l),h:Math.max(0,bt-t),vw:window.innerWidth};
+  }
   function wheel(e){
     if(!(e.ctrlKey||e.metaKey)) return;
     e.preventDefault(); e.stopPropagation();
@@ -23,15 +61,20 @@ html,body{margin:0;height:100%;overflow:hidden}
       var f=document.createElement('iframe');
       if(m.frame.sandbox!==null) f.setAttribute('sandbox',m.frame.sandbox);
       f.setAttribute('allow',''); f.referrerPolicy='no-referrer'; f.title='Preview';
-      f.addEventListener('load',function(){ say({__lucid:'host-loaded'}); });
+      f.addEventListener('load',function(){ unpick(); tellMute(); say({__lucid:'host-loaded'}); });
       f.src=m.frame.src;
-      stage.replaceChildren(f); page=f;
+      if(page) page.remove();
+      stage.insertBefore(f,box); page=f; picking=false; unpick(); fit();
     }
+    if(typeof m.mute==='boolean'){ muted=m.mute; tellMute(); }
+    if(typeof m.pick==='boolean'){ picking=m.pick; unpick(); }
     if(m.layout){
       var L=m.layout, cx=(view.scrollLeft+view.clientWidth/2)/zoom, cy=(view.scrollTop+view.clientHeight/2)/zoom;
       document.body.className=L.device?'device':''; document.body.style.background=L.ground;
-      stage.style.width=L.w+'px'; stage.style.height=L.h+'px'; stage.style.zoom=String(L.zoom);
+      lay=L; stage.style.width=L.w*L.zoom+'px'; stage.style.height=L.h*L.zoom+'px';
+      unpick();
       if(L.zoom!==zoom){ zoom=L.zoom; view.scrollLeft=cx*zoom-view.clientWidth/2; view.scrollTop=cy*zoom-view.clientHeight/2; }
+      fit();
     }
     if(typeof m.pan==='boolean') pan.hidden=!m.pan;
     if(m.scroll) view.scrollBy(m.scroll[0],m.scroll[1]);
@@ -40,10 +83,23 @@ html,body{margin:0;height:100%;overflow:hidden}
   window.addEventListener('message',function(e){
     var d=e.data;
     if(!page||e.source!==page.contentWindow||!d||typeof d.__lucid!=='string'||d.__lucid.indexOf('host-')===0) return;
+    if(d.__lucid==='preview-mute-ready'){ tellMute(); return; }
+    // Only the host says what it copied (the old window's way): a page may not set the clipboard.
+    if(d.__lucid==='copied') return;
+    if(d.__lucid==='pick-hover'){ if(picking) hover(d); return; }
+    // One pick: no outline follows until the host arms again, so none gets into the photograph.
+    if(d.__lucid==='pick-select'){ if(picking){ picking=false; say({__lucid:'pick-select',detail:d.detail,shown:shown(d.detail&&d.detail.rect)}); } return; }
     say(d);
   });
+  // Our frame is held to one address: a redirect or a link to another one ends here.
+  document.addEventListener('securitypolicyviolation',function(e){
+    if(e.effectiveDirective==='frame-src') say({__lucid:'host-refused'});
+  });
   window.addEventListener('wheel',wheel,{passive:false,capture:true});
-  window.addEventListener('keydown',function(e){ if(e.key==='Escape') say({__lucid:'host-escape'}); });
+  window.addEventListener('keydown',function(e){
+    if(e.key==='Escape') say({__lucid:'host-escape'});
+    if((e.ctrlKey||e.metaKey)&&e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='c'){ e.preventDefault(); say({__lucid:'host-pick'}); }
+  });
   var held=null, x=0, y=0;
   pan.addEventListener('pointerdown',function(e){
     if(e.button!==0||!e.isPrimary||held!==null) return;

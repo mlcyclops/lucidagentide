@@ -115,7 +115,7 @@ await L.run(async () => {
   const [server] = started();
   check("on a server the front door started for it", started().length === 1 && server!.by === door.pid, [started(), door.pid]);
   const settings = await reply<Settings>("/api/voice-settings");
-  check("and pointed the STT at, through the owner of the settings", settings.by === "typescript" && settings.data.sttUrl === "http://127.0.0.1:9111", settings);
+  check("and pointed the STT at, through the owner of the settings", settings.by === "rust" && settings.data.sttUrl === "http://127.0.0.1:9111", settings);
   const up = await status();
   check("status says it runs", up.data.running && up.data.port === 9111, up);
   const loaded = await ask("POST", "/api/whisper/remove", { tier: "tiny" });
@@ -124,7 +124,7 @@ await L.run(async () => {
   // A server of the user's own on this computer: a clip leaves it named for as long as it accepts.
   const own = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ text: "words of the user's server" }) });
   const theirUrl = `http://127.0.0.1:${own.port}`;
-  await engine("POST", "/api/voice-settings", { sttUrl: theirUrl });
+  await reply<Settings>("/api/voice-settings", "POST", { sttUrl: theirUrl });
   const kept = await reply<{ text: string }>("/api/transcribe", "POST", CLIP);
   check("a clip leaves the user's own server named", kept.data.text === "words of the user's server" && (await reply<Settings>("/api/voice-settings")).data.sttUrl === theirUrl, kept);
   await own.stop(true);

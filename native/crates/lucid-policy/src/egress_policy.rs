@@ -16,7 +16,7 @@ use regex::Regex;
 
 use crate::json::Value;
 use crate::jsutil::{Json, js_trim, os_home_dir, stringify, utf16_head, utf16_len};
-use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
+use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_policy_now};
 pub use crate::network_whitelist::normalize_host as extract_host;
 use crate::network_whitelist::{
     EgressPosture, EntryKind, HostEntry, Keep, ManagedLists, NetZone, PartialEgressPosture,
@@ -164,6 +164,20 @@ fn unique<'a>(list: impl IntoIterator<Item = &'a String>) -> Vec<String> {
         .filter(|x| seen.insert(x.as_str()))
         .cloned()
         .collect()
+}
+
+/// In full auto every site is open but those the organization's policy closes (`fullAutoEgress`): a denied host, one
+/// outside its list, or all when it forbids "allow everything". The user's own pins do not count. `url` is `None` for a
+/// call that names no site (a search, a file on this machine).
+pub fn full_auto_egress(url: Option<&str>, managed: Option<&ManagedEgressPolicy>) -> bool {
+    let open = EgressStore {
+        danger_mode: true,
+        ..EgressStore::default()
+    };
+    let store = clamp_egress(&open, managed);
+    url.map_or(store.danger_mode, |url| {
+        egress_verdict(&store, url) == EgressVerdict::Allow
+    })
 }
 
 /// A new store with the user's choice for `url` folded in.
@@ -594,7 +608,7 @@ fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<(
 }
 
 fn live_managed() -> Option<ManagedEgressPolicy> {
-    managed_config().policy.config()?.egress_policy()
+    managed_policy_now().policy.config()?.egress_policy()
 }
 
 /// The whitelist at the default path. No path (no home folder) is a store that cannot be read.
@@ -652,7 +666,7 @@ pub fn network_list_problems() -> Vec<String> {
 /// Persists the user's choice (`recordEgress`). See [`record_egress_at`].
 ///
 /// # Errors
-/// The choice was not saved; it then holds for this one request.
+/// The choice was not saved; the request it was about is then denied.
 pub fn record_egress(
     url: &str,
     choice: EgressChoice,
@@ -669,7 +683,7 @@ pub fn record_egress(
 /// [`record_egress`] on the given files. `remember` is what "allow this site" keeps for a name that asked about its
 /// address ([`EgressDecision::remember`]); "always ask" takes every such answer back. When the egress file cannot be
 /// read its always-ask pins are not known: allow-all is turned off first and "danger" is saved for this one site.
-/// Both files are locked before anything is written, so a choice is saved whole or not at all.
+/// The policy lock and both files are locked before anything is written, so a choice is saved whole or not at all.
 ///
 /// # Errors
 /// The choice was not saved: a lock could not be had or was taken over, or a write failed.
@@ -690,6 +704,7 @@ pub fn record_egress_at(
         return Ok(());
     }
     let _one = one_writer();
+    let _policy = store_lock::policy_write(egress)?;
     let egress_lock = store_lock::lock(egress)?;
     let whitelist_lock = store_lock::lock(whitelist)?;
     let store = load_egress(egress);

@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { markLoaded } from "./loaded_marks.ts";
 import { keepToPermitted, readRule, refusal, registeredAt } from "./managed_models.ts";
-import { loadParts } from "./native_session.ts";
+import { loadParts, PARTS } from "./native_session.ts";
+import { chatSession } from "../launcher/omp_start.ts";
 
 afterEach(() => { delete (globalThis as Record<symbol, unknown>)[Symbol.for("lucid.native.permittedModels")]; });
 
@@ -36,6 +37,11 @@ test("a part that throws or is late is left out with everything it registered, a
     last: async (pi) => { await Bun.sleep(1); pi.registerTool("last"); setTimeout(() => pi.send("later"), 1); },
   });
   expect(seen).toEqual({ problem: null, out: ["half: broken", "late: it did not finish in time"], got: ["tool_call:gate", "first", "last", "later"] });
+});
+
+test("every part of a chat can be loaded", () => {
+  const { protects, convenience } = chatSession({ codeGraph: true });
+  expect([...protects, ...convenience].filter((name) => !Object.hasOwn(PARTS, name))).toEqual([]);
 });
 
 test("a needed part that is late refuses the session, and all parts together have a limit", async () => {

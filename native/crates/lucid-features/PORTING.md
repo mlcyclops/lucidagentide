@@ -22,10 +22,15 @@ commit in the last column, the one that brought the port in.
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/eval_metrics_log.ts` | `037ed091abf1e61d615bf2b35b6cab26335fd695` | `c7fbd4fe54` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+| `desktop/lane_review.ts` | `dbd39876bffe359eb9594221717aa4304ea483be` | `ad78ff37e3` |
+| `desktop/update_lanes.ts` | `b6618fefbc336daedd2c032bb6545e6008a3add8` | `ad78ff37e3` |
 | `desktop/fleet_lanes.ts` | `78ca05c981d91e6e8ac27b411415c78bc8559758` | `c7fbd4fe54` |
-| `desktop/lane_channel.ts` | `4dcb71a1f505063105873a09f990b5c0a33488ab` | `c7fbd4fe54` |
+| `desktop/lane_worktree.ts` | `90904766632862b59d7374217c3ce39f4db6a661` | `fd36516072` |
+| `desktop/controller/remote_policy.ts` | `7c041530f73e9f731c03204f370b5839fd2bb2dd` | `c5788a063b` |
+| `desktop/lane_channel.ts` | `c921b72ea8cd274229126b50095d6023f144eca6` | `982e7efc36` |
 | `desktop/lane_holder.ts` | `889820a75a3ec1188da683a24f2595d5cfd10f7a` | `c7fbd4fe54` |
 | `desktop/tool_approval.ts` | `f6b0fe8337cc2eb22ea899edca7484f9f0b4e0e6` | `c7fbd4fe54` |
+| `desktop/update_lanes.ts` | `b6618fefbc336daedd2c032bb6545e6008a3add8` | `9ec6726ba8` |
 | `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
 | `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
 | `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
@@ -200,7 +205,7 @@ Tests: 10 of the 15 in `attention_center.test.ts`; the other 5 test `attention_r
 ## call_pulse (`desktop/call_pulse.ts`)
 
 - A process table row (`ProcRow` of `leftover_reaper.ts`) reaches the module through the `PulseProc` trait, so it needs no reaper type.
-- `call_pulse_proc.ts` (`workerProcesses`, `stopCallProcesses`) is not ported.
+- `call_pulse_proc.ts` (blob `56a8eb7127ad448f971f7cc09db4cec25cd1ee76`; `workerProcesses`, `stopCallProcesses`) is `src/call_pulse_proc.rs`. On Linux a process has its exact start time, so one that began in the same second as the call is found. TypeScript sees whole seconds and can miss it.
 - `stopped_call_note` of a time that is not a number says "about 1 min" (TS "NaN").
 - `turn_pending.ts` was ported before, as `lucid-session/src/turn_pending.rs` with all its tests; `oldest_call_start` reads its `OpenCalls`.
 
@@ -230,8 +235,13 @@ The lanes of the Fleet: open, prompt, watch, stop, close, promote and demote, an
 | `channel.rs` | `harness/omp/engine_channel.ts` (the engine's half), `harness/omp/engine_endpoint.ts`, `desktop/lane_channel.ts` |
 | `holder.rs` | `desktop/lane_holder.ts`: the link, the process identity, the records, the launch |
 | `manager.rs`, `view.rs` | `FleetLaneManager` of `desktop/fleet_lanes.ts`; of `desktop/tool_approval.ts`, `shownPart` |
+| `manager/health.rs` | `healthTick`, `healthReport`, `pulseTargets`, `observePulse` and `stopOpenCall` of `desktop/fleet_lanes.ts`, over `lucid_base::health_watch` and `call_pulse`; the caller sets the pace |
+| `worktree.rs` | `desktop/lane_worktree.ts`: a lane's own git worktree, made, snapshotted on close, removed |
+| `remote_policy.rs` | `desktop/controller/remote_policy.ts`: what a remote lane may do alone, and the check of a remote approval |
+| `review.rs` | `desktop/lane_review.ts`: what a lane changed, the prompt its review notes become, and the send |
+| `update.rs` | `desktop/update_lanes.ts`; the update routes of `desktop/dev.ts`; `commitInstall` of `desktop/lane_holder.ts` |
 
-Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`.
+Tests: `tests/lanes.rs` (the real `lucid-holder` and a scripted omp, unix), `tests/ts_lanes.rs` (the rules that need neither), `tests/differential/lanes.rs` over `diff/cases_lanes.ts`, `tests/lane_review.rs` (`review.rs` against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_view.rs` (the view and transcript of one scripted turn against `FleetLaneManager`, unix), `tests/lane_worktree.rs` (against the TypeScript module on made-up repositories; needs Bun and git), `tests/lane_remote_policy.rs` (against the TypeScript module, decisions signed with keys made in the test, unix), `lucid-engine/tests/chat_launch.rs` (a lane of the engine's host, taken back by a second manager; the routes of the group `fleet` through the front door), `tests/lane_update.rs` (against the TypeScript module; needs Bun).
 
 ### Design
 
@@ -280,7 +290,8 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - Observers are kept by the manager and hear every lane; the per-lane wrappers are gone.
 - The request's target is parsed as a URL before it is signed or matched (`ChannelTarget`), as `new URL(req.url)` does.
 - A held lane's start is contained by `omp_start` before the holder gets it, so `HolderPool::launch` takes no sandbox step. Lane runtime copies are not used here: every held lane reports `heldRuntime: "install"`.
-- The view carries no `progress`, `lastHealth` and `repo`, and the transcript's tool records no `add` and `del`. Not ported from `fleet_lanes.ts`: the progress ticker and view, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), the repo tracker, remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the host gives the readings).
+- The view's `progress` is there while a turn runs, without `lastHealth`, compaction and the open call evidence (the health piece); a lane whose omp ended shows it as dead. No `progress` events are sent yet, and the view carries no `lastHealth`. `repo` is what `LaneHost::repo` answers; the tracker itself is the host's (`lucid_workspace::repo_tracker`, `repo_probe.ts`).
+- Not ported from `fleet_lanes.ts`: the progress ticker (an observed pulse paints at the next look), remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`. The host takes the readings of the machine and calls `feel_pressure` on its ticker.
 - Stricter than the original: a session grant covers one tool and one kind of call; the original keys a request by its kind and a form by its tool.
 - As in the original, a form that is no tool approval is declined. Stricter than the original: the judge decides every tool approval; the original answers one for a tool without a rule (`RULED_TOOLS`) with yes by itself.
 - `pendingApproval.kind` and `sessionAllow` hold the tool's name, when omp gives one, where the original has the kind of a permission request.
@@ -288,7 +299,11 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - A lane without `started` in its holder record is started again at its next prompt; this engine does not write `started`.
 - Not ported: the card does not follow a model omp moves to by itself (`config_option_update`), and a lane has no `webRead`: the route `/api/agent/web-read` is admitted on the channel and its host has to answer it.
 - Not ported: `heldLaneAlive` and `processStartIdAsync` of `lane_holder.ts`; `remoteRequest`, `planApproval` and `ASK_ALL_ARGS` of `tool_approval.ts` (the last belongs to omp's start, not to the lanes).
-- Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `desktop/lane_worktree.ts`, `desktop/lane_review.ts`, and the routes of `desktop/dev.ts`.
+- Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `sendReviewNotes` of `desktop/lane_review.ts` (scan and stage), and the routes of `desktop/dev.ts`.
+- Worktrees: the six hex digits of a name come from a random UUID; a relative root is made absolute; removing the folder is tried again only when it is busy or not empty (on Windows also when access is denied).
+- Remote policy: a keyword-led line, a bare `env` and `git checkout .` wait for the remote person here, where TypeScript rates some of them lower (the command rules are `lucid_policy`'s). A payload with a lone surrogate escape, a number past a double or more than 127 levels is refused. A compressed-point key is refused. `plainWords`, `notPlainlyNamed` and `fenceUntrusted` are written again in the module.
+- The engine's host of lanes is `lucid-engine/src/chat/lanes.rs`: a start is the chat's with the parts of `LANE_SESSION` and the chat's rules over the lane's folder. Not given yet: carried operator notes, the checkout briefing and write record, the held session of the main chat. A lane has the chat's agent token until the front door knows lane keys.
+- Review changes: an untracked file that cannot be read is named with this program's error text, not Node's.
 - Windows: the link to a holder is a named pipe opened with `interprocess`; it is compiled and checked there, and run only on unix. A link that is let go of on Windows ends when its peer or the engine does.
 
 ### TypeScript tests

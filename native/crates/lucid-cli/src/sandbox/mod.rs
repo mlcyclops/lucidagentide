@@ -12,15 +12,21 @@
 //!
 //! The sandbox program is started by the absolute path it was found and probed at, never by a bare name.
 //!
-//! Windows has no backend here: the answer there is the disclosed passthrough, the refusal under a policy that
-//! requires isolation, or a refusal when a `lucid-appcontainer` helper is installed, which this program does not
-//! start. The TypeScript launcher uses no MXC executor, and neither does this.
+//! Windows has two: the MXC executor ([`mxc`]), else the `lucid-appcontainer` helper ([`appcontainer`]), as the engine
+//! picks them (`resolveAgentSandbox` of `desktop/acp_backend.ts`); [`windows`] decides and [`windows_host`] looks at the
+//! machine.
 
+pub mod appcontainer;
 pub mod bwrap;
 pub mod daemon;
 pub mod folders;
 mod lookup;
+pub mod mxc;
 pub mod seatbelt;
+pub mod win_grants;
+mod win_paths;
+pub mod windows;
+pub mod windows_host;
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -108,6 +114,21 @@ pub struct SandboxCtx {
     /// The folder of the session's own daemon ([`daemon::Daemons::prepare`], macOS), which the child may use. `None`:
     /// under Seatbelt omp has no daemon and refuses services. Bubblewrap does not read it.
     pub daemon_dir: Option<String>,
+    /// The folders and variables a container of Windows is given; the other backends do not read them.
+    pub windows: win_grants::WindowsGrants,
+}
+
+impl SandboxCtx {
+    /// Every folder a container of Windows is given but that of the program.
+    pub(crate) fn windows_folders(&self) -> impl Iterator<Item = &str> + Clone {
+        let given = &self.windows;
+        std::iter::once(&self.workspace)
+            .chain(&given.rw)
+            .chain(&given.rx)
+            .chain(&given.tmp_dir)
+            .chain(&self.start_folder)
+            .map(String::as_str)
+    }
 }
 
 /// The variables that say where omp's daemon is, set for every contained child: the folder of its own, else
@@ -186,6 +207,10 @@ pub enum Backend {
     Bwrap(String),
     /// macOS Seatbelt: `sandbox-exec`, at this absolute path.
     Seatbelt(String),
+    /// Windows: the `lucid-appcontainer` helper, at this absolute path.
+    AppContainer(String),
+    /// Windows: the MXC executor.
+    Mxc(mxc::Mxc),
     /// Not contained: the same start, which the caller must disclose.
     Noop,
 }
@@ -196,6 +221,8 @@ impl Backend {
         match self {
             Self::Bwrap(_) => "bwrap",
             Self::Seatbelt(_) => "seatbelt",
+            Self::AppContainer(_) => "appcontainer",
+            Self::Mxc(_) => "mxc",
             Self::Noop => "noop",
         }
     }
@@ -206,8 +233,14 @@ impl Backend {
         match self {
             Self::Bwrap(_) => Some(daemon::Cover::Bwrap),
             Self::Seatbelt(_) => Some(daemon::Cover::Seatbelt),
-            Self::Noop => None,
+            // The containers of Windows are given folders one by one, and no daemon's is among them.
+            Self::AppContainer(_) | Self::Mxc(_) | Self::Noop => None,
         }
+    }
+
+    /// Whether this is a container of Windows.
+    pub fn on_windows(&self) -> bool {
+        matches!(self, Self::AppContainer(_) | Self::Mxc(_))
     }
 
     /// Whether the operating system contains the child.
@@ -225,8 +258,32 @@ impl Backend {
 pub struct Resolved {
     /// The backend.
     pub backend: Backend,
-    /// The passthrough is in use: the caller must print [`sandbox_disclosure`].
+    /// The passthrough is in use: the caller must print [`Resolved::disclosure`].
     pub disclosed: bool,
+    /// The policy requires isolation, so a container that fails later is a refusal too.
+    pub required: bool,
+    /// Why the containers of Windows are not in use, the reason the user can do most about first. Empty elsewhere.
+    pub fallback: Vec<windows::Fallback>,
+}
+
+impl Resolved {
+    /// The start in `backend`, or without one.
+    pub fn new(backend: Backend) -> Self {
+        Self {
+            disclosed: !backend.isolates(),
+            backend,
+            required: false,
+            fallback: Vec::new(),
+        }
+    }
+
+    /// The lines that say a start on `platform` is not contained.
+    pub fn disclosure(&self, platform: &str) -> Vec<String> {
+        self.fallback.first().map_or_else(
+            || vec![sandbox_disclosure(platform)],
+            windows::passthrough_lines,
+        )
+    }
 }
 
 /// The backend of this host, or why there is none under a policy that requires one (`BackendResolution`).
@@ -260,7 +317,7 @@ impl std::fmt::Debug for ResolveOpts<'_> {
     }
 }
 
-const REQUIRED: &str = "managed policy requires runtime isolation, but";
+pub(crate) const REQUIRED: &str = "managed policy requires runtime isolation, but";
 const REFUSING: &str = "refusing rather than starting without runtime isolation";
 
 /// Why `platform` has no backend, for a policy that requires one. `installed`: its sandbox program is there and
@@ -279,14 +336,11 @@ fn refusal(platform: &str, installed: bool) -> String {
             "sandbox-exec cannot apply a Seatbelt profile in this environment - this process is itself running under a sandbox (nested profiles are not permitted); launch LUCID from Finder or an unsandboxed shell"
         }
         "darwin" => "sandbox-exec is not available (macOS Seatbelt)",
-        "win32" => "this program cannot start a Windows sandbox yet",
+        "win32" => windows::NO_HELPER,
         other => return format!("{REQUIRED} no sandbox backend exists for {other} yet"),
     };
     format!("{REQUIRED} {why}")
 }
-
-/// The helper that contains a child on Windows, which this program does not start.
-const WINDOWS_HELPER: &str = "lucid-appcontainer";
 
 /// The program to start and the one passed over for it, `None` when `bin` is nowhere.
 ///
@@ -349,18 +403,17 @@ fn none_passed_over(program: &str, passed_over: Option<String>) -> Result<(), St
     })
 }
 
-/// The backend for this platform (`resolveBackend`).
+/// The backend for this platform (`resolveBackend`). On Windows it finds none: [`windows_host`] looks there.
 ///
 /// # Errors
 /// The reason, when the policy requires isolation and no backend works here. With or without such a policy:
-/// when the sandbox program is only where it cannot be trusted, when bubblewrap is there and cannot be tried,
-/// when the sandbox does not start and PATH has another program that is not run, and on Windows when the
-/// `lucid-appcontainer` helper is installed.
+/// when the sandbox program is only where it cannot be trusted, when bubblewrap is there and cannot be tried, and
+/// when the sandbox does not start and PATH has another program that is not run.
 pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
-    let isolating = |backend| {
+    let resolved = |backend| {
         Ok(Resolved {
-            backend,
-            disclosed: false,
+            required: opts.require_isolation,
+            ..Resolved::new(backend)
         })
     };
     let mut installed = false;
@@ -369,7 +422,7 @@ pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
     {
         let (works, inner_passed_over) = bwrap_works(opts, &bin)?;
         if works {
-            return isolating(Backend::Bwrap(bin));
+            return resolved(Backend::Bwrap(bin));
         }
         none_passed_over(&bin, passed_over.or(inner_passed_over))?;
         installed = true;
@@ -378,25 +431,15 @@ pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
         && let Some((bin, passed_over)) = trusted(opts, seatbelt::PROGRAM)?
     {
         if opts.probe.unwrap_or(&seatbelt::probe)(&bin) {
-            return isolating(Backend::Seatbelt(bin));
+            return resolved(Backend::Seatbelt(bin));
         }
         none_passed_over(&bin, passed_over)?;
         installed = true;
     }
-    if opts.platform == "win32"
-        && let Some((helper, _)) = trusted(opts, WINDOWS_HELPER)?
-    {
-        return Err(format!(
-            "the lucid-appcontainer helper is installed ({helper}) and this program cannot start it, nor any Windows sandbox yet, so the session would not be contained - {REFUSING}"
-        ));
-    }
     if opts.require_isolation {
         return Err(refusal(opts.platform, installed));
     }
-    Ok(Resolved {
-        backend: Backend::Noop,
-        disclosed: true,
-    })
+    resolved(Backend::Noop)
 }
 
 /// Node's `process.platform` of this build.
@@ -423,8 +466,11 @@ pub fn require_isolation() -> bool {
 /// workspace `workspace`, the real probe run and the managed policy.
 ///
 /// # Errors
-/// As [`resolve_backend`].
+/// As [`resolve_backend`]; on Windows also when a program that would contain is there and not trusted.
 pub fn live_resolution(home: &str, workspace: &str) -> BackendResolution {
+    if cfg!(windows) {
+        return windows_host::resolution(home, workspace);
+    }
     let platform = host_platform();
     // Read here, as the system holds it: a PATH that is not text is still a PATH.
     let path = env_value("PATH").unwrap_or_default();
@@ -439,10 +485,6 @@ pub fn live_resolution(home: &str, workspace: &str) -> BackendResolution {
 
 /// The line that says a start is not contained (`sandboxDisclosure`): the same bytes for every caller.
 pub fn sandbox_disclosure(platform: &str) -> String {
-    // Not the TypeScript's line: it starts a Windows sandbox, and this program cannot yet.
-    if platform == "win32" {
-        return "[sandbox] exec is NOT runtime-isolated on this platform (win32) - this program cannot start a Windows sandbox yet, so the session is not contained. The argv gate + in-process scanner gate still apply (ADR-0157 P-SANDBOX.1).".to_owned();
-    }
     format!(
         "[sandbox] exec is NOT runtime-isolated on this platform ({platform}) - no sandbox backend available. The argv gate + in-process scanner gate still apply (ADR-0157 P-SANDBOX.1; Linux bwrap + macOS Seatbelt lead; Windows needs a WORKING container runtime - the MXC executor (ADR-0441) or the lucid-appcontainer helper - and neither is staged here, or both failed their containment probe)."
     )
@@ -458,7 +500,7 @@ pub enum SandboxDecision {
         plan: SandboxPlan,
         /// The operating system contains the child.
         isolated: bool,
-        /// Not contained: the caller must print [`sandbox_disclosure`].
+        /// Not contained: the caller must print [`Resolved::disclosure`].
         disclosed: bool,
     },
     /// Do not start.
@@ -560,7 +602,11 @@ pub fn wrap_for_profile(
         }
     }
     let mut ctx = Cow::Borrowed(ctx);
-    if backend.isolates() {
+    if backend.on_windows() {
+        if let Some(reason) = windows::folder_refusal(&ctx, cmd) {
+            return refuse(&reason);
+        }
+    } else if backend.isolates() {
         match engine_folder(&ctx) {
             Ok(folder) => ctx.to_mut().engine_files = folder,
             Err(reason) => return refuse(&reason),
@@ -569,6 +615,11 @@ pub fn wrap_for_profile(
     let plan = match backend {
         Backend::Bwrap(bin) => bwrap::wrap(bin, argv, caps, &ctx),
         Backend::Seatbelt(bin) => seatbelt::wrap(bin, argv, caps, &ctx),
+        Backend::AppContainer(helper) => appcontainer::wrap(helper, argv, caps, &ctx),
+        Backend::Mxc(executor) => match mxc::wrap(executor, argv, caps, &ctx) {
+            Ok(plan) => plan,
+            Err(reason) => return refuse(&reason),
+        },
         Backend::Noop => SandboxPlan {
             cmd: cmd.clone(),
             args: rest.to_vec(),
@@ -593,3 +644,7 @@ mod differential;
 #[cfg(test)]
 #[cfg(unix)]
 mod differential_selftest;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod differential_windows;

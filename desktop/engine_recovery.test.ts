@@ -20,6 +20,8 @@ describe("last-session record", () => {
     expect(writeLastSession(path, { sessionId: "019a-first", cwd: "C:/work", at: 1 })).toBe(true);
     expect(writeLastSession(path, { sessionId: "019a-second", cwd: "C:/work", at: 2 })).toBe(true);
     expect(readLastSession(path)).toEqual({ sessionId: "019a-second", cwd: "C:/work", at: 2 });
+    expect(writeLastSession(path, { sessionId: "019a-third", cwd: "C:/work", at: 3, handedOver: "ask" })).toBe(true);
+    expect(readLastSession(path)).toEqual({ sessionId: "019a-third", cwd: "C:/work", at: 3, handedOver: "ask" });
   });
 
   test("a record that is corrupt or names a path-like id is ignored, never offered for resume", () => {

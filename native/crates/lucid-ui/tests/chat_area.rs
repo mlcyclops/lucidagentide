@@ -83,6 +83,7 @@ impl Engine for FakeEngine {
             "/api/auth",
             "/api/config",
             "/api/memory",
+            "/api/modes",
             "/api/security",
             "/api/sessions",
             "/api/session/busy",
@@ -93,6 +94,7 @@ impl Engine for FakeEngine {
             "/api/collab/status",
             "/api/asksage",
             "/api/managed",
+            "/api/usage/limits",
         ]
         .contains(&call.path.as_str())
             || call.path.starts_with("/api/net-status")

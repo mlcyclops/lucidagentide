@@ -25,6 +25,7 @@ import {
   channelRequestMac,
   engineFetch,
 } from "../harness/omp/engine_channel.ts";
+import commitGateExtension from "../harness/omp/commit_gate_extension.ts";
 import { discoveryDir, listDiscoveries } from "./engine_discovery.ts";
 import { isolatedHome } from "./scripts/demo_fake_omp.ts";
 
@@ -186,6 +187,26 @@ describe("A2/A3: the minted channel key, its replay, its revocation and its pid"
     expect(kb.status).not.toBe(403); // engineFetch verified the proof, else it throws
     await detach(a.clientId);
   });
+  test("a command longer than a URL may be is judged by the checkout gate", async () => {
+    const { env } = await attachOk(liveProc().pid!);
+    const names = ["LUCID_INTERJECT_TARGET", "LUCID_CHECKOUT_GATE_URL", CHANNEL_ENV];
+    const before = names.map((n) => process.env[n]);
+    const write = process.stderr.write;
+    let said = "";
+    let asked: ((event: unknown) => Promise<unknown>) | undefined;
+    try {
+      for (const n of names) process.env[n] = env[n];
+      process.stderr.write = ((chunk: unknown) => { said += String(chunk); return true; }) as typeof process.stderr.write;
+      // omp's ExtensionAPI is a library type far wider than the one seam this extension uses.
+      commitGateExtension({ on: (_: string, h: typeof asked) => { asked = h; } } as unknown as Parameters<typeof commitGateExtension>[0]);
+      expect(await asked!({ type: "tool_call", toolCallId: "1", toolName: "bash", input: { command: `git status # ${"x".repeat(100_000)}` } })).toBeUndefined();
+      expect(said).toBe(""); // allowed by the engine's answer, not because it could not be asked
+    } finally {
+      process.stderr.write = write;
+      names.forEach((n, i) => { const v = before[i]; if (v === undefined) delete process.env[n]; else process.env[n] = v; });
+    }
+  }, 20_000);
+
   test("the identical request replayed -> 403", async () => {
     const a = await attachOk(liveProc().pid!);
     const key = a.env[CHANNEL_ENV]!;

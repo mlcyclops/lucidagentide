@@ -22,8 +22,8 @@ use super::wire::{Approval, Lane, data};
 use crate::areas::{AreaCtx, AreaId, EngineCall};
 
 pub(crate) use draw::{
-    HeadTag, Tool, ask_button, ask_width, card_body, checkin_card, head_tags, model_width,
-    more_items, risk_modal, tool,
+    HeadTag, RiskBox, RiskPress, Tool, ask_button, ask_width, card_body, checkin_card, head_tags,
+    model_width, more_items, risk_dialog, risk_modal, tool,
 };
 
 /// `ASK_CHANGED`: an answer named a request that is no longer the open one, so nothing was answered.
@@ -222,18 +222,11 @@ struct Sent {
     images: Vec<LaneImage>,
 }
 
-/// The risk modal: which lane, the "all agents" box, and how the engine answered.
+/// The risk modal of one lane.
 #[derive(Debug, Default)]
 pub(crate) struct RiskModal {
     lane: String,
-    all: bool,
-    focused: bool,
-    /// Accepted, and the engine has not answered yet.
-    asking: bool,
-    /// Why the engine did not turn it on.
-    refused: Option<String>,
-    /// The height of the box, the buttons and what is said there, from the last frame.
-    foot: f32,
+    boxed: RiskBox,
 }
 
 /// Whether a prompt stream ended before a turn began: no answer, no event, or an error first.
@@ -745,17 +738,21 @@ impl Actions {
                 if self
                     .modal
                     .as_ref()
-                    .is_some_and(|m| m.asking && m.lane == id)
+                    .is_some_and(|m| m.boxed.asking && m.lane == id)
                 {
                     self.modal = None;
                 }
             }
             Landed::AutoOn(id, _, Err(why)) => {
                 let said = format!("Full auto-mode was not turned on: {why}.");
-                match self.modal.as_mut().filter(|m| m.asking && m.lane == id) {
+                match self
+                    .modal
+                    .as_mut()
+                    .filter(|m| m.boxed.asking && m.lane == id)
+                {
                     Some(m) => {
-                        m.asking = false;
-                        m.refused = Some(said);
+                        m.boxed.asking = false;
+                        m.boxed.refused = Some(said);
                     }
                     None => self.note(&id, said),
                 }

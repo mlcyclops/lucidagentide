@@ -24,6 +24,7 @@ pub mod meetings_hub;
 pub mod oauth_failure;
 pub mod oauth_relogin;
 pub mod oscrypt_seed;
+pub mod personal;
 pub mod secret_fallback;
 pub mod secret_intake_view;
 pub mod vault_backup;

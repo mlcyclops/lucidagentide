@@ -35,8 +35,8 @@ Status after SEC-07 (`port/sec-07`): 84 of the 87 rows done, each with a test na
 (`tests/jobs_*.rs`, golden tests in `src/areas/jobs/*/tests.rs`; WORKSPACE-636 in `headlines_match_ts`,
 SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Partial: SECURITY-173 (a row opens
 Fleet, promotes and acks, but the native composer cannot attach to the lane) and SECURITY-179 (the bell can end the
-viewed lane's item, but nothing calls `set_viewing_lane`). Left: SECURITY-197 (clicking an OS notification),
-Electron main process only; the native app has no OS notifier and no engine route carries it.
+viewed lane's item, but nothing calls `set_viewing_lane`). SECURITY-197 (clicking an OS notification) is in `lucid-app/src/notify.rs`, which hands the lane to
+`Shell::open_agent`, and the bell opens it as a press on its row does.
 
 SECURITY-181 to 190 are not among the 87 and are still open: their rules run in the TypeScript engine
 (`attention.ts`, `attention_center.ts`, `attention_routes.ts`), which moves to Rust too, and each row needs that port
@@ -56,7 +56,12 @@ Listed per PR as the port finds them.
 
 PR 1 (Scheduled jobs, `jobs_view.ts`):
 
-- `nextThree` and `runLine` format dates with `toLocaleDateString` / `toLocaleString`; the port writes the en-US form (`10/9/2026`, `10/8/2026, 2:00:00 PM`) the goldens were taken in, whatever the user's locale.
+- `nextThree` formats dates with `toLocaleDateString`; the port writes the en-US form (`10/9/2026`) the goldens were taken in, whatever the user's locale. Run history is written the same way (`Thu, Oct 8, 2026, 2:00 PM`).
+
+Run history, model and HTML report (P-SCHED.MODEL1, P-SCHED.REPORT1; `report.rs`, shared with the Fleet's Jobs sheet and "Schedule this Agent"):
+
+- Open and Show in folder need the desktop shell (`preview::Desktop`); they run off the UI thread. A refused clipboard cannot be reported by egui.
+- The model list is the lane cards' (`/api/config` filtered by the lockdown rules), not the composer's curated and starred list.
 - `jobFormRead` turns a non-numeric Cap into `NaN` (sent to the engine as `null`). The port keeps the default 60; the egui field is a 1 to 720 number so it cannot happen from the form.
 - The prompt preview cuts at 180 UTF-16 units in the TS; the port cuts at 180 characters (differs only for astral characters).
 - An unknown `cadenceToCron` kind reads as daily (`CadenceKind::parse`).

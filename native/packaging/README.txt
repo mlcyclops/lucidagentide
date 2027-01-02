@@ -6,11 +6,12 @@ Install
   Linux    Run ./install.sh. It copies this folder to ~/.local/opt/lucid-agent-rust and adds a menu entry.
            ./install.sh --remove takes them away. You can also start ./lucid-app right here. If you move the
            installed folder, the menu entry and the link point to nothing: run install.sh again instead.
-           It needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40) and what a desktop has: on Debian
+           It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and what a desktop has: on Debian
            and Ubuntu libxkbcommon-x11-0, libxcursor1, libxi6, libxrandr2, libgl1 and libegl1.
            Install bubblewrap for the sandbox: without it the commands of the agent run without one.
            Web pages will need WebKitGTK 4.1: libwebkit2gtk-4.1-0 (Debian, Ubuntu), webkit2gtk4.1 (Fedora),
-           webkit2gtk-4.1 (Arch). Everything else works without it.
+           webkit2gtk-4.1 (Arch). Everything else works without it. The agent's own browser window needs bubblewrap
+           and xdg-dbus-proxy as well: its pages are shown in WebKitGTK's sandbox, and it does not open without.
   macOS    macOS 13 or newer, Apple silicon. Move the app to Applications and open it. macOS says that it cannot
            check the app: choose Done, not Move to Trash. Then open System Settings, Privacy & Security, scroll
            down to the line about Lucid Agent (Rust), choose Open Anyway and confirm. This is needed once. On macOS

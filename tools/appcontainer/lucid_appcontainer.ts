@@ -422,6 +422,7 @@ export function runInAppContainer(plan: HelperPlan): number {
     GetStdHandle: { args: [FFIType.i32], returns: FFIType.u64 },
     SetHandleInformation: { args: [FFIType.u64, FFIType.u32, FFIType.u32], returns: FFIType.i32 },
     GetConsoleWindow: { args: [], returns: FFIType.u64 },
+    SetConsoleCtrlHandler: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
   });
 
   // 1) AppContainer SID for our moniker (create the profile, or derive if it already exists).
@@ -487,6 +488,10 @@ export function runInAppContainer(plan: HelperPlan): number {
   k32.symbols.DeleteProcThreadAttributeList(ptr(attrList));
   // (SID freed by process teardown; FreeSid omitted deliberately — short-lived helper)
   if (!okCreate) throw new Error(`CreateProcessW failed (err=${k32.symbols.GetLastError()})`);
+
+  // Ctrl+C in a shared console is for the child: this helper waits for it and passes its exit code on. Set only now,
+  // because a process started after it would ignore Ctrl+C too.
+  k32.symbols.SetConsoleCtrlHandler(null, 1);
 
   const pdv = new DataView(pi.buffer);
   const hProcess = pdv.getBigUint64(0, true);

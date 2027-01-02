@@ -18,13 +18,13 @@ use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
-use lucid_ui_kit::widgets::{field_id, tooltip};
+use lucid_ui_kit::widgets::{clipboard_menu, field_id, tooltip};
 
 use super::archive::Unread;
 use super::glyph::{self, Glyph};
 
 use super::search::{Found, mark_spans};
-use super::sessions::{Listing, SessionRow};
+use super::sessions::{Closed, Listing, SessionRow};
 use crate::areas::settings::form::clicked_once;
 use crate::session_switch::{BadgeTone, LiveBadge};
 use crate::shell::signals;
@@ -654,9 +654,10 @@ fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
         .align(egui::Align2::LEFT_CENTER)
         .desired_width(inner.width());
     // A child of its own: `Ui::put` would move the row's cursor back into the box.
-    let field = ui
+    let mut field = ui
         .new_child(egui::UiBuilder::new().max_rect(inner))
         .add_sized(inner.size(), edit);
+    clipboard_menu(&mut field, text);
     ui.ctx()
         .accesskit_node_builder(field.id, |n| n.set_label(SEARCH_NAME));
     let focused = field.has_focus();
@@ -900,6 +901,9 @@ fn row_body(
                 .color(amber),
         );
     }
+    if let Some(why) = row.why_closed() {
+        ui.add(Label::new(RichText::new(why).small().strong().color(amber)).wrap());
+    }
     if let Some(snippet) = &row.snippet {
         let font = TextStyle::Small.resolve(ui.style());
         let text = TextFormat::simple(font, dim);
@@ -911,6 +915,10 @@ fn row_body(
 
 /// The row's buttons, right to left: Delete, then Archive or Restore.
 fn row_actions(row: &SessionRow) -> [Option<RowIcon>; 2] {
+    // A file that cannot be read may be whole: no button removes or moves it.
+    if row.closed == Some(Closed::Unreadable) {
+        return [None, None];
+    }
     // A live session cannot move.
     let shelve = match (row.badge(), row.archived) {
         (Some(_), _) => None,
@@ -953,7 +961,8 @@ fn session_row(
         names,
         now_ms,
     } = style;
-    let active = active == Some(&row.id);
+    // A row that cannot be opened is never the chat in hand.
+    let active = active == Some(&row.id) && row.why_closed().is_none();
     let accent = color(palette, "accent", ui);
     let (fill, stroke) = if active {
         (color(palette, "bg-2", ui), accent.gamma_multiply(0.6))

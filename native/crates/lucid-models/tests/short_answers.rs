@@ -646,6 +646,8 @@ fn every_required_file_that_is_missing_refuses_the_start() {
         "native_session.yml",
         "native_short_answer.yml",
         "acp_config.yml",
+        "cache_config.yml",
+        "browser_approval.yml",
         "start_preload.ts",
         "dotenv_read.ts",
         "env_names.json",

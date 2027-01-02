@@ -31,7 +31,7 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 syntect.workspace = true
 two-face.workspace = true
 

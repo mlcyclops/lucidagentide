@@ -5,6 +5,7 @@
 // Deviations from TS: clocks are injected (now_ms); directory entries are visited sorted by name.
 
 use crate::js::{WS_CLASS, posix_dirname, posix_join, posix_normalize};
+use lucid_base::atomic_file::write_atomic;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -148,7 +149,8 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
         }
         if is_dir {
             walk(&dir.join(&name), &rel, out);
-        } else if is_src(&name) {
+        } else if is_src(&name) && fs::metadata(dir.join(&name)).is_ok_and(|m| m.is_file()) {
+            // Only regular files, or links to them: reading a FIFO never ends.
             out.push(norm(&rel));
         }
     }
@@ -217,8 +219,9 @@ pub fn build_code_graph(root: &Path, now_ms: u64) -> CodeGraph {
             if to == *rel {
                 continue;
             }
-            if !seen.insert(format!("{rel}{to}")) {
-                continue; // TS key has no separator; kept
+            // A NUL between the names, so two edges never make one key.
+            if !seen.insert(format!("{rel}\0{to}")) {
+                continue;
             }
             *deg.entry(rel.clone()).or_insert(0) += 1;
             *deg.entry(to.clone()).or_insert(0) += 1;
@@ -256,10 +259,8 @@ pub fn build_code_graph(root: &Path, now_ms: u64) -> CodeGraph {
 pub fn ingest_code_graph(root: &Path, now_ms: u64) -> CodeGraph {
     let g = build_code_graph(root, now_ms);
     let _ = fs::create_dir_all(root.join(".omp")).and_then(|()| {
-        fs::write(
-            graph_path(root),
-            serde_json::to_string(&g).unwrap_or_default(),
-        )
+        let text = serde_json::to_string(&g).unwrap_or_default();
+        write_atomic(&graph_path(root), text.as_bytes())
     });
     g
 }

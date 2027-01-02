@@ -8,6 +8,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 use std::time::Duration;
 
+use lucid_base::owned_child::Breakaway;
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
@@ -86,7 +87,7 @@ impl Watch {
     ///
     /// # Errors
     /// The child could not be started or waited for.
-    pub fn run(&mut self, runtime: &Runtime, cmd: Command) -> io::Result<Ended> {
+    pub fn run(&mut self, runtime: &Runtime, cmd: Command, _: Breakaway) -> io::Result<Ended> {
         if let Some(caught) = self.early(runtime) {
             return Ok(Ended::Before(caught));
         }
@@ -112,7 +113,7 @@ impl Watch {
 ///
 /// # Errors
 /// The child could not be started or waited for.
-pub fn run_unwatched(runtime: &Runtime, cmd: Command) -> io::Result<Ended> {
+pub fn run_unwatched(runtime: &Runtime, cmd: Command, _: Breakaway) -> io::Result<Ended> {
     runtime.block_on(async {
         let mut child = tokio::process::Command::from(cmd).spawn()?;
         Ok(ended(child.wait().await?))
@@ -163,7 +164,10 @@ mod tests {
         // Nothing came: the child runs and its exit code comes back.
         let mut sh = Command::new("/bin/sh");
         sh.args(["-c", "exit 7"]);
-        assert_eq!(watch.run(&rt, sh).expect("run"), Ended::Code(7));
+        assert_eq!(
+            watch.run(&rt, sh, Breakaway::Allowed).expect("run"),
+            Ended::Code(7)
+        );
 
         // SIGHUP before the child: nothing is started.
         // The system gives it to any thread of this program, on a busy machine a while later: wait for it.
@@ -177,7 +181,7 @@ mod tests {
         let mut touch = Command::new("/bin/sh");
         touch.args(["-c", &format!("echo started > '{}'", marker.display())]);
         assert_eq!(
-            watch.run(&rt, touch).expect("run"),
+            watch.run(&rt, touch, Breakaway::Allowed).expect("run"),
             Ended::Before(Caught::Hup)
         );
         assert!(!marker.exists(), "the child was not started");
@@ -190,21 +194,30 @@ mod tests {
             wait
         };
         watch.pass_int = false;
-        assert_eq!(watch.run(&rt, waiting()).expect("run"), Ended::Code(42));
+        assert_eq!(
+            watch.run(&rt, waiting(), Breakaway::Allowed).expect("run"),
+            Ended::Code(42)
+        );
         // Without a terminal nobody else sends it, and it is passed on.
         watch.pass_int = true;
-        assert_eq!(watch.run(&rt, waiting()).expect("run"), Ended::Code(44));
+        assert_eq!(
+            watch.run(&rt, waiting(), Breakaway::Allowed).expect("run"),
+            Ended::Code(44)
+        );
 
         // A child a signal ended: 128 plus the signal.
         let mut dies = Command::new("/bin/sh");
         dies.args(["-c", "kill -KILL $$"]);
-        assert_eq!(watch.run(&rt, dies).expect("run"), Ended::Code(137));
+        assert_eq!(
+            watch.run(&rt, dies, Breakaway::Allowed).expect("run"),
+            Ended::Code(137)
+        );
     }
 
     #[test]
     fn a_program_that_is_not_there_is_an_error() {
         let rt = runtime();
         let cmd = Command::new("/nonexistent/lucid-cli/omp");
-        assert!(run_unwatched(&rt, cmd).is_err());
+        assert!(run_unwatched(&rt, cmd, Breakaway::Allowed).is_err());
     }
 }

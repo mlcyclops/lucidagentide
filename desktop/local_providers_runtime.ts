@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { egressProposal, toOmpRuntimeOverlay, type LocalProviderDef, type OmpConfigOverlay } from "./local_providers.ts";
-import { loadWhitelist, saveWhitelist, upsertEntry, WHITELIST_FILE, type WhitelistEntry } from "./network_whitelist.ts";
+import { editWhitelist, loadWhitelist, upsertEntry, WHITELIST_FILE, type WhitelistEntry } from "./network_whitelist.ts";
 
 /** omp's custom-provider registry. Primary is `models.yml` (JSON is valid YAML, so LUCID writes JSON there).
  *  `LUCID_OMP_MODELS_YAML` relocates it for tests — never set in production. */
@@ -130,19 +130,21 @@ let unreadableLogged = false;
 /** Register each enabled provider's endpoint in the network whitelist (idempotent). Returns the number upserted.
  *  It runs at start without the user asking, so a whitelist file that could not be read is left as it is. */
 export function registerLocalProviderEgress(defs: LocalProviderDef[], now: number): number {
-  let store = loadWhitelist();
-  if (store.unreadable) {
+  const leftAsItIs = (): number => {
     if (!unreadableLogged) console.error(`[LOCAL_PROVIDERS] ${WHITELIST_FILE} could not be read; it is left as it is and no provider is added to it`);
     unreadableLogged = true;
     return 0;
-  }
-  let n = 0;
-  for (const d of defs) {
-    const entry = localProviderEgressEntry(d, now);
-    if (!entry) continue;
-    store = upsertEntry(store, entry);
-    n++;
-  }
-  if (n) saveWhitelist(store);
-  return n;
+  };
+  if (loadWhitelist().unreadable) return leftAsItIs();
+  const entries = defs.map((d) => localProviderEgressEntry(d, now)).filter((e) => e !== null);
+  if (!entries.length) return 0;
+  let unreadable = false;
+  // Best effort: work nobody asked for never breaks a start.
+  try {
+    editWhitelist((store) => {
+      if (store.unreadable) { unreadable = true; throw new Error("unreadable"); }
+      return entries.reduce(upsertEntry, store);
+    });
+  } catch { return unreadable ? leftAsItIs() : 0; }
+  return entries.length;
 }
