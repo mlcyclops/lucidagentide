@@ -648,7 +648,12 @@ fn local_groups(
         .map_or("", String::as_str);
     vec![
         Arc::new(FleetBoards::new(&group.home, folder, data_root)),
-        Arc::new(ChatFiles::new(&group.home, folder, settings.clone())),
+        Arc::new(ChatFiles::new(
+            &group.home,
+            folder,
+            settings.clone(),
+            PolicySources::from_process(),
+        )),
         Arc::new(Folders::new(
             group.home.clone(),
             folder,

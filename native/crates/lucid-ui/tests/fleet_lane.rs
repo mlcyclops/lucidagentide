@@ -109,6 +109,14 @@ impl Engine for FakeEngine {
                     }
                 }
                 "/api/fleet/prompt" => self.prompt.unwrap_or(STREAM).to_owned(),
+                // A document the system's viewer may get, once the user allowed its path.
+                "/api/chat/file-link" => {
+                    let asked = self.posts.lock().expect("lock");
+                    let confirmed = asked.last().expect("this one").1["confirmedPath"] == DRAFT;
+                    serde_json::json!({ "ok": true, "data":
+                        { "path": DRAFT, "document": true, "outside": false, "confirmed": confirmed } })
+                    .to_string()
+                }
                 "/api/interject" => r#"{"ok":true,"data":{"pending":1}}"#.to_owned(),
                 _ => OK.to_owned(),
             };
@@ -679,6 +687,78 @@ fn lane_reply_links_go_through_open_external() {
     assert!(!opened_by_egui(&h));
     h.step();
     assert_eq!(h.state().opened, ["https://example.com/guide"]);
+}
+
+/// The document the engine names in lane-a's folder.
+const DRAFT: &str = "/work/lane-a/draft.docx";
+
+/// The window with a link to [`DRAFT`] in lane-a's card, pressed, and the paths the system was handed.
+fn asked_about_a_document(size: Vec2) -> (Harness<'static, State>, Arc<Mutex<Vec<String>>>) {
+    let reply =
+        r#"{"ok":true,"data":{"turns":[{"role":"assistant","text":"[the draft](draft.docx)"}]}}"#;
+    let engine = FakeEngine {
+        t_a: Some(reply.to_owned()),
+        ..FakeEngine::default()
+    };
+    let mut h = with_engine("lucid-dark", size, engine);
+    let system = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&system);
+    lucid_ui::areas::preview::Desktop {
+        views: None,
+        show_in_folder: Arc::new(|_| false),
+        open_file: Arc::new(move |path| {
+            log.lock().expect("log").push(path.to_owned());
+            true
+        }),
+    }
+    .install(&h.ctx);
+    h.run();
+    h.get_by_label("the draft").click();
+    h.run_steps(6);
+    (h, system)
+}
+
+#[test]
+fn a_document_of_a_lane_asks_in_its_own_folder_and_then_opens() {
+    for size in [WIDE, NARROW] {
+        let (mut h, system) = asked_about_a_document(size);
+        h.get_by_label(DRAFT);
+        let report = audit_harness(&h);
+        assert!(report.is_clean(), "{report:?}");
+        h.get_by_label("Open once").click();
+        for _ in 0..200 {
+            h.run_steps(2);
+            if !system.lock().expect("log").is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(*system.lock().expect("log"), [DRAFT]);
+        assert!(h.query_by_label("Open once").is_none());
+        let posts = h.state().engine.posts.lock().expect("lock");
+        let links: Vec<_> = posts
+            .iter()
+            .filter(|(p, _)| p == "/api/chat/file-link")
+            .map(|(_, body)| body.clone())
+            .collect();
+        let asked = serde_json::json!({ "href": "draft.docx", "laneId": "lane-a" });
+        let mut allowed = asked.clone();
+        allowed["confirmedPath"] = DRAFT.into();
+        assert_eq!(links, [asked, allowed]);
+    }
+}
+
+#[test]
+fn a_question_about_a_document_goes_with_its_lane() {
+    let (mut h, system) = asked_about_a_document(WIDE);
+    h.get_by_label("Open once");
+    let mut status: serde_json::Value = serde_json::from_str(STATUS).expect("status");
+    let lanes = status["data"]["lanes"].as_array_mut().expect("lanes");
+    lanes.retain(|l| l["id"] != "lane-a");
+    h.state_mut().engine.status = Some(status.to_string());
+    h.run_steps(20);
+    assert!(h.query_by_label("Open once").is_none());
+    assert!(system.lock().expect("log").is_empty());
 }
 
 /// Turns the wheel by `points` over the first lane's output (up is positive).

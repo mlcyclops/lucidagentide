@@ -4,19 +4,25 @@
 //! A link pressed in the thread (`openAppLink` and `openChatFile`, app.ts; ADR-0869). A link without a scheme names
 //! a file: the engine says what it is (`POST /api/chat/file-link`) and only its answer is opened, never the link's
 //! own text. A link to the engine's own address does nothing, and every other link goes the way of the OS browser.
+//! Main's thread and the agents' cards each have a [`FileLinks`].
 
 use std::sync::{Arc, OnceLock};
 
-use egui::{Id, Ui};
+use egui::{Context, Id, Label, Ui};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, Dialog, Settling, dialog_actions, dialog_header, settling,
+};
+use lucid_ui_kit::type_scale::BODY;
 use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
 use serde::Deserialize;
 use serde_json::json;
 
 use super::ChatArea;
-use super::media_player::{Clip, Kind, Place, Player};
+use super::media_player::{Clip, Kind, Place, Player, off_ui};
 use super::parts::ChatPart;
 use crate::areas::ide::OpenStep;
-use crate::areas::preview::Offer;
+use crate::areas::preview::{Desktop, Offer};
 use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
 /// The toast that asks before a file outside the workspace plays.
@@ -25,10 +31,14 @@ const ASK: &str = "chat-media-ask";
 /// The engine's answer to a file link (`ChatLink`, `desktop/chat_link.ts`).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "the fields the engine sends")]
 struct Target {
     error: Option<String>,
     path: String,
     media: Option<String>,
+    /// For the system's viewer. Without it an old engine's answer about one reads as a file for the editor.
+    document: bool,
+    confirmed: bool,
     outside: bool,
     preview: bool,
 }
@@ -38,19 +48,47 @@ struct Answer {
     data: Target,
 }
 
+/// A pressed link.
+#[derive(Debug, Clone)]
+struct Link {
+    href: String,
+    /// The agent whose card it is in; `None` in Main's thread.
+    lane: Option<String>,
+    /// What had the keyboard.
+    opener: Option<Id>,
+}
+
+/// A document the user is asked about.
+#[derive(Debug)]
+struct Document {
+    link: Link,
+    path: String,
+    outside: bool,
+}
+
 /// A link the engine is asked about. The reply of an earlier one lands in a slot nobody reads.
 #[derive(Debug)]
 struct Lookup {
-    href: String,
-    opener: Option<Id>,
+    link: Link,
+    /// The document the user allowed: the engine checks it once more before it opens.
+    allowed: Option<String>,
     reply: Arc<OnceLock<Option<String>>>,
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Part {
+pub(super) struct Part(FileLinks);
+
+/// What the pressed links of a thread are waiting for.
+#[derive(Debug, Default)]
+pub(in crate::areas) struct FileLinks {
     asked: Option<Lookup>,
     /// A file outside the workspace, until "Play once" is pressed.
     outside: Option<(Clip, Option<Id>, ToastAction)>,
+    /// A document, until "Open once" is pressed.
+    document: Option<Document>,
+    /// The document the engine let through, and then whether the system's viewer took it.
+    viewer: Option<String>,
+    handed: Option<Arc<OnceLock<bool>>>,
     player: Option<Player>,
     /// Who gets the keyboard back once the dialog is gone.
     refocus: Option<Id>,
@@ -86,7 +124,7 @@ fn warn(ctx: &AreaCtx<'_>, why: Option<String>) {
     ctx.toast(t);
 }
 
-impl Part {
+impl FileLinks {
     /// Gives the keyboard back once no dialog is over the thread: egui lets nothing under one keep the focus until
     /// the frame after it closed. No frames are asked for here. The close asked for two, and another dialog that is
     /// still up brings its own when it closes.
@@ -98,56 +136,38 @@ impl Part {
         }
     }
 
-    fn answered(&mut self, asked: Lookup, ctx: &AreaCtx<'_>) {
-        let body = asked.reply.get().and_then(Option::as_deref);
-        let answer = body.and_then(|b| serde_json::from_str::<Answer>(b).ok());
-        let Some(Answer { data: target }) = answer else {
-            return warn(ctx, None);
-        };
-        if target.error.is_some() || target.path.is_empty() {
-            return warn(ctx, target.error);
+    /// Asks the engine what `link` names, or whether the document the user allowed may open.
+    fn ask(&mut self, link: Link, allowed: Option<String>, ctx: &AreaCtx<'_>) {
+        let mut body = json!({ "href": link.href });
+        if let Some(lane) = &link.lane {
+            body["laneId"] = lane.as_str().into();
         }
-        if let Some(media) = target.media {
-            let clip = Clip {
-                href: asked.href,
-                path: target.path,
-                kind: if media.starts_with("video/") {
-                    Kind::Video
-                } else {
-                    Kind::Sound
-                },
-                place: if target.outside {
-                    Place::Outside
-                } else {
-                    Place::Workspace
-                },
-            };
-            if !target.outside {
-                self.player = Some(Player::new(clip, asked.opener));
-                return;
-            }
-            let play = ToastAction::new("Play once");
-            let mut t = ToastOpts::new("Play a file outside this workspace?", clip.path.clone())
-                .key(ASK)
-                .action(play.clone())
-                .action(ToastAction::new("Cancel"));
-            t.tone = ToastTone::Info;
-            ctx.toast(t);
-            self.outside = Some((clip, asked.opener, play));
-        } else if target.preview {
-            ctx.raise(ShellEvent::of(Offer::Open { path: target.path }));
-        } else {
-            ctx.raise(ShellEvent::of(OpenStep {
-                path: Some(target.path),
-                content: None,
-                patch: None,
-            }));
+        if let Some(path) = &allowed {
+            body["confirmedPath"] = path.as_str().into();
         }
+        let reply = Arc::new(OnceLock::new());
+        self.asked = Some(Lookup {
+            link,
+            allowed,
+            reply: Arc::clone(&reply),
+        });
+        ctx.engine().call(
+            EngineCall::post("/api/chat/file-link", body.to_string()),
+            Box::new(move |r| {
+                // Set once, by this reply alone.
+                let _ = reply.set(r.ok());
+            }),
+        );
     }
-}
 
-impl ChatPart for Part {
-    fn on_link(&mut self, url: &str, ui: &Ui, ctx: &AreaCtx<'_>) {
+    /// A link was pressed, in the card of the agent `lane` or in Main's thread.
+    pub(in crate::areas) fn press(
+        &mut self,
+        url: &str,
+        lane: Option<&str>,
+        ui: &Ui,
+        ctx: &AreaCtx<'_>,
+    ) {
         let href = url.trim();
         // The page's own address: the old app's press on it does nothing.
         if href.is_empty() || href.starts_with(['#', '?']) {
@@ -164,30 +184,36 @@ impl ChatPart for Part {
         }
         self.outside = None;
         ctx.dismiss_toast(ASK);
-        let reply = Arc::new(OnceLock::new());
-        self.asked = Some(Lookup {
+        let link = Link {
             href: href.to_owned(),
+            lane: lane.map(str::to_owned),
             opener: ui.memory(egui::Memory::focused),
-            reply: Arc::clone(&reply),
-        });
-        ctx.engine().call(
-            EngineCall::post("/api/chat/file-link", json!({ "href": href }).to_string()),
-            Box::new(move |r| {
-                // Set once, by this reply alone.
-                let _ = reply.set(r.ok());
-            }),
-        );
+        };
+        self.ask(link, None, ctx);
         ui.ctx().request_repaint();
     }
 
-    fn on_reset(&mut self, _chat: &mut ChatArea) {
+    /// The thread is gone: nothing it asked for opens any more.
+    pub(in crate::areas) fn reset(&mut self) {
         *self = Self {
-            stale: self.outside.is_some(),
+            stale: self.stale || self.outside.is_some(),
             ..Self::default()
         };
     }
 
-    fn background(&mut self, _chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
+    /// The agent whose link something waits for, or whose clip plays.
+    pub(in crate::areas) fn lane(&self) -> Option<&str> {
+        let asked = self.asked.as_ref().and_then(|a| a.link.lane.as_deref());
+        let document = self.document.as_ref();
+        let document = document.and_then(|d| d.link.lane.as_deref());
+        let outside = self.outside.as_ref();
+        let outside = outside.and_then(|(clip, ..)| clip.lane.as_deref());
+        let playing = self.player.as_ref().and_then(Player::lane);
+        asked.or(document).or(outside).or(playing)
+    }
+
+    /// Takes the answers that came, whether or not the thread is drawn.
+    pub(in crate::areas) fn land(&mut self, ctx: &AreaCtx<'_>) {
         if std::mem::take(&mut self.stale) {
             ctx.dismiss_toast(ASK);
         }
@@ -199,8 +225,34 @@ impl ChatPart for Part {
         }
     }
 
-    fn thread_ui(&mut self, _chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        if let Some(player) = &mut self.player {
+    /// Draws the question or the player over the thread.
+    pub(in crate::areas) fn show(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        if let Some(path) = self.viewer.take() {
+            let open = Desktop::of(ui.ctx()).map(|d| d.open_file);
+            self.handed = Some(off_ui(ui.ctx(), move || {
+                open.is_some_and(|open| open(&path))
+            }));
+        }
+        if let Some(handed) = self.handed.take_if(|h| h.get().is_some())
+            && handed.get() == Some(&false)
+        {
+            warn(
+                ctx,
+                Some("No application could open that document.".to_owned()),
+            );
+        }
+        if let Some(document) = self.document.take() {
+            match question(ui.ctx(), &document) {
+                None => self.document = Some(document),
+                Some(answer) => {
+                    self.refocus = document.link.opener;
+                    if answer == Choice::Open {
+                        self.ask(document.link, Some(document.path), ctx);
+                    }
+                    ui.ctx().request_repaint();
+                }
+            }
+        } else if let Some(player) = &mut self.player {
             if !player.show(ui.ctx(), ctx) {
                 self.refocus = player.opener;
                 self.player = None;
@@ -209,6 +261,133 @@ impl ChatPart for Part {
         } else {
             self.give_back(ui);
         }
+    }
+
+    fn answered(&mut self, asked: Lookup, ctx: &AreaCtx<'_>) {
+        let body = asked.reply.get().and_then(Option::as_deref);
+        let answer = body.and_then(|b| serde_json::from_str::<Answer>(b).ok());
+        let Some(Answer { data: target }) = answer else {
+            return warn(ctx, None);
+        };
+        if target.error.is_some() || target.path.is_empty() {
+            return warn(ctx, target.error);
+        }
+        if let Some(allowed) = asked.allowed {
+            if target.document && target.confirmed && target.path == allowed {
+                self.viewer = Some(allowed);
+            } else {
+                warn(ctx, Some("The file or chat has changed.".to_owned()));
+            }
+            return;
+        }
+        if target.document {
+            self.document = Some(Document {
+                link: asked.link,
+                path: target.path,
+                outside: target.outside,
+            });
+        } else if let Some(media) = target.media {
+            let opener = asked.link.opener;
+            let clip = Clip {
+                href: asked.link.href,
+                lane: asked.link.lane,
+                path: target.path,
+                kind: if media.starts_with("video/") {
+                    Kind::Video
+                } else {
+                    Kind::Sound
+                },
+                place: if target.outside {
+                    Place::Outside
+                } else {
+                    Place::Workspace
+                },
+            };
+            if !target.outside {
+                self.player = Some(Player::new(clip, opener));
+                return;
+            }
+            let play = ToastAction::new("Play once");
+            let mut t = ToastOpts::new("Play a file outside this workspace?", clip.path.clone())
+                .key(ASK)
+                .action(play.clone())
+                .action(ToastAction::new("Cancel"));
+            t.tone = ToastTone::Info;
+            ctx.toast(t);
+            self.outside = Some((clip, opener, play));
+        } else if target.preview {
+            ctx.raise(ShellEvent::of(Offer::Open { path: target.path }));
+        } else {
+            ctx.raise(ShellEvent::of(OpenStep {
+                path: Some(target.path),
+                content: None,
+                patch: None,
+            }));
+        }
+    }
+}
+
+impl ChatPart for Part {
+    fn on_link(&mut self, url: &str, ui: &Ui, ctx: &AreaCtx<'_>) {
+        self.0.press(url, None, ui, ctx);
+    }
+
+    fn on_reset(&mut self, _chat: &mut ChatArea) {
+        self.0.reset();
+    }
+
+    fn background(&mut self, _chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
+        self.0.land(ctx);
+    }
+
+    fn thread_ui(&mut self, _chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.0.show(ui, ctx);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Open,
+    Cancel,
+}
+
+/// `documentPrompt`, `desktop/renderer/chat_document.ts`: the whole path as the engine gave it, and the two answers.
+/// `None` while the user reads.
+fn question(egui: &Context, document: &Document) -> Option<Choice> {
+    let id = Id::unique("chat-document");
+    let title = if document.outside {
+        "Open a document outside this workspace?"
+    } else {
+        "Open in the default app?"
+    };
+    let mut open = true;
+    let held: Settling = settling(egui, id, &document.path);
+    let pressed = Dialog::new(id, title)
+        .width(560.0)
+        .settling(held)
+        .show(egui, &mut open, |ui| {
+            dialog_header(
+                ui,
+                "report",
+                title,
+                "Only open files you trust. Your default app will open this file without giving the agent access.",
+            );
+            let ink = look(ui.ctx()).txt;
+            let path = BODY
+                .mono()
+                .job(ui.ctx(), &document.path, ink, ui.available_width());
+            ui.add(Label::new(path).wrap());
+            let buttons = [
+                Button::new("Cancel"),
+                Button::new("Open once").kind(ButtonKind::Primary),
+            ];
+            dialog_actions(ui, buttons)
+        })
+        .flatten();
+    match pressed {
+        Some(1) => Some(Choice::Open),
+        Some(_) => Some(Choice::Cancel),
+        None => (!open).then_some(Choice::Cancel),
     }
 }
 
@@ -226,9 +405,9 @@ mod tests {
     fn the_keyboard_returns_after_the_last_dialog_without_repainting_meanwhile() {
         let egui = egui::Context::default();
         let opener = Id::unique("opener");
-        let mut part = Part::default();
+        let mut part = FileLinks::default();
         let mut time = 0.0;
-        let mut frame = |part: &mut Part, other: Other| {
+        let mut frame = |part: &mut FileLinks, other: Other| {
             // Long enough apart that a dialog's fade has ended.
             time += 1.0;
             let mut focused = None;

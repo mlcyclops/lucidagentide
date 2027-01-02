@@ -334,6 +334,8 @@ impl Area for FleetArea {
         } else {
             view::draw(ui, ctx.palette(), &mut self.fleet);
         }
+        let lanes = self.fleet.last.as_ref().map_or(&[][..], |s| &s.lanes);
+        self.fleet.lanes.links_ui(ui, ctx, lanes);
         dock::apply(&mut self.fleet, ctx, now);
         let mut acts = std::mem::take(&mut self.fleet.acts);
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);

@@ -19,7 +19,7 @@ pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
-mod links;
+pub(in crate::areas) mod links;
 mod media_player;
 mod omp_needed;
 pub(crate) mod parts;

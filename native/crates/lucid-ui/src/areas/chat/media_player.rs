@@ -5,12 +5,12 @@
 //! plays the engine's `/api/chat/media` in a `<video>` or `<audio>`, as the old app does. Under it, and alone in a
 //! window without web views, is the way to the system's player.
 
-use std::borrow::Cow;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use egui::{Align, Context, EmbeddedView, Id, Label, Layout, Role, TextWrapMode, Ui, vec2};
 use lucid_api::knowledge::encode_uri_component;
+use lucid_base::exact_file::exact_file;
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::type_scale::TITLE;
@@ -52,6 +52,8 @@ pub(super) enum Place {
 pub(super) struct Clip {
     /// The link as pressed: `/api/chat/media` checks it again.
     pub(super) href: String,
+    /// The agent whose card has the link; `None` in Main's thread.
+    pub(super) lane: Option<String>,
     /// The engine's own path for it.
     pub(super) path: String,
     pub(super) kind: Kind,
@@ -65,8 +67,11 @@ impl Clip {
             Place::Outside => "&outside=yes",
             Place::Workspace => "",
         };
+        let lane = self.lane.as_deref().map_or_else(String::new, |id| {
+            format!("&laneId={}", encode_uri_component(id))
+        });
         format!(
-            "/api/chat/media?href={}&path={}{outside}",
+            "/api/chat/media?href={}&path={}{lane}{outside}",
             encode_uri_component(&self.href),
             encode_uri_component(&self.path)
         )
@@ -106,6 +111,11 @@ impl Player {
             found: None,
             handed: None,
         }
+    }
+
+    /// The agent whose card has the link.
+    pub(super) fn lane(&self) -> Option<&str> {
+        self.clip.lane.as_deref()
     }
 
     /// Draws the dialog; false once it closed.
@@ -190,7 +200,8 @@ impl Player {
                 let path = self.clip.path.clone();
                 let open = desktop.map(|d| Arc::clone(&d.open_file));
                 self.handed = Some(off_ui(ui.ctx(), move || {
-                    exact_file(&path) && open.is_some_and(|open| open(&path))
+                    exact_file(Path::new(&path)) == Some(true)
+                        && open.is_some_and(|open| open(&path))
                 }));
             }
         });
@@ -288,7 +299,10 @@ fn not_played(ctx: &AreaCtx<'_>) {
 
 /// Asks the file system, or the system's opener, on a thread of its own: a slow or dead mount must not stop the
 /// window. The answer brings a frame.
-fn off_ui(egui: &Context, ask: impl FnOnce() -> bool + Send + 'static) -> Arc<OnceLock<bool>> {
+pub(super) fn off_ui(
+    egui: &Context,
+    ask: impl FnOnce() -> bool + Send + 'static,
+) -> Arc<OnceLock<bool>> {
     let answer = Arc::new(OnceLock::new());
     let (reply, egui) = (Arc::clone(&answer), egui.clone());
     std::thread::spawn(move || {
@@ -297,71 +311,4 @@ fn off_ui(egui: &Context, ask: impl FnOnce() -> bool + Send + 'static) -> Arc<On
         egui.request_repaint();
     });
     answer
-}
-
-/// `canonicalize`'s Windows form as the engine writes a path: `\\?\C:\a` is `C:\a`, and
-/// `\\?\UNC\host\share` is `\\host\share`.
-fn plain(real: &str) -> Cow<'_, str> {
-    match real.strip_prefix(r"\\?\UNC\") {
-        Some(share) => Cow::Owned(format!(r"\\{share}")),
-        None => Cow::Borrowed(real.strip_prefix(r"\\?\").unwrap_or(real)),
-    }
-}
-
-/// `chatMediaResponse`'s rule, which the system's player would pass by: the file is exactly the path the engine
-/// answered and the user read, not one a link or a junction leads on to.
-fn exact_file(path: &str) -> bool {
-    let Ok(real) = std::fs::canonicalize(path) else {
-        return false;
-    };
-    let Some(real) = real.to_str() else {
-        return false;
-    };
-    let same = if cfg!(windows) {
-        plain(real).eq_ignore_ascii_case(path)
-    } else {
-        real == path
-    };
-    same && Path::new(path).is_file()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_long_form_of_a_windows_path_reads_as_the_engine_writes_it() {
-        for (real, engine) in [
-            (r"\\?\C:\work\a.mp4", r"C:\work\a.mp4"),
-            (r"\\?\UNC\host\share\a.mp4", r"\\host\share\a.mp4"),
-            (r"\\host\share\a.mp4", r"\\host\share\a.mp4"),
-            (r"C:\UNC\a.mp4", r"C:\UNC\a.mp4"),
-            ("/work/a.mp4", "/work/a.mp4"),
-            ("", ""),
-        ] {
-            assert_eq!(plain(real), engine, "{real}");
-        }
-    }
-
-    #[test]
-    fn a_link_in_the_path_is_not_the_file_that_was_shown() {
-        let tmp = std::env::temp_dir().join(format!("lucid-exact-{}", std::process::id()));
-        std::fs::create_dir_all(tmp.join("real")).expect("folder");
-        let base = std::fs::canonicalize(&tmp).expect("real folder");
-        let base = base.to_str().expect("utf-8").trim_start_matches(r"\\?\");
-        let file = format!("{base}{0}real{0}a.mp4", std::path::MAIN_SEPARATOR);
-        std::fs::write(&file, b"x").expect("file");
-        assert!(exact_file(&file), "{file}");
-        assert!(
-            !exact_file(&format!("{base}{}real", std::path::MAIN_SEPARATOR)),
-            "a folder"
-        );
-        assert!(!exact_file(&format!("{file}.gone")));
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(tmp.join("real"), tmp.join("link")).expect("link");
-            assert!(!exact_file(&format!("{base}/link/a.mp4")));
-        }
-        std::fs::remove_dir_all(&tmp).expect("cleanup");
-    }
 }

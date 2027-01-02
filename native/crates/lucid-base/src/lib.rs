@@ -10,6 +10,7 @@ pub mod build_flavor;
 pub mod child;
 pub mod common_lock;
 pub mod crash_dumps;
+pub mod exact_file;
 pub mod exe_path;
 pub mod git_url;
 pub mod health_watch;

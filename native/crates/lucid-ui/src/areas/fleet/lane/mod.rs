@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value as Json;
 
+use super::super::chat::links::FileLinks;
 use super::super::{AreaCtx, EngineCall};
 use super::model::dock::{
     FOLLOW_MAX, FollowCandidate, FollowState, lane_busy, pick_follows, should_follow,
@@ -146,8 +147,10 @@ pub(super) struct Lanes {
     wake: bool,
     /// The lanes that hold a watch.
     follows: Vec<String>,
-    /// Links clicked in a reply, opened through `AreaCtx::open_external` on the next frame.
-    links: Vec<String>,
+    /// The link pressed in this draw, with the lane whose card it is in.
+    pressed: Option<(String, String)>,
+    /// What the pressed links wait for.
+    links: FileLinks,
     /// When the shown status landed (s), to age its progress sample.
     seen: Option<f64>,
     /// Controls pressed since the last frame, by lane id.
@@ -254,14 +257,23 @@ impl Lanes {
         drafts.map(|(id, _)| id.as_str())
     }
 
-    /// Opens clicked links, runs pressed controls, settles their replies, and asks the transcript reads due
-    /// this frame.
+    /// Opens the pressed link as Main's thread does, in the folder of its own lane, and draws what it asks. Once that
+    /// lane is gone, nothing of it opens.
+    pub(super) fn links_ui(&mut self, ui: &egui::Ui, ctx: &AreaCtx<'_>, lanes: &[Lane]) {
+        if let Some((id, url)) = self.pressed.take() {
+            self.links.press(&url, Some(&id), ui, ctx);
+        }
+        let gone = |id: &str| !lanes.iter().any(|l| l.id == id);
+        if self.links.lane().is_some_and(gone) {
+            self.links.reset();
+        }
+        self.links.land(ctx);
+        self.links.show(ui, ctx);
+    }
+
+    /// Runs pressed controls, settles their replies, and asks the transcript reads due this frame.
     pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, status: &FleetStatus, now: f64) {
         let lanes = &status.lanes[..];
-        for url in std::mem::take(&mut self.links) {
-            // The area holds no link policy: open_external decides, and a refused link opens nothing.
-            let _ = ctx.open_external(&url);
-        }
         self.land();
         self.remove_after_copy(ctx);
         self.run_actions(ctx, lanes, now);
