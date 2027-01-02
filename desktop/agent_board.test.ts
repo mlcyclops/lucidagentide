@@ -113,11 +113,12 @@ describe("the team board", () => {
   test("anything else that answers on that port is not a team board", () => {
     for (const x of [null, [], "hi", {}, { board: [] }, { board: { messages: {} } }]) expect(parseTeam(x)).toEqual({ state: "down", posts: [], agents: [] });
   });
-  const team = (fetch: unknown, installed = true) => new TeamBoard({ origin: "http://127.0.0.1:1", installed: () => installed, fetch: fetch as typeof globalThis.fetch, now: () => 0 });
-  test("without World Watch nothing is asked; two readers at once ask once; a dead one reads as down", async () => {
+  const team = (fetch: unknown, available = true) => new TeamBoard({ origin: "http://127.0.0.1:1", available: () => available, fetch: fetch as typeof globalThis.fetch, now: () => 0 });
+  test("without World Watch, or under CUI lockdown, nothing is asked and nothing is sent; two readers at once ask once; a dead one reads as down", async () => {
     let n = 0;
     const ok = async () => { n++; return Response.json(state); };
     expect((await team(ok, false).view()).state).toBe("none");
+    expect((await team(ok, false).say(null, "all", "hello")).ok).toBe(false);
     expect(n).toBe(0);
     const t = team(ok);
     expect((await Promise.all([t.view(), t.view()])).map((v) => v.state)).toEqual(["ok", "ok"]);

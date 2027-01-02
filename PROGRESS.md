@@ -7352,5 +7352,5 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 
 ## Release cut: v2.8.7 (stable)
 - **shipped:** The Agents panel and the agents' message board, a model per subagent from this machine's own records, and corrected cost figures and goal budgets (#1468, #1469, #1470).
-- **stubbed:** no managed key, lockdown check or audit event for the team board yet.
+- **stubbed:** no managed key of its own and no audit event for the team board yet; CUI lockdown turns it off.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
