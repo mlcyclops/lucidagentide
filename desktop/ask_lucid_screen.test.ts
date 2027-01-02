@@ -244,10 +244,11 @@ describe("the collector and the layering, by their source", () => {
   test("Escape inside the dock is stopped at the window, in the capture phase, before a popup's own listener", () => {
     const at = app.indexOf('(e.target as Element | null)?.closest?.(".ald")');
     expect(at).toBeGreaterThan(0);
-    const block = app.slice(at - 700, at + 260);
+    const block = app.slice(at - 700, at + 340);
     expect(block).toContain('window.addEventListener("keydown"');
     expect(block).toContain("e.stopImmediatePropagation();");
     expect(block).toContain("askLucidPanel?.close();");
+    expect(block).toContain("agentsPanelHandle.close()"); // P-RAIL.AGENTS2: the dock that holds the focus
     expect(block).toContain("}, true);");
   });
   test("the Fleet grid and the Orbit map each carry an Ask Lucid button", () => {

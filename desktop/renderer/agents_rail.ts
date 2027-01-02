@@ -196,6 +196,8 @@ export interface AgentsRailDeps {
   /** P-SCHED.MODEL1: the models a schedule can pick, and the one the main composer uses now. */
   models: { options(): ModelChoice[]; current(): string };
   perfTier(): PerfTier;
+  /** P-RAIL.AGENTS2: the rail shows another view now (also called once at the start). */
+  onView?(v: RailView): void;
   storage?: KV;
 }
 
@@ -277,6 +279,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     const tip = agents ? "Metrics|Back to the live metrics" : "Agents|Show your Agents: one Lucid per folder you work in";
     d.toggle.setAttribute("aria-label", agents ? "Show metrics" : "Show Agents");
     d.toggle.dataset.tip = tip;
+    d.onView?.(view);
   }
   function setView(v: RailView): void {
     if (v === view) return;

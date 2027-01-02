@@ -2508,3 +2508,8 @@ demo-P-MODEL.14: ## P-MODEL.14 (ADR-0875): a model per subagent from how the mod
 	$(BUN) test $(TEST_IGNORES) harness/brief/model_scorecard.test.ts tools/model_scorecard.test.ts desktop/model_scorecard.test.ts desktop/per_call_model.test.ts desktop/lane_channel.test.ts
 	$(BUN) run desktop/scripts/demo_p_model_14.ts
 	$(BUN) desktop/scripts/demo_p_model_14_live.mjs
+
+.PHONY: demo-P-RAIL.AGENTS2
+demo-P-RAIL.AGENTS2: ## P-RAIL.AGENTS2, P-RAIL.BOARD1 (ADR-0876): the rail's expand button opens the Agents panel, a window like Ask Lucid's with every agent's and subagent's steps, and the agents' message board. Real-UI proof with its own engine, scripted model and stand-in World Watch. Run `cd desktop && bun run build-renderer` first
+	$(BUN) test $(TEST_IGNORES) desktop/agents_live.test.ts desktop/agent_board.test.ts desktop/subagent_activity.test.ts desktop/renderer/agents_panel.test.ts harness/omp/board_extension.test.ts desktop/lane_channel.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	$(BUN) desktop/scripts/demo_p_rail_agents2.mjs

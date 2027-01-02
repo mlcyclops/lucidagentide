@@ -40,6 +40,14 @@
       "goal": "Ask a figure about its own work; it answers only from that work, so it takes text and one spoken question (its own mic sends it), never files.",
       "carries": ["text", "voice"],
       "ui": { "input": "[data-viz-talk-input]", "mic": "[data-viz-talk-mic]" }
+    },
+    {
+      "id": "agent-board",
+      "name": "Agents panel (Board)",
+      "module": "desktop/renderer/agents_panel.ts",
+      "goal": "A short post on the agents' message board, to one agent or to all. Text only: a post is kept and read by many, and files go to an agent through its own prompt bar.",
+      "carries": ["text"],
+      "ui": { "input": ".ap-input" }
     }
   ],
   "shared": [

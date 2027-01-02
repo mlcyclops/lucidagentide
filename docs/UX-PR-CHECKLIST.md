@@ -85,7 +85,7 @@ Tick a box only when it is true. Each item names what a reviewer should be able 
 ## Prompt bars
 
 AGENTS.md invariant #13, ADR-0753. LUCID's prompt bars (the main composer, each Fleet lane card, the
-Agent Worlds panel's Direct and Talk boxes, Ask Lucid) are listed in `tools/prompt_bars.json`, each
+Agent Worlds panel's Direct and Talk boxes, Ask Lucid, the Agents panel's Board) are listed in `tools/prompt_bars.json`, each
 with its goal and what it carries. A bug found on one bar is checked on the others, and a feature added
 to one is offered on every bar whose goal includes it.
 

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/dock.ts - P-ASKLUCID.1 (ADR-0581): a generic dock window, used by Ask Lucid.
+// desktop/renderer/dock.ts - P-ASKLUCID.1 (ADR-0581): a generic dock window, used by Ask Lucid and the
+// Agents panel (P-RAIL.AGENTS2).
 //
 // Ported to TypeScript from LUCID Tradepass's ui/js/dock.js (TP-010, same owner and license), which is the
 // fly-out this increment was asked to bring over. Modes:
@@ -233,6 +234,8 @@ export interface DockOptions {
   headerStart?: Node;
   body?: Node;
   pillContent?: Node;
+  /** The pill's place when another dock's pill is on the same edge: 1 sits beside slot 0 (styles.css). */
+  pillSlot?: 1;
   onShow?: () => void;
   onHide?: () => void;
   onClose?: () => void;
@@ -260,6 +263,29 @@ export interface DockHandle {
 type Drag =
   | { kind: "move" | "pull"; id: number; sx: number; sy: number; rect: Rect; zone: "right" | "bottom" | null }
   | { kind: "edge" | "rz"; dir: string; id: number; sx: number; sy: number; rect: Rect; w: number; hb: number };
+
+/** P-RAIL.AGENTS2 (ADR-0876): Ask Lucid and the Agents panel can be up together. The page gives way to the widest
+ *  reservation of all docks, and the dock used last is on top (`ald-front`). */
+const reserved = new Map<HTMLElement, { r: number; b: number; shown: boolean }>();
+const widest = (k: "r" | "b"): number => Math.max(0, ...[...reserved.values()].map((v) => v[k]));
+function toFront(root: HTMLElement): void {
+  for (const d of document.querySelectorAll(".ald.ald-front")) if (d !== root) d.classList.remove("ald-front");
+  root.classList.add("ald-front");
+}
+
+/** A minimized dock's pill keeps clear of the docks that are up: left of one on the right, above one at the bottom. */
+function placePills(): void {
+  for (const pill of document.querySelectorAll<HTMLElement>(".ald-pill:not([hidden])")) {
+    pill.style.right = pill.style.bottom = "";
+    for (const [dock, { shown }] of reserved) {
+      if (!shown) continue;
+      const p = pill.getBoundingClientRect(), d = dock.getBoundingClientRect();
+      if (Math.min(p.right, d.right) <= Math.max(p.left, d.left) || Math.min(p.bottom, d.bottom) <= Math.max(p.top, d.top)) continue;
+      if (dock.dataset.mode === "bottom") pill.style.bottom = `${Math.round(window.innerHeight - d.top + 14)}px`;
+      else if (d.left > p.width + 24) { pill.style.right = `${Math.round(window.innerWidth - d.left + 14)}px`; pill.style.bottom = "22px"; }
+    }
+  }
+}
 
 export function createDock(opts: DockOptions): DockHandle {
   const label = opts.label ?? "Panel";
@@ -305,6 +331,7 @@ export function createDock(opts: DockOptions): DockHandle {
 
   const pill = el("button", "ald-pill", { type: "button", "aria-label": `Restore ${label}` });
   pill.hidden = true;
+  if (opts.pillSlot) pill.dataset.slot = String(opts.pillSlot);
   if (opts.pillContent) pill.appendChild(opts.pillContent);
   const dot = el("span", "ald-unread", { "aria-hidden": "true" });
   dot.hidden = true;
@@ -326,6 +353,9 @@ export function createDock(opts: DockOptions): DockHandle {
     // unplaced float (#781) re-places itself clear of it.
     const host = opts.rightOf ? document.querySelector<HTMLElement>(opts.rightOf) : null;
     if (host && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (laid === "right" || (state.mode === "floating" && !state.fp)) apply(); }).observe(host);
+    // P-RAIL.AGENTS2: in a narrow window that panel is a drawer that slides, which changes its place and not its
+    // size. Measured halfway, it left a docked window standing off the edge.
+    host?.addEventListener("transitionend", (e) => { if (e.target === host && open && (laid === "right" || (state.mode === "floating" && !state.fp))) apply(); });
     // #781: an unplaced float settles against live content; suggestion chips or composer thumbs arriving after
     // open resize the log or the composer, so it settles again (idempotent: same content, same rect, no loop).
     if (typeof ResizeObserver !== "undefined") {
@@ -369,7 +399,7 @@ export function createDock(opts: DockOptions): DockHandle {
     if (opts.overlays && document.querySelector(opts.overlays)) return 0;
     const r = host.getBoundingClientRect();
     // Measured as if the page were not pushed: while this dock reserves the edge, the panel sits its width inward.
-    const pushed = document.documentElement.classList.contains("ask-r") ? state.w : 0;
+    const pushed = document.documentElement.classList.contains("ask-r") ? widest("r") : 0;
     return r.width > 0 && r.right + pushed >= window.innerWidth - 2 ? Math.max(0, Math.round(window.innerWidth - r.left - pushed)) : 0;
   };
   /** The viewport a right dock sizes itself in: the window minus the inset. */
@@ -379,16 +409,19 @@ export function createDock(opts: DockOptions): DockHandle {
     const de = document.documentElement;
     const r = reservesSpace(laid, open && !state.minimized, viewport());
     if (r.right && rightInset() > 0) r.right = false; // a fly-out over the page, beside the right panel: nothing moves under it
-    de.classList.toggle("ask-r", r.right);
-    de.classList.toggle("ask-b", r.bottom);
+    reserved.set(root, { r: r.right ? state.w : 0, b: r.bottom ? state.hb : 0, shown: open && !state.minimized });
+    const right = widest("r"), bottom = widest("b");
+    de.classList.toggle("ask-r", right > 0);
+    de.classList.toggle("ask-b", bottom > 0);
     const zoomEl = opts.zoomOf ? document.querySelector(opts.zoomOf) : null;
     const zoom = pageZoom(zoomEl ? getComputedStyle(zoomEl).zoom : "1");
     const put = (name: string, on: boolean, px: number): void => {
       if (on) { de.style.setProperty(name, `${px}px`); de.style.setProperty(`${name}-app`, `${reservedInside(px, zoom)}px`); }
       else { de.style.removeProperty(name); de.style.removeProperty(`${name}-app`); }
     };
-    put("--ask-r", r.right, state.w);
-    put("--ask-b", r.bottom, state.hb);
+    put("--ask-r", right > 0, right);
+    put("--ask-b", bottom > 0, bottom);
+    placePills();
   };
 
   /** #781 rework: px the float needs to show its header, welcome text and the first whole `fit.row`, measured
@@ -487,6 +520,7 @@ export function createDock(opts: DockOptions): DockHandle {
     stopAnim();
     pill.hidden = true;
     root.hidden = false;
+    toFront(root);
     apply();
     anim = animate(root, slideFrames(true), ANIM_IN, EASE_OUT);
     opts.onShow?.();
@@ -506,13 +540,29 @@ export function createDock(opts: DockOptions): DockHandle {
   const showPill = (): void => {
     pill.hidden = false;
     dot.hidden = !unread;
+    placePills();
     const pre = pill.dataset.edge === "bottom" ? "translateX(-50%) " : "";
     animate(pill, [{ transform: `${pre}scale(.7)`, opacity: 0 }, { transform: `${pre}scale(1)`, opacity: 1 }], 260, "cubic-bezier(.34,1.56,.64,1)");
   };
 
+  /** Another dock lies over this one. */
+  const covered = (): boolean => {
+    if (!open || root.hidden || root.classList.contains("ald-front")) return false;
+    const a = root.getBoundingClientRect();
+    return [...document.querySelectorAll(".ald.ald-front:not([hidden])")].some((o) => {
+      const b = o.getBoundingClientRect();
+      return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+    });
+  };
+  root.addEventListener("pointerdown", () => toFront(root), true);
+  root.addEventListener("focusin", () => toFront(root));
+
   function openDock(): void {
     ensureMounted();
-    if (open && !state.minimized && !root.hidden) return;
+    if (open && !state.minimized && !root.hidden) {
+      if (covered()) { toFront(root); opts.onShow?.(); } // asked for again while another dock hides it
+      return;
+    }
     open = true;
     if (state.minimized) { apply(); root.hidden = true; reserve(); showPill(); return; }
     showPanel();
@@ -735,7 +785,7 @@ export function createDock(opts: DockOptions): DockHandle {
     pill,
     open: openDock,
     close,
-    toggle: () => (open ? close() : openDock()),
+    toggle: () => (open && !covered() ? close() : openDock()),
     isOpen: () => open,
     isVisible: () => open && !state.minimized && !root.hidden,
     state: () => ({ ...state }),
