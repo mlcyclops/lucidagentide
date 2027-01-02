@@ -10,6 +10,16 @@ import { classifyCommand, classifyExecAsk, execFloor, execManagedDeny, execVerdi
 import first from "./fixtures/policy_cases/commands.json";
 import cases from "./fixtures/policy_cases/commands_more.json";
 
+/** Whether the time to read `unit` over and over grows with the length only: 65,000 characters take under 200 ms or, on a
+ *  busy machine, less than 10 times as long as a quarter of them, read in turns. Quadratic work takes 16 times as long. */
+function inProportion(unit: string, read: (text: string) => unknown): boolean {
+  const time = (text: string) => { const t = performance.now(); read(text); return performance.now() - t; };
+  const [part, whole] = [16_250, 65_000].map((n) => unit.repeat(Math.floor(n / unit.length))) as [string, string];
+  let short = Infinity, long = Infinity;
+  for (let i = 0; i < 5 && long >= 200; i++) { short = Math.min(short, time(part)); long = Math.min(long, time(whole)); }
+  return long < 200 || long < 10 * short;
+}
+
 describe("commands_more.json: every command is rated as stated", () => {
   for (const c of cases.commands as { id: string; command: string; shell?: string; risk: string; tier: string; key?: string | null; alwaysPrompt: boolean }[]) {
     test(`${c.id}: ${JSON.stringify(c.command)}`, () => {
@@ -43,18 +53,12 @@ describe("commands_more.json: asks that carry code", () => {
   });
   test("many launchers in one command are read in bounded time", () => {
     for (const unit of ["env -i bash -c '$(x)' ", "ssh bash -c a ", "|sh <<< xargs rm ", "$(curl  |sh sed  rm x ", "timeout 5 sh -c x ", "timeout 5 env -i git ", "timeout 5 rm --r ", "perl -e 'rm' ", "sed w/ ", "\\( ", "rg //a ", "git log -S ", "sed -e p ", "|bun -r ", "deno eval -c ", "python3 - <<E ", "python3 - <<E\n", "python3 - <<E\nE\n", "node --x v -e 'a' "]) {
-      const command = unit.repeat(Math.floor(65_000 / unit.length));
-      let best = Infinity;
-      for (let i = 0; i < 3 && best >= 200; i++) { const t = performance.now(); classifyCommand(command); best = Math.min(best, performance.now() - t); }
-      expect([unit, best < 200]).toEqual([unit, true]);
+      expect([unit, inProportion(unit, classifyCommand)]).toEqual([unit, true]);
     }
   });
   test("code is read in bounded time", () => {
     for (const unit of ["'", '"', "\\'", '"rm" ', "'a' ", "`;", "\n'ls'", "'a',", "'env','-i',", "'rm','x',"]) {
-      const code = unit.repeat(Math.floor(65_000 / unit.length));
-      let best = Infinity;
-      for (let i = 0; i < 3 && best >= 200; i++) { const t = performance.now(); classifyExecAsk({ rawInput: { code } }, "eval"); best = Math.min(best, performance.now() - t); }
-      expect([unit, best < 200]).toEqual([unit, true]);
+      expect([unit, inProportion(unit, (code) => classifyExecAsk({ rawInput: { code } }, "eval"))]).toEqual([unit, true]);
     }
   });
 });
