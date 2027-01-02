@@ -49,6 +49,13 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.8.6",
+    date: "2027-01-02",
+    title: "One-line approvals and collapsed thinking",
+    highlights: [],
+    quiet: true,
+  },
+  {
     version: "2.8.5",
     date: "2027-01-01",
     title: "Full auto never asks about the browser",

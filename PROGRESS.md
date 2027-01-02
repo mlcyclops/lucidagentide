@@ -7324,3 +7324,13 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** Full auto runs every browser call without an approval card, in the main chat and in Fleet; switching accounts keeps the key in a provider's field.
 - **stubbed:** nothing.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
+
+## P-CHAT.COMPACT1: one-line approvals and collapsed thinking (ADR-0874)
+- **shipped:** Approval requests and the model's thinking take one line until they are opened, in the main chat and in Fleet; the command and website cards are shorter.
+- **stubbed:** nothing; the phone page still shows live thinking.
+- **next:** ship in v2.8.6.
+
+## Release cut: v2.8.6 (stable)
+- **shipped:** One-line approvals, collapsed thinking, and two fixes for agent sessions that ended during long shell loops or on very large messages (#1423, #1437).
+- **stubbed:** nothing.
+- **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.

@@ -2468,6 +2468,11 @@ demo-P-ASK.2: ## P-ASK.2 (ADR-0863): every approval omp asks for goes through LU
 	$(BUN) test $(TEST_IGNORES) desktop/tool_approval.test.ts desktop/ask_mode_live.test.ts desktop/fleet_lanes.test.ts desktop/acp_client_caps.test.ts desktop/exec_policy.test.ts harness/adr_numbering.test.ts
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_ask_2.mjs; else echo "demo-P-ASK.2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
 
+.PHONY: demo-P-CHAT.COMPACT1
+demo-P-CHAT.COMPACT1: ## P-CHAT.COMPACT1 (ADR-0874): approval requests and thinking take one line until they are opened, in the main chat and on a Fleet card. Real-UI proof (wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/approval_line.test.ts desktop/renderer/lane_transcript.test.ts desktop/renderer/steps_restore.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_ask_2.mjs; else echo "demo-P-CHAT.COMPACT1: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
 .PHONY: demo-P-BROWSER.APPROVAL
 demo-P-BROWSER.APPROVAL: ## P-BROWSER.APPROVAL: headless browser egress, standing approvals and one-time operation approvals with pinned omp
 	$(BUN) test $(TEST_IGNORES) desktop/ask_mode_live.test.ts desktop/tool_approval.test.ts desktop/fleet_lanes.test.ts desktop/egress_policy.test.ts

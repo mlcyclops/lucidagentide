@@ -28,7 +28,7 @@ and see which model wrote each line of code.
 <a href="https://lucid-agents.com"><b>Website</b></a> ·
 <a href="https://docs.lucid-agents.com"><b>Docs</b></a> ·
 <a href="https://store.lucid-agents.com"><b>Store</b></a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.5"><b>Release notes</b></a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.6"><b>Release notes</b></a> ·
 <a href="docs/guides/README.md"><b>Guides</b></a> ·
 <a href="docs/SUPPORT.md"><b>Support</b></a>
 
@@ -36,13 +36,13 @@ and see which model wrote each line of code.
 
 ---
 
-## New in v2.8.5
+## New in v2.8.6
 
-**v2.8.5 is the current stable release.** [All downloads and release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.5)
+**v2.8.6 is the current stable release.** [All downloads and release notes](https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.6)
 
-- **Full auto never asks, browser included.** In v2.8.4 agents in full auto still stopped for your approval on browser scripts and clicks, and in Fleet on new websites. Now they keep working, in the main chat and in Fleet.
-- **Your organization's rules still hold.** Blocked websites and CUI lockdown now also cover pages a Fleet agent reads in full auto, and the browser of its sub-agents.
-- **Switch accounts without losing a key.** A key saved in a provider's field stays there when you switch accounts.
+- **More chat, less scrolling.** Approval requests and the model's thinking now take one line each. Click one to see all of it.
+- **Agents keep running.** A long shell loop or a very large message no longer ends an agent's session.
+- **Full auto never asks about the browser.** New in v2.8.5: agents in full auto run browser scripts and open websites without stopping for you, in the main chat and in Fleet.
 
 ## Why leadership says yes
 
@@ -310,7 +310,7 @@ Also in 2.6: a Windows sandbox that names exactly what it needs, a Fleet button 
 | :-- | :-- | :-- |
 | **Windows** | [Installer](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-Setup.exe) · [Portable](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-portable.exe) | Built in. Installers are signed by TECHLEAD 187 LLC. |
 | **macOS** | [Apple Silicon](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-arm64.pkg) · [Intel](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-mac-x64.pkg) | Homebrew, below |
-| **Linux** | [AppImage](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-x86_64.AppImage) · [arm64](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-arm64.AppImage) · [.deb](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.5/lucidagentide-desktop_2.8.5_amd64.deb) · [.rpm](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.5/lucidagentide-desktop-2.8.5.x86_64.rpm) | Install the new file over the old one |
+| **Linux** | [AppImage](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-x86_64.AppImage) · [arm64](https://github.com/mlcyclops/lucidagentide/releases/latest/download/LucidAgent-arm64.AppImage) · [.deb](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.6/lucidagentide-desktop_2.8.6_amd64.deb) · [.rpm](https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.6/lucidagentide-desktop-2.8.6.x86_64.rpm) | Install the new file over the old one |
 
 Nothing else to install: every build bundles what it needs and works offline. On macOS, Homebrew installs and updates LUCID with no security prompt:
 
