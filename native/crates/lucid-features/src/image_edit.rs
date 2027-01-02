@@ -1259,6 +1259,10 @@ pub fn save_as_source(
     if !image_name(raw) {
         return Err(KIND);
     }
+    // No file opens by a name that ends like a folder's. macOS alone would resolve it.
+    if raw.ends_with(is_separator) {
+        return Err(GONE);
+    }
     let real = fs::canonicalize(named).map_err(|_| GONE)?;
     let real_root = fs::canonicalize(images_dir).map_err(|_| GONE)?;
     let data = images_dir.ancestors().nth(2).ok_or(OUTSIDE)?;
