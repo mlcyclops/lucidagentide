@@ -780,7 +780,11 @@ impl PluginRuntime {
             if state.generation(id) != generation {
                 return Err(CANCELLED.to_owned());
             }
-            let server = TcpListener::bind(("127.0.0.1", port))
+            let listener = {
+                let _one = super::sockets_and_programs();
+                TcpListener::bind(("127.0.0.1", port))
+            };
+            let server = listener
                 .and_then(|listener| WebServer::serve(listener, site))
                 .map_err(|e| format!("could not serve the plugin: {e}"))?;
             let serial = state.next();

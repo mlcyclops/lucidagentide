@@ -74,12 +74,14 @@ async function run(by: Owner): Promise<Seen[]> {
     const door = await L.start({ fleet: by });
     /** An answer as the window reads it: JSON, or the lines of a stream without those that depend on the moment. */
     const read = async (what: string, response: Promise<Response>): Promise<unknown> => {
+      // Its place is that of the request, not of the answer: "a turn that asks" and "allowed" end in either order.
+      const at = out.push({ what, status: 0, body: null }) - 1;
       const r = await response;
       const kind = r.headers.get("content-type") ?? "";
       const body: unknown = kind.includes("ndjson") ? await lines(r, what.startsWith("watch") || what.startsWith("a watch"))
         : kind.includes("json") ? await r.json() : await r.text();
       check(`${what}: answered by ${by}`, r.headers.has("date") === (by === "typescript"), { status: r.status, body });
-      out.push({ what, status: r.status, body });
+      out[at] = { what, status: r.status, body };
       return body;
     };
     const post = (what: string, route: string, body: unknown): Promise<unknown> => read(what, L.ask("POST", `/api/fleet/${route}`, body));
