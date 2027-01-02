@@ -11,22 +11,25 @@ use interprocess::local_socket::{prelude::*, GenericFilePath, ListenerOptions, S
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 /// Recent stderr kept for a client that attaches later (the engine quotes the last line of a failure).
 const ERR_TAIL: usize = 64 * 1024;
-/// The most bytes queued for a client before it counts as gone. It is then cut off (both halves of its connection,
-/// so it sees the close) and comes back from the offset it last handled; the spool has every byte. This bounds what
-/// one slow client costs the holder in memory.
+/// The most bytes queued for a client. What comes after them is not queued: its writer reads on from the spool, which
+/// has every byte. This bounds what one slow client costs the holder in memory.
 const CLIENT_QUEUE_BYTES: usize = 8 * 1024 * 1024;
+/// How much of the spool a writer that catches up takes at once.
+const CATCH_UP_BYTES: usize = 1024 * 1024;
+/// The most agent output in one frame.
+const OUT_CHUNK: usize = 64 * 1024;
 const HANDSHAKE_MAX: usize = 4096;
 /// How long a connection may take to finish the handshake; one that stalls is closed (LH-04).
 const HANDSHAKE_TIME: Duration = Duration::from_secs(5);
@@ -50,12 +53,23 @@ struct Conn {
     stream: Stream,
 }
 
-/// The attached client: its generation, the queue its writer thread drains, the bytes in that queue, its connection.
+/// The attached client: its generation, the queue its writer thread drains, the bytes in that queue, what it still
+/// needs that is not in the queue, its connection.
 struct Client {
     gen: u64,
     tx: Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
+    /// While this is set nothing is queued: the writer empties the queue, then sends from here.
+    behind: Option<Behind>,
     conn: Arc<Conn>,
+}
+
+/// What a client gets once its queue is empty: the spool from `from`, the last `err` bytes of the stderr tail (as
+/// many as are kept), then the exit.
+struct Behind {
+    from: u64,
+    err: usize,
+    exit: bool,
 }
 
 struct Shared {
@@ -84,17 +98,74 @@ pub fn error_path(dir: &Path, id: &str) -> PathBuf { dir.join(format!("{id}.err"
 fn spool_path(dir: &Path, id: &str) -> PathBuf { dir.join(format!("{id}.spool")) }
 
 /// Queue a frame for the attached client. Never waits while the lock is held: a client whose queue would pass
-/// CLIENT_QUEUE_BYTES, or whose writer has gone, is cut off at once (both halves of its connection, so its reader
-/// here lets go and the client sees the close); it comes back from the offset it last handled.
-fn push(sh: &mut Shared, frame: Vec<u8>) {
-    let Some(c) = sh.client.as_ref() else { return };
-    let len = frame.len();
-    let over = c.queued.fetch_add(len, Ordering::AcqRel) + len > CLIENT_QUEUE_BYTES;
-    if over || c.tx.send(frame).is_err() {
+/// CLIENT_QUEUE_BYTES gets the rest from the spool (`catch_up`). It is cut off (both halves of its connection, so its
+/// reader here lets go and the client sees the close) only when its writer has gone, or when the spool no longer has
+/// what it needs next; it then comes back from the offset it last handled. The spool holds an OUT payload already.
+fn push(sh: &mut Shared, kind: u8, payload: &[u8]) {
+    let Some(c) = sh.client.as_mut() else { return };
+    let mut gone = false;
+    if c.behind.is_none() {
+        let frame = proto::encode(kind, payload);
+        let len = frame.len();
+        if c.queued.load(Ordering::Acquire) + len <= CLIENT_QUEUE_BYTES {
+            c.queued.fetch_add(len, Ordering::AcqRel);
+            if c.tx.send(frame).is_ok() {
+                return;
+            }
+            gone = true;
+        }
+        let new = if kind == OUT { payload.len() as u64 } else { 0 };
+        c.behind = Some(Behind { from: sh.spool.end() - new, err: 0, exit: false });
+    }
+    if let Some(b) = c.behind.as_mut() {
+        match kind {
+            ERR => b.err += payload.len(),
+            EXIT => b.exit = true,
+            _ => {}
+        }
+        gone |= b.from < sh.spool.base();
+    }
+    if gone {
         c.conn.cut.cut();
         sh.client = None;
         sh.detached_since = Some(Instant::now());
     }
+}
+
+/// Stderr for the attached client, and for one that attaches later.
+fn push_err(sh: &mut Shared, bytes: &[u8]) {
+    sh.err_tail.extend_from_slice(bytes);
+    if sh.err_tail.len() > ERR_TAIL {
+        let cut = sh.err_tail.len() - ERR_TAIL;
+        sh.err_tail.drain(..cut);
+    }
+    push(sh, ERR, bytes);
+}
+
+/// The next frames for a client that is behind, read under the lock: a spool file someone holds open cannot be
+/// replaced on Windows, so the spool could neither be trimmed nor cut at its cap. `Ok(None)`: it is not behind, and
+/// what comes next is in its queue. An error: this connection is over.
+fn catch_up(sh: &mut Shared, gen: u64) -> io::Result<Option<Vec<u8>>> {
+    let c = sh.client.as_mut().filter(|c| c.gen == gen).ok_or(io::ErrorKind::NotConnected)?;
+    let Some(b) = c.behind.as_mut() else { return Ok(None) };
+    let bytes = sh.spool.read_some(b.from, CATCH_UP_BYTES)?;
+    b.from += bytes.len() as u64;
+    let mut frames = Vec::with_capacity(bytes.len() + 5 * (bytes.len() / OUT_CHUNK + 1));
+    for chunk in bytes.chunks(OUT_CHUNK) {
+        proto::write_frame(&mut frames, OUT, chunk)?;
+    }
+    if b.from == sh.spool.end() {
+        let tail = &sh.err_tail[sh.err_tail.len().saturating_sub(b.err)..];
+        if !tail.is_empty() {
+            proto::write_frame(&mut frames, ERR, tail)?;
+        }
+        if let (true, Some(code)) = (b.exit, sh.exited) {
+            proto::write_frame(&mut frames, EXIT, &code.to_le_bytes())?;
+            sh.exit_seen_by = Some(gen);
+        }
+        c.behind = None;
+    }
+    Ok(Some(frames))
 }
 
 /// End the agent's tree, remove every file this holder made, and exit.
@@ -173,11 +244,12 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             let _ = out_thread.join(); // every stdout byte reaches the spool before the exit is told
             let mut sh = h.shared.lock();
             sh.exited = Some(code);
-            let gen = sh.client.as_ref().map(|c| c.gen);
+            push(&mut sh, EXIT, &code.to_le_bytes());
+            // A client that is behind has seen it once `catch_up` got there.
+            let gen = sh.client.as_ref().filter(|c| c.behind.is_none()).map(|c| c.gen);
             if gen.is_some() {
                 sh.exit_seen_by = gen;
             }
-            push(&mut sh, proto::encode(EXIT, &code.to_le_bytes()));
         });
     }
     {
@@ -211,7 +283,7 @@ pub fn serve(cfg: Config) -> Result<(), String> {
 }
 
 fn pump_stdout(h: &Holder, mut out: impl Read) {
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; OUT_CHUNK];
     loop {
         let n = match out.read(&mut buf) {
             Ok(0) | Err(_) => return,
@@ -222,12 +294,12 @@ fn pump_stdout(h: &Holder, mut out: impl Read) {
         // skipped: a gap would hand the client a broken JSON-RPC stream. The agent ends instead, visibly.
         if let Err(e) = sh.spool.append(&buf[..n]) {
             let why = format!("\nlucid-holder: the spool refused a write ({e}); the agent was ended\n");
-            push(&mut sh, proto::encode(ERR, why.as_bytes()));
+            push_err(&mut sh, why.as_bytes());
             drop(sh);
             thread::sleep(Duration::from_millis(200)); // let the writer deliver the reason
             shutdown(h);
         }
-        push(&mut sh, proto::encode(OUT, &buf[..n]));
+        push(&mut sh, OUT, &buf[..n]);
     }
 }
 
@@ -238,13 +310,7 @@ fn pump_stderr(h: &Holder, mut err: impl Read) {
             Ok(0) | Err(_) => return,
             Ok(n) => n,
         };
-        let mut sh = h.shared.lock();
-        sh.err_tail.extend_from_slice(&buf[..n]);
-        if sh.err_tail.len() > ERR_TAIL {
-            let cut = sh.err_tail.len() - ERR_TAIL;
-            sh.err_tail.drain(..cut);
-        }
-        push(&mut sh, proto::encode(ERR, &buf[..n]));
+        push_err(&mut h.shared.lock(), &buf[..n]);
     }
 }
 
@@ -303,39 +369,38 @@ fn handshake(token: &[u8], ours: &str, recv: &mut impl Read, send: &mut impl Wri
     Some(from)
 }
 
-/// What a new client gets before the live queue: its hello, the cap marker, the kept bytes from its offset, the
-/// stderr tail and the exit. The replay file is taken by value and closed before the live stream starts: a client
-/// that stays attached must not keep it open, or Windows refuses every later spool cut and trim (a file someone
-/// reads cannot be replaced).
-fn send_snapshot(send: &mut impl Write, replay: (File, u64), hello: Value, marker: Option<String>, err_tail: &[u8], exited: Option<i32>) -> io::Result<()> {
-    let (mut file, mut left) = replay;
-    reply(send, hello)?;
+/// A client's writer thread: its hello (and what the cap dropped), then the kept bytes from its offset, the stderr tail
+/// and the exit (it starts out behind), then its queue, and the spool again whenever it fell behind.
+fn write_client(h: &Holder, gen: u64, conn: &Conn, rx: &Receiver<Vec<u8>>, queued: &AtomicUsize, hello: Value, marker: Option<String>) -> io::Result<()> {
+    let mut send = &conn.stream;
+    reply(&mut send, hello)?;
     if let Some(marker) = marker {
-        proto::write_frame(send, ERR, marker.as_bytes())?;
+        proto::write_frame(&mut send, ERR, marker.as_bytes())?;
     }
-    let mut buf = vec![0u8; 64 * 1024];
-    while left > 0 {
-        let want = left.min(buf.len() as u64) as usize;
-        let n = file.read(&mut buf[..want])?;
-        if n == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        proto::write_frame(send, OUT, &buf[..n])?;
-        left -= n as u64;
+    loop {
+        // The queue holds what came before the bytes that are missing from it.
+        let frame = match rx.try_recv() {
+            Ok(frame) => frame,
+            Err(TryRecvError::Disconnected) => return Ok(()),
+            Err(TryRecvError::Empty) => {
+                let behind = catch_up(&mut h.shared.lock(), gen)?;
+                if let Some(frames) = behind {
+                    send.write_all(&frames).and_then(|()| send.flush())?;
+                    continue;
+                }
+                // It cannot fall behind while its queue is empty, so the next thing for it is a frame.
+                let Ok(frame) = rx.recv() else { return Ok(()) };
+                frame
+            }
+        };
+        send.write_all(&frame).and_then(|()| send.flush())?;
+        queued.fetch_sub(frame.len(), Ordering::AcqRel);
     }
-    drop(file);
-    if !err_tail.is_empty() {
-        proto::write_frame(send, ERR, err_tail)?;
-    }
-    if let Some(code) = exited {
-        proto::write_frame(send, EXIT, &code.to_le_bytes())?;
-    }
-    Ok(())
 }
 
 /// One connection: the handshake (proofs, offset), the replay from that offset, then this client is THE client
 /// (a newer attach replaces it) and its frames are read until it leaves.
-fn attach(h: &Holder, stream: Stream) {
+fn attach(h: &Arc<Holder>, stream: Stream) {
     // The handshake gets 5 seconds (a receive timeout on Unix, a watchdog on Windows, whose pipes ignore receive
     // timeouts); the session itself may sit idle for hours. `&Stream` reads and writes, so one Arc serves this
     // reader and the writer thread (dropping either does not shut the connection; a cut does).
@@ -378,38 +443,22 @@ fn attach(h: &Holder, stream: Stream) {
                 sh.spool.cap() / (1024 * 1024)
             )
         });
-        // LH-05: only a snapshot is taken under the lock (a reader over the kept bytes up to now, the stderr tail,
-        // the exit), and the client is registered in the same step, so every later byte lands in its queue. The
-        // writer thread streams the snapshot first, then the queue: nothing is lost or reordered, and a client that
-        // stops reading stalls only its own thread, never the agent's output, KILL or the orphan timer.
-        let Ok(replay) = sh.spool.reader(from) else {
-            let _ = reply(&mut send, json!({ "v": proto::HANDSHAKE, "ok": false, "error": "the spool cannot be read" }));
-            return;
-        };
-        let err_tail = sh.err_tail.clone();
-        let exited = sh.exited;
+        // LH-05: under the lock the client is only registered, as one that is behind from its offset. Its writer thread
+        // sends the kept bytes from there, the stderr tail and the exit, then the queue: nothing is lost or reordered,
+        // and a client that stops reading stalls only its own thread, never the agent's output, KILL or the orphan
+        // timer.
+        let behind = Some(Behind { from, err: sh.err_tail.len(), exit: sh.exited.is_some() });
         let gen = sh.next_gen;
         sh.next_gen += 1;
-        if exited.is_some() {
-            sh.exit_seen_by = Some(gen);
-        }
         let (tx, rx) = channel::<Vec<u8>>();
         let queued = Arc::new(AtomicUsize::new(0));
-        let drained = queued.clone();
-        let out = conn.clone();
+        let (writer, out, drained) = (h.clone(), conn.clone(), queued.clone());
         thread::spawn(move || {
-            let mut send = &out.stream;
-            if send_snapshot(&mut send, replay, hello_ok, marker, &err_tail, exited).is_err() {
-                return;
-            }
-            for frame in rx {
-                if send.write_all(&frame).and_then(|_| send.flush()).is_err() {
-                    return;
-                }
-                drained.fetch_sub(frame.len(), Ordering::AcqRel);
+            if write_client(&writer, gen, &out, &rx, &drained, hello_ok, marker).is_err() {
+                out.cut.cut(); // its reader here lets go, and the client comes back
             }
         });
-        sh.client = Some(Client { gen, tx, queued, conn: conn.clone() }); // a previous client's queue closes, and with it its writer
+        sh.client = Some(Client { gen, tx, queued, behind, conn: conn.clone() }); // a previous client's queue closes, and with it its writer
         sh.detached_since = None;
         gen
     };

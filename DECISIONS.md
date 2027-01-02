@@ -30539,6 +30539,21 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 
 omp asks about each browser operation, including listing tabs and taking a screenshot. Using the tool name as a destination gave users a website card for `browser browser`; a standing website choice cannot match it. Route structured opens and navigations through the existing site rules. In Agent mode, allow a narrow set of reads of an existing tab without pretending they visit a site. Unknown operations, scripts, explicit attachment of another tab and screenshots that name a file need their own confirmation. Keep CUI lockdown, managed egress, and remote Fleet approvals in force. Never answer omp with a session-wide grant.
 
+## ADR-0873: P-HOLDER.4, a client that falls behind its lane holder reads on from the spool (2026-12-30)
+
+**Status:** accepted. Replaces the first part of point 4 (LH-05) of ADR-0535: a full client queue no longer drops the client.
+
+**Context.** `lucid-holder` queued at most 8 MiB for a client and cut it off past that; the engine came back from the last line it had handled. When one message was larger than the queue, or the next ones arrived faster than they were read, the new connection was cut inside the same line. The engine then saw no progress and ended the lane with "acp: the lane holder closed the connection", although the agent was still running and the spool had every byte (issue #1424).
+
+**Decision.**
+1. Past 8 MiB nothing more is queued. The client's writer thread empties the queue, then reads the spool from there, 1 MiB at a time, and goes back to the queue once it has caught up. Stderr of that time and the agent's exit follow the last byte of output.
+2. A new client starts the same way, as one that is behind from its offset. There is one path instead of two.
+3. The spool file is open only while such a part is read, under the lock. On Windows nobody can replace a file that is open, so a slow replay used to keep the spool from being trimmed or cut at its cap.
+4. A client is cut off only when the spool no longer has what it needs next: the 128 MiB cap dropped it. It comes back as before and is told how many bytes are gone (LH-08).
+
+**Proof.** `desktop/lane_holder.test.ts` with the real holder: 48 MiB in messages of 12 MiB reach a client that did not read meanwhile, on one connection, with stderr and the exit after them (the old holder cuts it); a client that is behind by more than the cap is cut and told what is missing.
+
+**Consequences.** A stalled client costs the holder 8 MiB plus 1 MiB of memory and no more disk than the cap. The lock is held while 1 MiB is read.
 ## ADR-0872: P-AUTO.FULL3, full auto asks about no browser call either (2027-01-01)
 
 **Status:** accepted. Amends ADR-0871 and point 3 of ADR-0865.
