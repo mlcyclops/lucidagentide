@@ -54,6 +54,9 @@ fn answered(outcome: Outcome) -> Value {
     json!({ "status": status.as_u16(), "headers": headers, "body": STANDARD.encode(body) })
 }
 
+/// A name that HTML has to escape, as far as the system allows one.
+const CSV: &str = if cfg!(windows) { "a&b.csv" } else { "a<&>.csv" };
+
 const PAGE: &str = r#"<!doctype html><HTML><Head><meta charset="utf-8">
 <link rel="stylesheet" href="css/a.css?v=2"><LINK HREF='./css/a.css#x' REL=stylesheet><link rel="icon" href="p.png">
 <link rel="stylesheet" href="../outside.css"><link rel=stylesheet href="missing.css">
@@ -123,7 +126,7 @@ fn the_served_documents_match_typescript() {
     link.push_str(&"a".repeat(279));
     link.push('\u{1f600}');
     put("long.html", format!("<img src=\"{link}\">").as_bytes());
-    put("a<&>.csv", b"1,2");
+    put(CSV, b"1,2");
     put("huge.txt", &vec![b'x'; 5 * 1024 * 1024 + 1]);
     put("dir.html/in", b"x");
     put("x.bin", b"x");
@@ -143,7 +146,7 @@ fn the_served_documents_match_typescript() {
         "data.json",
         "long.log",
         "long.html",
-        "a<&>.csv",
+        CSV,
         "huge.txt",
         "dir.html",
         "x.bin",

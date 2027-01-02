@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use lucid_base::atomic_file::write_atomic;
 use lucid_base::node_path;
-use lucid_cli::start_folder::omp_folders;
+use lucid_cli::start_folder::{omp_folders, resolve};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -377,7 +377,7 @@ fn find(workspace: &str, agent_dir: &str, home: &str, limit: Duration) -> Vec<It
             }
             let path = match raw.strip_prefix('~') {
                 Some(rest) => join(&[home, rest]),
-                None => node_path::resolve(&[workspace, raw]),
+                None => resolve(workspace, &[raw]),
             };
             search.add("extension", &path);
         }
