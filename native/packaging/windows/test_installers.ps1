@@ -11,8 +11,8 @@
 # uninstaller; an update that would take an install for all users; folders the user picked; a full disk; back to the
 # released app; over the released MSI. MSI: a failed upgrade of the released one, the upgrade, removal.
 # -Only runs the named groups, each of which needs no other: update (from the released app to the uninstaller),
-# picked, disk, back, over-msi, msi. -Unsigned is for installers made without a certificate. Each case has 15 minutes;
-# one that takes longer is named and ends the test.
+# picked, disk, back, over-msi, msi. -Unsigned is for installers made without a certificate. Each case has 30 minutes
+# (the MSI case alone takes 14); one that takes longer is named and ends the test.
 param(
   [Parameter(Mandatory = $true)] [string] $Dir,
   [Parameter(Mandatory = $true)] [string] $Released,
@@ -29,7 +29,7 @@ $script:watch = $null
 function Case([string] $name) {
   if ($script:watch) { Stop-Process -Id $script:watch.Id -Force -ErrorAction SilentlyContinue }
   Write-Host "--- $(Get-Date -Format HH:mm:ss) $name"
-  $code = "if (-not (Get-Process -Id $PID).WaitForExit(900000)) { Write-Output '::error::the case `"$($name -replace "'", "''")`" did not end'; taskkill.exe /T /F /PID $PID }"
+  $code = "if (-not (Get-Process -Id $PID).WaitForExit(1800000)) { Write-Output '::error::the case `"$($name -replace "'", "''")`" did not end'; taskkill.exe /T /F /PID $PID }"
   $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
   $script:watch = Start-Process powershell.exe -NoNewWindow -PassThru -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
 }
@@ -38,7 +38,8 @@ function Check([bool] $ok, [string] $what) {
 }
 function Run([string] $file, [string[]] $arguments) {
   $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
-  if (-not $p.WaitForExit(600000)) {
+  # The released Setup takes four minutes on our runner, and two of these jobs run side by side.
+  if (-not $p.WaitForExit(1200000)) {
     # What hangs, and the window it may wait in.
     $hung = Get-CimInstance Win32_Process |
       Where-Object { $_.Name -match 'Lucid|Uninstall|Un_|msiexec|old-' } |
