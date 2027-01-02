@@ -8,8 +8,8 @@
 //! per-launch token lives inside the [`lucid_api::Client`] the app hands in and is never read
 //! here: areas see paths and bodies only.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_api::{ApiError, Chat, Client};
 use tokio::sync::watch;
@@ -17,6 +17,12 @@ use tokio::sync::watch;
 use crate::areas::{
     Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall, StreamSink,
 };
+
+/// How long [`ApiEngine::ask`] waits. The routes it is for answer at once.
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How often [`ApiEngine::ask_while`] looks up from its wait.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Wakes the UI thread (egui's `Context::request_repaint`).
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -30,6 +36,18 @@ pub struct ApiEngine {
     chat: Chat,
     running: watch::Sender<bool>,
     repaint: Repaint,
+    /// For [`Engine::take_notes`].
+    notes: Arc<Mutex<Vec<String>>>,
+}
+
+/// The note beside an answer that says yes.
+fn saved_note(body: &str) -> Option<String> {
+    if !body.contains("\"savedNote\"") {
+        return None;
+    }
+    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    let note = answer.get("savedNote")?.as_str()?;
+    (answer.get("ok") == Some(&true.into())).then(|| note.to_owned())
 }
 
 impl std::fmt::Debug for ApiEngine {
@@ -80,6 +98,7 @@ impl ApiEngine {
             client,
             running: watch::Sender::new(false),
             repaint,
+            notes: Arc::default(),
         })
     }
 
@@ -94,6 +113,46 @@ impl ApiEngine {
     pub fn mark_down(&self) {
         self.running.send_replace(false);
         (self.repaint)();
+    }
+
+    /// Calls the engine and waits for its answer, without asking for a frame: for a thread of the app's own, never the
+    /// window's.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::call`] replies.
+    pub fn ask(&self, call: EngineCall) -> Result<String, EngineError> {
+        self.ask_while(call, ASK_LIMIT, &mut || ())
+    }
+
+    /// As [`ApiEngine::ask`], for an answer that may take until `limit`. `meanwhile` runs on this thread ten times a
+    /// second until it is there; it must not call the engine.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::call`] replies.
+    pub fn ask_while(
+        &self,
+        call: EngineCall,
+        limit: std::time::Duration,
+        meanwhile: &mut dyn FnMut(),
+    ) -> Result<String, EngineError> {
+        if !self.is_running() {
+            return Err(down());
+        }
+        self.rt.block_on(async {
+            let sent = tokio::time::timeout(limit, Self::send(&self.client, call));
+            let mut sent = std::pin::pin!(sent);
+            loop {
+                match tokio::time::timeout(LOOK, &mut sent).await {
+                    Ok(Ok(answer)) => return answer,
+                    Ok(Err(_)) => {
+                        return Err(EngineError::Failed("the engine did not answer".into()));
+                    }
+                    Err(_) => meanwhile(),
+                }
+            }
+        })
     }
 
     /// Asks for a frame: something changed that the window reads itself.
@@ -170,18 +229,33 @@ impl Engine for ApiEngine {
         let client = self.client.clone();
         let repaint = Arc::clone(&self.repaint);
         let up = self.is_running();
+        let notes = matches!(call.method, Method::Post).then(|| Arc::clone(&self.notes));
         self.rt.spawn(async move {
-            reply(if up {
+            let answer = if up {
                 Self::send(&client, call).await
             } else {
                 Err(down())
-            });
+            };
+            if let (Some(notes), Ok(body)) = (notes, &answer) {
+                let mut notes = notes.lock().unwrap_or_else(PoisonError::into_inner);
+                notes.extend(saved_note(body));
+            }
+            reply(answer);
             repaint();
         });
     }
 
     fn is_running(&self) -> bool {
         *self.running.borrow()
+    }
+
+    fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn src_url(&self, path_and_query: &str) -> Option<String> {
+        self.is_running()
+            .then(|| self.client.src_url(path_and_query))
     }
 
     fn stream(&self, call: StreamCall) -> EngineStream {
@@ -353,6 +427,24 @@ mod tests {
     }
 
     #[test]
+    fn a_note_beside_a_saved_change_is_given_once() {
+        let answer = r#"{"ok":true,"data":1,"savedNote":"Not yet."}"#;
+        let (port, _req) = serve_once("200 OK", "application/json", answer);
+        let (e, _) = engine(port);
+        let (tx, rx) = mpsc::channel();
+        e.call(
+            EngineCall::post("/api/x", "{}"),
+            Box::new(move |r| tx.send(r).expect("send")),
+        );
+        let got = rx.recv_timeout(Duration::from_secs(10)).expect("reply");
+        assert_eq!(got, Ok(answer.to_owned()));
+        assert_eq!(e.take_notes(), ["Not yet."]);
+        assert_eq!(e.take_notes(), Vec::<String>::new());
+        assert_eq!(saved_note(r#"{"ok":false,"savedNote":"no"}"#), None);
+        assert_eq!(saved_note(r#"{"ok":true,"data":{"savedNote":"no"}}"#), None);
+    }
+
+    #[test]
     fn call_sends_the_token_and_replies_with_the_body_then_repaints() {
         let (port, req) = serve_once("200 OK", "application/json", r#"{"ok":true}"#);
         let (e, wakes) = engine(port);
@@ -376,6 +468,40 @@ mod tests {
         }
         assert!(wakes.load(Ordering::SeqCst) > 0);
         assert!(!format!("{e:?}").contains("TOKEN-MARKER-7"));
+    }
+
+    #[test]
+    fn a_long_wait_keeps_looking_up_and_ends_with_the_answer_or_the_limit() {
+        // It takes the connection, and answers nothing before it is told to.
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (go, told) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let _ = told.recv();
+            // The first call was given up; the second is the one that is answered.
+            for s in l.incoming().take(2) {
+                let mut s = s.expect("accept");
+                let _ = s.read(&mut [0_u8; 8192]);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+                );
+            }
+        });
+        let (e, _) = engine(port);
+        let call = || EngineCall::get("/api/x");
+        let given_up = e.ask_while(call(), Duration::from_millis(250), &mut || ());
+        let why = EngineError::Failed("the engine did not answer".into());
+        assert_eq!(given_up, Err(why));
+
+        let mut looks = 0;
+        let answer = e.ask_while(call(), Duration::from_secs(20), &mut || {
+            looks += 1;
+            if looks == 3 {
+                go.send(()).expect("it waits");
+            }
+        });
+        assert_eq!((answer.as_deref(), looks >= 3), (Ok("ok"), true));
     }
 
     #[test]

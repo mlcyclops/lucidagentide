@@ -23,7 +23,7 @@ const ok = (cond: boolean, m: string) => { if (!cond) fail(m); console.log(`  ok
 console.log("== #ADR-0387 P-SANDBOX.10: the AppContainer pill needs the real runtime to boot ==\n");
 
 console.log("[1] the bundled bun is one that can run a script inside the AppContainer");
-const src = readFileSync("desktop/build/fetch-runtimes.ts", "utf8");
+const src = readFileSync("native/packaging/scripts/fetch-runtimes.ts", "utf8");
 const ver = /const BUN_VERSION = "(\d+)\.(\d+)\.(\d+)"/.exec(src);
 ok(!!ver, "BUN_VERSION is pinned in fetch-runtimes.ts");
 const [maj, min] = [Number(ver![1]), Number(ver![2])];

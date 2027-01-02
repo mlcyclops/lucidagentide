@@ -50,15 +50,25 @@ pub(crate) fn is_rust_package(repo: &str) -> bool {
     Path::new(&join_path(&[repo, "..", "parts.json"])).is_file()
 }
 
+/// Whether the package `repo` is in is a release, which takes the old app's place (`channel` in `parts.json`).
+fn is_release(repo: &str) -> bool {
+    std::fs::read(join_path(&[repo, "..", "parts.json"]))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .is_some_and(|list| list["channel"] == "release")
+}
+
 /// Why a package of the Rust app starts no omp and no engine now: the data folder it would use is the old app's,
 /// which the Rust app only ever reads. `None` in a checkout and in the old app's package.
 pub(crate) fn old_app_refusal() -> Option<&'static str> {
     let repo = repo_root().ok()?;
     let home = std::env::home_dir()?;
     let root = root_on_disk(&process_env(), &home.to_string_lossy())?;
-    (is_rust_package(repo) && is_old_app_folder(&root)).then_some(
-        "open the Lucid Agent (Rust) app once first. It copies your data from the installed Lucid Agent; until then this lucid would write into that app's folder",
-    )
+    (is_rust_package(repo) && is_old_app_folder(&root)).then_some(if is_release(repo) {
+        "open the Lucid Agent app once first. It copies your data from the version you had before; until then this lucid would write into that version's folder"
+    } else {
+        "open the Lucid Agent (Rust) app once first. It copies your data from the installed Lucid Agent; until then this lucid would write into that app's folder"
+    })
 }
 
 /// The programs of the package `repo` is in: the variable that names each, what it is, and where it lies.
@@ -112,7 +122,8 @@ pub(crate) fn damaged_package() -> Option<String> {
 /// - `LUCID_BUN_BIN`, `LUCID_OMP_BIN`, `LUCID_OMP_ONLY`, `SCANNER_PYTHON`: the package's own, whatever was set;
 /// - `PATH`: the package's `runtimes` first;
 /// - `LUCID_RESOURCES`: the engine and the gate then keep their database in a data folder, never in the package;
-/// - `LUCID_JOB_TASK_OWNER`: no system task and no browser relay host of an installed LUCID is changed;
+/// - `LUCID_JOB_TASK_OWNER`, unless the package is a release: no system task and no browser relay host of an installed
+///   LUCID is changed;
 /// - `LUCID_DATA_ROOT`, unless given: the data folder that database then lies in.
 fn package_env(env: &mut Env, repo: &str, home: &str) {
     if !is_rust_package(repo) {
@@ -129,7 +140,9 @@ fn package_env(env: &mut Env, repo: &str, home: &str) {
     };
     env.insert("PATH".to_owned(), path);
     env.insert("LUCID_RESOURCES".to_owned(), join_path(&[repo, ".."]));
-    env.insert("LUCID_JOB_TASK_OWNER".to_owned(), format!("rust:{repo}"));
+    if !is_release(repo) {
+        env.insert("LUCID_JOB_TASK_OWNER".to_owned(), format!("rust:{repo}"));
+    }
     if env.get("LUCID_DATA_ROOT").is_none_or(String::is_empty)
         && let Some(root) = engine_root_on_disk(env, home)
     {
@@ -414,6 +427,11 @@ mod tests {
         assert_eq!(packaged["LUCID_DATA_ROOT"], "/d", "a given root stays");
         assert_eq!(packaged["LUCID_RESOURCES"], dir.path("resources"));
         assert_eq!(packaged["LUCID_JOB_TASK_OWNER"], format!("rust:{repo}"));
+        std::fs::write(dir.path("resources/parts.json"), r#"{"channel":"release"}"#).expect("list");
+        let mut released = env(&[]);
+        package_env(&mut released, &repo, &home);
+        assert_eq!(released.get("LUCID_JOB_TASK_OWNER"), None);
+        assert_eq!(released["LUCID_RESOURCES"], dir.path("resources"));
         let mut other = env(&[("LUCID_OMP_BIN", "/other/omp"), ("PATH", "/usr/bin")]);
         package_env(&mut other, &repo, &home);
         assert_eq!(

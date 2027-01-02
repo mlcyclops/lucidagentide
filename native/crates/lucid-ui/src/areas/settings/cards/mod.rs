@@ -8,10 +8,13 @@
 use std::borrow::Cow;
 
 use egui::{RichText, Ui};
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_rich};
 use lucid_ui_kit::theme::THEMES;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, one_line_label};
 
 use crate::areas::AreaCtx;
+use crate::areas::settings::fetch::{Load, s};
 use crate::old_window::{Place, button_to};
 
 mod agents;
@@ -143,6 +146,72 @@ pub(super) fn create(sec: &str) -> Option<Box<dyn Card>> {
         // settingsLayout is drawn from the area's own state.
         _ => return None,
     })
+}
+
+/// Said of a policy that cannot be read (`app.ts` `POLICY_DAMAGED`).
+pub(crate) const POLICY_DAMAGED: &str = "Until it is repaired, the strictest settings apply: commands and websites ask or are refused, and most models, agent lanes, scheduled jobs, file attachments and sharing are off. Ask your administrator to repair the policy, then restart LUCID.";
+/// Said of the variable's policy file that is not used (`app.ts` `POLICY_IGNORED`).
+pub(crate) const POLICY_IGNORED: &str = "is not used, because this computer has an administrator's policy. Ask your administrator if this is not expected.";
+
+/// What [`policy_notes`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Policy {
+    NotKnown,
+    Read,
+    Damaged,
+}
+
+/// `policyNotes` over the `/api/managed` reply. An answer that did not come or cannot be read is
+/// said, never taken as "no policy".
+pub(super) fn policy_notes(ui: &mut Ui, ctx: &AreaCtx<'_>, managed: &Load) -> Policy {
+    let unread = |ui: &mut Ui, why: &str| {
+        let spans = [
+            Span::B("Whether a company policy applies could not be read."),
+            Span::T(" "),
+            Span::T(why),
+        ];
+        note_rich(ui, NoteTone::Warn, "shield", &spans);
+    };
+    let data = match managed {
+        Load::Idle | Load::Loading => return Policy::NotKnown,
+        // No engine, nothing to say about it: the whole window already says so.
+        Load::Failed(_) if !ctx.engine().is_running() => return Policy::NotKnown,
+        Load::Failed(why) => {
+            unread(ui, why);
+            return Policy::NotKnown;
+        }
+        Load::Ready(v) => v.get("data").filter(|d| d.is_object()),
+    };
+    let Some(data) = data else {
+        unread(ui, "The engine's answer was not readable.");
+        return Policy::NotKnown;
+    };
+    let damaged = s(data, "damaged");
+    if !damaged.is_empty() {
+        let why = format!(" ({}). {POLICY_DAMAGED}", s(data, "reason"));
+        let spans = [
+            Span::B("The company policy cannot be read:"),
+            Span::T(" "),
+            Span::C(damaged),
+            Span::T(&why),
+        ];
+        note_rich(ui, NoteTone::Warn, "shield", &spans);
+    }
+    let ignored = s(data, "ignoredVariablePath");
+    if !ignored.is_empty() {
+        let rest = format!(" (LUCID_MANAGED_CONFIG) {POLICY_IGNORED}");
+        let spans = [
+            Span::T("The policy file "),
+            Span::C(ignored),
+            Span::T(&rest),
+        ];
+        note_rich(ui, NoteTone::Plain, "info", &spans);
+    }
+    if damaged.is_empty() {
+        Policy::Read
+    } else {
+        Policy::Damaged
+    }
 }
 
 /// The body of a card that is not ported yet.

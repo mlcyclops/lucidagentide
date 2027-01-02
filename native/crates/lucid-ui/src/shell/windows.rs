@@ -10,6 +10,7 @@ use egui::{
     UiKind, ViewportCommand, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::keep_clear;
 use lucid_ui_kit::widgets::{button, tooltip};
 
 use super::paint::{self, color};
@@ -57,6 +58,7 @@ fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> (bool, Rect) {
         _ => (HEAD_H, 16.0, 14.0),
     };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
+    keep_clear(ui.ctx(), rect);
     let y = rect.center().y;
     let painter = ui.painter();
     painter.hline(
@@ -64,19 +66,27 @@ fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> (bool, Rect) {
         rect.bottom() - 0.5,
         Stroke::new(1.0, color(p, "line-soft")),
     );
-    paint::icon(
-        painter,
-        pos2(rect.left() + pad + 8.5, y),
-        17.0,
-        id.icon(),
-        color(p, "accent-2"),
-    );
     let font = FontId::proportional(size);
     let left = pad + 26.0;
     let room = rect.width() - left - pad - 44.0;
     let title = paint::line(ui, id.title(), font, color(p, "txt"), 0.0, room);
-    let end = rect.left() + left + title.size().x + 9.0;
-    paint::put(painter, rect.left() + left, y, title);
+    // A narrow Preview needs the whole head for its buttons.
+    let bare = id == AreaId::Preview && rect.width() < PREVIEW_TITLE_W;
+    let end = if bare {
+        rect.left() + pad
+    } else {
+        rect.left() + left + title.size().x + 9.0
+    };
+    if !bare {
+        paint::icon(
+            painter,
+            pos2(rect.left() + pad + 8.5, y),
+            17.0,
+            id.icon(),
+            color(p, "accent-2"),
+        );
+        paint::put(painter, rect.left() + left, y, title);
+    }
     let closed = close(ui, p, pos2(rect.right() - pad - 15.0, y), id);
     let free = rect.with_min_x(end).with_max_x(rect.right() - pad - 36.0);
     (closed, free)
@@ -93,6 +103,10 @@ fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
 const PREVIEW_W: &str = "lucid.preview-w";
 /// The least and, as a share of the window, the most it can be dragged to.
 const PREVIEW_MIN: f32 = 360.0;
+/// Under this width the Preview's head has no title.
+const PREVIEW_TITLE_W: f32 = 460.0;
+/// Beside Ask Lucid at the right the chat keeps this much of the room, down to [`PREVIEW_MIN`].
+const CHAT_BESIDE_ASK: f32 = 390.0;
 
 /// The layer of the open side panel. The docks share its order, so it can lie over them and still
 /// under every popover and dialog.
@@ -115,8 +129,11 @@ impl Shell {
         });
         let most = (window * 0.5).round();
         let fit = |w: f32| w.min(most).max(PREVIEW_MIN.min(most));
-        let width = kept.map_or(width, fit);
+        let mut width = kept.map_or(width, fit);
         let all = ui.available_rect_before_wrap();
+        if self.ask_right {
+            width = width.min((all.width() - CHAT_BESIDE_ASK).max(PREVIEW_MIN));
+        }
         let edge = Rect::from_x_y_ranges(
             all.right() - width - 3.0..=all.right() - width + 3.0,
             all.y_range(),
@@ -393,9 +410,14 @@ impl Shell {
                 })
                 .inner
             });
-        // Esc or a press outside belongs to a float or dialog drawn above the overlay.
-        let on_top =
-            self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
+        // Esc or a press outside belongs to a float or dialog drawn above the overlay. Ask Lucid
+        // only takes Esc while he has the keyboard: the dialog can be opened under him.
+        let his = self
+            .focus_layer
+            .is_some_and(|l| l.id == Id::unique("lucid-float"));
+        let on_top = self.floating.is_some_and(|f| f != AreaId::AskLucid || his)
+            || self.prompt.is_some()
+            || self.frame.search.is_open();
         if resp.inner || (!on_top && resp.should_close()) {
             self.nav = self.nav.back();
             ui.ctx().request_repaint();
@@ -434,6 +456,7 @@ impl Shell {
                 paint::border(painter, rect, 12, color(p, "line"));
                 // Before the content, so its controls win the press.
                 let grip = rect.with_max_y(rect.top() + DOCK_HEAD_H);
+                keep_clear(ui.ctx(), grip);
                 let r = ui
                     .interact(grip, layer.with("grip"), Sense::drag())
                     .on_hover_cursor(CursorIcon::Grab);

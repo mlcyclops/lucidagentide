@@ -83,19 +83,12 @@ describe("KbGraphStore", () => {
     expect(await store.getPage("missing-page")).toBeUndefined();
   });
 
-  // BUDGET, not a mask: this case performs ~419 REAL DuckDB round trips (105 pages + 104 star edges +
-  // 210 clique edges), each an autocommit INSERT prepared and executed through the node binding. That is
-  // about 5s of wall clock, so the default 5000ms budget is too tight and the case flaked at 5470ms in a
-  // full-suite run (391 files contending for disk) while passing in 7.3s for the whole file in isolation.
-  // A gate that is red half the time is the ADR-0351 disease, so the budget is stated explicitly here.
-  //
-  // The fixture sizes are LOAD-BEARING and must not be shrunk to buy speed: 105 pages is what exceeds the
-  // 100-page cap, and the 21-node clique's 210 edges are what exceed the 200-edge cap, so both dimensions
-  // are genuinely exercised. Shrinking either one deletes the coverage instead of the cost. The real cost
-  // fix would be a bulk-insert seam on KbGraphStore (its `db` is private by design), which is a production
-  // API change and does not belong in a test-hygiene fix.
+  // The fixture sizes are LOAD-BEARING: 105 pages is what exceeds the 100-page cap, and the 21-node clique's
+  // 210 edges are what exceed the 200-edge cap. Its 419 inserts go in one transaction: autocommit flushes the
+  // log to disk after each one, so on a disk that other runs are writing to, the setup alone passed the limit.
   test("dense snapshots cap both dimensions deterministically while retaining the complete queryable graph", async () => {
     const ids: string[] = [];
+    await store["db"].run("BEGIN");
     for (let i = 0; i < 105; i++) {
       ids.push(await store.addPage({ kind: "concept", slug: `page-${i}`, title: `Page ${i}`, bodyMd: `Full body ${i}`, trustLabel: "untrusted", classification: "U" }));
     }
@@ -108,6 +101,7 @@ describe("KbGraphStore", () => {
         await store.addLink({ fromPageId: ids[i]!, toPageId: ids[j]!, relation: "related" });
       }
     }
+    await store["db"].run("COMMIT");
 
     const snapshot = await store.graphSnapshot();
     expect(snapshot.pages).toHaveLength(100);

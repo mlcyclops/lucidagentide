@@ -12,7 +12,7 @@ use std::hash::BuildHasher;
 
 use serde_json::{Map, Value, json};
 
-use super::local_presets::{LOCAL_MODEL_PRESETS, LocalModelDef, enrich_model_from_catalog};
+use lucid_models::local_presets::{LOCAL_MODEL_PRESETS, LocalModelDef, enrich_model_from_catalog};
 
 /// How an endpoint authenticates (`LocalAuthKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,10 +545,9 @@ pub fn draft_from_form(inp: &LpForm, now: u64) -> Draft {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|id| {
-            enrich_model_from_catalog(&LocalModelDef {
-                context_window: typed,
-                ..LocalModelDef::new(id)
-            })
+            let mut def = LocalModelDef::new(id);
+            def.context_window = typed;
+            enrich_model_from_catalog(&def)
         })
         .collect();
     let def = LocalProviderDef {

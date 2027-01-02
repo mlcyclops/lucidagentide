@@ -109,7 +109,7 @@ impl PluginsDrawer {
         self.picking = None;
         match result {
             FileDialogResult::Picked(path) => self.inspect(ctx, &path),
-            FileDialogResult::Cancelled => {}
+            FileDialogResult::Cancelled | FileDialogResult::PickedMany(_) => {}
             FileDialogResult::Failed(why) => {
                 ctx.toast(danger("The plugin was not checked", why, 6000.0));
             }

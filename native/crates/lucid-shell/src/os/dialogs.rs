@@ -109,6 +109,8 @@ pub trait Dialogs {
     fn pick_folder(&self, opts: &FolderPick) -> Option<PathBuf>;
     /// Choose one existing file.
     fn pick_file(&self, opts: &FilePick) -> Option<PathBuf>;
+    /// Choose one or more existing files.
+    fn pick_files(&self, opts: &FilePick) -> Option<Vec<PathBuf>>;
     /// Choose where to save.
     fn save_file(&self, opts: &SavePick) -> Option<PathBuf>;
 }
@@ -141,6 +143,14 @@ impl Dialogs for RfdDialogs {
             opts.filters.as_deref(),
         )
         .pick_file()
+    }
+
+    fn pick_files(&self, opts: &FilePick) -> Option<Vec<PathBuf>> {
+        with_filters(
+            rfd::FileDialog::new().set_title(&opts.title),
+            opts.filters.as_deref(),
+        )
+        .pick_files()
     }
 
     fn save_file(&self, opts: &SavePick) -> Option<PathBuf> {
@@ -255,6 +265,9 @@ mod tests {
         }
         fn pick_file(&self, _: &FilePick) -> Option<PathBuf> {
             self.answer.clone()
+        }
+        fn pick_files(&self, _: &FilePick) -> Option<Vec<PathBuf>> {
+            self.answer.clone().map(|p| vec![p])
         }
         fn save_file(&self, o: &SavePick) -> Option<PathBuf> {
             self.asked.borrow_mut().push(o.clone());

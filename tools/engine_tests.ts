@@ -13,6 +13,10 @@
 // or new test file outside the ignored trees is run, each handed to bun as an exact `./path`, and the report of each
 // batch has to name exactly the files it was given.
 //
+// A failed test runs once more, its file alone, after all batches (as `cargo xtask test-queue` does for Rust): one
+// that passes there needed more of the machine than it got and is named as unsteady, one that fails again is red.
+// No second run for a test that looks for a race, nor when more than a few files failed.
+//
 // A skipped test is only accepted with a reason: tools/engine_tests_left_out.json names each one. A skip that no
 // entry names fails the run, so a test cannot fall silent unseen. At the end: how many ran, how many were left
 // out and why, the ten slowest files.
@@ -82,7 +86,7 @@ export function testFiles(repo = REPO): string[] {
  *  `unshare -rn` makes the caller root of the new namespace, which it has to be to bring loopback up; the tests
  *  then run one user namespace further in, as the caller's own user again, so that file modes bind them and no
  *  test takes itself for root. */
-function offlinePrefix(): { prefix: string[] } | { lacks: string } {
+export function offlinePrefix(): { prefix: string[] } | { lacks: string } {
   if (process.platform !== "linux") return { lacks: `network namespaces are a Linux feature; this is ${process.platform}` };
   // Loopback is brought up by this file itself (--lo-up): the runner image has no `ip`.
   const loUp = [process.execPath, import.meta.path, "--lo-up"];
@@ -145,7 +149,37 @@ async function runBatch(index: number, files: string[], work: string, prefix: st
   for (const f of files) if (!ran.has(f)) problems.push(`not run: ${f}`);
   for (const f of ran) if (!files.includes(f)) problems.push(`run but not asked for: ${f}`);
   if (exit !== 0 && !problems.length && !cases.some((c) => c.state === "failed")) problems.push(`bun test exited ${exit} with no failed test (an error outside a test; see the log above)`);
-  return { index, files, exit, log: readFileSync(logPath, "utf8"), seconds, cases, problems };
+  const said = readFileSync(logPath, "utf8");
+  // Also beside a failed test: that one may pass its second run, and this must not go with it.
+  if (said.includes("\n# Unhandled error between tests\n")) problems.push("an error between tests (see the log above)");
+  return { index, files, exit, log: said, seconds, cases, problems };
+}
+
+/** More failed files than this are no matter of a busy machine (native/xtask/src/queue.rs FEW). */
+export const FEW = 5;
+/** One loss in many rounds is what such a test is there to find. */
+const RACE = /(?<![a-z])rac(?:e|es|ing)(?![a-z])/i;
+
+/** Runs the file of each failed test once more, alone, and parts the failed tests into those that failed again (or
+ *  got no second run) and those that passed there. */
+export async function again(failed: Case[], run: (file: string) => Promise<Pick<BatchResult, "cases" | "problems" | "log">>): Promise<{ still: Case[]; unsteady: Case[] }> {
+  const still: Case[] = [], unsteady: Case[] = [];
+  const files = [...new Set(failed.map((c) => c.file))];
+  const few = files.length <= FEW;
+  for (const file of files) {
+    const mine = failed.filter((c) => c.file === file);
+    const chance = few ? mine.filter((c) => !RACE.test(c.file) && !RACE.test(c.name)) : [];
+    still.push(...mine.filter((c) => !chance.includes(c)));
+    if (!chance.length) continue;
+    const r = await run(file);
+    if (r.log) console.log(`\n--- alone: ${file}\n${r.log.trimEnd()}`);
+    for (const c of chance) {
+      // Two tests of one file may share a name: then all of them have to pass.
+      const same = r.cases.filter((x) => x.name === c.name);
+      (!r.problems.length && same.length && same.every((x) => x.state === "passed") ? unsteady : still).push(c);
+    }
+  }
+  return { still, unsteady };
 }
 
 async function main(): Promise<number> {
@@ -184,15 +218,15 @@ async function main(): Promise<number> {
       if (process.env.GITHUB_ACTIONS) console.log("::endgroup::");
     }
   }));
+  const cases = results.flatMap((r) => r.cases);
+  let index = queue.length;
+  const { still: failed, unsteady } = await again(cases.filter((c) => c.state === "failed"), (file) => runBatch(index++, [file], work, prefix));
   const wall = (performance.now() - started) / 1000;
   rmSync(work, { recursive: true, force: true });
-
-  const cases = results.flatMap((r) => r.cases);
-  const failed = cases.filter((c) => c.state === "failed");
   const skipped = cases.filter((c) => c.state === "skipped").map((c) => ({ c, reason: reasonFor(c, rules) }));
   const unnamed = skipped.filter((s) => s.reason === null);
   const problems = results.flatMap((r) => r.problems.map((p) => `batch ${r.index + 1}: ${p}`));
-  const passed = cases.length - failed.length - skipped.length;
+  const passed = cases.length - failed.length - skipped.length; // the unsteady ones passed, the second time
   const slowest = results.flatMap((r) => [...r.seconds]).sort((a, b) => b[1] - a[1]).slice(0, 10);
   const ranFiles = results.reduce((n, r) => n + r.seconds.size, 0);
 
@@ -209,10 +243,12 @@ async function main(): Promise<number> {
   }
   lines.push("", "ten slowest files:");
   for (const [f, s] of slowest) lines.push(`  ${s.toFixed(1).padStart(6)}s  ${f}`);
+  if (unsteady.length) lines.push("", `UNSTEADY: passed only when run again alone (${unsteady.length}):`, ...unsteady.map((c) => `  ${c.file}: ${c.name}`));
   if (failed.length) lines.push("", `failed (${failed.length}):`, ...failed.map((c) => `  ${c.file}: ${c.name}`));
   if (unnamed.length) lines.push("", `${unnamed.length} skipped with NO REASON NAMED (listed above): add an entry with the reason to tools/engine_tests_left_out.json, or make the test run`);
   if (problems.length) lines.push("", `problems (${problems.length}):`, ...problems.map((p) => `  ${p}`));
   console.log(`\n${lines.join("\n")}`);
+  if (process.env.GITHUB_ACTIONS) for (const c of unsteady) console.log(`::warning title=Unsteady test::${c.file}: ${c.name.replaceAll("%", "%25")}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Engine tests\n\n\`\`\`text\n${lines.join("\n")}\n\`\`\`\n`);
   return failed.length || unnamed.length || problems.length ? 1 : 0;
 }

@@ -11,7 +11,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use egui::accesskit::Role;
@@ -325,6 +325,8 @@ pub struct PickedFile {
     pub rel: Option<String>,
     /// Size.
     pub size: u64,
+    /// The bytes of a file that is nowhere on disk, and the label of its chip.
+    held: Option<(std::sync::Arc<[u8]>, Option<String>)>,
 }
 
 impl PickedFile {
@@ -339,7 +341,32 @@ impl PickedFile {
             path: Some(path.to_owned()),
             rel: None,
             size: meta.len(),
+            held: None,
         })
+    }
+
+    /// A file known by name and size; the caller sets where it lies.
+    #[must_use]
+    pub fn named(name: String, size: u64) -> Self {
+        Self {
+            name,
+            path: None,
+            rel: None,
+            size,
+            held: None,
+        }
+    }
+
+    /// A file the app made itself (a picked element), with `label` on its chip when given.
+    #[must_use]
+    pub(crate) fn held(name: String, bytes: std::sync::Arc<[u8]>, label: Option<String>) -> Self {
+        Self {
+            name,
+            path: None,
+            rel: None,
+            size: n64(bytes.len()),
+            held: Some((bytes, label)),
+        }
     }
 
     /// The bytes of the file.
@@ -347,6 +374,9 @@ impl PickedFile {
     /// # Errors
     /// The file could not be read.
     pub fn read(&self) -> std::io::Result<Vec<u8>> {
+        if let Some((bytes, _)) = &self.held {
+            return Ok(bytes.to_vec());
+        }
         match &self.path {
             Some(p) => std::fs::read(p),
             None => Err(std::io::ErrorKind::NotFound.into()),
@@ -354,8 +384,12 @@ impl PickedFile {
     }
 
     /// At most `max + 1` bytes of the file, so a caller can tell it is over `max`.
-    fn read_max(&self, max: u64) -> std::io::Result<Vec<u8>> {
+    pub(super) fn read_max(&self, max: u64) -> std::io::Result<Vec<u8>> {
         use std::io::Read as _;
+        if let Some((bytes, _)) = &self.held {
+            let take = usize::try_from(max.saturating_add(1)).unwrap_or(usize::MAX);
+            return Ok(bytes.iter().copied().take(take).collect());
+        }
         let p = self.path.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
         let mut out = Vec::new();
         std::fs::File::open(p)?
@@ -410,6 +444,30 @@ pub fn folder_files(dir: &Path, cap: usize) -> Vec<PickedFile> {
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
+}
+
+/// Runs `work` over `items`, one after another on a thread of their own, so that the UI thread does
+/// not wait for a disk. Each answer comes on its own channel, in the items' order.
+pub(crate) fn off_thread<T: Send + 'static, R: Send + 'static>(
+    items: Vec<T>,
+    work: fn(T) -> R,
+) -> Vec<mpsc::Receiver<R>> {
+    let (jobs, answers): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .map(|item| {
+            let (tx, rx) = mpsc::channel();
+            ((item, tx), rx)
+        })
+        .unzip();
+    if !jobs.is_empty() {
+        std::thread::spawn(move || {
+            for (item, tx) in jobs {
+                // Nobody waits any more when the bar or the file was taken away.
+                _ = tx.send(work(item));
+            }
+        });
+    }
+    answers
 }
 
 /// How files reach the tray.
@@ -468,7 +526,6 @@ enum Reply {
     Read(String, Result<String, String>),
     Policy(Option<Json>),
     Staged(String, Result<Json, EngineError>),
-    Settle(Vec<String>, bool),
     Described(Vec<String>, Option<Json>),
 }
 
@@ -482,20 +539,6 @@ fn push(inbox: &Inbox, r: Reply) {
 fn data_of(body: &str) -> Option<Json> {
     let v: Json = serde_json::from_str(body).ok()?;
     v.get("data").filter(|d| !d.is_null()).cloned()
-}
-
-/// Settles held files from an engine reply on another thread (see [`Tray::settler`]).
-#[derive(Debug, Clone)]
-pub struct Settler(Inbox);
-
-impl Settler {
-    /// Accepted: the held files leave the bar. Not accepted: they are ready again.
-    #[expect(clippy::fn_params_excessive_bools, reason = "the TS `accepted` flag")]
-    pub fn settle(&self, ids: Vec<String>, accepted: bool) {
-        if !ids.is_empty() {
-            push(&self.0, Reply::Settle(ids, accepted));
-        }
-    }
 }
 
 /// The tray of one prompt bar: what is on it, what the limits allow, what goes with a send.
@@ -667,7 +710,10 @@ impl Tray {
                 let key = self.next_key();
                 self.items.push(TrayItem {
                     key: key.clone(),
-                    view: view_of_name(&f.name, f.size, f.source().as_deref()),
+                    view: ChipView {
+                        display: f.held.as_ref().and_then(|(_, label)| label.clone()),
+                        ..view_of_name(&f.name, f.size, f.source().as_deref())
+                    },
                     staged: None,
                 });
                 self.queue.push_back((key, f));
@@ -780,7 +826,6 @@ impl Tray {
                     }
                     self.land(&key, r);
                 }
-                Reply::Settle(ids, accepted) => self.settle(&ids, accepted),
                 Reply::Described(ids, data) => self.adopt_described(&ids, data.as_ref()),
             }
         }
@@ -801,7 +846,9 @@ impl Tray {
             .flatten();
         if let Some(a) = staged {
             let src = item.view.source_path.take();
+            let display = item.view.display.take();
             item.view = view_of_staged(&a, ChipState::Ready);
+            item.view.display = display;
             if item.view.source_path.is_none() {
                 item.view.source_path = src;
             }
@@ -875,7 +922,7 @@ impl Tray {
             .count()
     }
 
-    /// Marks the ready files as sending and returns them; settle them with a [`Settler`].
+    /// Marks the ready files as sending and returns them; settle them with [`Tray::settle`].
     pub fn hold(&mut self) -> Vec<StagedAttachment> {
         let mut out = Vec::new();
         for i in &mut self.items {
@@ -885,12 +932,6 @@ impl Tray {
             }
         }
         out
-    }
-
-    /// A handle that settles held files from any thread.
-    #[must_use]
-    pub fn settler(&self) -> Settler {
-        Settler(Arc::clone(&self.inbox))
     }
 
     /// Accepted: the held files leave the bar. Not accepted: they are ready again.
@@ -920,6 +961,15 @@ impl Tray {
 
     /// Puts staged files back on the bar as ready.
     pub fn restore(&mut self, list: &[StagedAttachment]) {
+        self.put(list, ChipState::Ready);
+    }
+
+    /// Puts the files of a prompt that goes out now on the bar as sending; settle them as held ones.
+    pub fn restore_sending(&mut self, list: &[StagedAttachment]) {
+        self.put(list, ChipState::Sending);
+    }
+
+    fn put(&mut self, list: &[StagedAttachment], state: ChipState) {
         for a in list {
             if self
                 .items
@@ -931,7 +981,7 @@ impl Tray {
             let key = self.next_key();
             self.items.push(TrayItem {
                 key,
-                view: view_of_staged(a, ChipState::Ready),
+                view: view_of_staged(a, state),
                 staged: Some(a.clone()),
             });
         }

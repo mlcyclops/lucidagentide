@@ -93,8 +93,8 @@ export async function buildRecall(db: Db, opts: RecallOptions = {}): Promise<Rec
 
   const lines = rows.map((r) => {
     const trust = String(r.trust_label);
-    const entity = escapeMarkdown(String(r.entity));
-    const statement = escapeMarkdown(String(r.statement));
+    const entity = escapeMarkdown(String(r.entity)).replace(/\n/g, " ");
+    const statement = escapeMarkdown(String(r.statement)).replace(/\n/g, " ");
     return `- (${trust}) ${entity}: ${statement}`;
   });
   const block = [

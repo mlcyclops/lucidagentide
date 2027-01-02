@@ -560,6 +560,8 @@ impl Slash {
         if !self.open || n == 0 || !ui.memory(|m| m.has_focus(id)) {
             return None;
         }
+        // Esc closes a menu that lies over the list first.
+        let menu = egui::Popup::is_any_open(ui.ctx());
         let (down, up, pick, esc) = ui.input_mut(|i| {
             // Shift+Enter stays a new line.
             let enter = !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter);
@@ -567,7 +569,7 @@ impl Slash {
                 i.consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.consume_key(Modifiers::NONE, Key::ArrowUp),
                 i.consume_key(Modifiers::NONE, Key::Tab) || enter,
-                i.consume_key(Modifiers::NONE, Key::Escape),
+                !menu && i.consume_key(Modifiers::NONE, Key::Escape),
             )
         });
         if down {

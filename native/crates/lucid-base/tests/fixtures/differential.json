@@ -20631,13 +20631,6 @@
    "output": true
   }
  ],
- "version": [
-  {
-   "fn": "APP_VERSION",
-   "input": null,
-   "output": "2.8.2-beta.4"
-  }
- ],
  "addon_seam": [
   {
    "fn": "addonDir",

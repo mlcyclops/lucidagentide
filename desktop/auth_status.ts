@@ -8,10 +8,11 @@
 // the local key store + env for API keys. Returns masked status only.
 
 import { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { keyVaultStatus, load } from "./settings_store.ts";
+import { modelsYamlPath } from "./local_providers_runtime.ts";
 import type { VaultStatus } from "./engine_vault.ts";
 
 // P-PROV.1 (ADR-0210): extra per-provider config env beyond the single primary key. Azure OpenAI and
@@ -391,6 +392,21 @@ export function vaultRows(): VaultRow[] {
     try { return db.query("select provider, credential_type, identity_key, disabled_cause from auth_credentials").all() as VaultRow[]; }
     finally { db.close(); }
   } catch { return []; }
+}
+
+/** Whether omp has a credential for one of these provider ids that is in none of LUCID's slots: a row of its vault, an
+ *  entry in its models file (`models`; one that cannot be read may hold any), or a name in the environment only omp
+ *  knows. omp's own lookup decides about the names; its module takes a while to load, so only now. */
+export async function signedInToOmp(ids: readonly string[], rows = vaultRows(), models = modelsYamlPath()): Promise<boolean> {
+  if (rows.some((r) => !r.disabled_cause && ids.includes(r.provider))) return true;
+  if (existsSync(models)) {
+    try {
+      const file = Bun.YAML.parse(readFileSync(models, "utf8")) as { providers?: Record<string, unknown> } | null;
+      if (ids.some((id) => file?.providers?.[id])) return true;
+    } catch { return true; }
+  }
+  const { getEnvApiKey } = await import("@oh-my-pi/pi-ai/env-api-key");
+  return ids.some((id) => !!getEnvApiKey(id));
 }
 
 /** P-JEV.2 (ADR-0377): is a TypeSafe key saved, by the same rule the Judgment card's `keySet` pill uses

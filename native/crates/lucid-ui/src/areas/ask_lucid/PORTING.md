@@ -48,8 +48,8 @@ the engine's; the area is its client.
    of ASK-003 left for a shell seam (see "Dock window" below).
 3. **PR 3, suggestions** (`recs.rs`): ASK-020 to ASK-035 (rec chips, follow-up chips, learning, follow modes);
    ASK-019 is the engine's.
-4. **PR 4, attachments and dictation** (branch `port/ui-ask_lucid-attach`): ASK-039, ASK-041, ASK-045 to
-   ASK-053, ASK-062, ASK-071 to ASK-074 done; ASK-040, ASK-042 to ASK-044, ASK-069, ASK-070, ASK-075 left (see
+4. **PR 4, attachments and dictation** (branch `port/ui-ask_lucid-attach`): ASK-039 to ASK-042, ASK-045 to
+   ASK-053, ASK-062, ASK-071 to ASK-074 done; ASK-043, ASK-044, ASK-069, ASK-070, ASK-075 left (see
    "Attachments" below).
 5. **PR 5, action cards** (`cards.rs`): ASK-079 to ASK-091, ASK-094, ASK-095 done; ASK-092, ASK-093 left (see "Action cards").
 
@@ -219,9 +219,9 @@ Tests: `native/crates/lucid-ui/tests/ask_lucid_attach.rs`.
 | Row | State | Test or reason |
 | --- | --- | --- |
 | ASK-039 | done | `plus_shows_only_when_the_policy_allows_and_its_menu_opens_knowledge` (policy from `GET /api/attachments/policy`, an unanswered read is off and asked again on input focus) |
-| ASK-040 | left: needs a file dialog dependency (rfd) | the menu item stays and says to drop or paste instead |
+| ASK-040 | done | `add_files_takes_real_files_from_the_system_dialog`; the system dialog (`FileDialog::PickFiles`), or the composer's path field where none opens (`PlusMenu`) |
 | ASK-041 | done, differs | same test; opens the Knowledge area, as the Rust app has no knowledge menu to anchor at the "+" |
-| ASK-042 | left: needs the file picker (ASK-040) | |
+| ASK-042 | done | `ctrl_u_opens_add_files_and_a_path_can_be_typed_where_no_dialog_opens`, `add_files_and_ctrl_u_stay_off_when_the_policy_is_off` |
 | ASK-043, ASK-044 | left: `lucid-audio` has no capture yet (its lib.rs is empty until its port unit lands) | |
 | ASK-045 | done, images only | `a_pasted_image_into_the_input_is_a_chip`: egui's `Event::PasteImage` gives pixels; a pasted file (not an image) has no egui event |
 | ASK-046 | done | `a_dropped_folder_is_not_added_and_says_so`, evidence `ASK-046-*` (hint) |
@@ -241,6 +241,10 @@ Tests: `native/crates/lucid-ui/tests/ask_lucid_attach.rs`.
 
 `image_card.rs` ports the pure rules of `ask_image_card.ts` (`image_card_rules_match_the_ts`); the card itself
 is PR 5.
+
+Dropped and picked files are read on threads of their own, one upload at a time; a question waits for them
+with the "Ask again in a moment" note. Images land in the order added
+(`attach.rs::images_still_being_read_count_and_land_in_the_order_added`).
 
 Notes:
 

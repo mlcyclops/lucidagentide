@@ -14,7 +14,7 @@ use egui::{
     TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
-use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{button, clipboard_menu, icon_button, one_line_label, tooltip};
 
 use super::timeline_model::{
     self as model, Clock, Entry, FILTER_HINT, Kind, LOADING, PICK, Page, READING, SelfTest,
@@ -290,6 +290,10 @@ impl TimelineDock {
     /// nothing focused while the pointer is over the dock, closes the dock and hands focus back
     /// to the toggle. Otherwise the key is left for whoever else wants it (a shell overlay).
     fn escape(&mut self, ectx: &Context, filter_id: Id) {
+        // Esc closes the topmost: a menu over the dock (the filter's) before the filter or the dock.
+        if egui::Popup::is_any_open(ectx) {
+            return;
+        }
         let focus = self.last_focus;
         let ours = match focus {
             Some(f) => f == filter_id || self.focus_ids.contains(&f),
@@ -376,12 +380,13 @@ impl TimelineDock {
         let mut focus_ids = vec![filter_id];
         self.head(ui, ctx);
         ui.separator();
-        ui.add(
+        let mut filter = ui.add(
             TextEdit::singleline(&mut self.filter)
                 .id(filter_id)
                 .hint_text(FILTER_HINT)
                 .desired_width(f32::INFINITY),
         );
+        clipboard_menu(&mut filter, &mut self.filter);
         ui.add_space(4.0);
         let avail = ui.available_size();
         if avail.x >= TWO_PANE_MIN {

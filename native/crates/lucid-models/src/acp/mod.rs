@@ -473,8 +473,10 @@ struct Inner {
     /// Held from a start's check that the client lives until its child is stored, so a stop finds
     /// the child or prevents it. Taken before `state`.
     child: Mutex<Option<Child>>,
-    /// The child's tree was signaled and not seen to end, which cannot be asked again once the
-    /// child itself is gone.
+    /// What the system holds the child and all it started in.
+    #[cfg(windows)]
+    job: Mutex<Option<lucid_base::owned_child::Job>>,
+    /// The child's tree was signaled and not seen to end.
     #[cfg(windows)]
     tree_left: AtomicBool,
     /// Bytes queued for stdin and not yet written.
@@ -733,6 +735,8 @@ impl AcpClient {
                 send_order: Mutex::new(()),
                 child: Mutex::new(None),
                 #[cfg(windows)]
+                job: Mutex::new(None),
+                #[cfg(windows)]
                 tree_left: AtomicBool::new(false),
                 queued: AtomicUsize::new(0),
                 stopping: Mutex::new(Stop::Idle),
@@ -840,6 +844,11 @@ impl AcpClient {
     /// True once the agent has exited or failed to start: nothing will answer again.
     pub fn is_dead(&self) -> bool {
         self.inner.is_dead()
+    }
+
+    /// Whether a request waits for its answer.
+    pub fn is_waiting(&self) -> bool {
+        !self.inner.state().pending.is_empty()
     }
 
     /// The child's pid (the root of the agent's process tree) while it runs.

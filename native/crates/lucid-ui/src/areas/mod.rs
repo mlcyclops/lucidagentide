@@ -23,6 +23,7 @@ use lucid_ui_kit::widgets::ToastOpts;
 
 use self::jobs::recovery::machine::Trigger;
 use self::jobs::recovery::{Outcome, RunId, RunOpts};
+use self::settings::security::net_status::{NetView, Readiness};
 
 pub mod ask_lucid;
 pub mod chat;
@@ -241,10 +242,30 @@ impl AreaId {
     }
 }
 
+/// What the title bar's model badge says of full auto ([`Area::mode_mark`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ModeMark {
+    /// Nothing to say: the engine confirmed another mode, or there is none yet.
+    #[default]
+    Off,
+    /// The engine confirmed full auto.
+    Full,
+    /// The mode could not be read.
+    Unread,
+    /// Full auto was the last confirmed mode, and it could not be read since.
+    UnreadWasFull,
+}
+
 /// What a feature area draws. One instance per area lives for the life of the window.
 pub trait Area: fmt::Debug {
     /// Which area this is.
     fn id(&self) -> AreaId;
+
+    /// Work of this area that closing the window would lose. The default has none.
+    fn at_risk(&self) -> Vec<crate::shell::AtRisk> {
+        Vec::new()
+    }
 
     /// One-line title; defaults to [`AreaId::title`].
     fn title(&self) -> &str {
@@ -292,6 +313,11 @@ pub trait Area: fmt::Debug {
     /// float that is not a dialog.
     fn floating_dialog(&mut self) -> Option<FloatingDialog> {
         None
+    }
+
+    /// Asked every frame: what the model badge of the title bar says of full auto.
+    fn mode_mark(&self) -> ModeMark {
+        ModeMark::Off
     }
 
     /// Title bar chip slot: one compact chip right of the LUCID mark (`#tbAskLucid`). The shell
@@ -492,6 +518,13 @@ pub enum FileDialog {
         /// File type filters; none shows all files.
         filters: Vec<FileFilter>,
     },
+    /// Choose one or more existing files; answers [`FileDialogResult::PickedMany`].
+    PickFiles {
+        /// Dialog title; empty takes "Choose a file".
+        title: String,
+        /// File type filters; none shows all files.
+        filters: Vec<FileFilter>,
+    },
     /// Choose a path and write `text` there, owner-only (0600 where the OS honors it).
     SaveText {
         /// Dialog title; empty takes "Save file".
@@ -514,6 +547,10 @@ impl fmt::Debug for FileDialog {
                 .finish_non_exhaustive(),
             Self::PickFile { title, .. } => f
                 .debug_struct("PickFile")
+                .field("title", title)
+                .finish_non_exhaustive(),
+            Self::PickFiles { title, .. } => f
+                .debug_struct("PickFiles")
                 .field("title", title)
                 .finish_non_exhaustive(),
             Self::SaveText { title, text, .. } => f
@@ -554,6 +591,8 @@ impl FileFilter {
 pub enum FileDialogResult {
     /// The chosen path (for [`FileDialog::SaveText`], the path written).
     Picked(PathBuf),
+    /// The files chosen in [`FileDialog::PickFiles`].
+    PickedMany(Vec<PathBuf>),
     /// The user cancelled.
     Cancelled,
     /// No dialog could be shown, or the save failed; a short message for the user.
@@ -715,6 +754,11 @@ impl<'a> AreaCtx<'a> {
         self.requests.restoring.set(on);
     }
 
+    /// Whether the conversation said a turn runs now.
+    pub(crate) fn turn_running(&self) -> bool {
+        self.requests.turn() == Some(true)
+    }
+
     /// Tells the shell whether a turn runs in the conversation, drawn or not.
     #[expect(clippy::fn_params_excessive_bools, reason = "a flag being set")]
     pub(crate) fn turn_runs(&self, runs: bool) {
@@ -735,6 +779,24 @@ impl<'a> AreaCtx<'a> {
             .recovery
             .borrow_mut()
             .push(RecoveryMsg::Remedy(run, outcome));
+    }
+
+    /// The network as the shell's monitor last saw it.
+    pub fn net(&self) -> std::cell::Ref<'a, NetSnapshot> {
+        self.requests.net.borrow()
+    }
+
+    pub(crate) fn set_net(&self, view: Option<&NetView>, ready: Readiness) {
+        self.requests.set_net(view, ready);
+    }
+
+    /// The model chip's place on screen and its widget, once the title bar drew it.
+    pub(crate) fn model_chip(&self) -> Option<(Rect, egui::Id)> {
+        self.requests.model_chip.get()
+    }
+
+    pub(crate) fn set_login_dot(&self, dot: LoginDot) {
+        self.requests.login.set(dot);
     }
 
     /// The same context over `prefs` (a context from [`AreaCtx::new`] keeps none: reads find
@@ -1049,6 +1111,31 @@ pub struct Requests {
     /// What is not ported opens in the old window ([`crate::old_window`]).
     /// `Some`: with the areas this build does not have.
     old_window: Cell<Option<&'static [AreaId]>>,
+    /// What the shell's network monitor last saw.
+    net: RefCell<NetSnapshot>,
+    /// Where the title bar drew the model chip.
+    model_chip: Cell<Option<(Rect, egui::Id)>>,
+    /// A sign-in that used to work is gone: the chip's dot warns.
+    login: Cell<LoginDot>,
+}
+
+/// The network as the shell's monitor last saw it, for the chat's stand-by card.
+#[derive(Debug, Clone, Default)]
+pub struct NetSnapshot {
+    /// The engine's last view; `None` while the engine does not answer.
+    pub view: Option<NetView>,
+    /// The live model list landed.
+    pub models_ready: bool,
+}
+
+/// Whether the model chip's dot warns about a lost sign-in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LoginDot {
+    /// Nothing is lost.
+    #[default]
+    Fine,
+    /// A lost sign-in waits for a new one.
+    Lost,
 }
 
 impl Requests {
@@ -1080,6 +1167,24 @@ impl Requests {
     /// Whether a turn runs in the conversation, once it said ([`AreaCtx::turn_runs`]).
     pub(crate) fn turn(&self) -> Option<bool> {
         self.turn.get()
+    }
+
+    /// What the network monitor saw: the shell says so each frame, tests say their own.
+    pub fn set_net(&self, view: Option<&NetView>, ready: Readiness) {
+        let mut net = self.net.borrow_mut();
+        net.models_ready = ready.models;
+        // Called every frame: copy only a view that changed.
+        if net.view.as_ref() != view {
+            net.view = view.cloned();
+        }
+    }
+
+    pub(crate) fn set_model_chip(&self, at: Rect, id: egui::Id) {
+        self.model_chip.set(Some((at, id)));
+    }
+
+    pub(crate) fn login_dot(&self) -> LoginDot {
+        self.login.get()
     }
 
     /// Takes the toast keys to dismiss.
@@ -1236,6 +1341,17 @@ pub trait Engine: fmt::Debug {
 
     /// Whether an engine is running, for the status line.
     fn is_running(&self) -> bool;
+
+    /// What the engine said beside its answers to changes that it saved (`savedNote`), each once. The shell shows them.
+    fn take_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The address a web view's frame loads `path_and_query` from, token and all, since a `src` cannot set a
+    /// header. None when there is no engine to ask; only routes the engine opens to `?t=` answer it.
+    fn src_url(&self, _path_and_query: &str) -> Option<String> {
+        None
+    }
 
     /// Starts a turn stream and returns at once (`streamChat` / `attachChat` with `readChat`,
     /// `desktop/renderer/bridge.ts`). The area polls the handle each frame; an implementation that

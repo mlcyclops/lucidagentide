@@ -38,7 +38,14 @@ fn set(key: &'static str, value: &'static str) -> impl FnOnce(&mut Object) + Sen
 }
 
 /// `lucid-engine-rs` on a data folder of its own, in front of the stand-in engine, told `line`.
+/// It gives the settings to the engine.
 fn program(data: &Path, line: Option<Value>) -> (Child, SocketAddr) {
+    let owners = data.join("owners.json");
+    std::fs::write(&owners, r#"{ "settings": "typescript" }"#).expect("written");
+    program_with(data, line, &["--owners", owners.to_str().expect("UTF-8")])
+}
+
+fn program_with(data: &Path, line: Option<Value>, args: &[&str]) -> (Child, SocketAddr) {
     common::limit_run();
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
     let mut program = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"));
@@ -50,12 +57,14 @@ fn program(data: &Path, line: Option<Value>) -> (Child, SocketAddr) {
         "LUCID_SETTINGS_ROLE",
         "LUCID_WHISPER_PORT",
         "LUCID_LANE_HOLDERS",
+        "LUCID_ENGINE_VAULT_DIR",
     ] {
         program.env_remove(name);
     }
     program
         .args(["--port", &addr.port().to_string(), "--engine-folder"])
         .arg(data)
+        .args(args)
         .args(["--", "bun", "-e", ENGINE])
         .arg(repo().join("desktop"))
         .env("LUCID_DATA_ROOT", data)
@@ -78,6 +87,162 @@ fn program(data: &Path, line: Option<Value>) -> (Child, SocketAddr) {
         tokio::spawn(async move { input.write_all(line.as_bytes()).await });
     }
     (child, addr)
+}
+
+/// A program that owns the settings, told a line as the app tells it.
+fn door(data: &Path) -> (Child, SocketAddr) {
+    let line = json!({ "v": 1, "mainToken": "ui".repeat(32), "settingsToken": TOKEN });
+    program_with(data, Some(line), &[])
+}
+
+/// The answer of the program at `addr`, once it serves the route.
+async fn answer(addr: SocketAddr, method: &str, path: &str, body: &Value) -> Value {
+    let ui = "ui".repeat(32);
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nx-lucid-token: {ui}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    soon("an answer of the route", async {
+        loop {
+            let mut client = connect_when_up(addr).await;
+            let (status, _, answer) = client.ask(&request).await;
+            // 502 and 503: the program or its engine is not up yet.
+            if ![502, 503].contains(&status) {
+                return serde_json::from_slice(&answer).unwrap_or_else(|_| {
+                    panic!("{path}: {status} {}", String::from_utf8_lossy(&answer))
+                });
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await
+}
+
+/// Two LUCIDs on one data folder: each program adds entries of its own, and neither writes over what the other added.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_programs_on_one_folder_save_at_the_same_time() {
+    const EACH: usize = 25;
+    let data = Folder::new();
+    let (_one, one) = door(&data.0);
+    let (_two, two) = door(&data.0);
+    for addr in [one, two] {
+        answer(addr, "GET", "/api/mcp", &Value::Null).await;
+    }
+    let adds = |addr: SocketAddr, of: &'static str| async move {
+        for n in 0..EACH {
+            let body = json!({ "name": format!("{of} {n}"), "url": "https://mcp.example/" });
+            let said = answer(addr, "POST", "/api/mcp", &body).await;
+            assert_eq!(said["ok"], true, "{of} {n}: {said}");
+        }
+    };
+    tokio::join!(adds(one, "one"), adds(two, "two"));
+    for addr in [one, two] {
+        let list = answer(addr, "GET", "/api/mcp", &Value::Null).await;
+        let names = list["data"].as_array().expect("a list");
+        assert_eq!(names.len(), 2 * EACH, "{list}");
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_settings_file_another_program_holds_is_not_written_and_is_after() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let data = Folder::new();
+    let (_program, addr) = door(&data.0);
+    let ann = json!({ "username": "Ann" });
+    let bob = json!({ "username": "Bob" });
+    let said = answer(addr, "POST", "/api/settings", &ann).await;
+    assert_eq!(said["ok"], true, "{said}");
+    let file = data.0.join("lucid-gui.json");
+    let before = std::fs::read(&file).expect("there");
+
+    // Shared with nobody, as an editor or a scanner may hold it.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .expect("held");
+    let said = answer(addr, "POST", "/api/settings", &bob).await;
+    assert_eq!(said["ok"], false, "{said}");
+    let error = said["error"].as_str().expect("an error");
+    assert!(error.starts_with("Nothing was saved"), "{error}");
+    drop(held);
+    assert_eq!(std::fs::read(&file).expect("there"), before, "whole");
+
+    let said = answer(addr, "POST", "/api/settings", &bob).await;
+    assert_eq!(said["ok"], true, "{said}");
+    let after: Value = serde_json::from_slice(&std::fs::read(&file).expect("there")).expect("JSON");
+    assert_eq!(after["username"], "Bob");
+}
+
+/// Every file below `folder` that can be read, with its bytes.
+#[cfg(windows)]
+fn files_below(folder: &Path, into: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+    for entry in std::fs::read_dir(folder).expect("a folder").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files_below(&path, into);
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            into.push((path, bytes));
+        }
+    }
+}
+
+/// A master key that DPAPI cannot open: no secret is taken, other settings are saved, and no secret is in a file.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_damaged_master_key_refuses_a_secret_and_not_a_setting() {
+    const FIRST: &str = "sk-made-up-first-0123456789";
+    const SECOND: &str = "sk-made-up-second-0123456789";
+    let put =
+        |value: &str, name: &str| json!({ "value": value, "kind": "apikey", "envName": name });
+
+    let data = Folder::new();
+    let (mut program, addr) = door(&data.0);
+    let said = answer(addr, "POST", "/api/vault/put", &put(FIRST, "FIRST_KEY")).await;
+    assert_eq!(said["ok"], true, "{said}");
+    program.kill().await.expect("ends");
+    // The vault of an app that names no settings file is beside where that file always was.
+    let master = data.0.join("home/.omp/lucid-engine-vault/master.dpapi");
+    assert!(master.is_file(), "the key is kept by DPAPI");
+    std::fs::write(&master, b"not a DPAPI blob").expect("damaged");
+
+    let (mut program, addr) = door(&data.0);
+    let said = answer(addr, "POST", "/api/vault/put", &put(SECOND, "SECOND_KEY")).await;
+    assert_eq!(said["ok"], false, "{said}");
+    assert!(!said.to_string().contains(SECOND), "{said}");
+    let said = answer(addr, "POST", "/api/settings", &json!({ "username": "Bob" })).await;
+    assert_eq!(said["ok"], true, "{said}");
+    program.kill().await.expect("ends");
+
+    let mut files = Vec::new();
+    files_below(&data.0, &mut files);
+    let has = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(
+        files
+            .iter()
+            .any(|(path, bytes)| path.ends_with("lucid-gui.json") && has(bytes, "Bob")),
+        "the setting is stored"
+    );
+    for (path, bytes) in &files {
+        assert!(
+            !has(bytes, FIRST) && !has(bytes, SECOND),
+            "{}",
+            path.display()
+        );
+    }
+    assert_eq!(
+        std::fs::read(&master).expect("there"),
+        b"not a DPAPI blob",
+        "left for the user"
+    );
 }
 
 /// What the stand-in engine behind `addr` was given: its environment, its start line and its process.
@@ -147,6 +312,70 @@ async fn the_engine_gets_the_token_of_the_app_or_one_made_for_the_run() {
     let token = settings_token(&engine_behind(addr, 0).await);
     assert!(is_made(&token), "a random one");
     assert_ne!(token, ui);
+}
+
+/// With the table as it is this program owns the settings: it starts from the file of an older LUCID before its engine
+/// runs, and the engine, which has the token, sends it what it wants changed.
+#[tokio::test]
+async fn the_engine_sends_its_changes_to_this_program() {
+    let data = Folder::new();
+    let old = data.0.join("home").join(".omp").join("lucid-gui.json");
+    std::fs::create_dir_all(old.parent().expect("a folder")).expect("made");
+    std::fs::write(&old, r#"{ "theme": "old" }"#).expect("written");
+    let line = json!({ "v": 1, "mainToken": "ui".repeat(32), "settingsToken": TOKEN });
+    let (_program, addr) = program_with(&data.0, Some(line), &[]);
+    let engine = engine_behind(addr, 0).await;
+    let env = &engine["env"];
+    assert_eq!(env["LUCID_SETTINGS_ROLE"], "sender");
+    let at = format!("http://{addr}/internal/settings/change");
+    assert_eq!(env["LUCID_SETTINGS_OWNER_URL"], *at);
+    assert_eq!(env["LUCID_SETTINGS_TOKEN"], Value::Null, "on the line only");
+    assert_eq!(engine["line"]["settingsToken"], TOKEN);
+    let file = data.0.join("lucid-gui.json");
+    let read = || -> Value {
+        serde_json::from_slice(&std::fs::read(&file).expect("there")).expect("JSON")
+    };
+    assert_eq!(read()["theme"], "old");
+
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_millis()
+        + 20_000;
+    let change = |id: &str, old: &str, new: &str| {
+        json!({ "v": 1, "id": id, "expires": until, "changes": [{ "path": ["theme"], "from": old, "to": new }] })
+            .to_string()
+    };
+    let first = change("m-0123456789abcdef01", "old", "new");
+    for (method, path, token, body, code) in [
+        ("POST", "change", "wrong", &*first, 403),
+        ("GET", "change", TOKEN, "", 405),
+        ("POST", "other", TOKEN, &*first, 403),
+        ("POST", "change", TOKEN, "{", 400),
+        ("POST", "change", TOKEN, &*first, 200),
+        // The same message once more, and one that is built on an old value.
+        ("POST", "change", TOKEN, &*first, 200),
+        (
+            "POST",
+            "change",
+            TOKEN,
+            &*change("m-0123456789abcdef02", "old", "x"),
+            409,
+        ),
+    ] {
+        let mut client = connect_when_up(addr).await;
+        let length = body.len();
+        let request = format!(
+            "{method} /internal/settings/{path} HTTP/1.1\r\nHost: {addr}\r\nx-lucid-internal: {token}\r\n\
+             Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
+        );
+        let (status, _, answer) = client.ask(request).await;
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        assert_eq!(status, code, "{method} {path} {body}: {answer}");
+    }
+    assert_eq!(read()["theme"], "new");
+    let kept: Value = serde_json::from_slice(&std::fs::read(&old).expect("there")).expect("JSON");
+    assert_eq!(kept["theme"], "old", "the old file stays");
 }
 
 #[test]
@@ -499,9 +728,12 @@ mod real {
                     ..Told::default()
                 },
                 internal_token: None,
+                chat: std::sync::Arc::default(),
+                personal_key: None,
             };
             let sockets = SocketFolder::new(&data, port).expect("a folder for socket files");
-            let (wanted, owners) = watch::channel(OwnerTable::embedded());
+            let table = OwnerTable::embedded().with_owners(r#"{ "settings": "typescript" }"#);
+            let (wanted, owners) = watch::channel(table.expect("owners"));
             let (mut switch, _served) = OwnerSwitch::new(&data, owners);
             let (state, seen) = watch::channel(EngineState::Down("it is starting".to_owned()));
             let (stop, stopped) = oneshot::channel();
@@ -685,5 +917,128 @@ mod real {
             .expect("supervise runs"),
         );
         engine.stop().await;
+    }
+
+    /// Asks the program at `addr` until the engine behind it is up, and gives the `data` of the answer.
+    async fn told(addr: SocketAddr, method: &str, path: &str, body: &str) -> Value {
+        let ui = "ui".repeat(32);
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nx-lucid-token: {ui}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        tokio::time::timeout(START, async {
+            loop {
+                let mut client = connect_when_up(addr).await;
+                let (status, _, answer) = client.ask(&request).await;
+                if status == 200 {
+                    let answer: Value = serde_json::from_slice(&answer).expect("JSON");
+                    assert_eq!(answer["ok"], true, "{path}: {answer}");
+                    return answer["data"].clone();
+                }
+                let answer = String::from_utf8_lossy(&answer);
+                assert!([502, 503].contains(&status), "{path}: {status} {answer}");
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await
+        .expect("an answer in time")
+    }
+
+    /// The program with the real engine: each answers its routes on one settings file that this program writes, and
+    /// after a change of owners that the engine writes.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "starts desktop/dev.ts: needs bun install in the root and in desktop/"]
+    async fn this_program_and_the_real_engine_change_one_file() {
+        let folder = Folder::new();
+        let base = std::fs::canonicalize(&folder.0).expect("real");
+        let [data, one, two] = ["data", "one", "two"].map(|name| {
+            let path = base.join(name);
+            std::fs::create_dir(&path).expect("a folder");
+            path
+        });
+        let old = base.join("home/.omp/lucid-gui.json");
+        std::fs::create_dir_all(old.parent().expect("a folder")).expect("made");
+        let settings = json!({ "workspace": one, "theme": "start" });
+        std::fs::write(&old, settings.to_string()).expect("written");
+        let owners = base.join("owners.json");
+        std::fs::write(&owners, "{}").expect("written");
+        common::limit_run();
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
+        let mut program = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"));
+        for (name, _) in std::env::vars_os() {
+            let name = name.to_string_lossy().into_owned();
+            if ["LUCID_", "PI_", "OMP_"]
+                .iter()
+                .any(|p| name.starts_with(p))
+            {
+                program.env_remove(name);
+            }
+        }
+        let mut program = program
+            .args(["--port", &addr.port().to_string(), "--engine-folder"])
+            .arg(repo())
+            .arg("--owners")
+            .arg(&owners)
+            .args(["--", "bun", "--preload"])
+            .arg(repo().join("desktop/scripts/settings_no_key_store.ts"))
+            .arg(repo().join("desktop/dev.ts"))
+            .env("LUCID_DATA_ROOT", &data)
+            .env("LUCID_OMP_BIN", "/bin/false")
+            .env("LUCID_JOB_OS_TASKS", "0")
+            .env("LUCID_ENGINE_HANDOFF", "stdin")
+            .env("HOME", base.join("home"))
+            // No key store of this machine for this program either.
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("starts");
+        let line = json!({ "v": 1, "mainToken": "ui".repeat(32), "settingsToken": TOKEN });
+        let mut input = program.stdin.take().expect("piped");
+        let sent = input.write_all(format!("{line}\n").as_bytes()).await;
+        sent.expect("told");
+
+        let file = data.join("lucid-gui.json");
+        // The engine changes a setting, which this program writes.
+        let body = json!({ "path": two }).to_string();
+        let answer = told(addr, "POST", "/api/workspace", &body).await;
+        assert_eq!(answer["current"], json!(two), "{answer}");
+        let now = Real::read(&file);
+        assert_eq!(
+            (&now["workspace"], &now["theme"]),
+            (&json!(two), &json!("start"))
+        );
+        // This program changes one, and the engine, which answers the lent route, has it.
+        told(addr, "POST", "/api/ratelimits", r#"{ "enabled": true }"#).await;
+        assert_eq!(Real::read(&file)["rateLimitProbe"], true);
+        let seen = told(addr, "GET", "/api/ratelimits", "").await;
+        assert_eq!(seen["enabled"], true, "{seen}");
+        let first = told(addr, "GET", "/api/settings", "").await;
+
+        // The engine owns them again: the same file, and the same answer.
+        std::fs::write(&owners, r#"{ "settings": "typescript" }"#).expect("written");
+        input.write_all(b"owners\n").await.expect("told");
+        soon("the locks to be the engine's", async {
+            while !free_lock(&data) {
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await;
+        let second = told(addr, "GET", "/api/settings", "").await;
+        assert_eq!(second, first);
+        told(addr, "POST", "/api/ratelimits", r#"{ "enabled": false }"#).await;
+        assert_ne!(Real::read(&file)["rateLimitProbe"], true);
+        assert_eq!(Real::read(&old), settings, "the old file stays as it was");
+        program.kill().await.expect("ends");
+    }
+
+    /// Whether no `lucid-engine-rs` has the group `settings` on `data`.
+    fn free_lock(data: &Path) -> bool {
+        lucid_base::common_lock::group_lock(data, "settings", Duration::ZERO)
+            .expect("a lock file")
+            .is_some()
     }
 }

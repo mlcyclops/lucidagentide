@@ -137,6 +137,28 @@ describe("P-SETTINGS.1 never an empty profile (review fixes, 2026-10-09)", () =>
     expect(load()).toEqual(PROFILE);
   });
 
+  test("a backup that is held for a moment is retried, and the damaged file is repaired from it", () => {
+    const { file } = scratch();
+    save(PROFILE); save(PROFILE);
+    writeFileSync(file, "{\"username\": \"Ni");
+    let refusals = 2;
+    _setSettingsIoForTest({ openFault: (path) => { if (path.endsWith(".bak") && refusals-- > 0) throw errno("EBUSY", "open"); } });
+    expect(quiet(() => load())).toEqual(PROFILE);
+    expect(refusals).toBeLessThan(0);
+  });
+
+  test("a backup that stays held is an error, never {}, and nothing is moved or written", () => {
+    const { dir, file } = scratch();
+    save(PROFILE); save(PROFILE);
+    writeFileSync(file, "{\"username\": \"Ni");
+    _setSettingsIoForTest({ openFault: (path) => { if (path.endsWith(".bak")) throw errno("EPERM", "open"); } });
+    expect(() => quiet(() => setDeveloperMode(true))).toThrow(/cannot be read/);
+    expect(readFileSync(file, "utf8")).toBe("{\"username\": \"Ni");
+    expect(readdirSync(dir).filter((f) => f.includes(".corrupt-"))).toEqual([]);
+    _setSettingsIoForTest(null);
+    expect(quiet(() => load())).toEqual(PROFILE);
+  });
+
   test("a parsed backup is served even when the corrupt primary cannot be rewritten", () => {
     const { dir, file } = scratch();
     save(PROFILE); save(PROFILE);

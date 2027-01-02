@@ -33,7 +33,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/renderer/token_meter.ts` | `13a6ee9d79e2be583339b39d7e9f86c137c9eb2d` | `d60a8d5f15` |
 | `desktop/renderer/usage_meter_seg.ts` | `d5bb2f1c3a954c3ae897d4f206fd499562bd0780` | `d60a8d5f15` |
 | `desktop/settings_store.ts` | not ported: engine side; holds the flag the card calls for | |
-| `desktop/usage_meter.ts` | not ported: the module header says it is not part of this port | |
+| `desktop/usage_meter.ts` | not ported here: `lucid_models::usage_meter` has it, and the meter words itself with it | |
 | `desktop/vault_routes.ts` | not ported: engine side; the card calls its routes | |
 
 ## Look
@@ -486,9 +486,9 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-401 | Warning toasts during an outage are held (security notices never are); held count badge on the segment and... | partial: hold logic and held list done, mount needs the shell toast stack hook (net_summaries_labels_and_latency_match_the_spec) |
 | SETTINGS-402 | Poll cadence: 3 s while unsettled, 20 s when stable, 60 s when hidden; reprobe on OS online/offline and win... | partial: cadence logic done (NetMonitor::poll_delay), timers and OS online events need the shell (net_summaries_labels_and_latency_match_the_spec) |
 | SETTINGS-404 | Probe host by model family (Anthropic, Google, xAI, OpenRouter, OpenAI, AskSage base, else msftconnecttest)... | partial: probe host table and host_of (default ports stripped, IDN punycode not converted) ported; env override is applied by the engine (net_summaries_labels_and_latency_match_the_spec) |
-| SETTINGS-405 | Network stand-by card replaces a failed reply: "Waiting for a stable connection" or "LUCID is still startin... | partial: logic and widget done, mount needs the chat transcript (standby_resends_once_the_link_is_stable) |
-| SETTINGS-406 | Stand-by "Send now" and "Stop waiting" buttons; "Sent again."; auto-resend once stable, at most 2 times, th... | partial: logic and widget done, resend and switch-model card need the composer (standby_resends_once_the_link_is_stable) |
-| SETTINGS-407 | Offline send hold: Send while offline keeps the prompt and attachments in a stand-by card ("You are offline... | partial: StandbyCard::offline_hold done, send hold needs the composer (standby_resends_once_the_link_is_stable) |
+| SETTINGS-405 | Network stand-by card replaces a failed reply: "Waiting for a stable connection" or "LUCID is still startin... | done (tests/chat_cards.rs::a_network_failure_resends_twice_then_offers_another_model) |
+| SETTINGS-406 | Stand-by "Send now" and "Stop waiting" buttons; "Sent again."; auto-resend once stable, at most 2 times, th... | done (tests/chat_cards.rs::stop_waiting_keeps_the_prompt_and_sends_nothing) |
+| SETTINGS-407 | Offline send hold: Send while offline keeps the prompt and attachments in a stand-by card ("You are offline... | done (tests/chat_cards.rs::an_offline_prompt_is_held_and_goes_out_once_when_the_link_is_back) |
 | SETTINGS-408 | Failure classification: offline/unstable or socket/DNS/TLS errors mean network; acp handshake timeouts mean... | done (net_summaries_labels_and_latency_match_the_spec) |
 | SETTINGS-410 | Model-picker cold-start warm poll: re-poll every 1.5 s up to 6 tries per cycle; deliberate loads re-arm; th... | partial: warm-step logic done, timer and picker need the model picker (warm_gov_and_budget_match_the_spec) |
 | SETTINGS-411 | No provider connected: warm poll settles at once and the status bar stops showing "Loading models" | partial: empty settle logic done, status bar needs the shell (warm_gov_and_budget_match_the_spec) |
@@ -514,3 +514,21 @@ Intended differences:
 - Copy has no "Couldn't copy" toast: egui cannot report a refused clipboard (WORKSPACE-033 partial).
 - Status is re-read when Settings is opened again, not on every `hydrateSettings` event.
 - The load error is the warning-colored line without the shield icon.
+
+## Status-bar usage meter (CHAT-167 to 173, CHAT-270 to 274, APPD-646)
+
+`security/usage_meter_seg.rs`, from `desktop/renderer/usage_meter_seg.ts`, drawn by the shell first after the network segment. It reads `GET /api/usage/limits` every 15 s, every 60 s while the window is minimized or covered, and at once when it comes back. Tests: `tests/usage_meter.rs`.
+
+Intended differences:
+
+- The reset time is "Tue 3:00 PM" in the system's zone, US order. The original follows the locale.
+- The popover is redrawn with the window, so its countdown and "seen" age move between reads.
+- "Refresh" drops a read that is still out and asks again.
+- The original hides the cached budget pill once a provider reports; this status bar has no such pill.
+
+## Policy and network list notices
+
+`policyNotes` shows on Overview and Profile; the two start toasts and the skipped email gate are in
+`onboarding/first_run.rs`. Deliberate differences: each card reads `/api/managed` itself, and an answer that is missing
+or unreadable says "Whether a company policy applies could not be read." where the old app shows nothing. A whitelist
+reply with no list says "Your saved network list could not be read." instead of the empty state.

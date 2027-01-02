@@ -3,7 +3,7 @@
 
 //! The segmented control (`.seg`) and the tab strip (`.insp-tabs`).
 
-use egui::{Key, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Key, Rect, Response, Role, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
 
 use super::{Chosen, Tone, paint_part};
 use crate::look::{Part, State, look};
@@ -59,15 +59,43 @@ pub fn segmented_tips(
     labels: &[&str],
     tips: &[&str],
 ) -> Response {
+    draw(ui, name, index, labels, tips, None)
+}
+
+/// Room of a segment's chevron.
+const CHEVRON_W: f32 = 14.0;
+
+/// [`segmented_tips`] whose segment `menu` opens a menu: a chevron stands after its label. The caller
+/// reads that segment's presses off the response of `group.id.with(menu)`.
+pub fn segmented_menu(
+    ui: &mut Ui,
+    name: &str,
+    index: &mut usize,
+    labels: &[&str],
+    tips: &[&str],
+    menu: usize,
+) -> Response {
+    draw(ui, name, index, labels, tips, Some(menu))
+}
+
+fn draw(
+    ui: &mut Ui,
+    name: &str,
+    index: &mut usize,
+    labels: &[&str],
+    tips: &[&str],
+    menu: Option<usize>,
+) -> Response {
     let l = look(ui.ctx());
     let (trough, item) = (&l.seg, &l.seg_item);
     let m = trough.margin();
     let item_m = item.margin().sum().x;
-    let natural = labels.iter().fold(38.0_f32, |w, s| {
+    let extra = |i: usize| if menu == Some(i) { CHEVRON_W } else { 0.0 };
+    let natural = labels.iter().enumerate().fold(38.0_f32, |w, (i, s)| {
         let g = item
             .text
             .one_line(ui.ctx(), s, item.rest.text, f32::INFINITY);
-        w.max((g.size().x + item_m).ceil())
+        w.max((g.size().x + item_m + extra(i)).ceil())
     });
     let count = f32::from(u16::try_from(labels.len()).unwrap_or(u16::MAX));
     let want = natural * count + trough.gap * (count - 1.0).max(0.0) + m.sum().x;
@@ -95,11 +123,16 @@ pub fn segmented_tips(
             group.mark_changed();
         }
         let painted = paint_part(ui, cell, &resp, item, Chosen::from(*index == i));
-        let room = (cell.width() - item_m).max(0.0);
+        let room = (cell.width() - item_m - extra(i)).max(0.0);
         let g = item.text.one_line(ui.ctx(), label, painted.text, room);
-        painted
-            .painter
-            .galley(cell.center() - g.size() / 2.0, g, painted.text);
+        let at = cell.center() - vec2(extra(i) / 2.0, 0.0) - g.size() / 2.0;
+        let after = at.x + g.size().x + CHEVRON_W / 2.0 + 1.0;
+        painted.painter.galley(at, g, painted.text);
+        if menu == Some(i) {
+            let at = pos2(after, cell.center().y);
+            let at = Rect::from_center_size(at, Vec2::splat(10.0));
+            paint_icon(&painted.painter, at, "chevron", painted.text);
+        }
         let resp = match tips.get(i) {
             Some(t) => super::tip(resp, t),
             None => resp,

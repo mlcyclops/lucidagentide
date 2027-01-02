@@ -2,15 +2,15 @@
  "source": {
   "exporter": "native/fixtures/lucid-cli/export_run.ts",
   "blobs": {
-   "harness/launcher/lucid_acp.ts": "fcbd63d53eedec29d0dbbce0e95beb230bb72ebf",
+   "harness/launcher/lucid_acp.ts": "0c5458443563521b14513d1e901a503e0874b375",
    "harness/launcher/omp_start.ts": "626e58a8f1798afd7cbfc9a8fd9cd186fd7ad8e0",
    "harness/launcher/tui_attach.ts": "11545444f613ba426b95ceb2f922b7d1e8b9265b",
    "harness/omp/protection_refusal.ts": "7ad4ad693257976771a844e27f2934cc249a7670",
    "harness/runs/profiles.ts": "00c149168365cbd13a9659b67cbedc66bf9e870c",
-   "harness/runs/sandbox_exec.ts": "694478da8b353300d9d201061fa3f228c515138b",
+   "harness/runs/sandbox_exec.ts": "5a0f0dc5a5be004ff99d8d8ce0f29cbb8dcb0f09",
    "desktop/master_extensions.ts": "d7053df6b7c9569d2f6c793b3d3c5747819d970c",
-   "desktop/omp_bin.ts": "477365f2c94e7014bfb13a8ef624f7c5c09c75d8",
-   "desktop/start_folder.ts": "f3a02f946b84b9d13f4df4dee4c45fe1686dadc7"
+   "desktop/omp_bin.ts": "09f8a7f6826243f23a5cbc89b5ea154406855727",
+   "desktop/start_folder.ts": "9f7f1a8a5988f83384446cf7718055810c84da23"
   }
  },
  "mode": "refused_missing_part_acp",

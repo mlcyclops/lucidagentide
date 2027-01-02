@@ -23,10 +23,11 @@
 // (OAuth is handled separately via omp's own credential vault / auth-broker -
 //  that's the more secure path and omp owns the storage there.)
 
-import { closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { groupLockSync } from "./common_lock.ts";
 import { errCode, RETRYABLE, withRetry, writeAtomic as writeFileAtomic } from "./atomic_file.ts";
 import { engineVaultDir, keyringAnswered, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
 import { engineDataRoot } from "./incident_store.ts"; // ADR-0837: the settings file lives in the engine data root
@@ -84,9 +85,11 @@ export function migrateLegacySettings(file: string = settingsFile(), legacy: str
   if (process.env.LUCID_GUI_SETTINGS_FILE || file === legacy || existsSync(file) || !existsSync(legacy)) return false;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    for (const [from, to] of [[legacy, file], [bakFile(legacy), bakFile(file)]] as const) {
-      try { copyFileSync(from, to, constants.COPYFILE_EXCL); } catch { /* no .bak, or another process copied first */ }
-    }
+    alone(file, () => {
+      for (const [from, to] of [[legacy, file], [bakFile(legacy), bakFile(file)]] as const) {
+        try { copyFileSync(from, to, constants.COPYFILE_EXCL); } catch { /* no .bak, or another process copied first */ }
+      }
+    });
   } catch (e) {
     console.error(`[settings] could not copy ${legacy} to ${file}: ${String((e as Error)?.message ?? e).slice(0, 160)} (ADR-0837)`);
     return false;
@@ -796,10 +799,29 @@ const bakFile = (file: string): string => `${file}.bak`;
  *  tests swap entries through _setSettingsIoForTest to hold a lock or land a concurrent save on cue.
  *  The open is NOT swappable: `openFault` runs just before the real openSync and can only throw, so the
  *  descriptor that is fstat'd and read stays visibly an openSync handle (CodeQL js/file-system-race). */
-const realIo = { renameSync, statSync, openFault: null as ((file: string) => void) | null };
+const realIo = { renameSync, statSync, fsyncSync, openFault: null as ((file: string) => void) | null };
 const io = { ...realIo };
 /** Test-only: replace some of the fs calls above; null restores node:fs. */
 export function _setSettingsIoForTest(patch: Partial<typeof realIo> | null): void { Object.assign(io, realIo, patch ?? {}); }
+
+/** How long a save waits for another program that writes the file. That one may be waiting for a keyring. */
+const LOCK_WAIT_MS = 5000;
+/** The file this process has the lock of. All work under it is synchronous. */
+let writing: string | null = null;
+/** Read and write the settings file with no other program (LUCID in Rust or TypeScript) doing so meanwhile. The vault's
+ *  locks are taken inside this one, never the other way round. Throws when the lock cannot be had: then do not write. */
+function alone<T>(file: string, work: () => T): T {
+  if (writing === file) return work();
+  const folder = dirname(file);
+  for (const p of [join(folder, "locks"), join(folder, "locks", "settings-file.lock")]) {
+    if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("the settings were not saved: the lock of the settings file is a link");
+  }
+  const lock = groupLockSync(folder, "settings-file", LOCK_WAIT_MS);
+  if (!lock) throw new Error("the settings were not saved: another LUCID is writing them. Try again in a moment");
+  writing = file;
+  loadMemo = null; // two writes in one clock tick can leave the time and the size as they were
+  try { return work(); } finally { writing = null; lock.release(); }
+}
 
 /** Parse settings bytes; anything that is not a JSON object is corrupt (throws). */
 function parseSettings(text: string): GuiSettings {
@@ -808,9 +830,9 @@ function parseSettings(text: string): GuiSettings {
   return v as GuiSettings;
 }
 
-/** Write `data` to `path` atomically (atomic_file.ts), renaming through the test seam above. */
+/** Write `data` to `path` atomically (atomic_file.ts), renaming and syncing through the test seam above. */
 function writeAtomic(path: string, data: string | Uint8Array): { mtimeMs: number; size: number } {
-  return writeFileAtomic(path, data, (from, to) => io.renameSync(from, to));
+  return writeFileAtomic(path, data, (from, to) => io.renameSync(from, to), (fd) => io.fsyncSync(fd));
 }
 
 /** True while `file` is still the exact file whose bytes were read (same identity, size and mtime). */
@@ -828,14 +850,16 @@ function recoverCorrupt(file: string, err: unknown, read: { st: Stats; bytes: Bu
     if (mayReread) return loadFile(file, false);
     throw new Error(`settings: ${file} kept changing during corrupt-file recovery; refusing to guess`);
   }
-  let restored: GuiSettings | null = null;
-  try { restored = parseSettings(readFileSync(bakFile(file), "utf8")); } catch { /* no usable backup */ }
+  const restored = readBackup(file); // throws while the backup is held: defaults now would replace a good profile
   const why = String((err as Error)?.message ?? err).slice(0, 120);
   const kept = `${file}.corrupt-${Date.now()}`;
   if (!restored) {
     // Nothing to restore: move the bad file aside (copy it if the rename is refused) and start from defaults.
     try { withRetry(() => io.renameSync(file, kept)); } catch {
-      try { writeFileSync(kept, read.bytes, { flag: "wx", mode: 0o600 }); } catch { /* best effort */ }
+      try { writeFileSync(kept, read.bytes, { flag: "wx", mode: 0o600 }); } catch (e) {
+        // Neither moved nor copied: the next save would replace the only copy of these bytes.
+        throw new Error(`settings: ${file} is damaged (${why}) and could not be set aside (${errCode(e) ?? String(e).slice(0, 120)}); it stays as it is`, { cause: e });
+      }
     }
     console.error(`[settings] ${file} was unreadable (${why}); no usable backup, starting from defaults.`);
     loadMemo = null;
@@ -853,24 +877,45 @@ function recoverCorrupt(file: string, err: unknown, read: { st: Stats; bytes: Bu
     loadMemo = null;
     console.error(`[settings] could not rewrite ${file} from the backup (${errCode(e) ?? String(e).slice(0, 120)}); serving the backup until it can be.`);
   }
-  return structuredClone(restored);
+  return restored;
+}
+
+/** The last good copy; null when there is none or it is damaged too. Throws while another program holds it. */
+function readBackup(file: string): GuiSettings | null {
+  const copy = bakFile(file);
+  let text: string;
+  try { text = withRetry(() => { io.openFault?.(copy); return readFileSync(copy, "utf8"); }); } catch (e) {
+    if (errCode(e) === "ENOENT") return null;
+    throw new Error(`settings: ${copy} exists but cannot be read (${errCode(e) ?? String(e).slice(0, 120)}); refusing to start from an empty profile`, { cause: e });
+  }
+  try { return parseSettings(text); } catch { return null; }
 }
 
 /** The file's bytes with the stat of the same descriptor; bytes null when `known` recognizes the stat, null when there
  *  is no file. */
 function readPrimary(file: string, known: (st: Stats) => boolean): { st: Stats; bytes: Buffer | null } | null {
   try {
-    let fd: number;
+    let missing = 0;
     for (let attempt = 0; ; attempt++) { // withRetry inlined: fd must stay a direct openSync handle
-      try { io.openFault?.(file); fd = openSync(file, "r"); break; } catch (e) {
+      try {
+        io.openFault?.(file);
+        const fd = openSync(file, "r");
+        try {
+          const st = fstatSync(fd);
+          return { st, bytes: known(st) ? null : readFileSync(fd) }; // a locked range refuses the read, not the open
+        } finally { closeSync(fd); }
+      } catch (e) {
+        // On Windows the name can be gone for a moment while a rename replaces the file. A file that was ever
+        // replaced has a `.bak`; taking that moment for a first run would go by the defaults.
+        if (process.platform === "win32" && errCode(e) === "ENOENT" && missing < 5 && existsSync(bakFile(file))) {
+          missing++;
+          Bun.sleepSync(5);
+          continue;
+        }
         if (attempt >= 9 || !RETRYABLE.includes(errCode(e) ?? "")) throw e;
         Bun.sleepSync(15);
       }
     }
-    try {
-      const st = fstatSync(fd);
-      return { st, bytes: known(st) ? null : readFileSync(fd) };
-    } finally { closeSync(fd); }
   } catch (e) {
     if (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR") return null; // ENOTDIR: a parent is not a folder, so there is no file
     // It exists but cannot be opened or read (a lock that outlived the retries, a permission or I/O
@@ -879,16 +924,25 @@ function readPrimary(file: string, known: (st: Stats) => boolean): { st: Stats; 
   }
 }
 
+/** What the file holds. Never changed in place. */
 function loadFile(file: string, mayReread: boolean): GuiSettings {
   const memo = loadMemo;
   const read = readPrimary(file, (st) => !!memo && memo.file === file && memo.mtimeMs === st.mtimeMs && memo.size === st.size);
   if (!read) return {}; // missing (first run, or the user deleted it) -> {}
   const { st, bytes } = read;
-  if (!bytes) return structuredClone(memo!.s);
+  if (!bytes) return memo!.s;
   let s: GuiSettings;
-  try { s = parseSettings(bytes.toString("utf8")); } catch (e) { return recoverCorrupt(file, e, { st, bytes }, mayReread); }
+  try { s = parseSettings(bytes.toString("utf8")); } catch (e) {
+    if (writing === file) return recoverCorrupt(file, e, { st, bytes }, mayReread);
+    let failed: unknown;
+    try { return alone(file, () => loadFile(file, mayReread)); } catch (e2) { failed = e2; }
+    // It cannot be repaired now. The copy is still the user's profile.
+    const copy = readBackup(file);
+    if (!copy) throw failed;
+    return copy;
+  }
   loadMemo = { file, mtimeMs: st.mtimeMs, size: st.size, s };
-  return structuredClone(s);
+  return s;
 }
 
 // ── P-VAULT-KEYS.1 (ADR-0472): secret custody ─────────────────────────────────────────────────────────
@@ -980,6 +1034,11 @@ function deltaFor(s: GuiSettings, current: Record<string, string>, source: Vault
   return { set, del, source };
 }
 
+/** The secrets that the settings file holds itself. */
+function secretsIn(file: string): Record<string, string> {
+  try { return secretsOf(parseSettings(withRetry(() => readFileSync(file, "utf8")))); } catch { return {}; }
+}
+
 /** Write `s`: secrets to the vault first, then the file without them. Returns true when the file was
  *  written stripped. The plaintext fallback (file keeps its secrets, 0600) is decided BEFORE any write and
  *  only when the vault was already not usable; a vault write that fails throws, and the file is left
@@ -993,8 +1052,11 @@ function persist(file: string, s: GuiSettings, source: VaultSource = "typed", ex
   const status = vaultStatus(dir);
   let vaulted = false;
   let unused: string[] = [];
+  let inFile: Record<string, string> | null = null;
   if (status.state !== "unavailable") {
     const delta = deltaFor(s, current, source);
+    // The key store refuses or is silent: a secret that the file itself still holds stays there and is no change.
+    if (status.state === "unreadable") for (const [ref, v] of Object.entries(inFile = secretsIn(file))) if (delta.set[ref] === v) delete delta.set[ref];
     const empty = Object.keys(delta.set).length === 0 && delta.del.length === 0;
     if (status.state === "ok") {
       // The owner removes a secret only when the file no longer names it: others read both.
@@ -1013,16 +1075,21 @@ function persist(file: string, s: GuiSettings, source: VaultSource = "typed", ex
   // Keep the previous generation as the backup, but never let a corrupt primary overwrite a good backup.
   // Once the vault holds the secrets the backup is written stripped too: plaintext never survives in .bak.
   try {
-    const prev = readFileSync(file, "utf8");
+    const prev = withRetry(() => readFileSync(file, "utf8"));
     const prevS = parseSettings(prev);
     writeAtomic(bakFile(file), vaulted && holdsSecrets(prevS) ? JSON.stringify(withoutSecrets(prevS), null, 2) : prev);
   } catch { /* first save, or the primary is unreadable: leave the existing backup alone */ }
-  const body = vaulted ? withoutSecrets(s) : structuredClone(s);
-  const st = writeFileAtomic(file, JSON.stringify(body, null, 2), (from, to) => {
+  // While the key store refuses, only the secrets that are in the file already: the others came from the vault.
+  const held = inFile;
+  const plain = !vaulted && Object.keys(current).every((ref) => !held || ref in held);
+  const body = plain ? structuredClone(s) : withoutSecrets(s);
+  if (!vaulted && !plain) hydrateSecrets(body, Object.fromEntries(Object.entries(current).filter(([ref]) => ref in held!)));
+  const text = JSON.stringify(body, null, 2);
+  const st = writeFileAtomic(file, text, (from, to) => {
     if (expires !== undefined && Date.now() > expires) throw new ChangeExpired();
     io.renameSync(from, to);
-  });
-  loadMemo = { file, mtimeMs: st.mtimeMs, size: st.size, s: body };
+  }, (fd) => io.fsyncSync(fd));
+  loadMemo = { file, mtimeMs: st.mtimeMs, size: st.size, s: JSON.parse(text) }; // as a read gives it: without what is `undefined`
   if (vaulted) baselines.set(s, { ...current });
   if (unused.length) removeSecrets(dir, unused);
   return vaulted;
@@ -1089,16 +1156,19 @@ let migrateRetryAt = 0;
  *  retries a minute later. */
 function migratePlaintext(file: string, s: GuiSettings): void {
   const dir = keyVaultDir();
-  if (Date.now() < migrateRetryAt || vaultStatus(dir).state !== "ok") return;
+  if (!migrationDue(dir)) return;
   try {
     if (persist(file, s, "migrated-settings")) {
       scrubAfterMigration(file, dir, Object.values(secretsOf(s)));
       console.error(`[settings] moved saved keys and tokens from ${file} into the OS vault (${vaultStatus(dir).custody}).`);
       return;
     }
-  } catch (e) {
-    console.error(`[settings] could not move saved keys into the OS vault yet (${String((e as Error)?.message ?? e).slice(0, 160)}); they stay in ${file}.`);
-  }
+  } catch (e) { return notMoved(file, e); }
+  migrateRetryAt = Date.now() + 60_000;
+}
+const migrationDue = (dir: string): boolean => Date.now() >= migrateRetryAt && vaultStatus(dir).state === "ok";
+function notMoved(file: string, e: unknown): void {
+  console.error(`[settings] could not move saved keys into the OS vault yet (${String((e as Error)?.message ?? e).slice(0, 160)}); they stay in ${file}.`);
   migrateRetryAt = Date.now() + 60_000;
 }
 
@@ -1205,15 +1275,17 @@ function nameSecrets(s: GuiSettings, raw: GuiSettings, had: Readonly<Record<stri
 function applySent(changes: SettingsChange[], expires: number): ChangeResult {
   for (const { path, to } of changes) if (holdsSecrets((path.length === 1 ? { [path[0]!]: to } : { [path[0]!]: { [path[1]!]: to } }) as GuiSettings)) return { result: "invalid", error: `${path[0]} carries a secret` };
   const file = settingsFile();
-  const s = load();
-  const next = withoutSecrets(s);
-  const { open, other } = openChanges(next, changes);
-  if (other) return { result: "changed", error: `${other.path.join(".")} has another value` };
-  try { if (open.length) writeMerged(file, s, next, open, expires); } catch (e) {
-    if (e instanceof ChangeExpired) return EXPIRED;
-    throw e;
-  }
-  return { result: "done" };
+  return alone(file, () => {
+    const s = load();
+    const next = withoutSecrets(s);
+    const { open, other } = openChanges(next, changes);
+    if (other) return { result: "changed", error: `${other.path.join(".")} has another value` };
+    try { if (open.length) writeMerged(file, s, next, open, expires); } catch (e) {
+      if (e instanceof ChangeExpired) return EXPIRED;
+      throw e;
+    }
+    return { result: "done" };
+  });
 }
 /** Where a slot's secret is sent, each address as it is written. What is no text counts as an address of its own. */
 function sentTo(x: SecretSlot): string[] {
@@ -1273,8 +1345,8 @@ function sharedFile(file: string): GuiSettings {
     return s;
   } catch (e) {
     const why = String((e as Error)?.message ?? e).slice(0, 120);
-    let copy = memo?.s;
-    try { copy ??= parseSettings(readFileSync(bakFile(file), "utf8")); } catch {
+    const copy = memo?.s ?? readBackup(file);
+    if (!copy) {
       throw new Error(`settings: ${file} is damaged (${why}) and there is no good copy of it. This part of LUCID does not repair it: start the part that keeps the settings first`, { cause: e });
     }
     if (damagedNoted !== file) console.error(`[settings] ${file} is damaged (${why}); using the last good copy until its owner has repaired it.`);
@@ -1351,8 +1423,8 @@ function dropRefused(file: string, refs: string[], after: number): void {
 export function load(): GuiSettings {
   const file = settingsFile();
   if (role === "sender" || role === "reader") return loadShared(file);
-  const s = loadFile(file, true);
-  const raw = role === "owner" ? structuredClone(s) : null;
+  const raw = loadFile(file, true);
+  const s = structuredClone(raw);
   const dir = keyVaultDir();
   const vault = readVault(dir);
   if (vault.problem) {
@@ -1360,18 +1432,23 @@ export function load(): GuiSettings {
     noteUnreadableVault(file, vault.problem);
     blind.add(s);
     baselines.set(s, secretsOf(s)); // only what the caller changes from here is a delta
-    if (raw) loaded.set(s, { raw, secrets: secretsOf(s) });
+    loaded.set(s, { raw, secrets: secretsOf(s) });
     return s;
   }
   const plaintext = holdsSecrets(s);
+  if (plaintext && writing !== file && migrationDue(dir)) {
+    let moved: GuiSettings | null = null;
+    try { moved = alone(file, load); } catch (e) { notMoved(file, e); }
+    if (moved) return moved;
+  }
   hydrateSecrets(s, vault.secrets);
-  if (raw) loaded.set(s, { raw, secrets: secretsOf(s) });
+  loaded.set(s, { raw, secrets: secretsOf(s) });
   // Baseline = what the VAULT holds for each secret this object carries (undefined for a file-only value,
   // so the next save moves it).
   const base: Record<string, string | undefined> = {};
   for (const ref of Object.keys(secretsOf(s))) base[ref] = vault.secrets[ref];
   baselines.set(s, base);
-  if (plaintext) migratePlaintext(file, s);
+  if (plaintext && writing === file) migratePlaintext(file, s);
   else if (vault.exists && existsSync(join(dir, SCRUB_MARKER))) scrubAfterMigration(file, dir, Object.values(vault.secrets));
   return s;
 }
@@ -1382,8 +1459,27 @@ export function save(s: GuiSettings): void {
   const file = settingsFile();
   if (role === "reader") throw new Error("this part of LUCID only reads the settings");
   if (sender) saveAsSender(file, s, sender);
-  else if (role === "owner") saveAsOwner(file, s);
-  else persist(file, s);
+  else alone(file, () => role === "owner" ? saveAsOwner(file, s) : saveAlone(file, s));
+}
+/** Without an owner there may still be another LUCID on this file. What it saved since `s` was loaded stays, unless `s`
+ *  changed the same setting. A list, such as the MCP servers, is one setting. */
+function saveAlone(file: string, s: GuiSettings): void {
+  const seen = loaded.get(s);
+  const fresh = seen ? load() : s;
+  const now = loaded.get(fresh);
+  if (!seen || !now || sameJson(now.raw, seen.raw)) persist(file, s);
+  else {
+    const next = withoutSecrets(fresh);
+    applySettings(next, diffSettings(asWritten(seen.raw), asWritten(s)));
+    const secrets = { ...now.secrets }, mine = secretsOf(s);
+    for (const [ref, v] of Object.entries(mine)) if (seen.secrets[ref] !== v) secrets[ref] = v;
+    for (const ref of Object.keys(seen.secrets)) if (!(ref in mine)) delete secrets[ref];
+    hydrateSecrets(next, secrets);
+    baselines.set(next, baselines.get(fresh) ?? {});
+    persist(file, next);
+    if (keyVaultStatus().state === "ok") baselines.set(s, mine);
+  }
+  if (seen) loaded.set(s, { raw: asWritten(s), secrets: secretsOf(s) });
 }
 /** Put back what a caller changed: every setting that differs between `before` and `after` and that nobody has changed
  *  since. */
@@ -1649,6 +1745,14 @@ export function addKeyAccount(providerId: string, name: string, key: string): St
   save(s);
   return rec;
 }
+/** A key saved in the provider's own field is listed only while it sits in the env slot. Before `next` is
+ *  written over it, keep it as a stored account, unless one already holds it. Throws when the key cannot be
+ *  stored: the caller then leaves the slot alone. */
+export function keepSlotKey(providerId: string, env: string, next: string): void {
+  const slot = (load().keys?.[env] ?? "").trim();
+  if (!slot || slot === next.trim() || providerAccounts(providerId).some((a) => a.key === slot)) return;
+  addKeyAccount(providerId, "API key", slot);
+}
 /** Rename an account. For an oauth-derived id with no record yet, a rename-only record is created. */
 export function renameAccount(providerId: string, accountId: string, name: string): boolean {
   const n = validAccountName(name);
@@ -1723,9 +1827,19 @@ export function perCallModelOverlayFile(): string { return join(dirname(ompState
 /** ADR-0221: the stored embeddings config (non-secret), or null when semantic search was never set up. */
 export type StoredEmbeddingsConfig = NonNullable<GuiSettings["embeddings"]>;
 export function embeddingsConfig(): StoredEmbeddingsConfig | null { return load().embeddings ?? null; }
-/** Persist (or clear, with null) the embeddings config. The secret is NOT here - it's vaulted behind vaultRef. */
-export function setEmbeddingsConfig(cfg: StoredEmbeddingsConfig | null): GuiSettings {
+/** Persist (or clear, with null) the embeddings config. The secret is NOT here - it's vaulted behind vaultRef. A config
+ *  that sends a stored key to a host it does not go to yet needs the same yes as a Local Provider
+ *  (upsertLocalProvider), else HostConfirmRequired is thrown and nothing changes. */
+export function setEmbeddingsConfig(cfg: StoredEmbeddingsConfig | null, opts: { confirmOrigin?: string; confirmVaultRef?: string } = {}): GuiSettings {
   const s = load();
+  if (cfg) {
+    // As a provider without an id, which no stored one is.
+    const asProvider = (c: StoredEmbeddingsConfig) => ({ id: "", name: "Semantic search", baseUrl: c.baseUrl, vaultRef: c.authKind === "none" ? undefined : c.vaultRef }) as LocalProviderDef;
+    const next = asProvider(cfg);
+    const reasons = vaultBindingReasons(next, [...(s.embeddings ? [asProvider(s.embeddings)] : []), ...(s.localProviders ?? [])], vaultHoldsRef);
+    const origin = baseUrlOrigin(cfg.baseUrl) ?? cfg.baseUrl;
+    if (reasons.length && (opts.confirmOrigin !== origin || opts.confirmVaultRef !== next.vaultRef)) throw new HostConfirmRequired(origin, next.vaultRef!, reasons);
+  }
   if (cfg) s.embeddings = cfg; else delete s.embeddings;
   save(s);
   return s;

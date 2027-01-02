@@ -9,7 +9,9 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Id, Label, Layout, Modal, RichText, ScrollArea, Stroke,
     TextEdit, Ui, WidgetInfo,
 };
-use lucid_ui_kit::widgets::{button, field_id, icon_button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{
+    button, clipboard_menu, field_id, icon_button, one_line_label, tooltip,
+};
 
 use super::dir::{SkillDirRow, counts, findings_text, groups};
 use super::gov::{Trust, readiness_checklist};
@@ -573,7 +575,7 @@ fn candidate(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, c: &mut Candidate, acts: 
                 ui.label(RichText::new(r.as_str()).small().color(muted(ctx)));
             }
             let name = format!("Skill body: {}", c.name);
-            let resp = ui.add(
+            let mut resp = ui.add(
                 TextEdit::multiline(&mut c.body)
                     .id(field_id(ui, &name))
                     .code_editor()
@@ -581,6 +583,10 @@ fn candidate(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, c: &mut Candidate, acts: 
                     .desired_width(f32::INFINITY)
                     .interactive(!c.codified),
             );
+            // A codified skill is read only: no Cut or Paste on it.
+            if !c.codified {
+                clipboard_menu(&mut resp, &mut c.body);
+            }
             resp.widget_info(|| WidgetInfo::labeled(Role::MultilineTextInput, true, &name));
         });
 }

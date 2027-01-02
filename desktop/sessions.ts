@@ -366,16 +366,20 @@ function findSessionPath(id: string, root: string): string | null {
   }
   if (!existsSync(root)) return null; // no sessions folder (yet, or any more)
   const buf = Buffer.allocUnsafe(HEAD_BYTES);
-  for (const f of sessionFilesSync(root)) {
-    if (f.name === id) return f.p;
-    if (sessionIndex.get(f.p)?.meta) continue; // parsed: its id was checked above
+  const headNames = (f: { p: string; name: string }): boolean => {
     let fd: number | null = null;
     try {
       fd = openSync(f.p, "r");
-      if (sessionRecord(headText(fd, buf), f.name).id === id) return f.p;
-    } catch { /* unreadable */ }
+      return sessionRecord(headText(fd, buf), f.name).id === id;
+    } catch { return false; /* unreadable */ }
     finally { if (fd !== null) { try { closeSync(fd); } catch { /* already closed */ } } }
-  }
+  };
+  const files = sessionFilesSync(root);
+  // omp and an import name a file `<time>_<id>.jsonl`: one head to read instead of one for every file before it.
+  const named = `${id}.jsonl`;
+  for (const f of files) if (f.name === id || (f.name.endsWith(named) && headNames(f))) return f.p;
+  // Parsed files had their id checked above.
+  for (const f of files) if (!sessionIndex.get(f.p)?.meta && !f.name.endsWith(named) && headNames(f)) return f.p;
   return null;
 }
 
@@ -914,7 +918,11 @@ export async function workspaceChatIds(cwd: string = currentWorkspace(), root: s
  *  `mtimeMs` when given, and make the next listing see it. */
 export function writeNewSessionFile(p: string, content: string, root: string, mtimeMs?: number): void {
   mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, content, { encoding: "utf8", flag: "wx" });
+  const fd = openSync(p, "wx");
+  let whole = false;
+  try { writeFileSync(fd, content, "utf8"); whole = true; }
+  // A transcript that could not be finished would pass for the whole session: it is ours, so it goes.
+  finally { closeSync(fd); if (!whole) rmSync(p, { force: true }); }
   if (mtimeMs !== undefined && Number.isFinite(mtimeMs)) {
     const t = mtimeMs / 1000;
     try { utimesSync(p, t, t); } catch { /* the import time stands */ }

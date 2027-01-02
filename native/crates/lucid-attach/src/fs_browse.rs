@@ -174,6 +174,9 @@ impl Pm {
             abs = a;
             let parts = self.parts(r, abs, true);
             return self.build(&device, abs, &parts);
+        } else if matches!(self, Pm::Win32) && device.is_empty() {
+            // `\folder` lies on the drive of the current folder.
+            device = self.split_root(&Self::cwd()).0;
         }
         if !abs {
             rest = p;
@@ -225,7 +228,7 @@ impl Pm {
 }
 
 /// `localeCompare` stand-in: case-insensitive, lowercase first on ties. Not ICU (see PORTING.md).
-fn locale_cmp(a: &str, b: &str) -> Ordering {
+pub fn locale_cmp(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| {
         for (x, y) in a.chars().zip(b.chars()) {
             if x != y {

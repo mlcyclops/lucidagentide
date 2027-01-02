@@ -109,6 +109,8 @@ pub(crate) struct Automation {
     pub(crate) last_result: Option<String>,
     /// `kind: "agent"`: runs a built agent (P-AGENT.14).
     pub(crate) agent: bool,
+    /// The user put this schedule in full auto (P-AUTO.FULL2).
+    pub(crate) full_auto: bool,
 }
 
 /// `GET /api/automations`: `None` unless `{ ok: true, data: [...] }`. Records without an id, a
@@ -131,6 +133,7 @@ pub(crate) fn parse_list(body: &str) -> Option<Vec<Automation>> {
                     enabled: a.get("enabled").and_then(Json::as_bool).unwrap_or(false),
                     last_result: s(a, "lastResult").filter(|r| !r.is_empty()),
                     agent: a.get("kind").and_then(Json::as_str) == Some("agent"),
+                    full_auto: a.get("fullAuto").and_then(Json::as_bool) == Some(true),
                 })
             })
             .collect(),

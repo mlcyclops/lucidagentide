@@ -242,13 +242,13 @@ describe("sanitizeAttachName and ids", () => {
 });
 
 describe("attachmentsPromptBlock", () => {
-  test("one header and one fenced excerpt per file; unknown and forged ids are ignored; images are skipped", async () => {
+  test("one header and one fenced excerpt per file; forged ids are ignored; images are skipped", async () => {
     await stageText("a.txt", "alpha");
     await stageText("b.ts", "const b = 1;");
     const png = await stageAttachment({ name: "shot.png", data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) }, deps());
     expect(png.ok).toBe(true);
     scanned = [];
-    const r = await attachmentsPromptBlock(["att-1", "nope-9", "../att-2", "att-2", "att-3", 42], deps());
+    const r = await attachmentsPromptBlock(["att-1", "../att-2", "att-2", "att-3", 42], deps());
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.files).toBe(2);
@@ -259,6 +259,13 @@ describe("attachmentsPromptBlock", () => {
     expect(r.text).toContain(`[Attached file 2: "b.ts" (TypeScript source, 12 B).`);
     expect(r.text).not.toContain("shot.png");
     expect(scanned).toEqual([r.text]); // the composed block is scanned again as a whole
+  });
+
+  test("a file that is gone refuses the message, so it does not go without it", async () => {
+    await stageText("a.txt", "alpha");
+    await stageText("b.txt", "beta");
+    expect(removeStagedAttachment(root, "att-2")).toBe(true);
+    expect(await attachmentsPromptBlock(["att-1", "att-2"], deps())).toEqual({ ok: false, error: "A file you attached is no longer there. Remove it and add it again." });
   });
 
   test("per-file and total bounds, with the truncation note naming the full text", async () => {
@@ -323,9 +330,9 @@ describe("attachmentsPromptBlock", () => {
     expect(await attachmentsPromptBlock(["att-1"], deps({ policy: { ...policy, enabled: false } }))).toEqual({ ok: false, error: ATTACH_DISABLED });
   });
 
-  test("no ids, or only unknown ones, is an empty block", async () => {
+  test("no ids, or none that can be one, is an empty block", async () => {
     expect(await attachmentsPromptBlock(undefined, deps())).toEqual({ ok: true, text: "", files: 0, images: 0, textPaths: [] });
-    expect(await attachmentsPromptBlock(["ghost"], deps())).toEqual({ ok: true, text: "", files: 0, images: 0, textPaths: [] });
+    expect(await attachmentsPromptBlock(["../ghost"], deps())).toEqual({ ok: true, text: "", files: 0, images: 0, textPaths: [] });
   });
 
   test("findStaged and removeStagedAttachment", async () => {

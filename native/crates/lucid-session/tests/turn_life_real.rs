@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use lucid_models::acp::AcpClient;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
-use lucid_session::agent_turn::{Command, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::agent_turn::{Decision, Judge, Meaning, Question, Request, Verdict};
 use lucid_session::turn_life::*;
 use serde_json::{Value, json};
 
@@ -49,7 +49,9 @@ impl Judge for AllowAll {
             reason: "a test".into(),
         }
     }
-    fn remember(&self, _: &Command, _: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _: &Decision) {}
 }
 

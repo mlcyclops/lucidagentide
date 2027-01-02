@@ -99,3 +99,22 @@ fn keys_scroll_the_thread_only_while_nothing_has_the_keyboard() {
     h.run();
     assert!((top(&h) - bottom).abs() < 2.0, "back at the end");
 }
+
+#[test]
+fn a_narrow_column_keeps_the_actions_off_the_first_heading() {
+    let engine = running(&[
+        r##"{"type":"token","text":"# Rich answer with a heading"}"##,
+        r#"{"type":"done"}"#,
+    ]);
+    let mut h = chat(&engine);
+    h.set_size(Vec2::new(430.0, 600.0));
+    send(&mut h, "rich answer please");
+    let heading = h.get_by_label("Rich answer with a heading").rect();
+    for label in ["Copy markdown", "Save as .md"] {
+        let button = h.query_all_by_label(label).nth(1).expect(label).rect();
+        assert!(
+            !button.intersects(heading),
+            "{label} {button:?} over {heading:?}"
+        );
+    }
+}

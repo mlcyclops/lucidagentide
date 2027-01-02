@@ -13,13 +13,14 @@ use egui::{Align2, Color32, EmbeddedView, FontId, Ui, Vec2};
 use lucid_api::knowledge::encode_uri_component;
 use lucid_base::url_policy::external_http_url;
 use lucid_webview::message::LucidMessage;
-use lucid_webview::sandbox::PREVIEW_SANDBOX;
+use lucid_webview::sandbox::{LOCAL_SERVER_SANDBOX, PREVIEW_SANDBOX};
 use lucid_webview::views::{Event, Layout, Source, View, Views};
 use serde_json::{Map, Value};
 
 use super::desktop::place_of;
 use super::device::{self, Device};
 use super::doc::Loaded;
+use super::pick::Shown;
 use super::view::Picture;
 use super::{Inbox, gate, notice};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -113,15 +114,18 @@ pub(super) fn fetch(target: &str, kind: PreviewKind, ctx: &AreaCtx<'_>, inbox: &
     );
 }
 
+/// What a site the egress rules do not allow gets.
+pub(super) fn not_approved(url: &str) -> Loaded {
+    Loaded::Message(format!(
+        "Remote site not approved for preview: {url}. Ask the agent to visit it - you'll get an \
+         egress approval prompt, then it can preview here."
+    ))
+}
+
 /// Asks the engine whether the site at `url` is approved, and loads it if so (`canPreviewRemote`).
 pub(super) fn fetch_remote(url: &str, ctx: &AreaCtx<'_>, inbox: &Inbox) {
     let shown = url.to_owned();
-    let refused = |url: &str| {
-        Loaded::Message(format!(
-            "Remote site not approved for preview: {url}. Ask the agent to visit it - you'll get an \
-             egress approval prompt, then it can preview here."
-        ))
-    };
+    let refused = not_approved;
     let Some(address) = external_http_url(url).filter(|u| u.starts_with("https://")) else {
         put(inbox, refused(url));
         return;
@@ -161,6 +165,10 @@ fn put(inbox: &Inbox, loaded: Loaded) {
     *inbox.lock().unwrap_or_else(PoisonError::into_inner) = Some(loaded);
 }
 
+fn is_local(source: &Source) -> bool {
+    matches!(source, Source::Remote { sandbox, .. } if *sandbox == LOCAL_SERVER_SANDBOX)
+}
+
 /// Who asked for a photograph of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum For {
@@ -170,6 +178,8 @@ pub(super) enum For {
     Agent,
     /// The still that markup is drawn on.
     Markup,
+    /// The element the user picked.
+    Pick,
 }
 
 /// What a page had to say that concerns the panel.
@@ -191,17 +201,38 @@ pub(super) enum Signal {
     Shot(For, Result<Vec<u8>, String>),
     /// A link was pressed: the message, still to be checked.
     Link(LucidMessage),
+    /// A link to a file beside the page was pressed, which is not followed: its `href`, for showing only.
+    LocalLink(String),
+    /// An element was picked: the page's words about it, and where our frame shows it.
+    Picked(Value, Shown),
+    /// Esc was pressed in the page while picking.
+    PickExit,
+    /// Ctrl+Shift+C was pressed in the frame around the page.
+    PickToggle,
+    /// The page sent a message larger than the view takes.
+    TooLarge,
+    /// An address other than the one the panel loaded was not opened.
+    Refused,
+    /// The text the view copied, which only the window can put on the clipboard for itself.
+    Copied(String),
 }
 
 /// One page in its web view.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 pub(super) struct WebPage {
     pub(super) view: View,
+    /// It is of a server on this computer.
+    pub(super) local: bool,
     content: Option<PreviewContentSize>,
     grows: u8,
     pan: bool,
     /// The page said it has loaded; what is posted before that is lost.
     pub(super) loaded: bool,
+    /// It went somewhere else and was held.
+    pub(super) refused: bool,
+    /// The sound setting the view was told.
+    muted: Option<bool>,
     shots: VecDeque<For>,
     /// What went wrong in the page.
     pub(super) notice: Option<notice::Notice>,
@@ -211,16 +242,24 @@ pub(super) struct WebPage {
 
 impl WebPage {
     pub(super) fn open(views: &Views, source: Source) -> Self {
-        Self::on(views.open(source))
+        let local = is_local(&source);
+        Self::on(views.open(source), local)
     }
 
-    fn on(view: View) -> Self {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether it is of a server on this computer"
+    )]
+    fn on(view: View, local: bool) -> Self {
         Self {
             view,
+            local,
             content: None,
             grows: 0,
             pan: false,
             loaded: false,
+            refused: false,
+            muted: None,
             shots: VecDeque::new(),
             notice: None,
             still: None,
@@ -229,12 +268,24 @@ impl WebPage {
 
     /// Shows `source` in the web view that already runs.
     pub(super) fn load(self, source: Source) -> Self {
-        let (mut view, pan) = (self.view, self.pan);
+        let (mut view, pan, local) = (self.view, self.pan, is_local(&source));
         view.load(source);
         // The view keeps its layer for moving across a load.
         Self {
             pan,
-            ..Self::on(view)
+            ..Self::on(view, local)
+        }
+    }
+
+    /// Turns the page's sound off or on; nothing is sent when it already is so.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    pub(super) fn mute(&mut self, on: bool) {
+        if self.muted != Some(on) {
+            self.muted = Some(on);
+            self.view.mute(on);
         }
     }
 
@@ -284,12 +335,26 @@ impl WebPage {
                 Some(Signal::Wheel(delta * unit))
             }
             "host-escape" => Some(Signal::Escape),
+            "host-pick" => Some(Signal::PickToggle),
+            "host-too-large" => Some(Signal::TooLarge),
+            "host-refused" => Some(Signal::Refused),
+            "copied" => Some(Signal::Copied(m.fields.get("text")?.as_str()?.to_owned())),
+            "pick-exit" => Some(Signal::PickExit),
+            "pick-select" => {
+                let shown = Shown::of(m.fields.get("shown").unwrap_or(&Value::Null));
+                let detail = m.fields.remove("detail").unwrap_or_default();
+                Some(Signal::Picked(detail, shown))
+            }
             "inspect-result" => {
                 let id = m.fields.get("id")?.as_str()?.to_owned();
                 let result = m.fields.remove("result").unwrap_or_default();
                 Some(Signal::Answer(id, result))
             }
             "preview-external-link" => Some(Signal::Link(m)),
+            "preview-local-link" => {
+                let href = m.fields.get("href")?.as_str()?;
+                Some(Signal::LocalLink(href.chars().take(120).collect()))
+            }
             "preview-health" => {
                 self.notice = notice::Notice::of(&m.fields);
                 None

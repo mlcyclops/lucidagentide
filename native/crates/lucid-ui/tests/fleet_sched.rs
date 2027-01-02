@@ -22,9 +22,13 @@ use lucid_ui::areas::fleet::sched::model::{
     Cadence, ExternalWake, FormValues, OsTask, TargetView, cadence_to_cron, cap_name,
     cron_to_cadence, external_wake, fmt_next, job_form_values, job_patch, job_spec_from,
     jobs_sub_text, jobs_tile, os_task_line, os_task_toast, outcome_pill, parse_jobs, repo_label,
-    row_meta, run_line, stay_open_note,
+    row_meta, row_target, stay_open_note,
 };
-use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests};
+use lucid_ui::areas::preview::{Desktop, PathCall};
+use lucid_ui::areas::{
+    AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+};
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use serde_json::Value as Json;
@@ -37,6 +41,7 @@ const NOW: i64 = 1_791_468_000_000;
 const H: i64 = 3_600_000;
 
 const JOBS: &str = include_str!("../../../fixtures/lucid-ui/fleet/sched/jobs.json");
+const CONFIG: &str = r#"{"ok":true,"data":[{"id":"model","currentValue":"openai/gpt-x","options":[{"value":"openai/gpt-x","name":"GPT X"},{"value":"google/gem-y","name":"Gem Y"}]}]}"#;
 const JOBS_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/sched/jobs_empty.json");
 const TARGETS: &str = include_str!("../../../fixtures/lucid-ui/fleet/sched/targets.json");
 const GOLD_UTC: &str = include_str!("../../../fixtures/lucid-ui/fleet/sched/cron_utc.json");
@@ -174,13 +179,13 @@ fn row_labels_follow_jobs_view() {
     );
     assert_eq!(outcome_pill(j2, &d.running).0, "running");
     assert_eq!(outcome_pill(j3, &[]).0, "suspended");
-    assert_eq!(
-        run_line(&j1.history[1], &UTC),
-        "10/6/2026, 2:00:00 AM: timeout (60 min) - canceled after 60 min"
-    );
-    assert_eq!(
-        run_line(&j1.history[0], &UTC),
-        "10/7/2026, 2:00:00 AM: ok (7 min)"
+    let mut own = j1.clone();
+    own.model = "google/gem-y".into();
+    own.report = true;
+    assert!(
+        row_target(&own).contains("portal \u{b7} google/gem-y \u{b7} HTML report"),
+        "{}",
+        row_target(&own)
     );
     assert_eq!(
         os_task_line(j2).expect("line").0,
@@ -378,6 +383,14 @@ impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("lock").push(call.clone());
         let body = match (call.method, call.path.as_str()) {
+            (Method::Get, "/api/config") => Some(CONFIG.into()),
+            (Method::Get, "/api/asksage") => Some(r#"{"ok":true,"data":{"only":false}}"#.into()),
+            (Method::Get, "/api/managed") => {
+                Some(r#"{"ok":true,"data":{"asksageOnly":false}}"#.into())
+            }
+            (Method::Get, "/api/local-providers" | "/api/auth") => {
+                Some(r#"{"ok":true,"data":{}}"#.into())
+            }
             (Method::Get, "/api/jobs") => self.jobs.lock().expect("lock").map(str::to_owned),
             (Method::Get, "/api/jobs/targets") => {
                 Some((*self.targets.lock().expect("lock")).to_owned())
@@ -640,6 +653,25 @@ fn sched_new_job_validates_then_posts_disarmed_spec() {
 }
 
 #[test]
+fn sched_a_second_save_waits_for_the_first_answer() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS_EMPTY));
+    type_into(&mut h, Role::TextInput, "Name", "Nightly");
+    type_into(&mut h, Role::MultilineTextInput, "Prompt", "triage");
+    *h.state().engine.hold.lock().expect("lock") = true;
+    for _ in 0..2 {
+        h.get_by_label("Save job").click();
+        h.run();
+    }
+    assert_eq!(posts(&h).len(), 1, "one job while the engine is slow");
+    // The engine refused: the form is kept and can be saved again.
+    release(&mut h, |_| {});
+    h.run();
+    h.get_by_label("Save job").click();
+    h.run();
+    assert_eq!(posts(&h).len(), 2);
+}
+
+#[test]
 fn sched_close_rereads_the_list_for_the_header_tile() {
     let mut h = harness("lucid-dark", WIDE, Some(JOBS));
     let gets = |h: &Harness<'static, State>| {
@@ -807,4 +839,318 @@ fn a_second_press_takes_no_second_job() {
             .filter(|p| p.0 == "/api/jobs/delete")
             .count()
     });
+}
+
+/// One job whose runs cover each state, one with an HTML report and one with another file.
+const REPORTS: &str = r#"{"ok":true,"data":{"jobs":[{"id":"j1","name":"Nightly","prompt":"p","cron":"0 2 * * *","armed":true,"autoApprove":false,"maxMinutes":60,"missed":"run-once","history":[
+ {"startedAt":1791338400000,"endedAt":1791338820000,"outcome":"ok","note":"running","report":"/home/ana/.lucid/reports/portal/nightly.html"},
+ {"startedAt":1791252000000,"endedAt":1791255600000,"outcome":"timeout","note":"canceled after 60 min","report":"/home/ana/run.sh"},
+ {"startedAt":1791165600000,"outcome":"ok"}],
+ "target":{"laneId":"l1","name":"Portal","cwd":"/w/portal"}}],"running":[]}}"#;
+
+/// Where the fake system was asked to open or show a file.
+type Asked = Arc<Mutex<Vec<(&'static str, String)>>>;
+
+/// A desktop whose opener answers `found` and records what it was asked for.
+fn desktop(h: &Harness<'static, State>, found: fn(&str) -> bool) -> Asked {
+    desktop_in(&h.ctx, found)
+}
+
+fn desktop_in(ctx: &egui::Context, found: fn(&str) -> bool) -> Asked {
+    let asked = Asked::default();
+    let call = |what: &'static str| -> PathCall {
+        let asked = Arc::clone(&asked);
+        Arc::new(move |path: &str| {
+            asked.lock().expect("lock").push((what, path.to_owned()));
+            found(path)
+        })
+    };
+    Desktop {
+        views: None,
+        open_file: call("open"),
+        show_in_folder: call("show"),
+    }
+    .install(ctx);
+    asked
+}
+
+fn open_history(h: &mut Harness<'static, State>) {
+    h.get_by_label("History").click();
+    h.run();
+}
+
+/// Waits for the opener's thread.
+fn wait_for(asked: &Asked, n: usize) {
+    for _ in 0..500 {
+        if asked.lock().expect("lock").len() >= n {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the opener was not asked");
+}
+
+#[test]
+fn sched_runs_say_their_state_and_report() {
+    let mut h = harness("lucid-dark", NARROW, Some(REPORTS));
+    let asked = desktop(&h, |_| true);
+    open_history(&mut h);
+    for word in [
+        "Succeeded",
+        "Timed out",
+        "Interrupted",
+        "7 min",
+        "canceled after 60 min",
+    ] {
+        assert!(h.query_by_label(word).is_some(), "{word}");
+    }
+    assert!(
+        h.query_by_label("running").is_none(),
+        "the running note is hidden"
+    );
+    // Only the HTML report can be opened; both files can be shown and copied.
+    assert_eq!(
+        h.get_all_by_label("Open this report in your browser")
+            .count(),
+        1
+    );
+    assert_eq!(
+        h.get_all_by_label("Show this report in its folder").count(),
+        2
+    );
+    assert_eq!(h.get_all_by_label("Copy this report's path").count(), 2);
+    h.get_by_label("Open this report in your browser").click();
+    h.run();
+    wait_for(&asked, 1);
+    h.get_all_by_label("Show this report in its folder")
+        .next()
+        .expect("folder")
+        .click();
+    h.run();
+    wait_for(&asked, 2);
+    let html = "/home/ana/.lucid/reports/portal/nightly.html".to_owned();
+    assert_eq!(
+        *asked.lock().expect("lock"),
+        [("open", html.clone()), ("show", html)]
+    );
+    snap(&mut h, "595-report", "lucid-dark", NARROW);
+}
+
+#[test]
+fn sched_a_double_click_opens_a_report_once() {
+    let mut h = harness("lucid-dark", NARROW, Some(REPORTS));
+    let asked = desktop(&h, |_| true);
+    open_history(&mut h);
+    for (n, label) in [
+        (1, "Open this report in your browser"),
+        (2, "Show this report in its folder"),
+    ] {
+        h.get_all_by_label(label)
+            .next()
+            .expect(label)
+            .scroll_to_me();
+        h.run_steps(4);
+        let at = h.get_all_by_label(label).next().expect(label).rect();
+        double_press::double_click(&mut h, at.center());
+        wait_for(&asked, n);
+        // A second ask would be on a thread of its own.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(asked.lock().expect("lock").len(), n, "{label}");
+    }
+}
+
+#[test]
+fn sched_without_a_desktop_only_copies_the_path() {
+    let mut h = harness("lucid-dark", NARROW, Some(REPORTS));
+    open_history(&mut h);
+    assert!(
+        h.query_by_label("Open this report in your browser")
+            .is_none()
+    );
+    assert!(h.query_by_label("Show this report in its folder").is_none());
+    assert_eq!(h.get_all_by_label("Copy this report's path").count(), 2);
+}
+
+#[test]
+fn sched_new_job_sends_the_picked_model_and_report() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS_EMPTY));
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Name").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .type_text("Nightly");
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Prompt")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Prompt")
+        .type_text("triage");
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "Model").click();
+    h.run();
+    h.get_by_label("Gem Y").click();
+    h.run();
+    h.get_by_label_contains("Write an HTML report").click();
+    h.run();
+    h.get_by_label("Save job").click();
+    h.run();
+    let p = posts(&h);
+    assert_eq!(p[0].1["model"], "google/gem-y");
+    assert_eq!(p[0].1["report"], true);
+}
+
+struct InShell(FakeEngine);
+
+impl std::fmt::Debug for InShell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InShell")
+    }
+}
+
+impl Engine for InShell {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let ours = [
+            "/api/jobs",
+            "/api/config",
+            "/api/asksage",
+            "/api/managed",
+            "/api/local-providers",
+            "/api/auth",
+        ]
+        .iter()
+        .any(|p| call.path == *p || call.path.starts_with("/api/jobs/"));
+        if ours {
+            self.0.call(call, reply);
+        } else {
+            reply(Err(EngineError::Failed("offline".into())));
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// The sheet as the app shows it: over the shell, opened from the Fleet's More menu by real presses.
+fn in_shell(theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let engine = InShell(FakeEngine {
+        jobs: Mutex::new(Some(REPORTS)),
+        targets: Mutex::new(TARGETS),
+        create: Mutex::new(r#"{"ok":true,"data":{}}"#),
+        calls: Arc::default(),
+        hold: Mutex::new(false),
+        held: Mutex::default(),
+    });
+    let mut shell = Shell::new(Box::new(engine));
+    shell.set_theme(theme);
+    shell.set_nav(shell.nav().open(AreaId::Fleet));
+    let mut h = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(6);
+    let at = h
+        .get_by_role_and_label(Role::Button, "More")
+        .rect()
+        .center();
+    double_press::press_at(&mut h, at);
+    let at = h
+        .get_by_role_and_label(Role::Button, "Jobs")
+        .rect()
+        .center();
+    double_press::press_at(&mut h, at);
+    h.run_steps(4);
+    h
+}
+
+/// Every control this change adds, at every size of the checklist: reachable by a real press and on
+/// top; Esc closes the sheet only, and the focus goes back to More.
+#[test]
+fn sched_sheet_takes_real_presses_in_the_shell() {
+    const LAYER: &str = "fleet-jobs-sheet";
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let mut h = in_shell(theme, size);
+            let asked = desktop_in(&h.ctx, |_| true);
+            assert!(
+                h.get_by_role_and_label(Role::Button, "Close")
+                    .accesskit_node()
+                    .is_focused(),
+                "the focus goes into the sheet at {size:?}"
+            );
+            let press = |h: &mut Harness<'static, Shell>, role, label: &str| {
+                let at = double_press::reach(h, role, label, LAYER);
+                double_press::press_at(h, at);
+            };
+            press(&mut h, Role::Button, "History");
+            double_press::all_buttons_named(&h);
+            press(&mut h, Role::Button, "Copy this report's path");
+            assert!(h.query_by_label("Path copied").is_some(), "{size:?}");
+            // The first of the two folder buttons is the HTML report's.
+            press(&mut h, Role::Button, "Show this report in its folder");
+            press(&mut h, Role::Button, "Open this report in your browser");
+            wait_for(&asked, 2);
+            press(&mut h, Role::ComboBox, "Model");
+            assert!(
+                h.query_by_label("Gem Y").is_some(),
+                "the list opens at {size:?}"
+            );
+            let at = h.get_by_label("Gem Y").rect().center();
+            double_press::press_at(&mut h, at);
+            assert_eq!(
+                h.get_by_role_and_label(Role::ComboBox, "Model")
+                    .accesskit_node()
+                    .value()
+                    .as_deref(),
+                Some("Gem Y")
+            );
+            press(&mut h, Role::CheckBox, REPORT);
+            assert_eq!(
+                h.get_by_role_and_label(Role::CheckBox, REPORT)
+                    .accesskit_node()
+                    .toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            // Esc with the model list open closes the list only.
+            press(&mut h, Role::ComboBox, "Model");
+            assert!(h.query_by_label("Gem Y").is_some(), "{size:?}");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(6);
+            assert!(
+                h.query_by_label("Gem Y").is_none(),
+                "Esc closes the list at {size:?}"
+            );
+            assert!(
+                h.query_by_label("New job").is_some(),
+                "and leaves the sheet open at {size:?}"
+            );
+            h.key_press(egui::Key::Escape);
+            h.run_steps(6);
+            assert!(
+                h.query_by_label("New job").is_none(),
+                "Esc closes the sheet"
+            );
+            assert!(
+                h.get_by_role_and_label(Role::Button, "More")
+                    .accesskit_node()
+                    .is_focused(),
+                "the focus returns to the opener at {size:?}"
+            );
+        }
+    }
+}
+
+const REPORT: &str = "Write an HTML report of each run and open it in the browser";
+
+/// The box audit with a history open and a job in the form, at every size of the checklist.
+#[test]
+fn sched_runs_and_form_keep_their_spacing_at_every_size() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let mut h = harness(theme, size, Some(REPORTS));
+            desktop_in(&h.ctx, |_| true);
+            open_history(&mut h);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme} {size:?}: {report:?}");
+        }
+    }
 }

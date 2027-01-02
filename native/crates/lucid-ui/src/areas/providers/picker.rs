@@ -16,7 +16,6 @@ use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
-use super::ModelsRefreshed;
 use super::auth::{AuthStatus, ProviderAuth, truthy};
 use super::hub::{configured_provider_count, credentialed_provider_ids};
 use super::hub_signin::{is_paste_flow, show_code_flow};
@@ -26,14 +25,16 @@ use super::picker_families::{
     ASKSAGE_FAMILY_ORDER, LocalProviderRef, ManagedLock, ModelOption, ModelUsage,
     enclave_provider_set, filter_models, group_by_family, is_api_only_model, is_auxiliary_model,
     is_china_model, is_deprecated_model, is_gov_model, is_lockdown_routable,
-    is_unconfigured_ambient_model, local_prefix_set, order_by_usage, pending_local_models,
-    provider_allowed_on_platform, provider_label, provider_prefix_of, sort_gov_first_by_level,
-    split_local_models, starred_of, toggle_fav, usage_from_sessions,
+    is_unconfigured_ambient_model, local_prefix_set, order_by_usage, parse_favs,
+    pending_local_models, provider_allowed_on_platform, provider_label, provider_prefix_of,
+    sort_gov_first_by_level, split_local_models, starred_of, toggle_fav, usage_from_sessions,
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
+use super::{ModelsRefreshed, PromptSent, ProvidersChanged};
 use crate::areas::chat::is_idle;
 use crate::areas::omp_lists::{FRESH_CONFIG, list_is_old};
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
+use crate::areas::{ModeMark, RecoveryEvent};
 
 /// The footer button.
 pub const ADD_PROVIDERS: &str = "Add or manage providers";
@@ -53,6 +54,9 @@ pub const POLICY_FAILED: &str =
 pub const STAR_TIP: &str = "Star|Pin to a Favorites section at the top of the picker";
 /// Star tip, starred.
 pub const UNSTAR_TIP: &str = "Unstar|Remove from Favorites";
+
+/// Where the starred models are kept (`model_favorites.ts` `FAVS_KEY`).
+pub const FAVS_KEY: &str = "lucid.model-favs";
 
 /// Where the last model config is kept, so the next launch paints it at once.
 pub const CONFIG_CACHE_KEY: &str = "lucid.config-cache.v1";
@@ -306,7 +310,6 @@ enum Msg {
     China(bool),
     Local(Vec<LocalProviderRef>),
     Platform(String),
-    Oauth(Result<Option<String>, String>),
     /// The answer to a model pick, with the model and the pick's number.
     Picked(Result<Configs, String>, String, u64),
     Thought(Result<Configs, String>, String, String),
@@ -324,11 +327,26 @@ enum Action {
     Think(String),
     Star(String),
     Toggle(String),
-    /// A sign-in by oauth id; with a provider id when it needs that provider's card in the hub.
-    Login(String, Option<String>),
+    Login(LoginPress),
     Refresh,
     /// Read everything again (after a failed lockdown read).
     Reload,
+}
+
+/// A press on a Login button, for the area to carry out (`app.ts` `loginWithProvider`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LoginPress {
+    /// The sign-in with this OAuth id goes straight to the browser.
+    Direct(String),
+    /// It needs the provider card's own boxes (account-risk warning, device or pasted code,
+    /// Copilot's enterprise domain): the hub opens at that card.
+    Card {
+        /// The OAuth id.
+        oauth_id: String,
+        /// The provider card.
+        provider: String,
+    },
 }
 
 /// The model config kept from the last launch.
@@ -341,8 +359,8 @@ pub(crate) fn parse_cached(raw: &str) -> Option<ModelConfig> {
     (!c.current.is_empty()).then_some(c)
 }
 
-/// The model picker's state across frames. Favorites and collapsed sections live here (the
-/// Electron app keeps them in `localStorage`; the Rust app has no store for them yet).
+/// The model picker's state across frames. Stars are kept in the UI preferences; collapsed
+/// sections live here only.
 #[derive(Debug, Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -358,7 +376,6 @@ pub struct PickerScreen {
     /// Number of the last policy read sent; only its answers apply.
     policy_read: u64,
     usage: HashMap<String, ModelUsage>,
-    claude_ok: bool,
     china_ok: bool,
     locals: Vec<LocalProviderRef>,
     platform: Option<String>,
@@ -384,13 +401,14 @@ pub struct PickerScreen {
     restart_due: bool,
     /// The curated list; `None` after anything it reads changed.
     curated: Option<Vec<ModelOption>>,
-    favs: Vec<String>,
+    /// Starred model ids; `None` until read from the preferences.
+    favs: Option<Vec<String>>,
     collapsed: HashSet<String>,
     search: String,
     login_open: Option<bool>,
     manage: bool,
-    /// The provider card the hub should open (a Login that needs the card's own flow).
-    focus: Option<String>,
+    /// A Login press the area has not carried out yet.
+    login: Option<LoginPress>,
     /// The egui pass this screen was last drawn in; a gap means the user came back.
     last_pass: Option<u64>,
     inbox: Inbox,
@@ -448,9 +466,14 @@ impl PickerScreen {
         std::mem::take(&mut self.manage)
     }
 
-    /// Takes the provider card a Login asked the hub to open.
-    pub fn take_focus(&mut self) -> Option<String> {
-        self.focus.take()
+    /// Takes the last Login press.
+    pub fn take_login(&mut self) -> Option<LoginPress> {
+        self.login.take()
+    }
+
+    /// Whether the picker was drawn, uncovered, in egui pass `pass` or the one before it.
+    pub(super) fn on_screen(&self, pass: u64) -> bool {
+        self.last_pass.is_some_and(|p| pass <= p + 1)
     }
 
     /// A key was saved or an account added: reads the models again. The engine restarted the agent for it.
@@ -469,7 +492,8 @@ impl PickerScreen {
     }
 
     /// A turn may have ended: a restart that waited for it is due, unless another one runs.
-    pub(crate) fn turn_ended(&self, ctx: &AreaCtx<'_>) {
+    pub(crate) fn turn_ended(&mut self, ctx: &AreaCtx<'_>) {
+        self.mode.read(ctx);
         if self.restart_due {
             self.ask_turn(ctx);
         }
@@ -512,14 +536,38 @@ impl PickerScreen {
 
     /// Lands the re-read and the answer to a pick while the picker is not on screen.
     pub fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.mode.follow(ctx);
         if self.refreshing || self.restart_due || self.before.is_some() {
             self.drain(ctx);
         }
     }
 
+    /// What the title bar says of full auto.
+    pub(crate) fn mode_mark(&self) -> ModeMark {
+        self.mode.mark()
+    }
+
+    /// The mode is the engine's: a session, a folder or an engine that changed asks it again.
+    pub(crate) fn follow_mode(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        // A switch of the model or the account restarts or changes the session: read again too.
+        if event.get::<PromptSent>().is_some()
+            || event.get::<ModelsRefreshed>().is_some()
+            || event.get::<ProvidersChanged>().is_some()
+        {
+            self.mode.read(ctx);
+        }
+        match event {
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::WorkspaceOpened(_) => self.mode.read(ctx),
+            ShellEvent::Recovery(RecoveryEvent::EngineReplaced) => self.mode.replaced(ctx),
+            _ => {}
+        }
+    }
+
     /// The starred model ids, oldest first.
     pub fn favorites(&self) -> &[String] {
-        &self.favs
+        self.favs.as_deref().unwrap_or_default()
     }
 
     /// Reads what [`Self::choices`] lists, again when it was read before.
@@ -583,6 +631,9 @@ impl PickerScreen {
     }
 
     fn load(&mut self, ctx: &AreaCtx<'_>) {
+        // Read once: a star the store could not keep stays until the app quits.
+        self.favs
+            .get_or_insert_with(|| parse_favs(ctx.prefs().get(FAVS_KEY).as_deref()));
         self.mode.read(ctx);
         // A reload keeps the drawn list until the new answers land.
         if !matches!(self.config, Some(Load::Ready(_) | Load::Offline(_))) {
@@ -706,21 +757,10 @@ impl PickerScreen {
                         .find(|o| o.value == c.current)
                         .map_or(c.current.as_str(), |o| clean_model_name(&o.name))
                         .to_owned();
-                    if is_api_only_model(&c.current) && !is_gov_model(&c.current) {
-                        // Lasts until dismissed, as app.ts's "I understand" toast.
-                        ctx.toast(
-                            ToastOpts::new(
-                                format!("{label} selected - privacy and billing notice"),
-                                FABLE_PICKED_WARN,
-                            )
-                            .tone(ToastTone::Danger),
-                        );
-                    } else {
-                        ctx.toast(
-                            ToastOpts::new(format!("Model: {label}"), "New turns use this model.")
-                                .timeout(2400.0),
-                        );
-                    }
+                    ctx.toast(privacy_toast(&c.current, &label).unwrap_or_else(|| {
+                        ToastOpts::new(format!("Model: {label}"), "New turns use this model.")
+                            .timeout(2400.0)
+                    }));
                     self.thinking = thinking;
                     self.config = Some(Load::Ready(c));
                     ctx.raise(ShellEvent::of(ModelsRefreshed));
@@ -784,13 +824,7 @@ impl PickerScreen {
                     self.config = Some(Load::Offline(fallback_models()));
                 }
                 Msg::Config(Err(e), _) => self.config = Some(Load::Failed(e.to_string())),
-                Msg::Auth(a) => {
-                    self.claude_ok = a
-                        .majors
-                        .iter()
-                        .any(|m| m.id == "anthropic" && (m.oauth_active || m.key_set));
-                    self.auth = Some(a);
-                }
+                Msg::Auth(a) => self.auth = Some(a),
                 Msg::Gov(g, n) if n == self.policy_read => {
                     self.gov = g.map_or(Read::Failed, Read::Got);
                 }
@@ -801,28 +835,8 @@ impl PickerScreen {
                 Msg::China(on) => self.china_ok = on,
                 Msg::Local(l) => self.locals = l,
                 Msg::Platform(p) => self.platform = Some(p),
-                Msg::Oauth(Ok(Some(url))) => {
-                    if ctx.open_external(&url).is_err() {
-                        ctx.toast(
-                            ToastOpts::new(
-                                "Sign-in failed",
-                                "The sign-in link was not a web address.",
-                            )
-                            .tone(ToastTone::Danger),
-                        );
-                    }
-                }
-                // No page to open, or an answer to an older policy read.
-                Msg::Oauth(Ok(None))
-                | Msg::Gov(..)
-                | Msg::Managed(..)
-                | Msg::Refreshed(..)
-                | Msg::TurnRuns(_) => {}
-                Msg::Oauth(Err(why)) => {
-                    ctx.toast(
-                        ToastOpts::new("The engine refused that", why).tone(ToastTone::Danger),
-                    );
-                }
+                // An answer to an older read.
+                Msg::Gov(..) | Msg::Managed(..) | Msg::Refreshed(..) | Msg::TurnRuns(_) => {}
             }
         }
     }
@@ -896,28 +910,20 @@ impl PickerScreen {
                     Some(Msg::Thought(r, v, before))
                 });
             }
-            Action::Star(v) => self.favs = toggle_fav(&self.favs, &v),
+            Action::Star(v) => {
+                let favs = toggle_fav(self.favorites(), &v);
+                if let Ok(kept) = serde_json::to_string(&favs) {
+                    // As app.ts: a store that cannot write is not reported; the star stays here.
+                    let _ = ctx.prefs().set(FAVS_KEY, &kept);
+                }
+                self.favs = Some(favs);
+            }
             Action::Toggle(id) => {
                 if !self.collapsed.remove(&id) {
                     self.collapsed.insert(id);
                 }
             }
-            Action::Login(_, Some(prov)) => {
-                // Risk-gated, device-code and Copilot sign-ins need the card's own boxes
-                // (`app.ts` `loginWithProvider`): the area opens the hub at that card.
-                self.focus = Some(prov);
-                self.manage = true;
-                ctx.open(AreaId::Providers);
-            }
-            Action::Login(id, None) => {
-                let body = json!({ "oauthId": id }).to_string();
-                self.call(ctx, EngineCall::post("/api/auth/oauth", body), |r| {
-                    Some(Msg::Oauth(
-                        r.map(|d| d.get("url").and_then(Value::as_str).map(str::to_owned))
-                            .map_err(|e| e.to_string()),
-                    ))
-                });
-            }
+            Action::Login(press) => self.login = Some(press),
             Action::Reload => self.load(ctx),
             Action::Refresh => {
                 self.restart_due = false;
@@ -998,9 +1004,9 @@ impl PickerScreen {
             text_field(ui, &mut self.search, "Search models");
         });
         let footer = if self.thinking.is_some() {
-            FOOTER_H + MODE_H + 32.0
+            FOOTER_H + self.mode.height() + 32.0
         } else {
-            FOOTER_H + MODE_H
+            FOOTER_H + self.mode.height()
         };
         let mut over = None;
         let scrolled = ScrollArea::vertical()
@@ -1098,10 +1104,8 @@ impl PickerScreen {
 
     /// Why `value` cannot be picked, if it cannot.
     fn unavailable(&self, value: &str) -> Option<&'static str> {
-        if is_api_only_model(value) && !is_gov_model(value) {
-            return (!self.claude_ok).then_some(FABLE_NEEDS_AUTH);
-        }
-        (short_model_id(value) == "claude-mythos-5").then_some(ITAR_REASON)
+        let claude = self.auth.as_ref().map_or(Claude::Missing, Claude::of);
+        unavailable_reason(value, claude)
     }
 
     #[expect(clippy::too_many_lines, reason = "one card top to bottom")]
@@ -1219,8 +1223,10 @@ impl PickerScreen {
             .get_or_insert(configured_provider_count(self.auth.as_ref()) == 0);
         for c in choices.iter().filter(|c| c.state == LoginState::Relogin) {
             let label = format!("Log in to {} again", provider_short_name(&c.provider.name));
-            if tooltip(button(ui, &label), LOGIN_TIP).clicked() {
-                *act = Some(login(c.provider));
+            let resp = tooltip(button(ui, &label), LOGIN_TIP);
+            // The second press of a double click starts no second sign-in.
+            if resp.clicked() && !resp.double_clicked() {
+                *act = Some(Action::Login(login_press(c.provider)));
             }
         }
         let toggle = tooltip(
@@ -1248,8 +1254,9 @@ impl PickerScreen {
                     LoginState::Relogin => "Log in again",
                     _ => "Login",
                 };
-                if tooltip(button(ui, label), LOGIN_TIP).clicked() {
-                    *act = Some(login(c.provider));
+                let resp = tooltip(button(ui, label), LOGIN_TIP);
+                if resp.clicked() && !resp.double_clicked() {
+                    *act = Some(Action::Login(login_press(c.provider)));
                 }
             });
         }
@@ -1350,7 +1357,7 @@ impl PickerScreen {
                 });
             }
         }
-        let starred = starred_of(&filtered, &self.favs);
+        let starred = starred_of(&filtered, self.favorites());
         if !starred.is_empty() && self.header(ui, ctx, "favs", "Favorites", starred.len(), act) {
             for m in &starred {
                 self.row(ui, ctx, ("favs", m), &rows, act, over);
@@ -1466,7 +1473,7 @@ impl PickerScreen {
                 );
                 return;
             }
-            let fav = if self.favs.contains(&m.value) {
+            let fav = if self.favorites().contains(&m.value) {
                 Starred::Yes
             } else {
                 Starred::No
@@ -1557,8 +1564,6 @@ fn paint_star(p: &egui::Painter, c: Pos2, on: bool, color: Color32) {
 
 /// Height of the footer under the list.
 const FOOTER_H: f32 = 52.0;
-/// The Mode row with the space above it.
-const MODE_H: f32 = 40.0;
 /// Height of one list line (rows, headers, pending lines); item spacing comes on top.
 const ROW_H: f32 = 22.0;
 /// Accessible name of the Login row toggle (its text carries a chevron).
@@ -1611,14 +1616,59 @@ fn culled(ui: &mut Ui) -> bool {
     true
 }
 
-/// A Login click. Sign-ins that need the card's own boxes (the account-risk warning, a device or
-/// pasted code, Copilot's enterprise domain) open the provider's card in the hub; the rest post
-/// the sign-in straight away (`app.ts` `loginWithProvider`).
-fn login(p: &ProviderAuth) -> Action {
+/// The lasting notice after a user picks an API-only Claude model, until dismissed as app.ts's
+/// "I understand" toast; `None` for every other model.
+pub(super) fn privacy_toast(value: &str, label: &str) -> Option<ToastOpts> {
+    (is_api_only_model(value) && !is_gov_model(value)).then(|| {
+        ToastOpts::new(
+            format!("{label} selected - privacy and billing notice"),
+            FABLE_PICKED_WARN,
+        )
+        .tone(ToastTone::Danger)
+    })
+}
+
+/// What a Login press on `p` does: sign-ins with boxes of their own open the hub at the card, the
+/// rest go straight to the browser.
+pub(super) fn login_press(p: &ProviderAuth) -> LoginPress {
     let id = &p.oauth_id;
     let card =
         p.risk_gated || id == "github-copilot" || is_paste_flow(id) || show_code_flow(id).is_some();
-    Action::Login(id.clone(), card.then(|| p.id.clone()))
+    if card {
+        LoginPress::Card {
+            oauth_id: id.clone(),
+            provider: p.id.clone(),
+        }
+    } else {
+        LoginPress::Direct(id.clone())
+    }
+}
+
+/// Why `value` cannot be picked, if it cannot (`app.ts` `unavailableReason`).
+pub(super) fn unavailable_reason(value: &str, claude: Claude) -> Option<&'static str> {
+    if is_api_only_model(value) && !is_gov_model(value) {
+        return (claude == Claude::Missing).then_some(FABLE_NEEDS_AUTH);
+    }
+    (short_model_id(value) == "claude-mythos-5").then_some(ITAR_REASON)
+}
+
+/// Whether a Claude account or key is connected (`claudeAuthed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Claude {
+    /// Signed in or a key is set.
+    Connected,
+    /// Neither.
+    Missing,
+}
+
+impl Claude {
+    pub(super) fn of(auth: &AuthStatus) -> Self {
+        let on = auth
+            .majors
+            .iter()
+            .any(|m| m.id == "anthropic" && (m.oauth_active || m.key_set));
+        if on { Self::Connected } else { Self::Missing }
+    }
 }
 
 /// One policy read: not answered yet, answered, or failed.
@@ -1681,7 +1731,6 @@ mod tests {
                 only: false,
             }),
             managed: Read::Got(ManagedLock::default()),
-            claude_ok: true,
             thinking: Some(Thinking {
                 current: "low".to_owned(),
                 options: Vec::new(),

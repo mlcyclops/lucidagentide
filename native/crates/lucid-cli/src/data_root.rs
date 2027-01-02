@@ -23,9 +23,11 @@ pub const IDE_USER_DATA: &str = "lucidagentide-desktop";
 /// The folder name of the Rust app's data; an instance on another port has that port at its end.
 const RUST_USER_DATA: &str = "LucidAgentIDE";
 
-/// The data folder of the installed Rust app (`packaged::PORT` of lucid-app), and the file in it that says the app
-/// is in use: it has taken over the old app's data (`old_data::DONE`).
-const RUST_INSTALLED: [&str; 2] = ["LucidAgentIDE-5329", "old-data-copied"];
+/// The data folders of the installed Rust app, a release's first, then a preview's (`packaged::PORT` of lucid-app).
+const RUST_INSTALLED: [&str; 2] = [RUST_USER_DATA, "LucidAgentIDE-5329"];
+
+/// The file in such a folder that says the app is in use: it has taken over the old app's data (`old_data::DONE`).
+const RUST_IN_USE: &str = "old-data-copied";
 
 /// The folder name of the Creator build's data.
 const CREATOR_USER_DATA: &str = "LucidCreator";
@@ -93,8 +95,8 @@ pub fn data_root(
         return is_fully_qualified(given, platform).then(|| given.to_owned());
     }
     let base = app_data_base(env, platform, home)?;
-    let [rust, in_use] = RUST_INSTALLED;
-    if exists(&join_path(&[&base, rust, in_use])) {
+    let in_use = |folder: &&str| exists(&join_path(&[&base, folder, RUST_IN_USE]));
+    if let Some(rust) = RUST_INSTALLED.into_iter().find(|f| in_use(f)) {
         return Some(join_path(&[&base, rust]));
     }
     let ide = join_path(&[&base, IDE_USER_DATA]);
@@ -359,6 +361,10 @@ mod tests {
         let (root, dirs) = look(&[&old, &new, &in_use]);
         assert_eq!(root, new);
         assert_eq!(dirs, [&*new, &*old, omp]);
+        // A release's folder counts before a preview's.
+        let release = format!("{base}/LucidAgentIDE");
+        let taken = format!("{release}/old-data-copied");
+        assert_eq!(look(&[&old, &new, &in_use, &release, &taken]).0, release);
         // Opened, but its data is not taken over yet: the old app's folder counts, and an engine is still found.
         let (root, dirs) = look(&[&old, &new]);
         assert_eq!(root, old);

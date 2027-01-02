@@ -1097,17 +1097,25 @@ impl market_auth_store::MarketVault for MemVault {
     fn get(&self, reference: &str) -> io::Result<Option<String>> {
         Ok(self.0.borrow().get(reference).cloned())
     }
-    fn put_readable(&self, write: &market_auth_store::VaultWrite<'_>) -> io::Result<()> {
-        self.put(write).map(drop)
-    }
-    fn put(
-        &self,
-        write: &market_auth_store::VaultWrite<'_>,
-    ) -> io::Result<Option<std::path::PathBuf>> {
+    fn put(&self, write: &market_auth_store::VaultWrite<'_>) -> io::Result<()> {
         self.0
             .borrow_mut()
             .insert(write.reference.into(), write.value.into());
-        Ok(None)
+        Ok(())
+    }
+    fn update(
+        &self,
+        reference: &str,
+        _: lucid_vault::vault_types::VaultKind,
+        _: &str,
+        change: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> io::Result<()> {
+        let mut entries = self.0.borrow_mut();
+        match change(entries.get(reference).map(String::as_str)) {
+            Some(value) => entries.insert(reference.into(), value),
+            None => entries.remove(reference),
+        };
+        Ok(())
     }
     fn delete(&self, reference: &str) -> io::Result<()> {
         self.0.borrow_mut().remove(reference);

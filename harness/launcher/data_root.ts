@@ -8,11 +8,12 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** The Rust app's data folder: `<name>-<port>`. */
+/** The Rust app's data folder: a release's is `<name>`, a preview's `<name>-<port>`. */
 export const RUST_USER_DATA = "LucidAgentIDE";
-/** The installed Rust app's folder, and the file in it that says the app is in use: it took over the old app's data
- *  (lucid-app/src/packaged.rs PORT, old_data.rs DONE). */
-const RUST_INSTALLED = ["LucidAgentIDE-5329", "old-data-copied"] as const;
+/** The folders of the installed Rust app, a release's first, then a preview's (lucid-app/src/packaged.rs PORT). */
+const RUST_INSTALLED = [RUST_USER_DATA, "LucidAgentIDE-5329"] as const;
+/** The file in such a folder that says the app is in use: it took over the old app's data (old_data.rs DONE). */
+const RUST_IN_USE = "old-data-copied";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -31,7 +32,8 @@ export function herdDataRoot(env: Env, platform: string = process.platform, home
   const base = platform === "win32" ? env.APPDATA || join(home, "AppData", "Roaming")
     : platform === "darwin" ? join(home, "Library", "Application Support")
     : env.XDG_CONFIG_HOME || join(home, ".config");
-  if (exists(join(base, ...RUST_INSTALLED))) return join(base, RUST_INSTALLED[0]);
+  const rust = RUST_INSTALLED.find((folder) => exists(join(base, folder, RUST_IN_USE)));
+  if (rust) return join(base, rust);
   const ide = join(base, IDE_USER_DATA);
   return exists(ide) ? ide : join(home, ".omp");
 }

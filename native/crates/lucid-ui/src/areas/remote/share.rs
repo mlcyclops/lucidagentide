@@ -11,6 +11,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::providers::full_auto::GuestSwitch;
 use lucid_api::remote::{CollabParticipant, CollabRelay, CollabShareStatus};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
@@ -89,6 +90,8 @@ pub(super) struct Share {
     pub(super) form: RelayForm,
     /// "Let a guest drive this session" for the next share.
     pub(super) allow_edit: bool,
+    /// Whether prompts from an edit link follow the main chat's full auto (P-AUTO.FULL2).
+    pub(super) guest_auto: GuestSwitch,
     /// `status` is the relay of the last run, not an answer: it is painted, never acted on.
     pub(super) cached: bool,
     /// The snapshot last written, so an unchanged relay is not written again.
@@ -242,10 +245,20 @@ impl Share {
         self.send(ctx, call, wrap);
     }
 
+    /// Whether what a guest may do is known and said. One who only watches needs no such words.
+    pub(super) fn is_told(&self) -> bool {
+        !self.allow_edit || self.guest_auto.is_known()
+    }
+
     /// Starts a share; guests may drive it when the box was ticked. The favorites go with it: a
     /// guest who may drive picks a model from them.
     pub(super) fn start(&mut self, ctx: &AreaCtx<'_>) {
-        if self.busy.is_some() || self.live() || self.cached || self.unread.is_some() {
+        if self.busy.is_some()
+            || self.live()
+            || self.cached
+            || self.unread.is_some()
+            || !self.is_told()
+        {
             return;
         }
         let favs = parse_favs(ctx.prefs().get(FAVS_KEY).as_deref());
@@ -323,7 +336,7 @@ impl Share {
                             let (title, desc) = if self.drives() {
                                 (
                                     "Sharing started (edit)",
-                                    "Guests with this link can drive the session, through your approvals.",
+                                    "Guests with this link can drive the session.",
                                 )
                             } else {
                                 (

@@ -6,12 +6,15 @@
 //! view model carries, escaped as the TS writes it.
 
 use super::cron::{describe_cron, parse_cron};
+use super::report::run_line;
 use super::view::{
     self, CadenceKind, ExternalWake, Job, JobFormValues, JobTarget, JobsData, Missed, OsTask,
-    Target,
+    Running, Target,
 };
+use crate::areas::fleet::sched::cron::FixedZone;
 use lucid_ui_kit::widgets::format::esc;
 use serde_json::Value as Json;
+use std::fmt::Write as _;
 
 const VIEW: &str = include_str!("../../../../../fixtures/lucid-ui/jobs/view.json");
 
@@ -95,6 +98,8 @@ fn values_json(v: &JobFormValues) -> Json {
         ("armed", Json::Bool(v.armed)),
         ("maxMinutes", Json::from(v.max_minutes)),
         ("missed", Json::from(v.missed.as_str())),
+        ("model", Json::from(v.model.as_str())),
+        ("report", Json::Bool(v.report)),
     ])
 }
 
@@ -120,6 +125,8 @@ fn values(j: &Json) -> JobFormValues {
         armed: b("armed"),
         max_minutes: j.get("maxMinutes").map(i).unwrap_or_default(),
         missed: Missed::parse(&s("missed")),
+        model: s("model"),
+        report: b("report"),
     }
 }
 
@@ -328,10 +335,49 @@ fn rows_match_ts() {
             " Arm</button>"
         });
         assert_eq!(html.contains("\" disabled>"), r.run_disabled);
-        for line in &r.history {
-            has(&format!("<div class=\"job-run\">{}</div>", esc(line)));
-        }
+        history_matches(html, &j, (arg(&a, 2).as_bool() == Some(true)).into(), tz);
     }
+}
+
+/// The run list under History (`runListHtml`): each run's time, state, length, note and report.
+fn history_matches(html: &str, j: &Job, running: Running, tz: i32) {
+    if j.history.is_empty() {
+        assert!(html.contains("<div class=\"job-run\">No runs yet.</div>"));
+        return;
+    }
+    let zone = FixedZone(i64::from(tz));
+    let mut want = html;
+    for (i, run) in j.history.iter().enumerate() {
+        let line = run_line(run, if i == 0 { running } else { Running::No }, &zone);
+        let tone = match line.tone {
+            "green" => "ok",
+            "red" => "bad",
+            _ => "off",
+        };
+        let mut row = format!(
+            "<span class=\"job-run-when\">{}</span><b class=\"{tone}\">{}</b><span class=\"job-run-took\">{}</span></div>",
+            esc(&line.when),
+            esc(line.word),
+            line.took
+        );
+        if let Some(n) = line.note {
+            let n = esc(n);
+            let _ = write!(row, "<div class=\"job-run-note\" title=\"{n}\">{n}</div>");
+        }
+        if let Some(path) = run.report.as_deref() {
+            let path = esc(path);
+            let _ = write!(
+                row,
+                "<div class=\"job-run-file\"><span title=\"{path}\"><bdi>{path}</bdi></span>"
+            );
+        }
+        let at = want
+            .find(&row)
+            .unwrap_or_else(|| panic!("run {i}: {row} not in {want}"));
+        // Newest first, and nothing between one run and the next but its buttons.
+        want = &want[at + row.len()..];
+    }
+    assert_eq!(html.matches("class=\"job-run-h\"").count(), j.history.len());
 }
 
 #[test]
@@ -429,6 +475,8 @@ fn form_matches_ts() {
             armed: s.get("armed").and_then(Json::as_bool).unwrap_or(false),
             max_minutes: s.get("maxMinutes").map(i).unwrap_or_default(),
             missed: Missed::parse(s.get("missed").map(txt).unwrap_or_default()),
+            model: s.get("model").map(txt).unwrap_or_default().into(),
+            report: s.get("report").and_then(Json::as_bool).unwrap_or(false),
         };
         assert_eq!(
             view::job_patch(&job(arg(&a, 0)).expect("job"), &spec),

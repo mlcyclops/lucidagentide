@@ -3,6 +3,7 @@
 
 //! Port of `desktop/chat_bg.ts`: the user's chat background, stored in its own file.
 use crate::util::{home_dir, js_num, len_utf16};
+use lucid_base::atomic_file::write_atomic;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -167,7 +168,7 @@ pub fn save_chat_bg_in(dir: &Path, patch: &ChatBgPatch) -> SaveResult {
         js_num(next.opacity)
     );
     match std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(dir.join("lucid-chatbg.json"), body))
+        .and_then(|()| write_atomic(&dir.join("lucid-chatbg.json"), body.as_bytes()).map(drop))
     {
         Ok(()) => SaveResult {
             ok: true,
@@ -176,7 +177,10 @@ pub fn save_chat_bg_in(dir: &Path, patch: &ChatBgPatch) -> SaveResult {
         },
         Err(e) => SaveResult {
             ok: false,
-            error: Some(e.to_string()),
+            error: Some(format!(
+                "Nothing was saved, the old background is still in place: {}",
+                e.kind()
+            )),
             data: None,
         },
     }

@@ -17,7 +17,8 @@ use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const ROUNDS: u32 = 20_000;
+/// A move on Windows is a whole copy, over ten times as slow: 20,000 rounds took 18 minutes there.
+const ROUNDS: u32 = if cfg!(windows) { 2_000 } else { 20_000 };
 const TEXT: &str = "# After-Action Report: G\n\n**✅ Goal met** - done\n";
 const NAME: &str = "a-g.report.md";
 const ACTIVE: &str = ".omp/loops/a-g.report.md";

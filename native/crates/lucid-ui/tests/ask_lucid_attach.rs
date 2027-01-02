@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use egui::accesskit::Role;
 use egui::{Color32, ColorImage, DroppedFile, Event, HoveredFile, Key, Vec2};
@@ -27,7 +28,11 @@ use lucid_ui::areas::ask_lucid::image_card::{
     path_break_parts, path_file_name, read_saved_image_model,
 };
 use lucid_ui::areas::ask_lucid::wire::ASK_PATH;
-use lucid_ui::areas::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineReply, Method, Requests};
+use lucid_ui::areas::chat::composer::attach_menu::PATH_FIELD_FILES;
+use lucid_ui::areas::{
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineReply, FileDialog, FileDialogResult, Method,
+    Requests,
+};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use serde_json::Value as Json;
@@ -424,6 +429,45 @@ fn drop_files(h: &mut Harness<'_, App>, files: &[(&str, Vec<u8>)]) {
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
 
+/// Steps until `done`: files are read on threads of their own. egui's clock is held meanwhile, so
+/// that how long a read takes does not move the picture a snapshot takes.
+fn until(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    let now = h.ctx.input(|i| i.time);
+    let hold = |h: &mut Harness<'_, App>| {
+        h.input_mut().time = Some(now);
+        h.step();
+    };
+    while !done(h) {
+        assert!(Instant::now() < end, "{what} never came");
+        std::thread::sleep(Duration::from_millis(5));
+        hold(h);
+    }
+    // A note that came in this frame is drawn in the next.
+    hold(h);
+    // The clock runs on from here: a set time stays set.
+    h.input_mut().time = None;
+}
+
+/// Steps until `label` is there.
+fn shows(h: &mut Harness<'_, App>, label: &str) {
+    until(h, label, |h| h.query_by_label(label).is_some());
+}
+
+/// Steps until `count` image chips are on the bar.
+fn images_until(h: &mut Harness<'_, App>, count: usize) {
+    until(h, "the images", |h| {
+        h.query_all_by_label(REMOVE_IMAGE).count() == count
+    });
+}
+
+/// Steps until `count` files were posted to the engine.
+fn staged_until(h: &mut Harness<'_, App>, count: usize) {
+    until(h, "the upload", |h| {
+        h.state().engine.calls_to(Method::Post, STAGE_PATH).len() == count
+    });
+}
+
 fn ask_button(h: &mut Harness<'_, App>) {
     h.get_by_role_and_label(Role::Button, "Ask").click();
     h.run();
@@ -461,7 +505,7 @@ fn plus_shows_only_when_the_policy_allows_and_its_menu_opens_knowledge() {
 fn a_dropped_image_is_a_chip_and_goes_with_the_next_question_only() {
     let mut h = harness(engine());
     drop_files(&mut h, &[("/home/u/shot.png", PNG.to_vec())]);
-    assert!(has_label(&h, REMOVE_IMAGE));
+    images_until(&mut h, 1);
     ask_button(&mut h);
     let asks = h.state().engine.calls_to(Method::Post, ASK_PATH);
     let body: Json = serde_json::from_str(&asks[0]).expect("json");
@@ -491,7 +535,7 @@ fn an_image_chip_is_removed_with_its_button() {
         &mut h,
         &[("/a.png", PNG.to_vec()), ("/b.gif", PNG.to_vec())],
     );
-    assert_eq!(h.query_all_by_label(REMOVE_IMAGE).count(), 2);
+    images_until(&mut h, 2);
     h.query_all_by_label(REMOVE_IMAGE)
         .next()
         .expect("x")
@@ -515,6 +559,7 @@ fn an_oversize_image_is_refused_with_the_ts_line() {
         .collect();
     let refs: Vec<(&str, Vec<u8>)> = seven.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
     drop_files(&mut h, &refs);
+    images_until(&mut h, 6);
     assert!(has_label(
         &h,
         "\"6.png\" was not attached: up to 6 images per message."
@@ -532,6 +577,7 @@ fn a_document_is_staged_sent_by_id_and_leaves_the_bar_once_answered() {
     let path = std::env::temp_dir().join("al-absent").join("notes.md");
     let path = path.to_str().expect("utf8");
     drop_files(&mut h, &[(path, b"# Notes".to_vec())]);
+    staged_until(&mut h, 1);
     let staged = h.state().engine.calls_to(Method::Post, STAGE_PATH);
     assert_eq!(
         staged,
@@ -591,6 +637,8 @@ fn an_unanswered_question_gives_files_and_images_back() {
             ("/s.png", PNG.to_vec()),
         ],
     );
+    shows(&mut h, "notes.md, 29 B");
+    images_until(&mut h, 1);
     ask_button(&mut h);
     assert!(has_label(&h, "Remove notes.md"), "ready again");
     assert!(has_label(&h, REMOVE_IMAGE), "the image came back");
@@ -609,7 +657,7 @@ fn refused_and_disallowed_files_become_blocked_chips() {
             ("/x/setup.exe", b"MZ".to_vec()),
         ],
     );
-    assert!(has_label(&h, "tool.txt, Blocked"));
+    shows(&mut h, "tool.txt, Blocked");
     assert!(has_label(&h, "setup.exe, Blocked"));
     assert_eq!(
         h.state().engine.calls_to(Method::Post, STAGE_PATH).len(),
@@ -633,6 +681,7 @@ fn refused_and_disallowed_files_become_blocked_chips() {
 fn removing_a_ready_file_drops_the_engine_copy() {
     let mut h = harness(engine());
     drop_files(&mut h, &[("/home/u/notes.md", b"# Notes".to_vec())]);
+    shows(&mut h, "notes.md, 29 B");
     h.get_by_label("Remove notes.md").click();
     h.run();
     assert_eq!(
@@ -674,6 +723,7 @@ fn a_pasted_image_counts_against_the_policy_file_limit() {
         (STAGE_PATH, Some(&g_str(&["stageOk"]))),
     ]));
     drop_files(&mut h, &[("/home/u/notes.md", b"# Notes".to_vec())]);
+    shows(&mut h, "notes.md, 29 B");
     h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
         .focus();
     h.run();
@@ -741,12 +791,12 @@ fn a_file_that_grows_after_its_check_is_not_sent() {
         .expect("sparse");
     h.state().engine.release(POLICY_PATH, POLICY_ON);
     h.run();
+    shows(&mut h, "notes.md, Blocked");
     assert!(
         h.state()
             .engine
             .calls_to(Method::Post, STAGE_PATH)
-            .iter()
-            .all(|b| b.len() < 1024 * 1024),
+            .is_empty(),
         "nothing over the checked size is posted"
     );
     std::fs::remove_dir_all(&dir).expect("cleanup");
@@ -770,6 +820,7 @@ fn a_file_removed_while_scanning_is_dropped_even_with_the_panel_closed() {
     );
     h.run();
     drop_files(&mut h, &[("/home/u/notes.md", b"# Notes".to_vec())]);
+    staged_until(&mut h, 1);
     h.get_by_label("Remove notes.md").click();
     h.run();
     h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::L);
@@ -781,6 +832,150 @@ fn a_file_removed_while_scanning_is_dropped_even_with_the_panel_closed() {
         h.state().engine.calls_to(Method::Post, REMOVE_PATH),
         [r#"{"id":"att-0123456789abcdef01"}"#]
     );
+}
+
+/// "+" > Add files or photos; the one dialog it asked for.
+fn add_files_dialog(h: &mut Harness<'_, App>, result: FileDialogResult) -> FileDialog {
+    h.get_by_label(PLUS_LABEL).click();
+    h.run();
+    h.get_by_label("Add files or photos").click();
+    h.run();
+    answer(h, result)
+}
+
+/// Ends the one dialog that is open with `result`.
+fn answer(h: &mut Harness<'_, App>, result: FileDialogResult) -> FileDialog {
+    let mut open = h.state().requests.take_dialogs();
+    assert_eq!(open.len(), 1, "one dialog: {open:?}");
+    let (ticket, dialog) = open.remove(0);
+    h.state().requests.deliver_dialog(ticket, result);
+    h.run();
+    h.run();
+    dialog
+}
+
+/// Keeps a picture under `LUCID_SHOTS`, when set.
+fn shot(h: &mut Harness<'_, App>, name: &str) {
+    if let Ok(folder) = std::env::var("LUCID_SHOTS") {
+        h.render()
+            .expect("render")
+            .save(format!("{folder}/{name}.png"))
+            .expect("save");
+    }
+}
+
+fn input_focused(h: &Harness<'_, App>) -> bool {
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .is_focused()
+}
+
+#[test]
+fn add_files_takes_real_files_from_the_system_dialog() {
+    let dir = std::env::temp_dir().join(format!("al-pick-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("notes.md"), b"# Notes").expect("write");
+    std::fs::write(dir.join("shot.png"), PNG).expect("write");
+    std::fs::File::create(dir.join("huge.png"))
+        .and_then(|f| f.set_len(13 * 1024 * 1024))
+        .expect("sparse");
+
+    let mut h = harness(engine());
+    let asked = add_files_dialog(&mut h, FileDialogResult::Cancelled);
+    assert!(
+        matches!(&asked, FileDialog::PickFiles { title, .. } if title == "Add files or photos"),
+        "{asked:?}"
+    );
+    assert!(
+        h.query_by_label(PATH_FIELD_FILES).is_none(),
+        "cancel: nothing"
+    );
+
+    let picked = ["notes.md", "shot.png", "gone.txt", "huge.png"]
+        .map(|n| dir.join(n))
+        .to_vec();
+    add_files_dialog(&mut h, FileDialogResult::PickedMany(picked));
+    images_until(&mut h, 1);
+    shows(&mut h, "notes.md, 29 B");
+    shows(&mut h, "gone.txt, Blocked");
+    assert!(has_label(
+        &h,
+        "\"huge.png\" was not attached: each image must be under 12 MB."
+    ));
+    assert_eq!(
+        h.state().engine.calls_to(Method::Post, STAGE_PATH),
+        [attach::stage_request(
+            "notes.md",
+            b"# Notes",
+            "",
+            Some(&dir.join("notes.md").display().to_string())
+        )]
+    );
+    assert!(input_focused(&h), "back to the input");
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{report:?}");
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn ctrl_u_opens_add_files_and_a_path_can_be_typed_where_no_dialog_opens() {
+    let dir = std::env::temp_dir().join(format!("al-typed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("notes.md"), b"# Notes").expect("write");
+
+    let why = "no file dialog on this system";
+    // The narrowest dock: the field and both its buttons fit.
+    let tight = Vec2::new(320.0, 600.0);
+    let mut h = harness_with(engine(), theme::lucid_light(), tight);
+    add_files_dialog(&mut h, FileDialogResult::Failed(why.to_owned()));
+    for name in ["Add", "Cancel"] {
+        let button = h.get_by_role_and_label(Role::Button, name).rect();
+        assert!(button.right() <= tight.x, "{name}: {button:?}");
+    }
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{report:?}");
+    shot(&mut h, "ask-path-field-320");
+
+    let mut h = harness(engine());
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::U);
+    h.run();
+    let asked = answer(&mut h, FileDialogResult::Failed(why.to_owned()));
+    assert!(matches!(asked, FileDialog::PickFiles { .. }), "{asked:?}");
+    assert!(has_label(
+        &h,
+        "no file dialog on this system: type the path instead."
+    ));
+    assert!(h.get_by_label(PATH_FIELD_FILES).is_focused());
+    // Escape closes the field, not the panel.
+    h.key_press(Key::Escape);
+    h.run();
+    h.run();
+    assert!(h.query_by_label(PATH_FIELD_FILES).is_none(), "field closed");
+    assert!(h.state().panel.is_open(), "the panel stays");
+
+    add_files_dialog(&mut h, FileDialogResult::Failed(why.to_owned()));
+    let field = h.get_by_label(PATH_FIELD_FILES);
+    field.type_text(&dir.join("notes.md").display().to_string());
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    shows(&mut h, "notes.md, 29 B");
+    assert!(h.query_by_label(PATH_FIELD_FILES).is_none(), "added");
+    assert!(input_focused(&h), "back to the input");
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn add_files_and_ctrl_u_stay_off_when_the_policy_is_off() {
+    let mut h = harness(Fake::new(&[(POLICY_PATH, Some(POLICY_OFF))]));
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::U);
+    h.run();
+    assert!(h.state().requests.take_dialogs().is_empty(), "no dialog");
 }
 
 #[test]
@@ -858,6 +1053,8 @@ fn chips(h: &mut Harness<'_, App>) {
             ("/home/u/setup.exe", b"MZ".to_vec()),
         ],
     );
+    images_until(h, 1);
+    shows(h, "notes.md, 29 B");
 }
 
 fn bubble(h: &mut Harness<'_, App>) {
@@ -956,6 +1153,7 @@ fn a_second_press_takes_no_second_attachment() {
             ("/c.png", PNG.to_vec()),
         ],
     );
+    images_until(&mut h, 3);
     double_press::one_each(&mut h, REMOVE_IMAGE, |h| {
         3 - h.query_all_by_label(REMOVE_IMAGE).count()
     });
@@ -968,6 +1166,9 @@ fn a_second_press_takes_no_second_attachment() {
             ("/c/n.md", b"# C".to_vec()),
         ],
     );
+    until(&mut h, "the three copies", |h| {
+        h.query_all_by_label("Remove notes.md").count() == 3
+    });
     // The fake engine names every copy it stages alike.
     double_press::one_each(&mut h, "Remove notes.md", |h| {
         3 - h.query_all_by_label("Remove notes.md").count()

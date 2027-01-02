@@ -471,7 +471,7 @@ impl Real {
         let public = listener.local_addr().expect("bound").port();
         // The engine compared with owns the group, so it answers it.
         let theirs = OwnerTable::embedded()
-            .with_owners(r#"{ "skills": "typescript" }"#)
+            .with_owners(r#"{ "skills": "typescript", "settings": "typescript" }"#)
             .expect("a group");
         let (want, wanted) = watch::channel(theirs);
         let (mut switch, served) = OwnerSwitch::new(&data, wanted);
@@ -486,6 +486,8 @@ impl Real {
                 ..Told::default()
             },
             internal_token: Some(INTERNAL.to_owned()),
+            chat: Arc::default(),
+            personal_key: None,
         };
         let sockets = SocketFolder::new(&data, public).expect("a socket folder");
         let mut old = DataFolder::new(&data, public, "nonce");
@@ -542,7 +544,7 @@ async fn answering(
     public: u16,
 ) -> SocketAddr {
     let owners = OwnerTable::embedded()
-        .with_owners(r#"{ "skills": "rust" }"#)
+        .with_owners(r#"{ "skills": "rust", "settings": "typescript" }"#)
         .expect("a group");
     let (_, owners) = watch::channel(owners);
     let calls = InternalCalls::new(engine.clone(), public, INTERNAL);

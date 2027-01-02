@@ -10,6 +10,7 @@ use egui::{
     Align2, Button, Color32, CursorIcon, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind,
     TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
+use lucid_ui_kit::widgets::clipboard_menu;
 
 /// The swatches, `#ff4d4d` first.
 const COLORS: [(&str, Color32); 5] = [
@@ -239,12 +240,13 @@ impl Markup {
         let left = at.x.min(surface.right() - TEXT_BOX).max(surface.left());
         let place = Rect::from_min_size(pos2(left, at.y), vec2(TEXT_BOX, 24.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(place));
-        let field = child.add(
+        let mut field = child.add(
             TextEdit::singleline(&mut typing.text)
                 .desired_width(TEXT_BOX)
                 .text_color(color)
                 .hint_text("type, Enter to place"),
         );
+        clipboard_menu(&mut field, &mut typing.text);
         ui.ctx()
             .accesskit_node_builder(field.id, |node| node.set_label("Markup text"));
         if std::mem::take(&mut typing.fresh) {

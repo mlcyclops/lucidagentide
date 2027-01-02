@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 /// Characters of one text that a question carries at once.
 const SHOWN: usize = 8 * 1024;
+/// As [`SHOWN`], for what a command runs: a person decides by all of it. The rule reads no longer one either.
+const COMMAND_SHOWN: usize = 64 * 1024;
 
 /// A character that shows nothing, changes the order of others, or looks like a plain space.
 fn hidden(c: char) -> bool {
@@ -69,10 +71,18 @@ pub struct Text {
 
 impl Text {
     pub(super) fn new(raw: &str) -> Self {
+        Self::up_to(raw, SHOWN)
+    }
+
+    pub(super) fn of_command(raw: &str) -> Self {
+        Self::up_to(raw, COMMAND_SHOWN)
+    }
+
+    fn up_to(raw: &str, max: usize) -> Self {
         let whole = visible(raw);
         let shown = whole
             .char_indices()
-            .nth(SHOWN)
+            .nth(max)
             .map_or(whole.len(), |(at, _)| at);
         Self {
             length: whole.chars().count(),
@@ -124,7 +134,8 @@ impl Text {
         if self.is_cut() {
             let _ = write!(
                 out,
-                "\n  [cut: {SHOWN} of {} characters shown, the rest is in \"{part}\"]",
+                "\n  [cut: {} of {} characters shown, the rest is in \"{part}\"]",
+                shown.chars().count(),
                 self.length()
             );
         }

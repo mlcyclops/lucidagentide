@@ -23,7 +23,8 @@ use egui::{
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, field_id, icon_button, one_line_label, text_field, tooltip,
+    ToastOpts, ToastTone, clipboard_menu, field_id, icon_button, one_line_label, text_field,
+    tooltip,
 };
 use serde_json::{Value, json};
 
@@ -145,6 +146,8 @@ type Trust = Option<(String, String)>;
 struct Builder {
     tab: Tab,
     asked: bool,
+    /// The pass the schedules were last drawn in: a gap means they were away, and they are read again.
+    schedule_seen: Option<u64>,
     spec: Option<Value>,
     load_error: Option<String>,
     /// Of the agent in `spec`, and set only together with it (`set_spec`).
@@ -210,6 +213,14 @@ fn toast(ctx: &AreaCtx<'_>, tone: ToastTone, title: &str, desc: impl Into<String
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
     Box::new(Builder::default())
+}
+
+/// [`area`] showing schedule times at a pinned UTC offset (minutes east at an instant; `None` is
+/// a system with no readable zone), for tests and evidence.
+pub fn area_in_zone(offset_min: fn(i64) -> Option<i32>) -> Box<dyn Area> {
+    let mut b = Builder::default();
+    b.form.zone = sched::LocalZone(offset_min);
+    Box::new(b)
 }
 
 impl Area for Builder {
@@ -699,7 +710,6 @@ impl Builder {
         if !self.asked {
             self.asked = true;
             self.call(ctx, Key2::List, EngineCall::get("/api/agent"));
-            self.call(ctx, Key2::Jobs, EngineCall::get("/api/jobs"));
         }
         let p = ctx.palette();
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -732,10 +742,19 @@ impl Builder {
         });
         ui.separator();
         if self.tab == Tab::AgentSchedule {
+            let pass = ui.ctx().cumulative_pass_nr();
+            if self
+                .schedule_seen
+                .replace(pass)
+                .is_none_or(|p| pass > p + 1)
+            {
+                self.form.opened();
+                self.call(ctx, Key2::Jobs, EngineCall::get("/api/jobs"));
+            }
             let calls = ScrollArea::vertical()
                 .id_salt("ab-schedule")
                 .auto_shrink([false, false])
-                .show(ui, |ui| self.form.ui(ui, p, now_ms()))
+                .show(ui, |ui| self.form.ui(ui, ctx, now_ms()))
                 .inner;
             for (key, call) in calls {
                 self.call(ctx, key, call);
@@ -1161,6 +1180,8 @@ impl Builder {
                         ui,
                         "Templates are scanned and held for your review exactly like any imported agent, then they're yours to edit.",
                     );
+                } else {
+                    self.form.zone.utc_note(ui, p, now_ms());
                 }
                 match self.side_data.clone() {
                     None => {
@@ -1189,7 +1210,8 @@ impl Builder {
                         loading(ui);
                     }
                     Some(Ok(d)) if d.get("trace").is_some_and(Value::is_object) => {
-                        trace_ui(ui, p, &d["trace"]);
+                        self.form.zone.utc_note(ui, p, now_ms());
+                        trace_ui(ui, p, &d["trace"], self.form.zone);
                     }
                     Some(_) => {
                         note(
@@ -1206,7 +1228,9 @@ impl Builder {
     }
 
     fn side_row(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>, row: &Value) {
-        let when = |k: &str| schedule::fmt_when(row.get(k).and_then(Value::as_i64).unwrap_or(0));
+        let zone = self.form.zone;
+        let when =
+            |k: &str| schedule::fmt_when(&zone, row.get(k).and_then(Value::as_i64).unwrap_or(0));
         let num = |k: &str| row.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         let plural = |n: f64, w: &str| {
             format!(
@@ -1293,12 +1317,14 @@ impl Builder {
             ui.label(name);
             let mut v = text(n, key).to_owned();
             let r = if multi {
-                ui.add(
+                let mut r = ui.add(
                     TextEdit::multiline(&mut v)
                         .id(field_id(ui, name))
                         .desired_rows(4)
                         .desired_width(f32::INFINITY),
-                )
+                );
+                clipboard_menu(&mut r, &mut v);
+                r
             } else {
                 text_field(ui, &mut v, name)
             };
@@ -1377,12 +1403,13 @@ impl Builder {
             return;
         }
         ui.label("Task each run");
-        let task = ui.add(
+        let mut task = ui.add(
             TextEdit::multiline(&mut self.sched_task)
                 .id(field_id(ui, "Task each run"))
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
+        clipboard_menu(&mut task, &mut self.sched_task);
         named(ui, &task, "Task each run");
         ui.horizontal(|ui| {
             ui.label("Cadence");
@@ -1510,13 +1537,14 @@ impl Builder {
     fn run_side(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
         ui.label(RichText::new("Run agent").strong());
         ui.label("Task for the agent");
-        let task = ui.add(
+        let mut task = ui.add(
             TextEdit::multiline(&mut self.run_task)
                 .id(field_id(ui, "Task for the agent"))
                 .hint_text("e.g. What is the capital of France?")
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
+        clipboard_menu(&mut task, &mut self.run_task);
         named(ui, &task, "Task for the agent");
         let running = self.busy.iter().any(|k| matches!(k, Key2::Run(_)));
         if tooltip(
@@ -1560,7 +1588,7 @@ impl Builder {
     }
 }
 
-fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value) {
+fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value, zone: sched::LocalZone) {
     let num = |k: &str| t.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let dur = if num("finished_at") > 0.0 {
         format!(
@@ -1577,7 +1605,10 @@ fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value) {
     let mut meta = format!(
         "{} · {} · {dur} · model {}",
         text(t, "name"),
-        schedule::fmt_when(t.get("started_at").and_then(Value::as_i64).unwrap_or(0)),
+        schedule::fmt_when(
+            &zone,
+            t.get("started_at").and_then(Value::as_i64).unwrap_or(0)
+        ),
         text(t, "model")
     );
     if depth > 1 {
@@ -1749,12 +1780,13 @@ fn timeout_field(ui: &mut Ui, n: &mut Value, id: &str, edit: &mut Option<(String
         let Some((_, buf)) = edit.as_mut() else {
             return;
         };
-        let r = ui.add(
+        let mut r = ui.add(
             TextEdit::singleline(buf)
                 .id(field_id(ui, "Timeout (s)"))
                 .hint_text("default")
                 .desired_width(80.0),
         );
+        clipboard_menu(&mut r, buf);
         named(ui, &r, "Timeout (s)");
         if !r.lost_focus() {
             return;
@@ -1873,14 +1905,13 @@ fn branch_choices(
                 .map_or(text(e, "to"), |l| l.1.as_str());
             let mut v = text(e, "label").to_owned();
             ui.add(Label::new(format!("Choice \u{bb} {to}")).truncate());
-            if ui
-                .add(
-                    TextEdit::singleline(&mut v)
-                        .id(field_id(ui, text(e, "id")))
-                        .hint_text("e.g. yes / no / escalate"),
-                )
-                .changed()
-            {
+            let mut r = ui.add(
+                TextEdit::singleline(&mut v)
+                    .id(field_id(ui, text(e, "id")))
+                    .hint_text("e.g. yes / no / escalate"),
+            );
+            clipboard_menu(&mut r, &mut v);
+            if r.changed() {
                 edge_labels.push((text(e, "id").to_owned(), v));
             }
         }
@@ -1890,6 +1921,7 @@ fn branch_choices(
 
 #[cfg(test)]
 mod golden {
+    use super::super::sched::cron::FixedZone;
     use super::flow::{ModelOption, Tier, resolve_agent_tier_model};
     use super::schedule::{Cron, describe_schedule, next_run};
 
@@ -1915,13 +1947,16 @@ mod golden {
             // Bun's en-US time puts U+202F before AM/PM; the port writes a plain space.
             let want = c[1].replace('\u{202f}', " ");
             let got = match c[0] {
-                "nextRun" => next_run(c[2], now).map_or("none".into(), |t| t.to_string()),
+                "nextRun" => {
+                    next_run(c[2], now, &FixedZone(0)).map_or("none".into(), |t| t.to_string())
+                }
                 "describe" => describe_schedule(
                     &Cron {
                         cron: c[2].into(),
                         once: c[3] == "1",
                     },
                     now,
+                    &FixedZone(0),
                 ),
                 _ => {
                     let tier = if c[3] == "max" {

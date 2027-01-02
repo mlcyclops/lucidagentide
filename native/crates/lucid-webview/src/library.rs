@@ -13,6 +13,11 @@ use std::ffi::c_void;
 /// call only.
 type Sink = unsafe extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize);
 
+/// `lucid_web_wait`: it has waited, and GTK had its turns.
+const WAITED: u8 = 1;
+/// `lucid_web_wait`: a view has something to say, or something to do in the app's next call.
+const CALL: u8 = 2;
+
 /// Where one view goes. One that is not in the list is hidden.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -79,8 +84,8 @@ mod plugin {
     #[unsafe(no_mangle)]
     extern "C" fn lucid_web_new() -> *mut c_void {
         let views = Views::default();
-        // The app looks for events after each call, so nothing has to wake it.
-        let Some(host) = Host::new(views.clone(), Arc::new(|| ())) else {
+        // The app hears events after each call. Between two calls it is in `lucid_web_wait`, which tells it to come.
+        let Some(host) = Host::new(views.clone(), Arc::new(crate::host::ask_for_call)) else {
             return std::ptr::null_mut();
         };
         Box::into_raw(Box::new(Side { views, host })).cast()
@@ -169,11 +174,13 @@ mod plugin {
         side.host.needs_frames()
     }
 
-    /// [`crate::host::wait`]; `ms` below 0 is no limit.
+    /// [`crate::host::wait`]; `ms` below 0 is no limit. A sum of [`super::WAITED`] and [`super::CALL`].
     #[unsafe(no_mangle)]
-    extern "C" fn lucid_web_wait(fd: i32, ms: i64) -> bool {
+    extern "C" fn lucid_web_wait(fd: i32, ms: i64) -> u8 {
         let left = u64::try_from(ms).ok().map(std::time::Duration::from_millis);
-        crate::host::wait(fd, left.map(|l| std::time::Instant::now() + l))
+        let waited = crate::host::wait(fd, left.map(|l| std::time::Instant::now() + l));
+        let call = crate::host::call_asked();
+        u8::from(waited) * super::WAITED + u8::from(call) * super::CALL
     }
 
     /// # Safety
@@ -217,11 +224,13 @@ mod app {
         *mut c_void,
     ) -> bool;
     type Free = unsafe extern "C" fn(*mut c_void);
-    type Wait = extern "C" fn(i32, i64) -> bool;
+    type Wait = extern "C" fn(i32, i64) -> u8;
 
     thread_local! {
         /// Of the loaded library.
         static WAIT: std::cell::Cell<Option<Wait>> = const { std::cell::Cell::new(None) };
+        /// Of the app.
+        static WAKE: std::cell::RefCell<Option<Wake>> = const { std::cell::RefCell::new(None) };
     }
 
     pub(crate) fn wait(fd: i32, until: Option<std::time::Instant>) -> bool {
@@ -231,7 +240,11 @@ mod app {
             let left = at.saturating_duration_since(std::time::Instant::now());
             i64::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i64::MAX)
         };
-        wait(fd, until.map_or(-1, left))
+        let ended = wait(fd, until.map_or(-1, left));
+        if ended & super::CALL != 0 {
+            WAKE.with_borrow(|wake| wake.as_ref().map(|wake| wake()));
+        }
+        ended & super::WAITED != 0
     }
 
     /// Beside the installed app's other parts, by full path: the system's folders are not searched.
@@ -359,7 +372,10 @@ mod app {
                     Command::Load(id, _) => {
                         if self.web.is_none() {
                             match Web::load(self.path.clone()) {
-                                Ok(web) => self.web = Some(web),
+                                Ok(web) => {
+                                    self.web = Some(web);
+                                    WAKE.set(Some(std::sync::Arc::clone(&self.wake)));
+                                }
                                 Err(why) => {
                                     events.push((*id, Event::Failed(why)));
                                     continue;

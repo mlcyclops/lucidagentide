@@ -21,7 +21,7 @@ use crate::egress_policy::{
     clamp_posture, decide_egress, default_egress_path, egress_whitelist_entry, extract_host,
     is_ip_literal, is_private_or_lan_host, load_egress, user_list,
 };
-use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
+use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_policy_now};
 use crate::network_whitelist::{
     EntryKind, HostEntry, WhitelistContext, WhitelistStore, default_whitelist_path, embedded_ipv4,
     entry_allows, entry_applies, entry_covers, is_metadata_host, load_whitelist, managed_entries,
@@ -441,7 +441,7 @@ pub async fn decide_looked_up(
 /// Calls `f` with the live policy and the user's files, each read once. A list whose path cannot be known (no home
 /// folder) is one that cannot be read.
 pub(crate) fn with_live_lists<T>(ctx: &WhitelistContext, f: impl FnOnce(Lists<'_>) -> T) -> T {
-    let managed = managed_config()
+    let managed = managed_policy_now()
         .policy
         .config()
         .and_then(crate::managed_config::ManagedConfig::egress_policy);

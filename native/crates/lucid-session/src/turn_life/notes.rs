@@ -35,6 +35,8 @@ pub enum NoteRefused {
     Full,
     /// No turn runs that could read it.
     Idle,
+    /// It came with images, which omp takes only with a new prompt.
+    Images,
 }
 
 impl NoteRefused {
@@ -46,6 +48,7 @@ impl NoteRefused {
             Self::TooLong(_) => "too-long",
             Self::Full => "cap",
             Self::Idle => "idle",
+            Self::Images => "images",
         }
     }
 }
@@ -61,47 +64,78 @@ impl fmt::Display for NoteRefused {
                 "{MAX_NOTES} earlier notes are still waiting for the agent's next tool step"
             ),
             Self::Idle => f.write_str("the turn had already ended"),
+            Self::Images => f.write_str("it takes text only"),
         }
     }
 }
 
 impl std::error::Error for NoteRefused {}
 
+/// One note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "the caller builds it")]
+pub struct Note {
+    /// What it says.
+    pub text: String,
+    /// Somebody else than the user wrote it.
+    pub guest: bool,
+}
+
+impl Note {
+    /// What it says, when that can be a note.
+    pub(super) fn check(&self) -> Result<&str, NoteRefused> {
+        let text = js_trim(&self.text);
+        let chars = len_utf16(text);
+        match chars {
+            0 => Err(NoteRefused::Empty),
+            1..=MAX_CHARS => Ok(text),
+            _ => Err(NoteRefused::TooLong(chars)),
+        }
+    }
+}
+
+impl<S: AsRef<str>> From<S> for Note {
+    /// A note of the user's.
+    fn from(text: S) -> Self {
+        Self {
+            text: text.as_ref().into(),
+            guest: false,
+        }
+    }
+}
+
 /// The waiting notes, by target: `master` or the id of a lane.
 #[derive(Debug, Default)]
 pub struct Notes {
-    waiting: Mutex<HashMap<String, Vec<String>>>,
+    waiting: Mutex<HashMap<String, Vec<Note>>>,
 }
 
 impl Notes {
-    /// Queue `text` for `target`. Returns how many wait then.
+    /// Queue `note` for `target`. Returns how many wait then.
     ///
     /// # Errors
     /// [`NoteRefused`]: nothing was queued.
-    pub fn add(&self, target: &str, text: &str) -> Result<usize, NoteRefused> {
+    pub fn add(&self, target: &str, note: impl Into<Note>) -> Result<usize, NoteRefused> {
         let target = js_trim(target);
         if target.is_empty() {
             return Err(NoteRefused::NoTarget);
         }
-        let note = js_trim(text);
-        if note.is_empty() {
-            return Err(NoteRefused::Empty);
-        }
-        let chars = len_utf16(note);
-        if chars > MAX_CHARS {
-            return Err(NoteRefused::TooLong(chars));
-        }
+        let note = note.into();
+        let text = note.check()?;
         let mut waiting = locked(&self.waiting);
         let notes = waiting.entry(target.to_owned()).or_default();
         if notes.len() >= MAX_NOTES {
             return Err(NoteRefused::Full);
         }
-        notes.push(note.to_owned());
+        notes.push(Note {
+            text: text.to_owned(),
+            guest: note.guest,
+        });
         Ok(notes.len())
     }
 
     /// Take every note for `target`, oldest first.
-    pub fn drain(&self, target: &str) -> Vec<String> {
+    pub fn drain(&self, target: &str) -> Vec<Note> {
         locked(&self.waiting)
             .remove(js_trim(target))
             .unwrap_or_default()
@@ -116,14 +150,14 @@ impl Notes {
 
     /// Take what goes into the next prompt of `target`. A health probe asked about a turn that is
     /// over, so it is dropped.
-    pub(super) fn carry(&self, target: &str) -> Vec<String> {
+    pub(super) fn carry(&self, target: &str) -> Vec<Note> {
         let mut notes = self.drain(target);
-        notes.retain(|note| note != HEALTH_PROBE_NOTE);
+        notes.retain(|note| note.text != HEALTH_PROBE_NOTE);
         notes
     }
 
     /// The prompt that carried `notes` never got anywhere: they wait again, before later ones.
-    pub(super) fn put_back(&self, target: &str, mut notes: Vec<String>) {
+    pub(super) fn put_back(&self, target: &str, mut notes: Vec<Note>) {
         if notes.is_empty() {
             return;
         }

@@ -14,9 +14,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use lucid_base::common_lock::{FileLock, group_lock_no_link};
+
 use crate::json::Value;
 
 const WAIT: Duration = Duration::from_millis(1500);
+/// How long a save of a standing answer waits for the save of another process.
+const POLICY_WAIT: Duration = Duration::from_secs(2);
 const STALE: Duration = Duration::from_secs(5);
 /// A lock body is under 100 bytes.
 const MAX_LOCK_BYTES: u64 = 4096;
@@ -139,6 +143,26 @@ fn create(path: &Path, token: &str) -> io::Result<()> {
 fn held_by_someone(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::AlreadyExists
         || (cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied)
+}
+
+/// The one lock under which a standing answer is saved (`lucid-exec.json`, `lucid-egress.json`), shared with
+/// `desktop/policy_lock.ts`: the group `policy-write` of `lucid_base::common_lock`, beside the file. It is taken
+/// before a lock of [`lock`]. Both engines and several processes of each save there, so a load and the save after it
+/// happen under it.
+///
+/// # Errors
+/// The lock cannot be had: nothing may be written.
+pub(crate) fn policy_write(file: &Path) -> io::Result<FileLock> {
+    let folder = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    group_lock_no_link(folder, "policy-write", POLICY_WAIT)?.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "another LUCID is saving an answer",
+        )
+    })
 }
 
 /// Takes the lock of the store file `file`, creating its folder.

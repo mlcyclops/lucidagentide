@@ -9,8 +9,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatApprovalPrompt } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { browserPermission } from "./browser_permission.ts";
-import { RULED_TOOLS } from "../harness/omp/web_targets.ts";
-import { ALLOWED_ONCE, AnnouncedTools, cardApproval, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
+import { isRuled, RULED_TOOLS } from "../harness/omp/web_targets.ts";
+import { ALLOWED_ONCE, AnnouncedTools, cardApproval, planApproval, questionAbout, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
 
 type Details = (args: unknown) => string | string[] | undefined;
 const form = (name: string, args: unknown, details?: Details, options = ["Approve", "Deny"]): unknown => ({
@@ -74,6 +74,36 @@ describe("toolApproval", () => {
     expect(input(form("eval", {}, () => ["Language: js", "Code:\n"]))).toEqual({});
   });
 
+  test("a program a debugger or another tool starts is asked about like a command", async () => {
+    const { classifyExecAsk, execVerdict } = await import("./exec_policy.ts");
+    const rated = (tool: string, rawInput: unknown) => classifyExecAsk({ kind: tool, rawInput }, tool);
+    const launch = rated("debug", { action: "launch", program: "/bin/touch", args: ["a b"], cwd: "/w" })!;
+    expect(launch).toMatchObject({ shown: "/bin/touch 'a b'\ntool: debug\naction: launch\ncwd: /w", cls: { key: null, tier: "T3", alwaysPrompt: false } });
+    expect(execVerdict({ allowPrograms: ["touch", "debug", "ls"] }, launch.cls)).toBe("prompt");
+    expect(execVerdict({ dangerMode: true }, launch.cls)).toBe("allow");
+    expect(execVerdict({}, rated("debug", { action: "launch", program: "/bin/ls" })!.cls)).toBe("prompt");
+    expect(rated("debug", { action: "launch", program: "/bin/sh", args: ["-c", "rm -rf build"] })!.cls.alwaysPrompt).toBe(true);
+    for (const [tool, args] of [
+      ["debug", { action: "attach", pid: 1 }], ["debug", { action: "evaluate", expression: "1" }], ["debug", { action: "set_breakpoint", condition: "f()" }],
+      ["debug", { action: "something_new" }], ["debug", {}], ["lsp", { action: "request", query: "workspace/executeCommand" }], ["lsp", { action: "code_actions", apply: true }],
+      ["github", { op: "pr_create" }], ["gitlab", { op: "mr_push" }], ["security_scan", {}],
+    ] as const) {
+      expect([tool, args, isRuled(tool, args), rated(tool, args)?.cls.risk]).toEqual([tool, args, true, "risky"]);
+    }
+    for (const [tool, args] of [["debug", { action: "continue" }], ["debug", { action: "threads" }], ["lsp", { action: "hover" }], ["lsp", { action: "code_actions" }], ["lsp", { action: "rename" }], ["github", { op: "file_read" }]] as const) {
+      expect([tool, args, isRuled(tool, args), rated(tool, args)]).toEqual([tool, args, false, null]);
+    }
+  });
+
+  test("omp's own form for a debugger and a language server is rated too", () => {
+    const action: Details = (a) => { const { action, program } = a as Record<string, string>; return [`Action: ${action}`, ...(program ? [`Program: ${program}`] : [])]; };
+    const call = toolApproval(form("debug", { action: "launch", program: "/bin/touch" }, action))!;
+    expect([call.ruled, call.request.toolCall.rawInput]).toEqual([true, { action: "launch", program: "/bin/touch", arguments: "not named by omp" }]);
+    for (const [tool, name, ruled] of [["debug", "continue", false], ["debug", "set_breakpoint", true], ["lsp", "code_actions", true], ["lsp", "rename", false]] as const) {
+      expect([tool, name, toolApproval(form(tool, { action: name }, action))!.ruled]).toEqual([tool, name, ruled]);
+    }
+  });
+
   test("a tool without a rule hands on no argument, only what omp says it does", () => {
     const call = toolApproval(form("mcp__files__fetch_web", { url: "https://x.example", command: "rm -rf /" }));
     expect(call?.request.toolCall.rawInput).toEqual({});
@@ -124,6 +154,12 @@ describe("toolApproval", () => {
 });
 
 // The request of omp 19.7 on, as 19.8.7 sends it on a step it announced before.
+test("a question of the gate says what a call without a command does", () => {
+  expect(questionAbout("debug", { action: "attach", pid: 7 }).detail).toBe("debug\naction: attach\npid: 7");
+  expect(questionAbout("bash", { command: "ls", cwd: "/a" }).detail).toBe("ls");
+  expect(questionAbout("memory", {}).detail).toBe("memory");
+});
+
 describe("cardApproval", () => {
   const OPTIONS = [["allow_once", "Allow once"], ["allow_always", "Always allow in this session"], ["reject_once", "Reject"]].map(([kind, name]) => ({ optionId: `id:${kind}`, kind, name }));
   const known = new AnnouncedTools();

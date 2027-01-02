@@ -42,8 +42,6 @@ describe("collectSpecText (P-AGENT.5)", () => {
     expect(t).toContain("plan then search");
     expect(t).toContain("You are careful.");
     expect(t).toContain("Plan the task");
-    // tool identifiers are NOT free text and are excluded
-    expect(t).not.toContain("web_search");
   });
 
   test("includes secret purpose + provisioning guidance (P-AGENT.9 — imported help-text is injection surface)", () => {
@@ -66,8 +64,6 @@ describe("collectSpecText (P-AGENT.5)", () => {
     expect(t).toContain("ServiceNow");
     expect(t).toContain("agent needs CRM write access");
     expect(t).toContain("JIT API Token");
-    // the ref NAME is an identifier, not free text
-    expect(t).not.toContain("CRM_JIT_TOKEN");
   });
 });
 
@@ -104,4 +100,15 @@ describe("canAutoRun (P-AGENT.5) — only trusted auto-runs", () => {
       expect(canAutoRun(l).reason.length).toBeGreaterThan(0);
     }
   });
+});
+
+test("every string of a spec is scanned, the names of its fields included", () => {
+  const held = spec({
+    egress: ["in-egress"],
+    nodes: [{ id: "in-id", kind: "tool", label: "l", tool: "in-tool" }, { id: "b", kind: "subagent", label: "l", subagentSpecId: "in-subagent" }],
+    edges: [{ id: "e", from: "in-id", to: "b", label: "in-edge" }],
+    secrets: [{ name: "in-secret-name", kind: "apikey", provisioning: { method: "jit-ticket", instructions: "i", ticket: { system: "s", rationale: "r", template: { "in-key": "in-value" } } } }],
+  });
+  const scanned = collectSpecText(held);
+  for (const text of ["in-egress", "in-id", "in-tool", "in-subagent", "in-edge", "in-secret-name", "in-key", "in-value"]) expect(scanned).toContain(text);
 });

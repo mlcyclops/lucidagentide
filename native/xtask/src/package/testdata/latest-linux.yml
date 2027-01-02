@@ -1,0 +1,15 @@
+version: 2.9.0
+files:
+  - url: LucidAgent.deb
+    sha512: LHlL7dKoqg98gS2nfQv878dK+UoktbAkm4M20/hoJ2Qr0Kqsa3MSL4VmWy/Lll/MYjQFkpvOxduQ/vswentozA==
+    size: 3
+  - url: LucidAgent.rpm
+    sha512: W2U3AUPfVpc0Ia1qX/VJ5+8aW+yOFhysT6ryodo7A6DTZKqL6RYLK53U6ShGx+9f4lb35qtd4tOp5jzJZZdAfQ==
+    size: 3
+path: LucidAgent.deb
+sha512: LHlL7dKoqg98gS2nfQv878dK+UoktbAkm4M20/hoJ2Qr0Kqsa3MSL4VmWy/Lll/MYjQFkpvOxduQ/vswentozA==
+releaseDate: '2026-12-31T11:06:03.000Z'
+appImage:
+  - url: LucidAgent.AppImage
+    sha512: 9D95kySif735X2f64LxVszWOdZWgSXUYq64LOZimJhrv/OKa+EamJ0Gx4X4EZm1oHTH8Q8o5ODrkRQ5Zlp5UHg==
+    size: 3
