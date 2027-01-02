@@ -193,7 +193,7 @@ async fn what_typescript_owns_and_what_rests_on_it_is_passed_on() {
     for (front, target) in [
         (&typescript, "/api/usage"),
         (&typescript, "/api/memory"),
-        (&rust, "/api/ratelimits?force=1"),
+        (&rust, "/api/health?force=1"),
     ] {
         let (status, _, body) = front.send("GET", target, "any", "").await;
         assert_eq!((status, &body[..]), (200, &b"engine"[..]), "{target}");

@@ -168,6 +168,10 @@ impl World {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        // The badge says nothing of a mode that is not full auto.
+        if call.path == "/api/modes" {
+            return reply(Ok(r#"{"ok":true,"data":{"ui":"plan"}}"#.to_owned()));
+        }
         let body = call.body.unwrap_or_default();
         let answer = {
             let mut w = lock(&self.0);

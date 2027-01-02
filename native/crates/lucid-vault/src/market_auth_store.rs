@@ -9,7 +9,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde_json::{Map, Value};
@@ -59,20 +58,25 @@ pub trait MarketVault {
     ///
     /// The vault could not be read, so whether the ref is held is unknown.
     fn get(&self, reference: &str) -> io::Result<Option<String>>;
-    /// `vaultPut`. A vault that does not open is kept under another name, returned here, and a new one is
-    /// started: tell the user.
+    /// `vaultPut` into a vault that opens: one that does not refuses and is left where it is.
     ///
     /// # Errors
     ///
     /// Any refusal: the value was not stored. There is no plaintext fallback.
-    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>>;
-    /// `vaultPut` into a vault that opens, for writes the user did not ask for: one that does not open
-    /// refuses and is left where it is.
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<()>;
+    /// Stores what `change` makes of the held value, read and written in one mutation under the vault's lock;
+    /// `None` removes the ref. A vault that does not open refuses, as with [`MarketVault::put`].
     ///
     /// # Errors
     ///
-    /// Any refusal: the value was not stored.
-    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()>;
+    /// Any refusal: the held value is unchanged.
+    fn update(
+        &self,
+        reference: &str,
+        kind: VaultKind,
+        label: &str,
+        change: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> io::Result<()>;
     /// `vaultDelete`; deleting an absent ref succeeds.
     ///
     /// # Errors
@@ -187,13 +191,12 @@ impl<V: MarketVault> MarketAuthStore<V> {
         Ok(raw.and_then(|raw| parse_token_record(&lucid_base::json::parse(&raw).ok()?)))
     }
 
-    /// Holds `rec` (a sign-in, a migrated record). `Some` names where a vault that did not open was kept:
-    /// tell the user.
+    /// Holds `rec` (a sign-in, a migrated record).
     ///
     /// # Errors
     ///
-    /// The vault refused; the held record is unchanged.
-    pub fn set_market_auth(&self, rec: &TokenRecord) -> io::Result<Option<PathBuf>> {
+    /// The vault refused, as one that does not open does; the held record is unchanged.
+    pub fn set_market_auth(&self, rec: &TokenRecord) -> io::Result<()> {
         let _writes = lock(&self.writes);
         self.vault.put(&Self::record_write(&record_json(rec)))
     }
@@ -289,7 +292,7 @@ impl<V: MarketVault> MarketAuthStore<V> {
                 // renews next time; the session still gets the live token.
                 if changed {
                     let value = record_json(&rec);
-                    let _ = self.vault.put_readable(&Self::record_write(&value));
+                    let _ = self.vault.put(&Self::record_write(&value));
                 }
                 ok(&rec)
             }
@@ -298,73 +301,71 @@ impl<V: MarketVault> MarketAuthStore<V> {
 
     /// Every held receipt as `(worldId, at)`; empty when there is none or it is unreadable.
     pub fn read_receipts(&self) -> Vec<(String, f64)> {
-        self.try_read_receipts().unwrap_or_default()
+        let held = self.vault.get(MARKET_RECEIPTS_REF).ok().flatten();
+        parse_receipts(held.as_deref())
     }
 
-    fn try_read_receipts(&self) -> io::Result<Vec<(String, f64)>> {
-        let raw = self.vault.get(MARKET_RECEIPTS_REF)?;
-        let Some(Value::Object(held)) = raw.and_then(|raw| lucid_base::json::parse(&raw).ok())
-        else {
-            return Ok(Vec::new());
-        };
-        Ok(held
-            .into_iter()
-            .filter_map(|(id, at)| {
-                let at = stamp(&at)?;
-                is_receipt_id(&id).then_some((id, at))
-            })
-            .collect())
-    }
-
-    /// Merges receipt changes in one vault write. Returns the count held.
+    /// Merges receipt changes in one vault mutation. Returns the count held.
     ///
     /// # Errors
     ///
     /// The vault could not be read or refused the write; the held receipts are unchanged.
     pub fn write_receipts(&self, patch: &ReceiptPatch) -> io::Result<usize> {
-        let _writes = lock(&self.writes);
-        let mut all = self.try_read_receipts()?;
-        // Hashed, so a large patch over many receipts stays linear under the write lock.
-        let mut set: HashMap<&str, f64> = patch
-            .set
-            .iter()
-            .filter(|(id, _)| is_receipt_id(id))
-            .filter_map(|(id, at)| Some((id.as_str(), stamp(at)?)))
-            .collect();
-        for (id, held) in &mut all {
-            if let Some(at) = set.remove(id.as_str()) {
-                *held = held.max(at);
-            }
-        }
-        // What is left is new, and keeps the request's order.
-        all.extend(
-            patch
-                .set
-                .keys()
-                .filter_map(|id| Some((id.clone(), *set.get(id.as_str())?))),
-        );
-        let dropped: HashSet<&str> = patch.drop.iter().filter_map(Value::as_str).collect();
-        all.retain(|(id, _)| !dropped.contains(id.as_str()));
-        // Stable, so equal stamps keep their order.
-        all.sort_by(|a, b| b.1.total_cmp(&a.1));
-        all.truncate(MAX_RECEIPTS);
-        let count = all.len();
-        if count == 0 {
-            self.vault.delete(MARKET_RECEIPTS_REF)?;
-            return Ok(0);
-        }
-        let value: Map<String, Value> = all
-            .into_iter()
-            .map(|(id, at)| (id, js::number_value(at)))
-            .collect();
-        self.vault.put_readable(&VaultWrite {
-            reference: MARKET_RECEIPTS_REF,
-            value: &Value::Object(value).to_string(),
-            kind: VaultKind::Json,
-            label: "LUCID store world receipts",
-        })?;
+        let mut count = 0;
+        self.vault.update(
+            MARKET_RECEIPTS_REF,
+            VaultKind::Json,
+            "LUCID store world receipts",
+            &mut |held| {
+                let all = merged(parse_receipts(held), patch);
+                count = all.len();
+                let value = all.into_iter().map(|(id, at)| (id, js::number_value(at)));
+                (count > 0).then(|| Value::Object(value.collect()).to_string())
+            },
+        )?;
         Ok(count)
     }
+}
+
+fn parse_receipts(raw: Option<&str>) -> Vec<(String, f64)> {
+    let Some(Value::Object(held)) = raw.and_then(|raw| lucid_base::json::parse(raw).ok()) else {
+        return Vec::new();
+    };
+    held.into_iter()
+        .filter_map(|(id, at)| {
+            let at = stamp(&at)?;
+            is_receipt_id(&id).then_some((id, at))
+        })
+        .collect()
+}
+
+/// The held receipts with the changes of `patch`, newest first, at most `MAX_RECEIPTS`.
+fn merged(mut all: Vec<(String, f64)>, patch: &ReceiptPatch) -> Vec<(String, f64)> {
+    // Hashed, so a large patch over many receipts stays linear under the vault's lock.
+    let mut set: HashMap<&str, f64> = patch
+        .set
+        .iter()
+        .filter(|(id, _)| is_receipt_id(id))
+        .filter_map(|(id, at)| Some((id.as_str(), stamp(at)?)))
+        .collect();
+    for (id, held) in &mut all {
+        if let Some(at) = set.remove(id.as_str()) {
+            *held = held.max(at);
+        }
+    }
+    // What is left is new, and keeps the request's order.
+    all.extend(
+        patch
+            .set
+            .keys()
+            .filter_map(|id| Some((id.clone(), *set.get(id.as_str())?))),
+    );
+    let dropped: HashSet<&str> = patch.drop.iter().filter_map(Value::as_str).collect();
+    all.retain(|(id, _)| !dropped.contains(id.as_str()));
+    // Stable, so equal stamps keep their order.
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.truncate(MAX_RECEIPTS);
+    all
 }
 
 #[cfg(test)]
@@ -387,10 +388,16 @@ mod tests {
                 r#"{"idToken":"ID","expiresAt":1,"refreshToken":"R"}"#.into(),
             ))
         }
-        fn put(&self, _: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
-            Ok(None)
+        fn put(&self, _: &VaultWrite<'_>) -> io::Result<()> {
+            Ok(())
         }
-        fn put_readable(&self, _: &VaultWrite<'_>) -> io::Result<()> {
+        fn update(
+            &self,
+            _: &str,
+            _: VaultKind,
+            _: &str,
+            _: &mut dyn FnMut(Option<&str>) -> Option<String>,
+        ) -> io::Result<()> {
             Ok(())
         }
         fn delete(&self, _: &str) -> io::Result<()> {

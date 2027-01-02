@@ -1153,3 +1153,18 @@ fn a_second_press_takes_no_second_recent_folder() {
             .len()
     });
 }
+
+#[test]
+fn profile_keeps_the_damaged_note_and_drops_managed_by() {
+    let managed =
+        r#"{"ok":true,"data":{"damaged":"/etc/lucid/managed.json","reason":"it is over 1 MB"}}"#;
+    let settings = r#"{"ok":true,"data":{"username":"Ada","email":"","attribution":{"managed":true,"orgName":"Acme","identity":"box","source":"workstation"}}}"#;
+    let h = open("profile", engine().get("/api/settings", settings));
+    h.get_by_label_contains("Managed by");
+    let e = engine()
+        .get("/api/settings", settings)
+        .get("/api/managed", managed);
+    let h = open("profile", e);
+    h.get_by_label_contains("(it is over 1 MB). Until it is repaired");
+    assert!(h.query_by_label_contains("Managed by").is_none());
+}

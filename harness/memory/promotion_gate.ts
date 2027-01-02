@@ -60,7 +60,8 @@ export async function promoteFactGated(
   opts: { telemetry?: Telemetry } = {},
 ): Promise<PromotionOutcome> {
   const tel = opts.telemetry;
-  let effectiveTrust: TrustLabel = input.trustLabel;
+  // With no source the caller's label counts; one outside the four counts as quarantined (invariant 7).
+  let effectiveTrust: TrustLabel = mostSevere([input.trustLabel], "trusted");
 
   // P-CAP.1b (ADR-0590): a fact may derive from SEVERAL artifacts (a count over two tool results, a
   // lookup joined with a document). Every one of them is a source: each must be found, the fact carries

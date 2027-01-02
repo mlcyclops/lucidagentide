@@ -462,7 +462,9 @@ impl SpawnForm {
                     self.browse = Browse::Closed;
                     self.err = Some(format!("The folder dialog did not open: {why}"));
                 }
-                Some(FileDialogResult::Cancelled) => self.browse = Browse::Closed,
+                Some(FileDialogResult::Cancelled | FileDialogResult::PickedMany(_)) => {
+                    self.browse = Browse::Closed;
+                }
             },
         }
     }

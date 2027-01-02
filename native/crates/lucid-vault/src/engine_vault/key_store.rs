@@ -14,6 +14,7 @@ use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,23 @@ const KEYCHAIN_SERVICE: &str = "LUCID Engine Vault";
 const LIBSECRET_SERVICE: &str = "lucid-engine-vault";
 /// Long enough for a user to answer an unlock prompt, shorter than a lock's stale age.
 const TIMEOUT: Duration = Duration::from_secs(15);
+const TIMED_OUT: &str = "timed out";
+/// The same for a read that nobody waits for: the user may have to type a password first.
+const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a caller waits for such a read.
+const PATIENCE: Duration = Duration::from_secs(1);
+/// Why there is no key while the store has not said whether it has one.
+pub(super) const NOT_ANSWERED: &str = "The keyring has not answered yet";
+/// Why a tool did not run.
+const NOT_INSTALLED: &str = "not installed";
+/// What `secret-tool` says in English where nothing on this machine keeps secrets: no session bus, or no program on it
+/// that offers the Secret Service. Any other failure may be a keyring that refuses.
+const NO_SERVICE: [&str; 4] = [
+    "Cannot autolaunch D-Bus",
+    "Cannot spawn a message bus",
+    "Could not connect: No such file or directory",
+    "org.freedesktop.secrets was not provided by any .service files",
+];
 /// More output than this is not an answer.
 const MAX_OUTPUT: u64 = 64 * 1024;
 
@@ -63,7 +81,7 @@ impl VaultBackendKind {
 pub enum MasterMiss {
     /// There is no record: one may be created.
     Absent,
-    /// The key store cannot be reached.
+    /// This machine has no key store.
     Unavailable(String),
     /// A record may exist but was not read: never replace it.
     Unreadable(String),
@@ -79,6 +97,11 @@ impl MasterMiss {
         }
     }
 
+    /// Whether the key store has not said yet whether it has the key.
+    pub(super) fn is_silent(&self) -> bool {
+        self.detail() == Some(NOT_ANSWERED)
+    }
+
     pub(super) fn detail(&self) -> Option<&str> {
         match self {
             Self::Absent => None,
@@ -86,6 +109,15 @@ impl MasterMiss {
                 Some(d).filter(|d| !d.is_empty()).map(|d| &**d)
             }
         }
+    }
+}
+
+/// Why `tool` gave no answer. Only a tool that is not there says that the machine has no key store.
+fn failed(tool: &str, why: &str) -> MasterMiss {
+    match why {
+        NOT_INSTALLED => MasterMiss::Unavailable(format!("{tool}: {why}")),
+        TIMED_OUT => MasterMiss::Unreadable(NOT_ANSWERED.to_owned()),
+        _ => MasterMiss::Unreadable(format!("{tool}: {why}")),
     }
 }
 
@@ -106,7 +138,84 @@ pub trait OsKeyStore: Send + Sync {
     fn create(&self, key: &VaultKey) -> bool;
 }
 
-/// The store of this platform for the vault in `dir`, `None` where there is none. `account` names the record.
+/// A store that is asked in the background, so that a keyring that waits for its user holds nobody up. Until it has
+/// answered, a record may exist: the key is unreadable, and none is made.
+struct Background {
+    store: Arc<dyn OsKeyStore>,
+    asked: Arc<(Mutex<Asked>, Condvar)>,
+    /// A store that says it is unavailable after this time has not answered.
+    limit: Duration,
+    patience: Duration,
+}
+
+#[derive(Default)]
+struct Asked {
+    /// Since when a read runs.
+    since: Option<Instant>,
+    answer: Option<MasterRead>,
+}
+
+impl Background {
+    fn new(store: Arc<dyn OsKeyStore>) -> Self {
+        Self {
+            store,
+            asked: Arc::default(),
+            limit: BACKGROUND_TIMEOUT,
+            patience: PATIENCE,
+        }
+    }
+
+    /// Reads on a thread of its own. False when the system gives none.
+    fn ask(&self) -> bool {
+        let (store, asked, limit) = (Arc::clone(&self.store), Arc::clone(&self.asked), self.limit);
+        let run = move || {
+            let began = Instant::now();
+            let read = match store.read() {
+                Err(MasterMiss::Unavailable(_)) if began.elapsed() >= limit => {
+                    Err(MasterMiss::Unreadable(NOT_ANSWERED.to_owned()))
+                }
+                read => read,
+            };
+            let mut state = asked.0.lock().unwrap_or_else(PoisonError::into_inner);
+            *state = Asked {
+                since: None,
+                answer: Some(read),
+            };
+            asked.1.notify_all();
+        };
+        thread::Builder::new().spawn(run).is_ok()
+    }
+}
+
+impl OsKeyStore for Background {
+    fn kind(&self) -> VaultBackendKind {
+        self.store.kind()
+    }
+
+    fn read(&self) -> MasterRead {
+        let (state, answered) = &*self.asked;
+        let mut asked = state.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked.answer.is_none() && asked.since.is_none() {
+            if !self.ask() {
+                return self.store.read();
+            }
+            asked.since = Some(Instant::now());
+        }
+        let waited = asked.since.map_or(self.patience, |since| since.elapsed());
+        let left = self.patience.saturating_sub(waited);
+        let (mut asked, _) = answered
+            .wait_timeout_while(asked, left, |asked| asked.answer.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        let answer = asked.answer.take();
+        answer.unwrap_or_else(|| Err(MasterMiss::Unreadable(NOT_ANSWERED.to_owned())))
+    }
+
+    fn create(&self, key: &VaultKey) -> bool {
+        self.store.create(key)
+    }
+}
+
+/// The store of this platform for the vault in `dir`, asked in the background, `None` where there is none. `account` names the record.
 #[cfg_attr(
     windows,
     expect(clippy::unnecessary_wraps, reason = "other platforms may have none")
@@ -115,9 +224,9 @@ pub(super) fn system_store(dir: &Path, account: &str) -> Option<Box<dyn OsKeySto
     #[cfg(windows)]
     {
         let _ = account;
-        Some(Box::new(DpapiStore {
+        Some(Box::new(Background::new(Arc::new(DpapiStore {
             file: dir.join("master.dpapi"),
-        }))
+        }))))
     }
     #[cfg(not(windows))]
     {
@@ -125,13 +234,17 @@ pub(super) fn system_store(dir: &Path, account: &str) -> Option<Box<dyn OsKeySto
         if cfg!(target_os = "macos") {
             let security = PathBuf::from("/usr/bin/security");
             return security.exists().then(|| -> Box<dyn OsKeyStore> {
-                Box::new(KeychainStore::new(security, account.to_owned()))
+                let mut store = KeychainStore::new(security, account.to_owned());
+                store.timeout = BACKGROUND_TIMEOUT;
+                Box::new(Background::new(Arc::new(store)))
             });
         }
         if cfg!(target_os = "linux") {
             let host = crate::secret_fallback::HostEnv::current();
             let path = lucid_base::exe_path::env_value(&host.env, "PATH").unwrap_or_default();
-            return Some(Box::new(LibsecretStore::on_path(path, account.to_owned())));
+            let mut store = LibsecretStore::on_path(path, account.to_owned());
+            store.timeout = BACKGROUND_TIMEOUT;
+            return Some(Box::new(Background::new(Arc::new(store))));
         }
         None
     }
@@ -183,17 +296,22 @@ fn collect(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
 /// Runs a tool with `input` on its standard input. The error never holds the input or the output.
 fn run(program: &Path, args: &[&str], input: &[u8], timeout: Duration) -> Result<Output, String> {
     if !program.is_absolute() {
-        return Err("not installed".to_owned());
+        return Err(NOT_INSTALLED.to_owned());
     }
     let deadline = Instant::now() + timeout;
     let mut child = Command::new(program)
         .args(args.iter().map(OsStr::new))
+        // `NO_SERVICE` is English.
+        .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map(Reaped)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => NOT_INSTALLED.to_owned(),
+            _ => e.to_string(),
+        })?;
     if let Some(mut stdin) = child.0.stdin.take() {
         // Far smaller than a pipe holds, so this cannot block. A tool that does not read it is judged by
         // its exit code. Dropping the pipe ends the input.
@@ -205,7 +323,7 @@ fn run(program: &Path, args: &[&str], input: &[u8], timeout: Duration) -> Result
     let status = loop {
         match child.0.try_wait().map_err(|e| e.to_string())? {
             Some(status) => break status,
-            None if left().is_zero() => return Err("timed out".to_owned()),
+            None if left().is_zero() => return Err(TIMED_OUT.to_owned()),
             None => thread::sleep(Duration::from_millis(5)),
         }
     };
@@ -218,7 +336,7 @@ fn run(program: &Path, args: &[&str], input: &[u8], timeout: Duration) -> Result
             String::from_utf8_lossy(&raw)
                 .trim()
                 .chars()
-                .take(120)
+                .take(200)
                 .collect()
         },
     })
@@ -277,8 +395,8 @@ impl OsKeyStore for KeychainStore {
             &self.account,
             "-w",
         ];
-        let out = run(&self.program, &args, b"", self.timeout)
-            .map_err(|e| MasterMiss::Unavailable(format!("security: {e}")))?;
+        let out =
+            run(&self.program, &args, b"", self.timeout).map_err(|e| failed("security", &e))?;
         match out.code {
             Some(0) => decode_key(&out.stdout),
             // errSecItemNotFound
@@ -299,7 +417,7 @@ impl OsKeyStore for KeychainStore {
             self.account
         )
         .into_bytes();
-        let done = run(&self.program, &["-i"], &line, self.timeout);
+        let done = run(&self.program, &["-i"], &line, self.timeout.min(TIMEOUT));
         wipe(&mut line);
         wipe(&mut std::mem::take(&mut encoded).into_bytes());
         done.is_ok_and(|o| o.code == Some(0))
@@ -350,12 +468,12 @@ impl LibsecretStore {
         }
     }
 
-    fn run(&self, command: &[&str], input: &[u8]) -> Result<Output, String> {
+    fn run(&self, command: &[&str], input: &[u8], timeout: Duration) -> Result<Output, String> {
         let record = ["service", LIBSECRET_SERVICE, "account", &self.account];
         let args: Vec<&str> = command.iter().copied().chain(record).collect();
         let found = self.search.as_deref().map(secret_tool_on);
         let program = found.as_deref().unwrap_or(&self.program);
-        run(program, &args, input, self.timeout)
+        run(program, &args, input, timeout)
     }
 }
 
@@ -365,16 +483,21 @@ impl OsKeyStore for LibsecretStore {
     }
 
     fn read(&self) -> MasterRead {
-        let unavailable = |what: &str, e: String| MasterMiss::Unavailable(format!("{what}: {e}"));
         let out = self
-            .run(&["lookup"], b"")
-            .map_err(|e| unavailable("secret-tool", e))?;
+            .run(&["lookup"], b"", self.timeout)
+            .map_err(|e| failed("secret-tool", &e))?;
         if out.code == Some(0) && has_text(&out.stdout) {
             return decode_key(&out.stdout);
         }
         if out.code != Some(1) || !out.stderr.is_empty() {
             let exited = format!("secret-tool exited {}", code_text(out.code));
-            return Err(MasterMiss::Unavailable(if out.stderr.is_empty() {
+            let none = NO_SERVICE.iter().any(|said| out.stderr.contains(said));
+            let miss = if none {
+                MasterMiss::Unavailable
+            } else {
+                MasterMiss::Unreadable
+            };
+            return Err(miss(if out.stderr.is_empty() {
                 exited
             } else {
                 format!("{exited}: {}", out.stderr)
@@ -383,16 +506,16 @@ impl OsKeyStore for LibsecretStore {
         // `lookup` also exits 1 without a word for an item in a locked collection, so that alone never
         // means "absent". `search --unlock` lists matching items, locked or not: none listed does.
         let found = self
-            .run(&["search", "--unlock"], b"")
-            .map_err(|e| unavailable("secret-tool search", e))?;
+            .run(&["search", "--unlock"], b"", self.timeout)
+            .map_err(|e| failed("secret-tool search", &e))?;
         if found.code != Some(0) {
             let why = format!("exited {}: {}", code_text(found.code), found.stderr);
-            return Err(unavailable("secret-tool search", why));
+            return Err(failed("secret-tool search", &why));
         }
         if !has_text(&found.stdout) {
             return Err(MasterMiss::Absent);
         }
-        match self.run(&["lookup"], b"") {
+        match self.run(&["lookup"], b"", self.timeout) {
             Ok(again) if again.code == Some(0) && has_text(&again.stdout) => {
                 decode_key(&again.stdout)
             }
@@ -405,7 +528,9 @@ impl OsKeyStore for LibsecretStore {
 
     fn create(&self, key: &VaultKey) -> bool {
         let mut encoded = js::to_base64(key.expose()).into_bytes();
-        let done = self.run(&["store", "--label=LUCID engine vault"], &encoded);
+        // Within the vault's lock.
+        let timeout = self.timeout.min(TIMEOUT);
+        let done = self.run(&["store", "--label=LUCID engine vault"], &encoded, timeout);
         wipe(&mut encoded);
         done.is_ok_and(|o| o.code == Some(0))
     }
@@ -555,6 +680,64 @@ pub mod dpapi {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Answers when it is told what.
+    struct Slow(Mutex<Receiver<MasterRead>>);
+
+    impl OsKeyStore for Slow {
+        fn kind(&self) -> VaultBackendKind {
+            VaultBackendKind::Libsecret
+        }
+
+        fn read(&self) -> MasterRead {
+            let answers = self.0.lock().expect("not poisoned");
+            answers.recv().expect("told")
+        }
+
+        fn create(&self, _: &VaultKey) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_keyring_that_waits_for_its_user_holds_nobody_up() {
+        let (tell, answers) = mpsc::channel();
+        let mut store = Background::new(Arc::new(Slow(Mutex::new(answers))));
+        store.patience = Duration::from_millis(50);
+        store.limit = Duration::from_millis(100);
+        let silent = Err(MasterMiss::Unreadable(NOT_ANSWERED.to_owned()));
+        let began = Instant::now();
+        assert!(store.read() == silent && store.read() == silent);
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let answer = |mut read: MasterRead| {
+            for _ in 0..500 {
+                if read != silent {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+                read = store.read();
+            }
+            read
+        };
+        tell.send(Ok(VaultKey::from([7; 32]))).expect("sent");
+        assert_eq!(answer(store.read()), Ok(VaultKey::from([7; 32])));
+        // Asked again, it says at once that there is none.
+        let missing = Err(MasterMiss::Unavailable("not installed".to_owned()));
+        tell.send(missing.clone()).expect("sent");
+        assert_eq!(store.read(), missing);
+        // The same after the limit says nothing about whether there is a record.
+        assert_eq!(store.read(), silent);
+        thread::sleep(store.limit);
+        tell.send(missing).expect("sent");
+        let given_up = || {
+            let asked = store.asked.0.lock().expect("not poisoned");
+            asked.answer.clone()
+        };
+        while given_up().is_none() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(store.read(), silent);
+    }
 
     /// A tool that never answers must not hold the caller past the time limit, even when a process it
     /// started keeps its output open.

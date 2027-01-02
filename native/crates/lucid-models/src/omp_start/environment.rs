@@ -267,7 +267,7 @@ pub(super) fn resolved(path: &Path) -> PathBuf {
 }
 
 impl Environment {
-    fn user(&self, name: &str) -> Option<&str> {
+    pub(super) fn user(&self, name: &str) -> Option<&str> {
         self.user
             .iter()
             .find(|(there, value)| same(there, name) && !value.is_empty())

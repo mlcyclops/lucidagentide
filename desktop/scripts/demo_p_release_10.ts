@@ -190,7 +190,7 @@ if (process.platform !== "win32" || !existsSync(ROOT_FILES.zlib)) {
     writeFileSync(join(addonDir, "pi_natives.win32-x64.node"), stub);
     copyFileSync(ROOT_FILES.zlib, join(unpacked, "resources", "mxc", "wxc-exec.dll")); // valid, but not Microsoft's
     copyFileSync(ROOT_FILES.vcruntime, join(unpacked, "vcruntime140.dll")); // Microsoft's, kept: passes
-    const r = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", join(DESKTOP, "build", "verify-win-signatures.ps1"), "-ReleaseDir", rel, "-InstallerExtensions", ".exe"], { encoding: "utf8" });
+    const r = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", join(DESKTOP, "..", "native", "packaging", "windows", "verify-win-signatures.ps1"), "-ReleaseDir", rel, "-InstallerExtensions", ".exe"], { encoding: "utf8" });
     const lines = `${r.stdout}\n${r.stderr}`.split(/\r?\n/);
     const named = (tail: string) => lines.find((l) => l.trimEnd().endsWith(tail))?.trim() ?? "";
     assert(r.status !== 0, `the gate exits non-zero (${r.status})`);

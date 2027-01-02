@@ -37,9 +37,11 @@ pub(crate) fn splash(ui: &mut egui::Ui, product: &str, waits: Option<&str>) {
 
 /// The failure: the title, the reason as the engine gave it, and a button per offered choice
 /// (no Retry when there is no engine to start again: the launch itself was impossible).
+/// `back` is how to return to the version before, when this one was just installed.
 pub(crate) fn failure(
     ui: &mut egui::Ui,
     reason: &str,
+    back: Option<&str>,
     offered: &[FailureChoice],
 ) -> Option<FailureChoice> {
     let mut choice = None;
@@ -49,6 +51,10 @@ pub(crate) fn failure(
         ui.add_space(12.0);
         ui.set_max_width(640.0);
         ui.label(reason);
+        if let Some(back) = back {
+            ui.add_space(12.0);
+            ui.label(RichText::new(back).strong());
+        }
         ui.add_space(16.0);
         for &c in offered {
             let label = match c {
@@ -144,8 +150,8 @@ mod tests {
         let mut h = Harness::builder().with_size(SIZE).build_ui_state(
             |ui, choice: &mut Option<FailureChoice>| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    if let Some(c) = failure(ui, WHY, &[FailureChoice::Retry, FailureChoice::Quit])
-                    {
+                    let both = [FailureChoice::Retry, FailureChoice::Quit];
+                    if let Some(c) = failure(ui, WHY, None, &both) {
                         *choice = Some(c);
                     }
                 });
@@ -164,5 +170,32 @@ mod tests {
         h.get_by_label("Quit").click();
         h.run();
         assert_eq!(*h.state(), Some(FailureChoice::Quit));
+    }
+
+    /// The way back from a version that does not start, in the smallest window.
+    #[test]
+    fn the_way_back_fits_under_the_reason() {
+        const WHY: &str = "The engine could not be started, or was killed.\nLast engine output: [engine] dev-server spawn failed\nPort: 5319\nEngine log: /home/user/.config/LucidAgentIDE/engine.log";
+        const BACK: &str = "LUCID 2.9.0 was installed over 2.8.4 and did not start. To go back, close this window, start /home/user/Apps/LucidAgent-x86_64.AppImage.previous (the version before), or download 2.8.4 again from https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.4. Your data is kept.";
+        let size = Vec2::from(lucid_ui::shell::MIN_SIZE);
+        let mut results = SnapshotResults::new();
+        for (theme, name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+            for (back, when) in [(None, "before"), (Some(BACK), "after")] {
+                let mut h = Harness::builder().with_size(size).build_ui(move |ui| {
+                    ui.ctx().set_theme(theme);
+                    let both = [FailureChoice::Retry, FailureChoice::Quit];
+                    egui::CentralPanel::default().show(ui, |ui| failure(ui, WHY, back, &both));
+                });
+                h.run();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                let quit = h.get_by_label("Quit").rect();
+                assert!(screen.contains_rect(quit), "{quit:?}");
+                h.snapshot_options(
+                    format!("SHELL-160-way-back-{name}-{when}"),
+                    &SnapshotOptions::new().output_path(EVIDENCE),
+                );
+                results.extend_harness(&mut h);
+            }
+        }
     }
 }

@@ -199,7 +199,7 @@ impl JoinDock<'_> {
             }
             let width = ui.available_width();
             let field = TextInput::new(&mut self.join.draft, "Prompt for the host")
-                .hint("Drive the session\u{2026} (runs on the host, through their approvals)")
+                .hint("Drive the session\u{2026} (runs on the host, through their security gate)")
                 .width(width);
             let field = ui.add(field);
             if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {

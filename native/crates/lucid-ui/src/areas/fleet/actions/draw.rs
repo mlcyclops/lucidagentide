@@ -15,6 +15,7 @@ use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::alpha;
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, settling};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, TITLE, TypeStyle};
+use lucid_ui_kit::widgets::clipboard_menu;
 use lucid_ui_kit::widgets::tooltip;
 
 use super::super::dock::menu_row;
@@ -808,7 +809,7 @@ fn input(ui: &mut Ui, id: Id, draft: &mut String, hint: &str, enabled: bool) -> 
                     job.wrap.max_width = wrap;
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                ui.add_enabled(
+                let mut r = ui.add_enabled(
                     enabled,
                     TextEdit::multiline(draft)
                         .id(id)
@@ -819,7 +820,9 @@ fn input(ui: &mut Ui, id: Id, draft: &mut String, hint: &str, enabled: bool) -> 
                         .desired_width(f32::INFINITY)
                         .min_size(vec2(0.0, INPUT_LINE))
                         .hint_text(hint),
-                )
+                );
+                clipboard_menu(&mut r, draft);
+                r
             })
             .inner
     });
@@ -856,7 +859,7 @@ fn centered(ui: &mut Ui, text: &str) {
 }
 
 /// What the risk modal says, over its box and buttons.
-fn risk_words(ui: &mut Ui, title: &str, agent: &str) {
+fn risk_words(ui: &mut Ui, title: &str, agent: Option<&str>) {
     let l = look(ui.ctx());
     let part = &l.dialog_icon;
     let full = ui.available_width();
@@ -871,11 +874,14 @@ fn risk_words(ui: &mut Ui, title: &str, agent: &str) {
     let (row, _) = ui.allocate_exact_size(vec2(full, title_g.size().y + 7.0), Sense::hover());
     let at = pos2(row.center().x - title_g.size().x / 2.0, row.top());
     ui.painter().galley(at, title_g, l.txt);
-    centered(ui, &format!("Agent: {agent}"));
-    ui.add_space(9.0);
+    if let Some(agent) = agent {
+        centered(ui, &format!("Agent: {agent}"));
+        ui.add_space(9.0);
+    }
     for t in [
         "Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.",
         "LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.",
+        "Whoever you give an edit link to a shared session can use it too, your phone included.",
         "By enabling it you accept the risk of the commands the agent chooses to run.",
     ] {
         centered(ui, t);
@@ -883,21 +889,41 @@ fn risk_words(ui: &mut Ui, title: &str, agent: &str) {
     }
 }
 
-/// The full auto-mode risk modal; Esc and Cancel close it without action, and focus starts on Cancel. It
-/// closes when its agent is gone from `lanes`, and stays open with the reason when the engine refuses.
-pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[Lane]>) {
-    let Some(risk) = a.modal.as_mut() else { return };
-    let Some(lane) = lanes.and_then(|l| l.iter().find(|l| l.id == risk.lane)) else {
-        a.modal = None::<RiskModal>;
-        a.return_focus = None;
-        return;
-    };
-    let mut close = false;
-    let mut accept = None;
+/// The risk modal's own state: its box, and how the engine answered an accept.
+#[derive(Debug, Default)]
+pub(crate) struct RiskBox {
+    /// "Apply to all agents, including new ones".
+    pub(crate) all: bool,
+    focused: bool,
+    /// Accepted, and the engine has not answered yet.
+    pub(crate) asking: bool,
+    /// Why the engine did not turn it on.
+    pub(crate) refused: Option<String>,
+    /// The height of the box, the buttons and what is said there, from the last frame.
+    foot: f32,
+}
+
+/// What the user pressed in the risk modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RiskPress {
+    None,
+    Cancel,
+    Accept,
+}
+
+/// The risk modal (`autoRiskModal`), for one agent or (without one) the main chat; Esc and Cancel answer
+/// `Cancel`, and focus starts on Cancel. A press outside answers nothing.
+pub(crate) fn risk_dialog(
+    ctx: &egui::Context,
+    about: &str,
+    agent: Option<&str>,
+    risk: &mut RiskBox,
+) -> RiskPress {
+    let mut press = RiskPress::None;
     let mut open = true;
     let title = "Enable full auto-mode?";
     let id = Id::unique("fleet-auto-risk");
-    let rule = settling(ctx, id, &risk.lane);
+    let rule = settling(ctx, id, about);
     let wait = rule.held();
     Dialog::new(id, title)
         .settling(rule)
@@ -911,7 +937,7 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[L
                 .max_height(room.max(40.0))
                 .min_scrolled_height(room.max(40.0))
                 .auto_shrink([false, true])
-                .show(ui, |ui| risk_words(ui, title, &lane.name));
+                .show(ui, |ui| risk_words(ui, title, agent));
             let full = ui.available_width();
             let foot = ui.cursor().top();
             let all = "Apply to all agents, including new ones";
@@ -941,11 +967,11 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[L
                     risk.focused = true;
                 }
                 if cancel.clicked() {
-                    close = true;
+                    press = RiskPress::Cancel;
                 }
                 ui.add_space(9.0);
                 if ui.add_enabled(!risk.asking, go).clicked() {
-                    accept = Some((risk.lane.clone(), risk.all));
+                    press = RiskPress::Accept;
                     risk.asking = true;
                     risk.refused = None;
                 }
@@ -958,14 +984,27 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[L
                 ui.ctx().request_discard("the dialog's foot");
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) && !wait {
-                close = true;
+                press = RiskPress::Cancel;
             }
         });
-    if let Some((lane, all)) = accept {
-        a.push(Act::AutoAccept(lane, all));
-    }
-    // A press outside answers nothing: only Cancel, Esc and the accept button do.
-    if close {
+    press
+}
+
+/// The risk modal of one agent's card. It closes when its agent is gone from `lanes`, and stays open with
+/// the reason when the engine refuses.
+pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[Lane]>) {
+    let Some(risk) = a.modal.as_mut() else { return };
+    let Some(lane) = lanes.and_then(|l| l.iter().find(|l| l.id == risk.lane)) else {
         a.modal = None::<RiskModal>;
+        a.return_focus = None;
+        return;
+    };
+    match risk_dialog(ctx, &lane.id, Some(&lane.name), &mut risk.boxed) {
+        RiskPress::None => {}
+        RiskPress::Cancel => a.modal = None::<RiskModal>,
+        RiskPress::Accept => {
+            let act = Act::AutoAccept(risk.lane.clone(), risk.boxed.all);
+            a.push(act);
+        }
     }
 }

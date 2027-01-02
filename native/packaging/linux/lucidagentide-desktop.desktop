@@ -1,0 +1,12 @@
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+[Desktop Entry]
+Type=Application
+Name=Lucid Agent
+Comment=Sovereignty-aware, fail-closed AI coding IDE
+Exec=/opt/LucidAgentIDE/lucidagentide-desktop %U
+Icon=lucidagentide-desktop
+Terminal=false
+StartupWMClass=lucidagentide-desktop
+MimeType=x-scheme-handler/lucid;
+Categories=Development;

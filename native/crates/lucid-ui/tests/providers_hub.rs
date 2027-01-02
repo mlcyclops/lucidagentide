@@ -27,6 +27,7 @@ use lucid_ui::areas::{
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme;
+use lucid_ui_kit::widgets::ToastAction;
 use serde_json::{Value, json};
 
 const HUB: &str = include_str!("../../../fixtures/lucid-ui/providers/hub.json");
@@ -821,7 +822,7 @@ fn providers_accounts_block_switch_add_rename_remove() {
     assert!(
         toasts
             .iter()
-            .any(|t| t.desc == "Team is saved on this machine. Switch to it to make omp use it."),
+            .any(|t| t.desc == "Team is saved on this machine. Switch to it to use it."),
         "{toasts:?}"
     );
 
@@ -1523,7 +1524,8 @@ fn providers_older_sign_in_landing_keeps_the_other_cards_flow() {
         }
     }
     engine.set_auth(auth.to_string());
-    for _ in 0..12 {
+    // Gemini displaced a model, so the toast follows the steps that try to put it back.
+    for _ in 0..24 {
         h.step();
     }
     let toasts = h.state().requests.take_toasts();
@@ -1545,6 +1547,127 @@ fn providers_card_shows_the_budget_or_says_it_is_unknown() {
     h.run();
     assert!(
         h.query_by_label(lucid_ui::areas::providers::budgets::UNREAD)
+            .is_some()
+    );
+}
+
+fn key_accounts() -> Value {
+    json!({ "anthropic": [
+        { "id": "key:w", "name": "Work", "kind": "key", "active": true, "keyLast4": "0001", "removable": true },
+        { "id": "key:h", "name": "Home", "kind": "key", "active": false, "keyLast4": "0002", "removable": true }
+    ] })
+}
+
+fn removes() -> [String; 1] {
+    [r#"{"accountId":"key:w","providerId":"anthropic"}"#.to_string()]
+}
+
+/// Removing the account in use says so first, and afterwards that none is in use, with the
+/// next one a press away. Nothing is switched on its own.
+#[test]
+fn providers_removing_the_account_in_use_says_so_and_offers_the_next() {
+    let engine = FakeEngine::new(Mode::Ok);
+    *engine.accounts.lock().expect("lock") = key_accounts();
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    open_claude(&mut h);
+    h.query_all_by_label("Remove this account")
+        .next()
+        .expect("trash")
+        .click();
+    h.run();
+    assert!(
+        h.query_by_label("\"Work\" is the account in use. Really remove it and its saved key?")
+            .is_some()
+    );
+    *engine.accounts.lock().expect("lock") = json!({ "anthropic": [
+        { "id": "key:h", "name": "Home", "kind": "key", "active": false, "keyLast4": "0002", "removable": true }
+    ] });
+    h.get_by_label("OK").click();
+    h.run();
+    h.run();
+    assert_eq!(engine.posts("/api/accounts/remove"), removes());
+    assert_eq!(engine.posts("/api/accounts/switch"), [""; 0]);
+    let toasts = h.state().requests.take_toasts();
+    let said = toasts
+        .iter()
+        .find(|t| t.title == "No account is in use now")
+        .expect("said");
+    let labels: Vec<_> = said.actions.iter().map(ToastAction::label).collect();
+    assert_eq!(labels, ["OK", "Use Home"]);
+    said.actions[1].press();
+    h.run();
+    h.run();
+    assert_eq!(
+        engine.posts("/api/accounts/switch"),
+        [r#"{"accountId":"key:h","providerId":"anthropic"}"#]
+    );
+}
+
+#[test]
+fn providers_enter_in_the_key_field_adds_the_account() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    open_claude(&mut h);
+    for (field, typed) in [
+        ("Account name", "Team"),
+        ("Key for the new account", "sk-9"),
+    ] {
+        h.query_all_by_label(field).next().expect("field").click();
+        h.run();
+        h.query_all_by_label(field)
+            .next()
+            .expect("field")
+            .type_text(typed);
+        h.run();
+    }
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(engine.posts("/api/accounts/add").len(), 1);
+}
+
+/// A card opened near the bottom is scrolled into view: its head is where the eye is.
+#[test]
+fn providers_an_opened_card_is_brought_into_view() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", Vec2::new(760.0, 1400.0), Box::new(engine));
+    // The window ends just under the tile, as at the fold.
+    let tile = h.get_by_label("Google \u{b7} Gemini").rect();
+    let size = Vec2::new(760.0, tile.bottom() + 4.0);
+    h.set_size(size);
+    h.run();
+    h.get_by_label("Google \u{b7} Gemini").click();
+    for _ in 0..30 {
+        h.step();
+    }
+    let name = h
+        .query_all_by_label("Account name")
+        .next()
+        .expect("the card's add row")
+        .rect();
+    assert!(
+        name.bottom() <= size.y && name.top() >= 0.0,
+        "the card is out of view: {name:?}"
+    );
+}
+
+#[test]
+fn providers_a_lost_sign_in_is_said_on_its_card() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut auth: Value = serde_json::from_str(SAMPLE).expect("sample");
+    let claude = auth["data"]["majors"]
+        .as_array_mut()
+        .expect("majors")
+        .iter_mut()
+        .find(|p| p["id"] == "anthropic")
+        .expect("claude");
+    claude["oauthActive"] = json!(false);
+    claude["relogin"] = json!({ "reason": "expired" });
+    engine.set_auth(auth.to_string());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    open_claude(&mut h);
+    assert!(
+        h.query_by_label_contains("Your sign-in here ended. Log in again")
             .is_some()
     );
 }

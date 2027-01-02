@@ -58,6 +58,11 @@ pub(crate) fn run(d: &dyn Dialogs, dialog: FileDialog) -> FileDialogResult {
         FileDialog::PickFile { title, filters } => picked(d.pick_file(&FilePick::from_renderer(
             &Value::Object(options(&title, &filters)),
         ))),
+        FileDialog::PickFiles { title, filters } => d
+            .pick_files(&FilePick::from_renderer(&Value::Object(options(
+                &title, &filters,
+            ))))
+            .map_or(FileDialogResult::Cancelled, FileDialogResult::PickedMany),
         FileDialog::SaveText {
             title,
             default_name,
@@ -156,8 +161,8 @@ impl FileDialogs for AppDialogs {
     fn open(&mut self, ticket: DialogTicket, dialog: FileDialog) {
         let done = Arc::clone(&self.done);
         let ctx = Arc::clone(&self.ctx);
-        // ponytail: rfd's blocking dialogs off the main thread work on Linux (portal) and Windows;
-        // macOS wants the main thread, so a macOS build moves this to rfd's async dialogs.
+        // Off the UI thread on every system. On macOS rfd sends the panel to the main queue while
+        // NSApp runs (`run_on_main`), which winit's event loop does, and this thread waits for it.
         std::thread::spawn(move || {
             let r = guarded(|| {
                 unavailable(&dialog, can_show_dialog()).unwrap_or_else(|| run(&RfdDialogs, dialog))
@@ -202,6 +207,10 @@ mod tests {
             self.files.borrow_mut().push(o.clone());
             self.answer.clone()
         }
+        fn pick_files(&self, o: &FilePick) -> Option<Vec<PathBuf>> {
+            self.files.borrow_mut().push(o.clone());
+            self.answer.clone().map(|a| vec![a.clone(), a])
+        }
         fn save_file(&self, o: &SavePick) -> Option<PathBuf> {
             self.saves.borrow_mut().push(o.clone());
             self.answer.clone()
@@ -244,6 +253,22 @@ mod tests {
             file.filters.as_ref().map(|v| v[0].extensions.clone()),
             Some(vec!["json".to_owned()])
         );
+    }
+
+    #[test]
+    fn pick_files_returns_every_path_or_cancelled() {
+        let ask = || FileDialog::PickFiles {
+            title: "Add".into(),
+            filters: Vec::new(),
+        };
+        assert_eq!(run(&Fake::default(), ask()), FileDialogResult::Cancelled);
+        let f = Fake {
+            answer: Some("/tmp/a".into()),
+            ..Fake::default()
+        };
+        let many = vec![PathBuf::from("/tmp/a"), PathBuf::from("/tmp/a")];
+        assert_eq!(run(&f, ask()), FileDialogResult::PickedMany(many));
+        assert_eq!(f.files.borrow()[0].title, "Add");
     }
 
     #[test]

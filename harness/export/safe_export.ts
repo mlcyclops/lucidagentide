@@ -113,16 +113,15 @@ async function gather(db: Db, ids: string[], withRaw: boolean): Promise<Artifact
   return out;
 }
 
-const ZERO_WIDTH = new Set([0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x180e]);
-const BIDI = new Set([0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x061c]);
+// Format, private-use and line or paragraph separator characters: no reader can check what one stands for.
+const UNSEEN = /[\p{Cf}\p{Co}\p{Zl}\p{Zp}]/u;
 
-/** A code point that must never be emitted raw into an export. */
+/** A code point that must never be emitted raw into an export or a prompt. */
 function isDangerousCodepoint(code: number): boolean {
   if (code < 0x20 && code !== 0x0a && code !== 0x09) return true; // control (keep \n \t)
-  if (code === 0x7f) return true; // DEL
-  if (ZERO_WIDTH.has(code) || BIDI.has(code)) return true;
-  if (code >= 0xe0000 && code <= 0xe007f) return true; // Unicode Tag block
-  return false;
+  if (code >= 0x7f && code <= 0x9f) return true; // DEL and the C1 controls
+  if (code >= 0xe0000 && code <= 0xe007f) return true; // the whole Tag block, its unassigned points too
+  return UNSEEN.test(String.fromCodePoint(code));
 }
 
 /** Escape Markdown metacharacters AND replace any dangerous/invisible code point

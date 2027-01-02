@@ -250,7 +250,7 @@ impl Join {
                         ctx.toast(
                             ToastOpts::new(
                                 "Sent to the host",
-                                "It runs there, through the host's approvals + security gate.",
+                                "It runs there, through the host's security gate.",
                             )
                             .timeout(2600.0),
                         );

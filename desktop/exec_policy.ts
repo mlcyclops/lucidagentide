@@ -23,12 +23,15 @@
 // clean -f / push --force) prompts despite a standing program allow or this-turn scope. Full auto (danger mode;
 // a T4 loop dial; Fleet full auto-mode) runs it too: P-AUTO.FULL1 (ADR-0639). Only managed policy stops full auto.
 
+import { isRuled } from "../harness/omp/web_targets.ts";
 import type { DialRow } from "./goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { readStoreFile, writeStoreFile } from "./network_whitelist.ts";
+import { changePolicy } from "./policy_lock.ts";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { baseName, type Cmd, GIT_RUNS_PROGRAM, type Line, readLine, type Resolved, resolveProgram, type Word, WRAPPERS } from "./command_words.ts";
-import { EVERY_PROGRAM, isRiskTier, managedConfig, type ManagedExecPolicy, policyList, type RiskTier, TIER_ORDER } from "./managed_config.ts";
+import { EVERY_PROGRAM, isRiskTier, managedPolicyNow, type ManagedExecPolicy, policyList, type RiskTier, TIER_ORDER } from "./managed_config.ts";
 
 export type { RiskTier } from "./managed_config.ts";
 
@@ -56,6 +59,8 @@ export interface ExecClass {
   programs: string[];
   /** True when the text holds more than one command or redirects one, so no single program stands for it. */
   compound?: true;
+  /** A call of the debugger: it starts a program under it, or acts in the session that has one. */
+  debug?: "start" | "session";
 }
 
 // ── the classifier (the over-tested keystone, like the scanner) ──────────────────────────────────────
@@ -1102,10 +1107,37 @@ export function execVerdict(
   return gate;
 }
 
-/** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program
- *  stands for it. Null: a compound command, which covers the turn. */
-export const turnScope = (cls: ExecClass, command: string): string | null =>
-  cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
+/** What allowing any call of the debugger for the turn adds: the rest of its session, in any folder, for the agent that asked. */
+const DEBUGGER_SCOPE = "debugger";
+const debugScope = (agent = "main"): string => `${DEBUGGER_SCOPE} ${agent}`;
+/** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program stands
+ *  for it, or every command (`EVERY_COMMAND`) for a compound one. */
+const EVERY_COMMAND = "every command";
+const turnScope = (cls: ExecClass, command: string): string =>
+  cls.key ? `program ${cls.key}` : cls.compound ? EVERY_COMMAND : `command ${command}`;
+/** The folder a call names to run in. The same command does something else in another folder, so an answer for the
+ *  turn holds in its own only. */
+const folderOf = (toolCall: unknown): string => {
+  const { cwd } = record(record(toolCall).rawInput ?? record(toolCall).input);
+  return JSON.stringify(cwd ?? null);
+};
+/** The answers "allow for the rest of this turn" of one turn, each `<folder> <scope>`. */
+export const allowForTurn = (turn: Set<string>, toolCall: unknown, cls: ExecClass, command: string, agent?: string): void => {
+  if (cls.debug !== "session") turn.add(`${folderOf(toolCall)} ${turnScope(cls, command)}`);
+  if (cls.debug) turn.add(debugScope(agent));
+};
+export const allowedForTurn = (turn: ReadonlySet<string>, toolCall: unknown, cls: ExecClass, command: string, agent?: string): boolean =>
+  (cls.debug === "session" && turn.has(debugScope(agent))) || [EVERY_COMMAND, turnScope(cls, command)].some((scope) => turn.has(`${folderOf(toolCall)} ${scope}`));
+/** What was allowed of the debugger's session ends, for every agent. */
+export const debuggerEnds = (turn: Set<string>): void => { for (const scope of turn) if (scope.startsWith(DEBUGGER_SCOPE)) turn.delete(scope); };
+/** Text a debugger runs as a program: its `shell`, `!`, `|`, `pipe`, `platform shell`, `python` and other commands that
+ *  run one or start the debuggee again, and a call that starts one from inside it. Over-asks for a variable so named. */
+const DEBUGGER_RUNS = /(?:^|[\s;(])(?:[!|](?!=)|(?:she\w*|pip\w*|py\w*|pi|make|guile|gu|platform|script|source|eval|interpreter-exec|run|r|start\w*)(?![\w.\[\]]))|\$_\w*shell\w*|\b(?:system|popen|exec[lv]\w*|posix_spawn\w*|spawn\w*|subprocess|__import__|child_process)\b/i;
+/** Whether a call in a debugger's session may start a program: it is then asked about, whatever was allowed of the
+ *  session. A request of the adapter's own can do anything. */
+const debuggerStarts = (input: Record<string, unknown>): boolean =>
+  String(input.action).toLowerCase() === "custom_request"
+  || [input.expression, input.condition, input.hit_condition].some((v) => typeof v === "string" && DEBUGGER_RUNS.test(v));
 
 /** P-EXEC.1 (ADR-0066): the exec tools omp is told to PROMPT for, by name. A `command` string in the call's
  *  rawInput is the stronger signal (execCommand). */
@@ -1157,6 +1189,32 @@ export function execManagedDeny(toolCall: unknown, store: ExecStore, ...requestT
 const textsIn = (input: Record<string, unknown>, keys: readonly string[]): string | null =>
   [...new Set(keys.map((k) => input[k]).filter((v): v is string => typeof v === "string" && v.trim() !== "").map((v) => v.trim()))].join("\n") || null;
 
+/** The tools of omp that start a program without being given a command (web_targets.ts isRuled), and what they start;
+ *  `UNKNOWN_PROGRAM` when the call does not say. */
+const STARTS: Readonly<Record<string, string>> = { debug: UNKNOWN_PROGRAM, lsp: UNKNOWN_PROGRAM, security_scan: UNKNOWN_PROGRAM, github: "gh", gitlab: "glab" };
+const quoted = (word: string): string => (/^[\w./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** A call of one of them. It always asks, unless every command is allowed: no program's name stands for what it does.
+ *  A program for a debugger is also rated as the command it is, so what no standing answer covers there is not covered here. */
+function classifyStart(tool: string, input: Record<string, unknown>): { cls: ExecClass; shown: string } {
+  const args = Array.isArray(input.args) ? input.args.map(String) : [];
+  const command = typeof input.program === "string" && input.program.trim() ? [input.program, ...args].map(quoted).join(" ") : null;
+  const rest = Object.entries(input).filter(([k]) => command === null || (k !== "program" && k !== "args"));
+  const listed = rest.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  const shown = [...(command === null ? [] : [command]), `tool: ${tool}`, ...listed].join("\n");
+  const inner = command === null ? null : classifyCommand(command);
+  const fatal = Buffer.byteLength(shown) > MAX_COMMAND ? WHY.size : inner?.alwaysPrompt ? inner.reason : command === null ? fatalInCode(shown, 0, { left: MAX_READ, seen: new Set() }) : null;
+  return {
+    cls: {
+      risk: "risky", tier: fatal ? "T4" : "T3", key: null, alwaysPrompt: fatal !== null,
+      reason: fatal ?? (command === null ? `${tool} can start a program` : `${tool} starts a program`),
+      programs: [...new Set([tool, ...(inner?.programs ?? []), STARTS[tool]!])],
+      ...(tool !== "debug" ? {} : /^(launch|attach)$/i.test(String(input.action)) ? { debug: "start" as const } : debuggerStarts(input) ? {} : { debug: "session" as const }),
+    },
+    shown,
+  };
+}
+
 /** The class of an exec permission ask and the text to show for it, or null when the ask is not an exec ask. A
  *  `command`, `cmd` or `script` string is always rated as a command (ADR-0841): the tool name holds the title, which the
  *  agent writes, so it picks the eval class only for an ask that carries code. Different commands in one ask are rated as
@@ -1164,6 +1222,8 @@ const textsIn = (input: Record<string, unknown>, keys: readonly string[]): strin
 export function classifyExecAsk(toolCall: unknown, toolName: string): { cls: ExecClass; shown: string } | null {
   const tc = record(toolCall);
   const input = record(tc.rawInput ?? tc.input);
+  const starts = [tc.kind, tc.name, tc.toolName].find((t): t is string => typeof t === "string" && Object.hasOwn(STARTS, t));
+  if (starts && isRuled(starts, input)) return classifyStart(starts, input);
   const command = textsIn(input, ["command", "cmd", "script"]);
   if (/\beval\b/.test(toolName)) {
     const code = textsIn(input, ["code", "source", "input"]);
@@ -1235,18 +1295,29 @@ export function clampExec(store: ExecStore, managed?: ManagedExecPolicy): ExecSt
 }
 
 // ── thin persistence (machine-level, like settings + egress) ─────────────────────────────────────────
-export function loadExec(): ExecStore {
-  try { return existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {}; } catch { return {}; }
+/** The store as it is meant: a list that is none (`"touch"` holds "touch" for `includes`) allows nothing. */
+function readExec(raw: unknown): ExecStore {
+  const { dangerMode, allowPrograms = [], denyPrograms = [] } = record(raw);
+  const names = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === "string");
+  return names(allowPrograms) && names(denyPrograms) ? { dangerMode: dangerMode === true, allowPrograms, denyPrograms } : {};
 }
-function saveExec(s: ExecStore): void {
-  try { writeFileSync(FILE, JSON.stringify(s, null, 2), "utf8"); } catch { /* best-effort; never break a turn */ }
+export function loadExec(): ExecStore {
+  try { return existsSync(FILE) ? readExec(JSON.parse(readFileSync(FILE, "utf8"))) : {}; } catch { return {}; }
 }
 
 /** Read-side: the live (managed-clamped) exec store. */
 export function execStore(): ExecStore {
-  return clampExec(loadExec(), managedConfig().config?.security?.exec);
+  return clampExec(loadExec(), managedPolicyNow().config?.security?.exec);
 }
-/** Write-side: persist the user's choice (allow-once/allow-turn/deny are no-ops on disk). */
+/** Write-side: persist the user's choice (allow-once/allow-turn/deny are no-ops on disk). The file is loaded and saved
+ *  under the policy lock; over one that cannot be read, its old text is kept beside it. Throws when the choice was not
+ *  saved: the caller then denies the request. */
 export function recordExec(cls: ExecClass, choice: ExecChoice): void {
-  saveExec(applyExecChoice(loadExec(), cls, choice));
+  if (choice !== "allow-program" && choice !== "danger") return;
+  changePolicy(FILE, () => {
+    const raw = readStoreFile(FILE);
+    const unreadable = raw === null || !!raw && ![raw.allowPrograms ?? [], raw.denyPrograms ?? []].every(Array.isArray);
+    const store: ExecStore = unreadable ? {} : raw ?? {};
+    writeStoreFile(FILE, { ...applyExecChoice(store, cls, choice), unreadable });
+  });
 }

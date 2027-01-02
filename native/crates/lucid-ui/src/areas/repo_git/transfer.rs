@@ -32,7 +32,7 @@ const IMPORTED: &str = "History imported";
 const NOT_IMPORTED: &str = "Nothing imported";
 const NO_ANSWER: &str = "The engine did not answer.";
 const EXPORT_NOTE: &str = "One plain-text .lucidhistory.json file that imports into any LUCID Agent IDE, the Tahiti edition included, with no network. Each session is scanned first; your home folder path and anything shaped like a key or token are removed.";
-const LEFT_OUT_NOTE: &str = "The scanner found hidden or deceptive characters in these sessions, so they are not in the file. Each is logged in the Security panel.";
+const LEFT_OUT_NOTE: &str = "These sessions are not in the file as they are here. One the scanner blocked is logged in the Security panel.";
 const DIALOG_W: f32 = 520.0;
 /// Width of the labels in front of the export dialog's two fields.
 const LABEL_W: f32 = 84.0;
@@ -222,11 +222,15 @@ impl Outcome {
     }
 }
 
-/// The blocked lines of an export report.
+/// The lines of an export report that need saying: sessions not in the file, or in it with a value replaced.
 fn left_out(r: &HistoryExport) -> Vec<(String, String)> {
     r.report
         .iter()
-        .filter(|l| l.status == "blocked")
+        .filter(|l| match l.status.as_str() {
+            "blocked" | "left_out" => true,
+            "exported" => l.reason.is_some(),
+            _ => false,
+        })
         .map(|l| {
             let name = if l.title.is_empty() { &l.id } else { &l.title };
             let why = l.reason.clone().unwrap_or_else(|| "blocked".to_owned());
@@ -307,9 +311,7 @@ impl Transfer {
                             .take()
                             .unwrap_or_else(|| "Nothing was exported.".to_owned()),
                     );
-                    if r.blocked > 0 {
-                        self.left_out = Some(left_out(&r));
-                    }
+                    self.left_out = Some(left_out(&r)).filter(|rows| !rows.is_empty());
                     return;
                 };
                 let ticket = ctx.file_dialog(FileDialog::SaveText {
@@ -342,9 +344,7 @@ impl Transfer {
                             .timeout(6000.0),
                         );
                         self.export = None;
-                        if report.blocked > 0 {
-                            self.left_out = Some(left_out(&report));
-                        }
+                        self.left_out = Some(left_out(&report)).filter(|rows| !rows.is_empty());
                     }
                     FileDialogResult::Failed(why) => {
                         export.error = Some(format!("Not saved: {why}"));
@@ -498,6 +498,7 @@ impl Transfer {
         let saving = matches!(export.step, Step::Saving { .. });
         let mut send = false;
         let mut cancel = false;
+        lucid_ui_kit::parts::ask_question(ui.ctx());
         let modal = Modal::new(Id::unique("lucid-history-export")).show(ui.ctx(), |ui| {
             ui.set_width(dialog_width(ui));
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -544,7 +545,7 @@ impl Transfer {
         let modal = Modal::new(Id::unique("lucid-history-left-out")).show(ui.ctx(), |ui| {
             ui.set_width(dialog_width(ui));
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.heading("Sessions left out");
+            ui.heading("Export report");
             ui.add(Label::new(RichText::new(LEFT_OUT_NOTE).weak()).wrap());
             list(ui, rows);
             ok = ok_button(ui).clicked();

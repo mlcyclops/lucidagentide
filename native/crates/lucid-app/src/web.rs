@@ -22,7 +22,7 @@ use lucid_webview::window::OldWindow;
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
-use crate::calls;
+use crate::{agent_browser, calls};
 
 /// The engine the old window talks to; `None` while there is none.
 pub(crate) type Engine = Arc<Mutex<Option<OldEngine>>>;
@@ -78,19 +78,20 @@ pub(crate) fn keep_errors_apart(window: &impl HasDisplayHandle) -> bool {
     true
 }
 
-/// The eframe app around `draw`.
-pub(crate) struct Window<F> {
-    draw: F,
+/// The eframe app around `inner`.
+pub(crate) struct Window<A> {
+    inner: A,
     /// None in a build without a system web view.
     host: Option<Host>,
 }
 
-impl<F: FnMut(&mut egui::Ui)> Window<F> {
+impl<A: eframe::App> Window<A> {
     /// `old`: the engine of the old window, when that is switched on.
     pub(crate) fn new(
         ctx: &egui::Context,
         old: Option<(Engine, &'static [AreaId])>,
-        draw: F,
+        agent: &agent_browser::Seat,
+        inner: A,
     ) -> Self {
         let views = Views::default();
         let wake = ctx.clone();
@@ -101,6 +102,7 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
             open_file: Arc::new(|path| opener::reveal_path(path, &opener::SystemOpener)),
         }
         .install(ctx);
+        let _ = agent.set((ctx.clone(), host.is_some().then(|| views.clone())));
         if let (Some((engine, without)), true) = (old, host.is_some()) {
             OldWindows {
                 views,
@@ -110,13 +112,23 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
             }
             .install(ctx);
         }
-        Self { draw, host }
+        Self { inner, host }
     }
 }
 
-impl<F: FnMut(&mut egui::Ui)> eframe::App for Window<F> {
+impl<A: eframe::App> eframe::App for Window<A> {
+    /// Runs also when nothing is drawn (minimized, covered): without it a close then goes through.
+    /// While LUCID's own window is hidden no `ui` runs, and the agent's window goes on here.
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.inner.logic(ctx, frame);
+        let hidden = ctx.input(|i| i.viewport().visible() == Some(false));
+        if let Some(host) = self.host.as_mut().filter(|_| hidden) {
+            host.run(frame);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        (self.draw)(ui);
+        self.inner.ui(ui, frame);
         if let Some(host) = &mut self.host {
             host.run(frame);
         }

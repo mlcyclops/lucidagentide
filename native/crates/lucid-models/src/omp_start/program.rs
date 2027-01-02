@@ -24,7 +24,7 @@ use crate::proc::Tool;
 /// module.
 pub const TESTED_OMP: [&str; 3] = ["19.6.0", "19.8.7", "19.8.12"];
 /// The versions of Bun LUCID runs omp with, by the same rule: the one it ships
-/// (`desktop/build/fetch-runtimes.ts`).
+/// (`native/packaging/scripts/fetch-runtimes.ts`).
 pub const TESTED_BUN: [&str; 1] = ["1.4.4"];
 
 /// omp's script, seen from the folder its Windows shim is in: a project's `node_modules/.bin`, and

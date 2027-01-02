@@ -38,7 +38,7 @@ pub(super) fn custody_note(vault: Option<&(String, String)>) -> Option<(&'static
     };
     Some(match (state.as_str(), custody) {
         ("unreadable", _) => (
-            "Saved keys could not be decrypted on this account. Re-enter them to store them again.",
+            "Saved keys could not be read from the OS vault. Unlock it, or enter them again.",
             true,
         ),
         ("ok", Some(c)) => (c, false),

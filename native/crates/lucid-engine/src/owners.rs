@@ -13,9 +13,6 @@ const EMBEDDED: &str = include_str!("../../../../docs/parity/engine-owners.json"
 
 /// Chat, agents and what shares memory with them (`BOUND` in `desktop/engine_owners.ts`).
 const BOUND: &str = "center";
-/// The engine needs the part of a sender when it gives this one up (`docs/parity/settings-path.md`), and this program
-/// cannot give it that yet.
-const SETTINGS: &str = "settings";
 
 /// An engine that can own a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -234,11 +231,9 @@ impl OwnerTable {
             })?;
             group.owner = owner;
         }
-        let bound = |g: &&Group| [BOUND, SETTINGS].contains(&g.name()) && g.owner == Owner::Rust;
-        if let Some(group) = table.groups.iter().find(bound) {
+        if table.is_ours(BOUND) {
             return Err(serde_json::Error::custom(format!(
-                "the TypeScript engine cannot run without the group {:?} yet",
-                group.name
+                "the TypeScript engine cannot run without the group {BOUND:?} yet"
             )));
         }
         Ok(table)
@@ -247,9 +242,11 @@ impl OwnerTable {
     /// Whether this program may ask the TypeScript engine for this request although it owns the group itself. The
     /// request then carries the mark of [`crate::internal::InternalCalls::mark`].
     pub fn is_lent(&self, method: &str, path: &str) -> bool {
+        // The other methods of a lent path go with it: that engine answers them as it did while it owned the group.
+        let other = !matches!(method, "GET" | "POST");
         let lent = |g: &Group| {
             let mut lent = g.lent.iter().filter_map(|l| l.split_once(' '));
-            lent.any(|l| l == (method, path))
+            lent.any(|(m, p)| p == path && (m == method || other))
         };
         self.group_of(method, path).is_some_and(lent)
     }
@@ -263,6 +260,13 @@ impl OwnerTable {
                 .collect::<BTreeMap<_, _>>()
         };
         owners(self) == owners(other)
+    }
+
+    /// Whether this program owns the group.
+    pub fn is_ours(&self, group: &str) -> bool {
+        self.groups
+            .iter()
+            .any(|g| g.name == group && g.owner == Owner::Rust)
     }
 
     /// Every group.
@@ -385,7 +389,6 @@ mod tests {
             r#"{ "skills": "nobody" }"#,
             r#"{ "skills": null }"#,
             r#"{ "center": "rust" }"#,
-            r#"{ "settings": "rust" }"#,
         ] {
             assert!(t.with_owners(refused).is_err(), "{refused}");
         }
@@ -396,6 +399,15 @@ mod tests {
         let t = OwnerTable::embedded();
         assert!(t.is_lent("GET", "/api/memory"));
         assert!(t.is_lent("POST", "/api/usage/limits/report"));
+        for method in ["PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
+            assert!(t.is_lent(method, "/api/memory"), "{method}");
+            assert!(!t.is_lent(method, "/api/usage"), "{method}");
+        }
+        // The TypeScript engine takes any method there: one this program refused on its own would answer 501 where
+        // that engine answers 403 to a wrong token.
+        for path in ["tokens", "datasets", "personas"] {
+            assert!(t.is_lent("POST", &format!("/api/asksage/{path}")), "{path}");
+        }
         for (method, path) in [
             ("POST", "/api/memory"),
             ("GET", "/api/memory/"),

@@ -10,7 +10,7 @@
 // is injected, as in kb_pack.test.ts.
 
 import { beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXTRACT_SYSTEM } from "../harness/personal/distiller.ts";
@@ -269,4 +269,61 @@ test("omp's session folder naming: home-relative, temp-relative, else the absolu
   expect(ompSessionDirName(join(HOME, "code", "app"), HOME, "/nowhere-tmp")).toBe("-code-app");
   expect(ompSessionDirName(HOME, HOME, "/nowhere-tmp")).toBe("-");
   expect(ompSessionDirName(join(tmpdir(), "x", "y"), "/nowhere-home", tmpdir())).toBe("-tmp-x-y");
+});
+
+/** The file with its hashes made to fit again after an edit. */
+const rehashed = (f: HistoryFile): string => {
+  f.manifest.sessions = f.sessions.map((s) => ({ id: s.id, sha256: sha256(asciiJson(s)), messages: s.messages.length }));
+  f.manifest.payload_sha256 = sha256(asciiJson(f.sessions));
+  return `${asciiJson(f, 2)}\n`;
+};
+
+test("an import scans tool arguments as they read and the manifest's free text", async () => {
+  const a = root(SESSIONS);
+  const { file } = await exportHistory(sources(a, ["s-alpha"]), opts());
+  const b = root();
+  // "\u0050" is "P" once the arguments are read, in a value and in a key.
+  for (const args of ['{"path":"\\u0050OISON"}', '{"\\u0050OISON":1}']) {
+    const f = JSON.parse(file!) as HistoryFile;
+    const call = f.sessions[0]!.messages.flatMap((m) => m.parts).find((p) => p.type === "tool_call")!;
+    Object.assign(call, { arguments: args });
+    const res = await importHistory(rehashed(f), importOpts(b, { decide: poisonDecide }));
+    expect(res.blocked.map((x) => x.id)).toEqual(["s-alpha"]);
+  }
+  for (const key of ["project", "app", "app_version"] as const) {
+    const f = JSON.parse(file!) as HistoryFile;
+    f.manifest[key] = "POISON";
+    const res = await importHistory(rehashed(f), importOpts(b, { decide: poisonDecide }));
+    expect(res).toMatchObject({ ok: false, stage: "scanner", imported: [] });
+    expect(JSON.stringify(res)).not.toContain("POISON");
+  }
+  expect((await listSessions(DST, b)).sessions).toEqual([]);
+});
+
+test("a session is found by its header, whatever its file is called", () => {
+  const r = root({ "1_s-alpha.jsonl": [header("s-other"), user("x")].join("\n"), "zz.jsonl": [header("s-alpha"), user("y")].join("\n") });
+  expect(sessionFilePath("s-alpha", r)).toBe(join(r, "enc", "zz.jsonl"));
+});
+
+test.skipIf(process.platform === "win32")("a transcript that cannot be finished is removed", () => {
+  const r = root();
+  const target = join(r, "enc", "new.jsonl");
+  const script = join(r, "write.ts");
+  writeFileSync(script, `import { writeNewSessionFile } from ${JSON.stringify(join(import.meta.dir, "sessions.ts"))};\ntry { writeNewSessionFile(${JSON.stringify(target)}, "x".repeat(100_000), ${JSON.stringify(r)}); } catch { process.exit(7); }\n`);
+  // A file size limit stops the write part way.
+  const run = Bun.spawnSync(["bash", "-c", `trap '' XFSZ; ulimit -f 8; exec "$0" "$1"`, process.execPath, script]);
+  expect(run.exitCode).toBe(7);
+  expect(existsSync(target)).toBe(false);
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an export names a session whose file can't be read", async () => {
+  const a = root(SESSIONS);
+  await listSessions(SRC, a);
+  chmodSync(join(a, "enc", "b.jsonl"), 0o000);
+  const UI = "ui-token-for-the-test";
+  const EXPORT = "/api/sessions/export";
+  const req = new Request(`http://127.0.0.1:1${EXPORT}`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": UI }, body: JSON.stringify({ scope: { kind: "sessions", ids: ["s-alpha", "s-beta"] } }) });
+  const res = await (await handleSessionTransferRoutes(req, EXPORT, { uiToken: UI, lanes: () => [], laneSessionIds: () => [], root: a, cwd: () => SRC, decide: cleanDecide, now: () => AT }))!.json();
+  expect(res.data).toMatchObject({ ok: true, exported: 1 });
+  expect(res.data.report.find((x: { id: string }) => x.id === "s-beta")).toMatchObject({ status: "left_out", reason: "the file can't be read right now" });
 });

@@ -91,7 +91,7 @@ pub fn chooser_ui(ui: &mut Ui, text: &str) -> Option<ChooserAct> {
 }
 
 /// Draws the stack; nothing when `items` is empty. `running`: a turn streams now. `from_before`: the ones
-/// queued before the session changed.
+/// only Send now runs.
 #[expect(
     clippy::fn_params_excessive_bools,
     clippy::too_many_lines,
@@ -223,7 +223,7 @@ pub fn stack_ui(
         let moved = from_before.iter().any(|b| std::sync::Arc::ptr_eq(b, q));
         let tip = match (q.mode, stop_holds) {
             (QueueMode::Hold, _) if moved => {
-                "Held because the session changed - it waits until you press Send now|Right-click or long-press to copy it"
+                "Waits until you press Send now|Right-click or long-press to copy it"
             }
             (QueueMode::Hold, true) => {
                 "Held because you pressed Stop - it waits until you send|Right-click or long-press to copy it"

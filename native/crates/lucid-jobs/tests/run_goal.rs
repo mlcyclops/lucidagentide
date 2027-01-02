@@ -91,6 +91,7 @@ fn tool(name: &str, detail: &str) -> Step {
         code: None,
         input: None,
         intent: None,
+        tasks: Vec::new(),
     })
 }
 

@@ -126,6 +126,32 @@ async function expectCancellation(canceled: Promise<void>): Promise<void> {
   } finally { clearTimeout(timer); }
 }
 
+describe("streamNdjson after an error", () => {
+  const read = async (lines: unknown[], open = false, tail = false): Promise<ChatEvent[]> => {
+    const events: ChatEvent[] = [];
+    await withRecoveryServer(() => new Response(new ReadableStream({
+      async start(c) { for (const l of lines) { c.enqueue(line(l)); await Bun.sleep(5); } if (!open) c.close(); },
+    })), async (origin, signal) => {
+      await streamNdjson(`${origin}/chat`, {}, (e) => events.push(e), signal, tail ? { tail } : { reattach: `${origin}/attach`, reattachDelayMs: 0 });
+    });
+    return events;
+  };
+  const refused = { type: "error", message: "notes.pdf could not be read." };
+
+  test("the done that follows is read, also behind a ping", async () => {
+    expect(await read([refused, { type: "done" }])).toEqual([refused, { type: "done" }] as ChatEvent[]);
+    expect(await read([refused, { type: "ping" }, { type: "done" }], true)).toEqual([refused, { type: "done" }] as ChatEvent[]);
+  });
+  test("an error alone still ends the turn, whether or not the socket closes, and nothing else is read", async () => {
+    expect(await read([refused])).toEqual([refused] as ChatEvent[]);
+    expect(await read([refused], true)).toEqual([refused] as ChatEvent[]);
+    expect(await read([refused, { type: "token", text: "late" }, { type: "done" }])).toEqual([refused] as ChatEvent[]);
+  });
+  test("a followed agent ends on its error as before", async () => {
+    expect(await read([refused, { type: "done" }], false, true)).toEqual([refused] as ChatEvent[]);
+  });
+});
+
 describe("streamNdjson connection deadlines", () => {
   test("hanging initial headers attach once without repeating the prompt or aborting the caller", async () => {
     let prompts = 0;

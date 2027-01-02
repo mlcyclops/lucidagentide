@@ -929,7 +929,7 @@ pub struct WhitelistEntryPatch {
 }
 
 /// The egress posture (`EgressPostureView`, ADR-0108): the two toggles and whether an enterprise policy locks them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct EgressPostureView {
@@ -939,6 +939,9 @@ pub struct EgressPostureView {
     pub allow_web_search: bool,
     /// A managed policy locks the toggles.
     pub managed_locked: bool,
+    /// The network store files that could not be read; while there is one, every site asks.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
 }
 
 /// The body of `setWhitelistPosture`: only the toggles set are sent.
@@ -1367,6 +1370,7 @@ impl Client {
                 allow_all: true,
                 allow_web_search: true,
                 managed_locked: false,
+                unreadable: Vec::new(),
             }))
     }
 

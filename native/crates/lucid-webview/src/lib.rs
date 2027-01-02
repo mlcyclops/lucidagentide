@@ -14,6 +14,7 @@
 //! image has no `WebKitGTK` (ADR-R002, item 6). A Linux package has that build as a library of its own
 //! (`library.rs`) and loads it with the first page.
 
+pub mod agent;
 pub mod geom;
 pub mod host;
 #[cfg(target_os = "linux")]

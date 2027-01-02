@@ -561,6 +561,46 @@ async fn a_clean_tail_close_is_normal_without_notices_or_synthetic_done() {
 }
 
 #[tokio::test]
+async fn the_done_behind_an_error_is_read_and_nothing_else() {
+    let error = json!({ "type": "error", "message": "notes.pdf could not be read." });
+    let refused = ChatEvent::Error("notes.pdf could not be read.".to_owned());
+    let done = || line(json!({ "type": "done" }));
+    let open = Step::Sleep(30_000);
+    let both = vec![refused.clone(), ChatEvent::done(None)];
+    let alone = vec![refused];
+    for (what, after, tail, want) in [
+        ("done", vec![done()], false, &both),
+        (
+            "ping, done, open socket",
+            vec![line(json!({ "type": "ping" })), done(), open.clone()],
+            false,
+            &both,
+        ),
+        ("closed", vec![], false, &alone),
+        ("open socket", vec![open], false, &alone),
+        (
+            "another event",
+            vec![line(json!({ "type": "token", "text": "late" })), done()],
+            false,
+            &alone,
+        ),
+        ("a followed agent", vec![done()], true, &alone),
+    ] {
+        let steps: Vec<Step> = std::iter::once(line(error.clone())).chain(after).collect();
+        let s = Server::start(move |_| Reply::Stream(steps.clone())).await;
+        let opts = if tail {
+            fast().tail()
+        } else {
+            fast().reattach("/attach", &NO_BODY)
+        };
+        let (events, r) = run(&client(&s), "/chat", &CancellationToken::new(), &opts).await;
+        assert!(r.is_ok(), "{what}: {r:?}");
+        assert_eq!(&events, want, "{what}");
+        assert_eq!(s.count("/attach"), 0, "{what}");
+    }
+}
+
+#[tokio::test]
 async fn an_already_stopped_caller_never_posts() {
     let s = Server::start(|_| Reply::Stream(vec![])).await;
     let stop = CancellationToken::new();

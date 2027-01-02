@@ -48,7 +48,7 @@ desktop/
   runtime.ts      runtime resolution + first-run bootstrap (bundled bun/uv → omp + scanner)
   splash.ts       first-run setup window (shown only when bootstrap has work to do)
   updater.ts      in-app auto-update via electron-updater (GitHub Releases)
-  build/          icon.svg (brand mark) + make-icons.ts + mac entitlements
+  build/          make-icons.ts (brand mark: ../native/packaging/icon.svg) + mac entitlements
   renderer/       the UI (vanilla TS, no framework) — identical in browser & Electron
     app.ts · styles.css · dom.ts · ui.ts · icons.ts · bridge.ts · format.ts
 ```
@@ -139,7 +139,7 @@ mac entitlements in `build/entitlements.mac.plist`).
 
 ### The icon
 
-The brand icon's single source of truth is [`build/icon.svg`](build/icon.svg) — a
+The brand icon's single source of truth is [`native/packaging/icon.svg`](../native/packaging/icon.svg), a
 glowing **π** core inside a magenta→cyan "agent orbit." `bun run icons`
 (`build/make-icons.ts`, run automatically by every `dist:*` script) rasterizes it
 to `build/icon.png` (1024², → macOS `.icns`) and `build/icon.ico` (16–256 px, →
@@ -216,13 +216,13 @@ The installer is designed so the user installs **nothing** beforehand:
 1. **Bundled** into the app (`Resources/runtimes`): the static **`bun`** and
    **`uv`** binaries, named `<tool>-<platform>-<arch>` to match
    [`runtime.ts`](runtime.ts). Fetched by `bun run runtimes:mac`
-   ([`build/fetch-runtimes.ts`](build/fetch-runtimes.ts)) — which `dist:mac` runs
+   ([`native/packaging/scripts/fetch-runtimes.ts`](../native/packaging/scripts/fetch-runtimes.ts)), which `dist:mac` runs
    automatically — and per-OS by the CI workflow. **Supply-chain hardened**:
    versions are **pinned** (bun 1.4.2 / uv 0.11.23, never `latest`) and every
    archive is **SHA-256-verified against a committed hash before it's bundled** —
    a mismatch or missing hash fails the build closed. The committed hashes were
    cross-checked against the vendors' own checksums (bun `SHASUMS256.txt`, uv
-   `<asset>.sha256`). Bump a version, then `REFRESH=1 bun run build/fetch-runtimes.ts`
+   `<asset>.sha256`). Bump a version, then `REFRESH=1 bun run ../native/packaging/scripts/fetch-runtimes.ts`
    to recompute the hashes (re-cross-check before committing).
 2. **Bundled** into `Resources/repo` (`extraResources`): the renderer + the
    LucidAgentIDE repo it runs (harness, tools, scanner-sidecar, desktop sources,

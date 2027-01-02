@@ -210,6 +210,18 @@ fn an_image_is_drawn_at_its_size_and_zooms() {
     let top = h.get_by_role(Role::Image).rect().top();
     assert!(top < 140.0, "right under the path row: {top}");
     assert!((width(&h) - 360.0).abs() < 1.0, "{}", width(&h));
+    // No white slab under the picture.
+    let picture = h.get_by_role(Role::Image).rect();
+    let shot = h.render().expect("renders");
+    let at = picture.center_bottom() + vec2(0.0, 40.0);
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a point on the screen is a small positive number"
+    )]
+    let below = shot.get_pixel(at.x as u32, at.y as u32);
+    assert_ne!(below.0, [255, 255, 255, 255], "white below the picture");
     h.get_by_label("+").click();
     h.run();
     assert!(has(&h, "110%"));

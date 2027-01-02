@@ -135,7 +135,7 @@ await L.run(async () => {
   await reply<unknown>("/api/personal/enable", "POST", { enabled: true });
   await reply<unknown>("/api/personal/setup", "POST", { passphrase: "a passphrase of this run" });
   const toKg = await reply<unknown>("/api/report/to-kg", "POST", { kind: "brief", rel: saved.data.rel });
-  check("/api/report/to-kg reads a brief the front door wrote", toKg.by === "typescript", toKg);
+  check("/api/report/to-kg reads a brief the front door wrote", toKg.by === "rust" && (toKg.data as { ok?: boolean }).ok === true, toKg);
   // The engine has not asked `gh` itself yet; it keeps the answer for a minute.
   writeFileSync(asked, "");
   const choices = await reply<unknown>("/api/repo/github?refresh=1");
@@ -144,7 +144,7 @@ await L.run(async () => {
   check("/api/fleet/spawn takes gh's sign-in to its clone, which has no network", spawned.by === "typescript" && !spawned.data.ok && readFileSync(asked, "utf8").includes("auth token"), [spawned, readFileSync(asked, "utf8")]);
   writeFileSync(join(ws, AAR), "# After-Action Report: Second goal\n\n**Goal met**\n");
   const goals = await reply<{ rel: string }[]>("/api/goal/reports");
-  check("/api/goal/reports lists the loop reports", goals.by === "typescript" && goals.data.some((g) => g.rel === AAR), goals);
+  check("/api/goal/reports lists the loop reports", goals.by === "rust" && goals.data.some((g) => g.rel === AAR), goals);
 
   console.log("\nthe way to the TypeScript engine");
   await L.give(door, { reports: "typescript" });

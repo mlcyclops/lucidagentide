@@ -23,6 +23,7 @@ import {
 } from "./market_auth_store.ts";
 import { parseTokenRecord, REFRESH_SKEW_MS } from "./market_token.ts";
 import { tokenValid } from "./origin_guard.ts";
+import { vaultStatus } from "./vault_store.ts";
 
 export const MARKET_AUTH_ROUTES: readonly string[] = ["/api/market/auth", "/api/market/auth/renew", "/api/market/auth/clear", "/api/market/receipts"];
 const MAX_BODY = 64 * 1024;
@@ -41,6 +42,8 @@ const reply = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const ok = (data: unknown): Response => reply(200, { ok: true, data });
 const fail = (status: number, error: string): Response => reply(status, { ok: false, error });
+/** The answer to a write that failed on a key store that does not open: nothing was changed then. */
+const UNOPENED = "the key store could not be opened, so nothing was changed";
 
 async function jsonBody(req: Request): Promise<Record<string, unknown> | null> {
   const text = await req.text().catch(() => "");
@@ -69,7 +72,7 @@ export async function handleMarketAuthRoutes(req: Request, p: string, ctx: Marke
   if (p === "/api/market/auth") {
     const rec = parseTokenRecord(b.record);
     if (!rec) return fail(400, "not a sign-in record");
-    try { setMarketAuth(rec); } catch { return fail(500, "the engine vault did not keep the sign-in"); }
+    try { setMarketAuth(rec); } catch { return fail(500, vaultStatus().state === "ok" ? "the engine vault did not keep the sign-in" : UNOPENED); }
     return ok({ signedIn: true, ...(rec.email ? { email: rec.email } : {}), expiresAt: rec.expiresAt, renewable: !!rec.refreshToken });
   }
   if (p === "/api/market/auth/renew") {
@@ -88,5 +91,5 @@ export async function handleMarketAuthRoutes(req: Request, p: string, ctx: Marke
   const set = b.set && typeof b.set === "object" && !Array.isArray(b.set) ? (b.set as Record<string, unknown>) : undefined;
   const drop = Array.isArray(b.drop) ? b.drop : undefined;
   if (!set && !drop) return fail(400, "nothing to change");
-  try { return ok({ count: writeReceipts({ set, drop }) }); } catch { return fail(500, "the engine vault did not keep the receipts"); }
+  try { return ok({ count: writeReceipts({ set, drop }) }); } catch { return fail(500, vaultStatus().state === "ok" ? "the engine vault did not keep the receipts" : UNOPENED); }
 }

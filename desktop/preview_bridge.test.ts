@@ -139,3 +139,41 @@ describe("injectPreviewShim (P-PREVIEW.13)", () => {
     expect(/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon/.test(PREVIEW_SHIM_JS)).toBe(false);
   });
 });
+
+describe("links in a previewed page", () => {
+  // Runs the shim against a stand-in window and clicks one link.
+  function click(href: string, how: { type?: string; button?: number; ctrlKey?: boolean; target?: string } = {}): unknown[] {
+    const sent: unknown[] = [];
+    const on: Record<string, (e: unknown) => void> = {};
+    const window = {
+      location: new URL("http://127.0.0.1:1/api/preview/serve?path=a.html"),
+      parent: { postMessage: (m: unknown) => sent.push(m) },
+      localStorage: { setItem() {}, removeItem() {} },
+      sessionStorage: { setItem() {}, removeItem() {} },
+      addEventListener: (type: string, f: (e: unknown) => void) => { on[type] = f; },
+    };
+    const document = { baseURI: window.location.href, querySelector: () => null, addEventListener() {} };
+    new Function("window", "document", PREVIEW_SHIM_JS)(window, document);
+    const a = { getAttribute: (n: string) => (n === "href" ? href : n === "target" ? how.target ?? null : null) };
+    const type = how.type ?? "click";
+    on[type]!({ type, button: how.button ?? 0, ctrlKey: how.ctrlKey ?? false, target: { closest: () => a }, preventDefault() {}, stopImmediatePropagation() {} });
+    return sent;
+  }
+
+  test("a file beside the page is told to the host, a fragment and a website as before", () => {
+    expect(click("two.html")).toEqual([{ __lucid: "preview-local-link", href: "two.html" }]);
+    expect(click("#part")).toEqual([]);
+    expect(click("https://example.com/")).toEqual([{ __lucid: "preview-external-link", url: "https://example.com/" }]);
+  });
+
+  test("however the page's own address is opened, the host never hears it", () => {
+    const own = "http://127.0.0.1:1/api/preview/serve?path=a.html";
+    for (const how of [{ type: "auxclick", button: 1 }, { ctrlKey: true }, { target: "_blank" }, { target: "_self" }]) {
+      for (const href of ["#part", " #part", "", " ", "?path=a.html#part", `${own}#part`, "http://127.0.0.1:1/api/other", "//127.0.0.1:1/api/other"]) {
+        expect({ how, href, sent: click(href, how) }).toEqual({ how, href, sent: [] });
+      }
+      expect(click("two.html", how)).toEqual([{ __lucid: "preview-local-link", href: "two.html" }]);
+      expect(click("https://example.com/#part", how)).toEqual([{ __lucid: "preview-external-link", url: "https://example.com/#part" }]);
+    }
+  });
+});

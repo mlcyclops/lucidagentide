@@ -337,7 +337,11 @@ pub(super) fn card_size(ui: &Ui, s: &UpdateState) -> Vec2 {
     {
         return r.size();
     }
-    let mut h = 14.0 * 2.0 + 18.0 + 10.0 + 22.0 + 10.0 + 6.0 + 6.0 + 16.0;
+    // The title, then the steps and the bar.
+    let mut h = 14.0 * 2.0 + 18.0;
+    if s.phase != UpdatePhase::Available {
+        h += 10.0 + 22.0 + 10.0 + 6.0 + 6.0 + 16.0;
+    }
     if s.detail.is_some() {
         h += 10.0 + ui.text_style_height(&egui::TextStyle::Body) * 2.0;
     }
@@ -376,50 +380,57 @@ pub(super) fn card(
                     egui::Label::new(RichText::new(s.title()).strong().color(tone_h)).truncate(),
                 );
                 title.widget_info(|| WidgetInfo::labeled(Role::Label, true, s.title()));
-                ui.add_space(10.0);
-                ui.columns(3, |cols| {
-                    for ((p, label), col) in UpdatePhase::ALL.into_iter().zip(cols) {
-                        let on = p == s.phase;
-                        let text = RichText::new(label).small().strong();
-                        let f = if on {
-                            Frame::new().fill(tint)
-                        } else {
-                            Frame::new()
-                        };
-                        f.corner_radius(CornerRadius::same(6)).show(col, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.vertical_centered(|ui| {
-                                let r = ui.label(if on { text.color(tone_h) } else { text.weak() });
-                                let name = if on {
-                                    format!("{label}, current step")
-                                } else {
-                                    label.to_owned()
-                                };
-                                r.widget_info(|| WidgetInfo::labeled(Role::ListItem, true, &name));
+                if s.phase != UpdatePhase::Available {
+                    ui.add_space(10.0);
+                    ui.columns(3, |cols| {
+                        for ((p, label), col) in UpdatePhase::ALL.into_iter().zip(cols) {
+                            let on = p == s.phase;
+                            let text = RichText::new(label).small().strong();
+                            let f = if on {
+                                Frame::new().fill(tint)
+                            } else {
+                                Frame::new()
+                            };
+                            f.corner_radius(CornerRadius::same(6)).show(col, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.vertical_centered(|ui| {
+                                    let r =
+                                        ui.label(if on { text.color(tone_h) } else { text.weak() });
+                                    let name = if on {
+                                        format!("{label}, current step")
+                                    } else {
+                                        label.to_owned()
+                                    };
+                                    r.widget_info(|| {
+                                        WidgetInfo::labeled(Role::ListItem, true, &name)
+                                    });
+                                });
                             });
-                        });
-                    }
-                });
-                ui.add_space(10.0);
-                let bar = ui.add(
-                    egui::ProgressBar::new(f32::from(pct) / 100.0)
-                        .desired_height(6.0)
-                        .fill(tone),
-                );
-                bar.widget_info(|| {
-                    let mut w =
-                        WidgetInfo::labeled(Role::ProgressIndicator, true, "Update progress");
-                    w.value = Some(f64::from(pct));
-                    w
-                });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{pct}%")).small().weak());
-                    if let Some(eta) = &s.eta {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.add(egui::Label::new(RichText::new(eta).small().weak()).truncate());
-                        });
-                    }
-                });
+                        }
+                    });
+                    ui.add_space(10.0);
+                    let bar = ui.add(
+                        egui::ProgressBar::new(f32::from(pct) / 100.0)
+                            .desired_height(6.0)
+                            .fill(tone),
+                    );
+                    bar.widget_info(|| {
+                        let mut w =
+                            WidgetInfo::labeled(Role::ProgressIndicator, true, "Update progress");
+                        w.value = Some(f64::from(pct));
+                        w
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{pct}%")).small().weak());
+                        if let Some(eta) = &s.eta {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(eta).small().weak()).truncate(),
+                                );
+                            });
+                        }
+                    });
+                }
                 if let Some(d) = &s.detail {
                     ui.add_space(10.0);
                     ui.label(RichText::new(d).small());

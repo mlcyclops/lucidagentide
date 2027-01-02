@@ -55,6 +55,8 @@ pub struct TurnEnd {
     pub model: Option<String>,
     /// Whether the turn hit a usage limit, if known.
     pub usage_limit: Option<bool>,
+    /// The HTTP status of a refusal that the provider's answer was.
+    pub provider_status: Option<i64>,
 }
 
 /// What an observer receives.

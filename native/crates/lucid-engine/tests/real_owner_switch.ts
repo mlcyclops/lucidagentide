@@ -52,7 +52,7 @@ const until = async (what: string, probe: () => Promise<boolean>): Promise<numbe
   while (performance.now() - began < 60_000) { if (await probe().catch(() => false)) return performance.now() - began; await Bun.sleep(10); }
   throw new Error(`timed out waiting for ${what}`);
 };
-const knowledge = async (): Promise<number> => (await ask("GET", "/api/kgw/assets")).status;
+const knowledge = async (): Promise<number> => (await ask("GET", "/api/kgw/targets")).status;
 const change = async (to: object, status: number): Promise<number> => {
   writeFileSync(owners, JSON.stringify(to));
   door.stdin.write("owners\n");

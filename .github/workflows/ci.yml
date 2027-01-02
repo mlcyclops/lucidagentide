@@ -22,7 +22,7 @@ concurrency:
 jobs:
   harness:
     name: Harness tests + typecheck (Bun)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 45
     steps:
@@ -120,7 +120,7 @@ jobs:
   # here; the Windows gate below covers the job object and the named pipe.
   holder-posix:
     name: Lane holder (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -160,7 +160,7 @@ jobs:
   # introduces it instead of a developer's baseline ritual days later.
   gate-windows:
     name: Full test gate (Windows)
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, windows, r630-win]
     timeout-minutes: 60
     steps:
@@ -195,7 +195,7 @@ jobs:
 
   scanner:
     name: Unicode scanner tests (Python, ${{ matrix.os }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-batch' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'ci-batch' || github.event.label.name == 'ci-full') && github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30
     runs-on: ${{ matrix.runs-on }}
     strategy:

@@ -3,53 +3,8 @@
 
 //! The pure governance rules of the skill directory (port of `desktop/skills_gov.ts`, P-SKILL.4, ADR-0097).
 
+pub use lucid_policy::promotion_gate::TrustLabel;
 use serde::Serialize;
-
-/// The closed set of trust labels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-#[expect(clippy::exhaustive_enums, reason = "closed set (invariant 7)")]
-pub enum TrustLabel {
-    /// Clean.
-    Trusted,
-    /// Not reviewed.
-    Untrusted,
-    /// Flagged.
-    Suspicious,
-    /// Blocked.
-    Quarantined,
-}
-
-impl TrustLabel {
-    /// The label of its name, when it is one.
-    #[must_use]
-    pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "trusted" => Self::Trusted,
-            "untrusted" => Self::Untrusted,
-            "suspicious" => Self::Suspicious,
-            "quarantined" => Self::Quarantined,
-            _ => return None,
-        })
-    }
-
-    /// Its name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Trusted => "trusted",
-            Self::Untrusted => "untrusted",
-            Self::Suspicious => "suspicious",
-            Self::Quarantined => "quarantined",
-        }
-    }
-
-    /// Whether this label can ever be enabled: never for flagged content.
-    #[must_use]
-    pub const fn enableable(self) -> bool {
-        matches!(self, Self::Trusted | Self::Untrusted)
-    }
-}
 
 /// Where a discovered skill comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

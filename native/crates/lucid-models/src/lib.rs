@@ -21,12 +21,16 @@ mod fsio;
 mod js;
 /// Lane review model: unified diff parsing and review rows (port of `desktop/lane_review_model.ts`).
 pub mod lane_review_model;
+/// The curated catalog of local models.
+pub mod local_presets;
 /// Local provider records and omp config overlay (port of `desktop/local_providers.ts`).
 pub mod local_providers;
 /// Delivery of local providers to omp (port of `desktop/local_providers_runtime.ts`).
 pub mod local_providers_runtime;
 /// Market boot config (port of `desktop/market_config.ts`).
 pub mod market_config;
+/// The endpoints that another program offers as files.
+pub mod model_endpoints;
 /// Model price lookup and cache rates (port of `desktop/model_pricing.ts`).
 pub mod model_pricing;
 /// Model roles overlay (port of `desktop/model_roles.ts`).

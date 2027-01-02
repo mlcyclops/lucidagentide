@@ -496,7 +496,7 @@ impl ReportsArea {
                     );
                 }
                 (FileDialogResult::Failed(why), _) => ctx.toast(warn("Not saved", why)),
-                (FileDialogResult::Cancelled, _) => {}
+                (FileDialogResult::Cancelled | FileDialogResult::PickedMany(_), _) => {}
             }
             false
         });

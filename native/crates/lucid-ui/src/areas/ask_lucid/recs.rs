@@ -298,15 +298,15 @@ fn surface_rec(s: &RecSurface) -> Rec {
     } else {
         s.kind.clone()
     };
-    let name = if s.kind == "Dialog" && !s.title.is_empty() {
-        &s.title
-    } else {
-        &s.kind
+    let label = match (s.kind.as_str(), s.title.as_str()) {
+        ("Dialog", "") => "Explain this dialog".to_owned(),
+        ("Dialog", title) => format!("Explain: {title}"),
+        (kind, _) => format!("Explain: {kind}"),
     };
     rec(
         RecKind::Screen,
         &format!("{} {}", s.kind, s.title),
-        &format!("Explain: {name}"),
+        &label,
         format!(
             "Explain what I am looking at in the {what}: what it shows, and what I can do here."
         ),
@@ -601,7 +601,9 @@ pub fn trail_rec(trail: &[String], open: &[RecSurface]) -> Option<Rec> {
     let mut best = None;
     let mut most = 1; // at least two visits
     for (k, c) in counts {
-        if c > most && !open.iter().any(|s| s.kind == k) {
+        // "Dialog" and "Window" name an unnamed region, not a place to go back to.
+        let named = !matches!(k, "Dialog" | "Window");
+        if named && c > most && !open.iter().any(|s| s.kind == k) {
             best = Some(k);
             most = c;
         }

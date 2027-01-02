@@ -35,6 +35,13 @@ export interface EngineHandoff {
   internalToken?: string;
   /** Who owns each group of routes and files in this run (engine_owners.ts). */
   owners?: Record<string, string>;
+  /** What the Rust engine's chat left to this one, which has it from now on: what the composer was set to, and whether
+   *  there was a conversation (it is in the file of the last session). */
+  chat?: { mode: string; session: boolean };
+  /** While the program in front owns the group `personal`: the key and address of its door (personal_door.ts). Both or
+   *  neither, and only with a publicPort. */
+  personalKey?: string;
+  personalUrl?: string;
   /** Stop omp after this many milliseconds without use, and start it when it is needed (docs/parity/lean-start.md).
    *  Without it omp runs all the time. */
   ompIdleMs?: number;
@@ -42,7 +49,7 @@ export interface EngineHandoff {
   whisperIdleMs?: number;
 }
 
-export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "owners" | "ompIdleMs" | "whisperIdleMs";
+export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "chat" | "owners" | "personalKey" | "personalUrl" | "ompIdleMs" | "whisperIdleMs";
 const WHY: Record<HandoffRefusal, string> = {
   announcement: `${HANDOFF_ENV} names a way this engine does not know (it knows "stdin")`,
   none: "the program that started it announced a line on standard input and none came",
@@ -56,8 +63,11 @@ const WHY: Record<HandoffRefusal, string> = {
   settingsToken: "settingsToken in the line on standard input is not a token",
   engineSocket: "engineSocket in the line on standard input is not a full path, or there is no publicPort with it",
   internalToken: "internalToken in the line on standard input is not a token of its own, or there is no engineSocket with it",
+  chat: "chat in the line on standard input does not say what the chat was set to",
   owners: "owners in the line on standard input does not name one engine for each group",
   engineSecret: "engineSecret in the line on standard input is not a token, or there is no publicPort with it",
+  personalKey: "personalKey in the line on standard input is not a channel key, or there is no personalUrl with it",
+  personalUrl: "personalUrl in the line on standard input is not the personal door on the public port, or there is no personalKey with it",
   ompIdleMs: "ompIdleMs in the line on standard input is not a time in milliseconds",
   whisperIdleMs: "whisperIdleMs in the line on standard input is not a time in milliseconds",
 };
@@ -96,8 +106,11 @@ export function parseHandoff(line: string): EngineHandoff {
   if (o.settingsToken !== undefined && !isToken(o.settingsToken)) throw new HandoffError("settingsToken");
   if (o.engineSocket !== undefined && !(typeof o.engineSocket === "string" && isAbsolute(o.engineSocket) && !o.engineSocket.includes("\0") && o.publicPort)) throw new HandoffError("engineSocket");
   if (o.internalToken !== undefined && !(isToken(o.internalToken) && o.engineSocket && ![o.mainToken, o.vaultToken, o.settingsToken, o.engineSecret].includes(o.internalToken))) throw new HandoffError("internalToken");
+  if (o.chat !== undefined && !(isObject(o.chat) && typeof o.chat.mode === "string" && typeof o.chat.session === "boolean")) throw new HandoffError("chat");
   if (o.owners !== undefined && !(isObject(o.owners) && Object.values(o.owners).every((v) => v === "typescript" || v === "rust"))) throw new HandoffError("owners");
   if (o.engineSecret !== undefined && !(isToken(o.engineSecret) && o.publicPort)) throw new HandoffError("engineSecret");
+  if (o.personalKey !== undefined && !(typeof o.personalKey === "string" && /^[0-9a-f]{64}$/.test(o.personalKey) && o.personalUrl !== undefined)) throw new HandoffError("personalKey");
+  if (o.personalUrl !== undefined && !(o.personalUrl === `http://127.0.0.1:${o.publicPort}/internal/personal` && o.publicPort && o.personalKey !== undefined)) throw new HandoffError("personalUrl");
   if (o.ompIdleMs !== undefined && !isTime(o.ompIdleMs)) throw new HandoffError("ompIdleMs");
   if (o.whisperIdleMs !== undefined && !isTime(o.whisperIdleMs)) throw new HandoffError("whisperIdleMs");
   const credentials: Record<string, string> = {};
@@ -110,8 +123,10 @@ export function parseHandoff(line: string): EngineHandoff {
     ...(o.settingsToken === undefined ? {} : { settingsToken: o.settingsToken }),
     ...(o.engineSocket === undefined ? {} : { engineSocket: o.engineSocket as string }),
     ...(o.internalToken === undefined ? {} : { internalToken: o.internalToken as string }),
+    ...(o.chat === undefined ? {} : { chat: o.chat as EngineHandoff["chat"] }),
     ...(o.owners === undefined ? {} : { owners: o.owners as Record<string, string> }),
     ...(o.engineSecret === undefined ? {} : { engineSecret: o.engineSecret as string }),
+    ...(o.personalKey === undefined ? {} : { personalKey: o.personalKey as string, personalUrl: o.personalUrl as string }),
     ...(o.ompIdleMs === undefined ? {} : { ompIdleMs: o.ompIdleMs }),
     ...(o.whisperIdleMs === undefined ? {} : { whisperIdleMs: o.whisperIdleMs }),
   };

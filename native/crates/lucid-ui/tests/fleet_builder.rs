@@ -69,6 +69,9 @@ impl Engine for FakeEngine {
             (Method::Get, "/api/agent") if call.path.contains("id=") => Some(SPEC),
             (Method::Get, "/api/agent") => Some(LIST),
             (Method::Get, "/api/agent/traces") => Some(TRACES),
+            (Method::Get, "/api/agent/trace") => Some(
+                r#"{"ok":true,"data":{"trace":{"name":"Issue triage","status":"done","started_at":1790003600000,"finished_at":1790003642000,"model":"m","lineage":["r2"],"events":[]}}}"#,
+            ),
             (Method::Get, "/api/jobs") => {
                 let deleted = self.deleted.lock().expect("lock").clone();
                 let mut v: serde_json::Value = serde_json::from_str(JOBS).expect("jobs fixture");
@@ -79,6 +82,11 @@ impl Engine for FakeEngine {
                 Some(jobs.as_str())
             }
             (Method::Get, "/api/agent/templates") => Some(TEMPLATES),
+            (Method::Get, "/api/config") => Some(
+                r#"{"ok":true,"data":[{"id":"model","currentValue":"openai/gpt-x","options":[{"value":"openai/gpt-x","name":"GPT X"},{"value":"google/gem-y","name":"Gem Y"}]}]}"#,
+            ),
+            (Method::Get, "/api/asksage") => Some(r#"{"ok":true,"data":{"only":false}}"#),
+            (Method::Get, "/api/managed") => Some(r#"{"ok":true,"data":{"asksageOnly":false}}"#),
             (Method::Post, "/api/agent/template-use") => Some(TEMPLATE_USE),
             (Method::Post, "/api/agent/run" | "/api/agent/run/approve") => Some(PAUSED),
             (Method::Post, "/api/agent") => Some(r#"{"ok":true,"data":{"saved":true}}"#),
@@ -95,7 +103,9 @@ impl Engine for FakeEngine {
             (Method::Post, "/api/agent/trust") => {
                 Some(r#"{"ok":true,"data":{"trustLabel":"trusted"}}"#)
             }
-            (Method::Post, _) => Some(r#"{"ok":true,"data":{}}"#),
+            (Method::Post, _) | (Method::Get, "/api/local-providers" | "/api/auth") => {
+                Some(r#"{"ok":true,"data":{}}"#)
+            }
             _ => None,
         };
         let body = body.map(str::to_owned);
@@ -127,11 +137,21 @@ struct State {
     applied: bool,
 }
 
-/// The Agent Builder on its own, without the shell's side panel around it.
+/// The Agent Builder on its own, without the shell's side panel around it, its schedule times in
+/// UTC whatever the machine's zone.
 fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, State>, Calls) {
+    harness_in(theme_id, size, agents, |_| Some(0))
+}
+
+fn harness_in(
+    theme_id: &str,
+    size: Vec2,
+    agents: Agents,
+    offset_min: fn(i64) -> Option<i32>,
+) -> (Harness<'static, State>, Calls) {
     let calls = Calls::default();
     let state = State {
-        area: fleet::builder::area(),
+        area: fleet::builder::area_in_zone(offset_min),
         engine: FakeEngine {
             agents,
             calls: Arc::clone(&calls),
@@ -345,6 +365,8 @@ fn schedule_this_agent_posts_one_armed_job() {
     h.run();
     input(&h, "Instructions or goal").set_text_value_accesskit("Run the tests");
     h.run();
+    h.get_by_label_contains("Write an HTML report").click();
+    h.run();
     h.get_by_label("Save schedule").click();
     h.run();
     let jobs = posts(&calls, "/api/jobs");
@@ -353,6 +375,9 @@ fn schedule_this_agent_posts_one_armed_job() {
     assert_eq!(jobs[0]["name"], "Alpha: Run the tests");
     assert_eq!(jobs[0]["target"]["cwd"], "C:\\Work\\Alpha");
     assert_eq!(jobs[0]["armed"], true);
+    // The session's model is picked until another one is.
+    assert_eq!(jobs[0]["model"], "openai/gpt-x");
+    assert_eq!(jobs[0]["report"], true);
 }
 
 #[test]
@@ -662,4 +687,137 @@ fn a_second_enter_takes_no_second_tool() {
     h.run_steps(3);
     double_press::enter_held(&mut h);
     assert_eq!(tools(&h), all - 1, "Enter held");
+}
+
+#[test]
+fn schedule_runs_unfold_under_their_last_line() {
+    let (mut h, _) = harness("lucid-dark", NARROW, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    let last = "Last run Wed, Oct 7, 2:00 AM: Succeeded";
+    assert!(h.query_by_label("Succeeded").is_none(), "folded at first");
+    h.get_by_label(last).click();
+    h.run();
+    for text in ["Succeeded", "Failed", "the engine stopped"] {
+        assert!(h.query_by_label(text).is_some(), "{text}");
+    }
+    assert!(h.query_by_label("Copy this report's path").is_some());
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{report:?}");
+    h.snapshot_options(
+        "FLEET-501-runs-after-lucid-dark-narrow",
+        &egui_kittest::SnapshotOptions::new().output_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../docs/parity/evidence"
+        )),
+    );
+    h.get_by_label(last).click();
+    h.run();
+    assert!(h.query_by_label("Succeeded").is_none());
+}
+
+#[test]
+fn schedule_run_times_read_on_the_local_clock() {
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| Some(-240));
+    show(&mut h, Screen::Schedule);
+    h.get_by_label("Last run Tue, Oct 6, 10:00 PM: Succeeded")
+        .click();
+    h.run();
+    assert!(
+        h.query_all_by_label("Tue, Oct 6, 2026, 10:00 PM")
+            .next()
+            .is_some()
+    );
+    assert!(h.query_by_label("Times shown in UTC.").is_none());
+}
+
+#[test]
+fn schedule_run_times_say_utc_without_a_local_zone() {
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| None);
+    show(&mut h, Screen::Schedule);
+    assert!(h.query_by_label("Times shown in UTC.").is_some());
+    assert!(
+        h.query_by_label("Last run Wed, Oct 7, 2:00 AM: Succeeded")
+            .is_some()
+    );
+}
+
+#[test]
+fn the_runs_panel_and_a_trace_read_on_the_local_clock() {
+    let (mut h, _) = harness_in("lucid-dark", WIDE, Agents::Up, |_| Some(-240));
+    press(&mut h, "Runs");
+    assert!(h.query_by_label("Times shown in UTC.").is_none());
+    let row = h.get_by_label_contains("Mon, Sep 21, 11:13 AM").rect();
+    // The row takes the press between its status and its line.
+    double_press::press_at(&mut h, egui::pos2(row.left() - 3.0, row.center().y));
+    h.run();
+    let trace = "Issue triage · Mon, Sep 21, 11:13 AM · 42s · model m";
+    assert!(h.query_by_label(trace).is_some(), "the trace");
+    let (mut h, _) = harness_in("lucid-dark", WIDE, Agents::Up, |_| None);
+    press(&mut h, "Runs");
+    assert!(h.query_by_label_contains("Mon, Sep 21, 3:13 PM").is_some());
+    assert!(h.query_by_label("Times shown in UTC.").is_some());
+}
+
+/// The schedule screen with a daily schedule at 9:00.
+fn at_nine(h: &mut Harness<'static, State>) {
+    h.get_by_label("Schedule this Agent").click();
+    h.run();
+    input(h, "Time of day").set_text_value_accesskit("09:00");
+    h.run();
+}
+
+/// "Next:" is found and written on the local clock, so it says the time that was picked.
+#[test]
+fn the_next_run_preview_reads_on_the_local_clock() {
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| Some(-240));
+    at_nine(&mut h);
+    let note = h.get_by_label_contains("Next: ");
+    let note = note.accesskit_node().value().unwrap_or_default();
+    assert!(note.contains(", 9:00 AM. LUCID"), "{note}");
+    let (mut h, _) = harness_in("lucid-dark", NARROW, Agents::Up, |_| None);
+    at_nine(&mut h);
+    assert!(
+        h.query_by_label_contains(", 9:00 AM (date by UTC).")
+            .is_some()
+    );
+}
+
+/// The new controls take real presses and keep their spacing at every size of the checklist.
+#[test]
+fn schedule_model_report_and_runs_take_real_presses_at_every_size() {
+    const REPORT: &str = "Write an HTML report of each run and open it in the browser";
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in double_press::UX_SIZES {
+            let (mut h, _) = harness(theme, size, Agents::Up);
+            show(&mut h, Screen::Schedule);
+            let press = |h: &mut Harness<'static, State>, role, label: &str| {
+                h.get_by_role_and_label(role, label).scroll_to_me();
+                h.run_steps(8);
+                let at = h.get_by_role_and_label(role, label).rect();
+                assert!(h.ctx.content_rect().contains_rect(at), "{label} {size:?}");
+                double_press::press_at(h, at.center());
+            };
+            press(&mut h, egui::accesskit::Role::CheckBox, REPORT);
+            assert_eq!(
+                h.get_by_role_and_label(egui::accesskit::Role::CheckBox, REPORT)
+                    .accesskit_node()
+                    .toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            press(&mut h, egui::accesskit::Role::ComboBox, "Model");
+            assert!(h.query_by_label("Gem Y").is_some(), "{size:?}");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(4);
+            assert!(h.query_by_label("Gem Y").is_none(), "Esc closes the list");
+            press(
+                &mut h,
+                egui::accesskit::Role::Button,
+                "Last run Wed, Oct 7, 2:00 AM: Succeeded",
+            );
+            assert!(h.query_by_label("Failed").is_some(), "{size:?}");
+            double_press::all_buttons_named(&h);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{theme} {size:?}: {report:?}");
+        }
+    }
 }

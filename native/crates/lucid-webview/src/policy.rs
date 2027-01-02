@@ -20,6 +20,11 @@ pub const ORIGIN: &str = "lucid-preview://localhost";
 /// Our page around the content.
 pub const FRAME_PAGE: &str = include_str!("frame.html");
 
+/// [`FRAME_PAGE`] with the ticket its messages carry.
+pub fn frame_page(ticket: &str) -> String {
+    FRAME_PAGE.replace("__LUCID_TICKET__", ticket)
+}
+
 /// `PREVIEW_FRAME_CSP` (`desktop/preview_resolve.ts`): inline code runs, nothing reaches a network.
 /// The `sandbox` at the end repeats the frame's attribute, so the document has an origin of its own
 /// however it is loaded.
@@ -28,6 +33,19 @@ const PAGE_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-e
     worker-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; \
     sandbox allow-scripts allow-forms allow-modals";
 
+/// The type of the app's own document that plays one file of the engine in a `<video>` or `<audio>`.
+pub const MEDIA_PAGE: &str = "text/html; profile=media-player";
+
+/// The one script of a [`MEDIA_PAGE`]: the player holds the keyboard after a click in it, so Escape is told from there.
+pub const MEDIA_SCRIPT: &str = "addEventListener('keydown',function(e){if(e.key==='Escape')parent.postMessage({__lucid:'media-escape'},'*')})";
+
+/// What [`MEDIA_PAGE`] may do: load media from this machine, which is where the engine is. No code runs but
+/// [`MEDIA_SCRIPT`], named by its hash; `allow-scripts` is for it and for the media controls of `WebKit`.
+const MEDIA_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; \
+    script-src 'sha256-n9N//Vft/nPiU+daiKZP/if5E2iMuPGnCH5fqaxIMw8='; \
+    media-src http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'; \
+    sandbox allow-scripts";
+
 /// A PDF runs no code of ours or its own; the engine's viewer draws it.
 const PDF_CSP: &str = "script-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
@@ -35,6 +53,8 @@ const PDF_CSP: &str = "script-src 'none'; connect-src 'none'; form-action 'none'
 pub fn content_csp(mime: &str) -> &'static str {
     if mime == "application/pdf" {
         PDF_CSP
+    } else if mime == MEDIA_PAGE {
+        MEDIA_CSP
     } else {
         PAGE_CSP
     }
@@ -60,8 +80,8 @@ pub fn frame_src(source: &Source) -> String {
                         .replace(',', "%2C")
                 },
             ),
-        // Its document is the engine's, with a policy of its own.
-        Source::Window(_) => "'none'".to_owned(),
+        // Neither is in our page: one document is the engine's, the other window has none of ours.
+        Source::Window(_) | Source::Agent(_) => "'none'".to_owned(),
     }
 }
 
@@ -82,6 +102,34 @@ mod tests {
             url: url.into(),
             sandbox: "",
         })
+    }
+
+    #[test]
+    fn everything_our_page_says_carries_the_ticket() {
+        let page = frame_page("K-1");
+        assert!(page.contains("var ticket='K-1';"));
+        // One way out, and it adds the ticket.
+        assert_eq!(page.matches("ipc.postMessage").count(), 1);
+    }
+
+    #[test]
+    fn the_media_page_loads_media_from_this_machine_and_runs_no_code_of_its_own() {
+        let csp = content_csp(MEDIA_PAGE);
+        assert!(csp.contains("default-src 'none';"), "{csp}");
+        assert!(csp.contains("media-src http://127.0.0.1:*"), "{csp}");
+        for part in ["connect-src", "allow-same-origin", "'unsafe-eval'"] {
+            assert!(!csp.contains(part), "{part}: {csp}");
+        }
+        // The only script that runs is the one the hash names.
+        let hash = {
+            use base64::Engine as _;
+            use sha2::Digest as _;
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(MEDIA_SCRIPT))
+        };
+        assert!(
+            csp.contains(&format!("script-src 'sha256-{hash}';")),
+            "{csp}"
+        );
     }
 
     #[test]

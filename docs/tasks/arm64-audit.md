@@ -62,7 +62,7 @@ Seven items were wrong or unresolved. Corrected here, with evidence.
 The brief listed the bundling mechanism as unknown, guessing
 "PyInstaller/embedded interpreter/wheels". It is none of those.
 
-`desktop/build/fetch-runtimes.ts:41-48` fetches a **relocatable CPython from
+`native/packaging/scripts/fetch-runtimes.ts:41-48` fetches a **relocatable CPython from
 astral-sh/python-build-standalone**, pinned to release tag `20260623`, CPython
 `3.12.13`, using the `install_only` archive, and copies the whole extracted
 `python/` tree to `runtimes/python-<platform>-<arch>`. Combined with
@@ -179,7 +179,7 @@ chain.
 
 **How it is bundled today.** Three layers:
 
-1. `desktop/build/fetch-runtimes.ts` downloads a relocatable CPython
+1. `native/packaging/scripts/fetch-runtimes.ts` downloads a relocatable CPython
    (`install_only` tarball) and copies the extracted `python/` tree to
    `desktop/runtimes/python-<platform>-<arch>` (`fetch-runtimes.ts:236-257`).
    It dereferences symlinks on copy (line 248) because electron-builder drops
@@ -294,7 +294,7 @@ Note the existing `pyUrl()` already emits `%2B` for the literal `+`
 (`fetch-runtimes.ts:66-68`), so the URL builders need no change, only new slugs.
 
 Caveat for Increment B: these hashes were verified on 2026-09-12 and should be
-re-confirmed with `REFRESH=1 bun run build/fetch-runtimes.ts` at the time they
+re-confirmed with `REFRESH=1 bun run ../native/packaging/scripts/fetch-runtimes.ts` at the time they
 are committed, per the documented refresh ritual at `fetch-runtimes.ts:16-20`.
 Do not paste them in blind.
 
@@ -580,7 +580,7 @@ lockfile entry: `npm view @oh-my-pi/pi-natives-linux-arm64@16.5.2` answers
 Runtime load on arm is still unverified, same caveat as before.
 
 **Rows 1, 3, 4 are the real remaining work, and they are narrower than
-"needs-build" suggests.** `desktop/build/fetch-runtimes.ts` has NO linux-arm64
+"needs-build" suggests.** `native/packaging/scripts/fetch-runtimes.ts` has NO linux-arm64
 entry for bun, uv, or CPython. It has darwin-arm64 for all three
 (`fetch-runtimes.ts:74, 90, 159`), so the mechanism is arch-aware already and the
 only missing input is three pinned SHA-256 hashes. That matters because

@@ -56,9 +56,11 @@ import {
   PLUGIN_ID_RE, listInstalledWorlds, pluginDataDir, pluginsRoot, readInstalled, worldPackageName, worldPackagePath,
   type CurrentPointer, type InstalledPlugin, type InstalledWorldView, type PluginSource,
 } from "./installed.ts";
-import { forgetInstall, readLedger, recordInstall } from "./ledger.ts";
+import { forgetInstall, ledgerPath, readLedger, recordInstall } from "./ledger.ts";
+import { mustOwn, owns } from "../engine_owners.ts";
+import { withWriteLock } from "./write_lock.ts";
 import { managedHostProblem, normalizeHost } from "../network_whitelist.ts";
-import { managedConfig, type ManagedEgressPolicy, readableEgress } from "../managed_config.ts";
+import { managedPolicyNow, type ManagedEgressPolicy, readableEgress } from "../managed_config.ts";
 import { isScannerUnavailable } from "../kb_pack.ts";
 import { kbScanner } from "../kb_store.ts";
 import { recordBlock } from "../security_log.ts";
@@ -179,7 +181,7 @@ export async function installPluginFromUrl(url: string, expectId: string, deps: 
   }
   const problem = downloadUrlProblem(url);
   if (problem) return fail("download", problem);
-  if (managedHostProblem(readableEgress(deps.managedEgress ?? managedConfig().config?.security?.egress), url)) {
+  if (managedHostProblem(readableEgress(deps.managedEgress ?? managedPolicyNow().config?.security?.egress), url)) {
     return fail("download", `your organization's network policy does not allow downloads from ${normalizeHost(url) ?? "this address"}`);
   }
   const d = await download(url, deps);
@@ -365,9 +367,17 @@ export function verifyPackageBytes(bytes: Buffer, expectId: string | null, deps:
 
 /** Unpack a verified package, run the disk and scan gates, then switch the version in atomically. */
 async function installVerified(bytes: Buffer, entries: ZipEntry[], check: VerifiedPackage, deps: InstallDeps): Promise<InstallResult> {
-  const { manifest, payload } = check;
-
+  if (check.manifest.kind !== "world") mustOwn("plugins"); // Agent Worlds stay in this engine (ADR-R010)
   const root = deps.root ?? pluginsRoot();
+  const run = (): Promise<InstallResult> => unpackAndSwitch(bytes, entries, check, deps, root);
+  if (owns("plugins")) return run();
+  // Rust writes these folders too. The lock is held from the unpack on: its repair would remove the staging folder.
+  try { return await withWriteLock(join(root, check.manifest.id), run); }
+  catch (e) { return { ok: false, gate: "manifest", reason: `install failed: ${(e as Error).message}` }; }
+}
+
+async function unpackAndSwitch(bytes: Buffer, entries: ZipEntry[], check: VerifiedPackage, deps: InstallDeps, root: string): Promise<InstallResult> {
+  const { manifest, payload } = check;
   const pluginDir = join(root, manifest.id);
   const staging = join(pluginDir, `.staging-${randomBytes(6).toString("hex")}`);
   const cleanup = (): void => { try { rmSync(staging, { recursive: true, force: true }); } catch { /* best effort */ } };
@@ -402,8 +412,10 @@ async function installVerified(bytes: Buffer, entries: ZipEntry[], check: Verifi
     await deps.beforeSwitch?.(manifest.id);
     const target = join(pluginDir, manifest.version);
     let displaced: string | null = null;
+    if (!existsSync(staging)) throw new Error("the unpacked files were removed meanwhile; try again");
     if (existsSync(target)) { displaced = join(pluginDir, `.old-${randomBytes(6).toString("hex")}`); renameSync(target, displaced); }
-    renameSync(staging, target);
+    try { renameSync(staging, target); }
+    catch (e) { if (displaced) renameSync(displaced, target); throw e; } // the version that was there stays
     // A world keeps its ORIGINAL signed package beside the version dir (never inside it, so the payload still
     // matches the signed file list): Export hands back exactly these bytes, which install on any machine.
     const kept = manifest.kind === "world" ? worldPackageName(manifest.id, manifest.version) : null;
@@ -431,13 +443,21 @@ async function installVerified(bytes: Buffer, entries: ZipEntry[], check: Verifi
   // already succeeded, so a ledger problem is logged, never turned into a failed install.
   if ((deps.source ?? "catalog") === "catalog") {
     try {
-      const entry = recordInstall(manifest, bytes, root);
+      const record = () => recordInstall(manifest, bytes, root);
+      const entry = owns("plugins") ? record() : await withWriteLock(ledgerPath(root), record);
       if (entry.backupSkipped) logPluginAttempt({ action: "backup", id: manifest.id, version: manifest.version, ok: false, reason: entry.backupSkipped });
     } catch (e) {
       logPluginAttempt({ action: "ledger", id: manifest.id, version: manifest.version, ok: false, reason: `the install ledger could not be written: ${(e as Error).message}` });
     }
   }
   return { ok: true, id: manifest.id, version: manifest.version, signed: check.signed, keyId: check.keyId };
+}
+
+/** `uninstallPlugin`, the user's, while Rust writes these folders too: under the locks it takes. */
+export async function uninstallBesideRust(id: string, keepData: boolean, root = pluginsRoot()): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (owns("plugins") || !PLUGIN_ID_RE.test(id)) return uninstallPlugin(id, keepData, root);
+  try { return await withWriteLock(join(root, id), () => withWriteLock(ledgerPath(root), () => uninstallPlugin(id, keepData, root))); }
+  catch (e) { return { ok: false, error: `uninstall failed: ${(e as Error).message}` }; }
 }
 
 /** Remove the installed package: the USER's uninstall (only the runtime's uninstall, behind the uninstall routes,
