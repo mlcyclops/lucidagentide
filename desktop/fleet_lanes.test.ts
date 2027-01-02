@@ -400,6 +400,17 @@ test("full auto does not open a site the organization closed, for a page read or
   });
 }, TIMEOUT);
 
+test("full auto opens the sites on the organization's list without a card, and no other", async () => {
+  await autoUnderPolicy({ security: { egress: { allowedHosts: ["inside.test"] } } }, async (id, denyCard) => {
+    const read = (url: string) => live!.webRead(id, "read", [{ url, direct: false, reader: true }]);
+    expect(await read("https://inside.test/1")).toEqual({ allow: true, reason: "" });
+    expect(await live!.approveCall(id, "browser", { action: "open", url: "https://inside.test/2" })).toMatchObject({ allow: true });
+    const other = read("https://outside.test/1");
+    expect(await denyCard()).toBe("Open https://outside.test/1");
+    expect(await other).toMatchObject({ allow: false });
+  });
+}, TIMEOUT);
+
 test("under CUI lockdown a sub-agent of a lane in full auto gets no browser, and nobody is asked", async () => {
   await autoUnderPolicy({ asksageOnly: true }, async (id) => {
     for (const input of [{ action: "open", url: "https://open.test" }, { action: "run", code: "1" }]) {
@@ -413,6 +424,9 @@ test("without a policy, full auto opens any page and runs a sub-agent's browser 
   await autoUnderPolicy({}, async (id) => {
     expect(await live!.webRead(id, "read", [{ url: "https://any.test", direct: false, reader: true }])).toMatchObject({ allow: true, anySite: true });
     expect(await live!.approveCall(id, "browser", { action: "run", code: "1" })).toMatchObject({ allow: true });
+    // A cloud metadata address hands out credentials: a no, and still no card.
+    expect(await live!.webRead(id, "read", [{ url: "http://169.254.169.254/latest", direct: true, reader: false }])).toMatchObject({ allow: false });
+    expect(await live!.approveCall(id, "browser", { action: "open", url: "http://169.254.169.254/latest" })).toMatchObject({ allow: false });
   });
 }, TIMEOUT);
 
