@@ -19,7 +19,7 @@ use lucid_ui::areas::fleet::sched::cron::{
     FixedZone, Zone, describe_cron, fires_between, instant, next_fire, parse_cron, wall,
 };
 use lucid_ui::areas::fleet::sched::model::{
-    Cadence, ExternalWake, FormValues, OsTask, TargetView, cadence_to_cron, cap_name,
+    Cadence, ExternalWake, FormValues, OsTask, TargetView, Tone, cadence_to_cron, cap_name,
     cron_to_cadence, external_wake, fmt_next, job_form_values, job_patch, job_spec_from,
     jobs_sub_text, jobs_tile, os_task_line, os_task_toast, outcome_pill, parse_jobs, repo_label,
     row_meta, row_target, stay_open_note,
@@ -179,6 +179,12 @@ fn row_labels_follow_jobs_view() {
     );
     assert_eq!(outcome_pill(j2, &d.running).0, "running");
     assert_eq!(outcome_pill(j3, &[]).0, "suspended");
+    let mut cut_off = j1.clone();
+    cut_off.last_outcome = Some("interrupted".into());
+    assert_eq!(
+        outcome_pill(&cut_off, &[]),
+        ("interrupted".into(), Tone::Bad)
+    );
     let mut own = j1.clone();
     own.model = "google/gem-y".into();
     own.report = true;

@@ -26,13 +26,19 @@ impl Pipe {
     }
     fn cut(&self) {
         self.open.set(false);
-        self.refuse(1006);
+        self.close(1006);
     }
-    fn refuse(&self, code: u16) {
+    fn close(&self, code: u16) {
         self.push(SocketEvent::Close {
             code,
             reason: String::new(),
         });
+    }
+    /// As the relay turns a socket away: it accepts it, then closes it with the code.
+    fn refuse(&self, code: u16) {
+        self.open.set(true);
+        self.push(SocketEvent::Open);
+        self.close(code);
     }
 }
 
@@ -244,7 +250,7 @@ impl WebSocket for Socket {
                 for (_, guest) in rooms.remove(index).guests {
                     guest.push(SocketEvent::Text(r#"{"t":"room-closed"}"#.to_owned()));
                     guest.open.set(false);
-                    guest.refuse(4001);
+                    guest.close(4001);
                 }
             }
             Seat::Guest(peer) => {
@@ -257,6 +263,10 @@ impl WebSocket for Socket {
     }
 
     fn poll(&self) -> Option<SocketEvent> {
-        self.pipe.events.borrow_mut().pop_front()
+        let event = self.pipe.events.borrow_mut().pop_front();
+        if matches!(event, Some(SocketEvent::Close { .. })) {
+            self.pipe.open.set(false);
+        }
+        event
     }
 }

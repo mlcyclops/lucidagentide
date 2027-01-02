@@ -38,6 +38,18 @@ describe("redactSecrets", () => {
     expect(redactSecrets("api_key=abc123def")).toBe(`api_key=${REDACTED}`);
     expect(redactSecrets('token = "s3cr3t value"')).toBe(`token = ${REDACTED}`);
   });
+  test("a value goes from a variable, a JSON field, a header and a link address too", () => {
+    gone("DB_PASSWORD=hunter2-long", "hunter2-long");
+    gone("export GITHUB_TOKEN=abcd1234efgh", "abcd1234efgh");
+    gone('{"password":"hunter2-long"}', "hunter2-long");
+    gone('{"db_password": "hunter2-long"}', "hunter2-long");
+    gone("postgres://admin:s3cretpw@db.local:5432/app", "s3cretpw");
+    gone("glpat-abcdefghij0123456789", "abcdefghij0123456789");
+    gone("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz");
+    gone("https://example.com/hook?sig=abc123def456&page=2", "abc123def456");
+    expect(redactSecrets("https://example.com/x?access_token=abc123def&page=2")).toBe(`https://example.com/x?access_token=${REDACTED}&page=2`);
+    for (const keep of ["https://git@github.com/o/r.git", "http://localhost:8080/pkg@v2", "a basic understanding of authorization", "max_tokens: 200000", "https://example.com/?monkey=bananas"]) expect(redactSecrets(keep)).toBe(keep);
+  });
   test("a long random run and a long hash go", () => {
     gone("id Zx9Kq2Lm8Np4Rt6Vw1Yb3Dc5Fg7Hj0AaBbCcDd end", "Zx9Kq2Lm8Np4Rt6Vw1Yb3Dc5Fg7Hj0AaBbCcDd");
     gone("sha 0123456789abcdef0123456789abcdef01234567", "0123456789abcdef0123456789abcdef01234567");

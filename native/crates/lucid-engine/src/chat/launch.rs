@@ -803,8 +803,13 @@ impl Launcher {
             .chain(var("SCANNER_PYTHON"))
             .collect();
         let mut read_only = trusted_folders(&programs, var("LUCID_SCANNER_DIR"), &home, workspace);
-        // What this start was told: the agent may write in the home folder, but not there.
+        // What this start was told, and the other process that answers: the agent may write in the home folder, but
+        // not there. A mount needs its folder.
+        let other = self.folder.with_file_name("engine-side");
+        std::fs::create_dir_all(&other)
+            .map_err(|e| format!("{} cannot be made: {e}", other.display()))?;
         read_only.push(text(&self.folder)?);
+        read_only.push(text(&other)?);
         let daemons = Daemons::find(env, &home);
         let backend = resolution.as_ref().map_err(Clone::clone)?;
         let daemon_dir = backend.backend.cover().and_then(|by| daemons.prepare(by));

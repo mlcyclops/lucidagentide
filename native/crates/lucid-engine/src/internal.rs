@@ -33,8 +33,10 @@ use crate::engine::{Engine, EngineState, Identity, NOT_IT};
 use crate::health;
 use crate::link::{self, Stream};
 use crate::log::log;
+use crate::security_review::Reviewed;
+use crate::settings::{SignInPlan, SignInSeen};
 
-const HEADER: &str = "x-lucid-internal";
+pub(crate) const HEADER: &str = "x-lucid-internal";
 /// Longer than [`BUSY_WAIT`], so that one that takes no connection counts as silent there.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// For everything but a clone, which takes as long as the network does.
@@ -195,6 +197,20 @@ pub enum CommandEvent<'a> {
         /// Why, 1 to 300 characters (UTF-16 units). Anything else is refused.
         reason: &'a str,
     },
+}
+
+/// What only the TypeScript engine knows of the browser relay host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(clippy::exhaustive_structs, reason = "the fields of the call")]
+pub struct RelayHost {
+    /// LUCID's gated launcher as an argv, on that engine's Bun.
+    pub host_command: Option<Vec<String>>,
+    /// The omp that engine resolved, when it was asked for.
+    pub omp_bin: Option<String>,
+    /// Why that engine cannot start an omp.
+    #[serde(default)]
+    pub failed: Option<String>,
 }
 
 /// One skill omp would load for a workspace, without the hidden and the nameless ones.
@@ -467,6 +483,15 @@ pub struct InternalCalls {
     kept: Arc<Mutex<Kept>>,
 }
 
+/// Which records make room when there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rank {
+    /// The oldest of all goes.
+    Held,
+    /// It goes before any other.
+    Spare,
+}
+
 /// A record as it goes out.
 struct Record {
     path: &'static str,
@@ -475,6 +500,7 @@ struct Record {
     what: Cow<'static, str>,
     /// The caller, when it waits to hear what became of this one. Dropping it says that the record waits.
     reply: Option<oneshot::Sender<Result<(), CallError>>>,
+    rank: Rank,
 }
 
 impl Record {
@@ -510,7 +536,11 @@ struct Kept {
 impl Kept {
     fn make_room(&mut self) {
         while self.waiting.len() > KEPT_MAX {
-            self.waiting.pop_front();
+            let spare = self
+                .waiting
+                .iter()
+                .position(|record| record.rank == Rank::Spare);
+            self.waiting.remove(spare.unwrap_or(0));
             self.dropped += 1;
         }
     }
@@ -702,6 +732,37 @@ impl InternalCalls {
         Ok(completion.ok_or_else(no_data)?.text)
     }
 
+    /// What that engine holds for a question asked beside the chat (`sideView` of `desktop/dev.ts`). `arg` is the
+    /// query, the session, the lane or the window the view is about.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn side_view(&self, view: &str, arg: &str) -> Result<serde_json::Value, CallError> {
+        #[derive(Serialize)]
+        struct View<'a> {
+            view: &'a str,
+            arg: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct Seen {
+            view: serde_json::Value,
+        }
+        let asked = View { view, arg };
+        let found: Option<Seen> = self.data("/internal/side/view", &asked, SKILLS_MAX).await?;
+        Ok(found.ok_or_else(no_data)?.view)
+    }
+
+    /// A question about a sender of a browser or preview request, or word of the browser's state
+    /// (`browserAndPreview` of `desktop/dev.ts`).
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn browser(&self, said: &serde_json::Value) -> Result<serde_json::Value, CallError> {
+        let told: Option<serde_json::Value> =
+            self.data("/internal/browser", said, SKILLS_MAX).await?;
+        Ok(told.unwrap_or_default())
+    }
+
     /// Restarts the agent program, so that it starts with what is stored now.
     ///
     /// # Errors
@@ -814,6 +875,68 @@ impl InternalCalls {
             "reason": if reason.encode_utf16().count() > 300 { cut.as_str() } else { reason },
         });
         let what = "an app launch".into();
+        self.record("/internal/security/event", what, &body).await
+    }
+
+    /// Puts what the user did with rows of the Security panel into the audit: the acts of one request as one record,
+    /// so that they take one place among those kept. `Ok` as for [`Self::record_block`].
+    pub(crate) async fn record_review(&self, acts: &[Reviewed]) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Reviews<'a> {
+            r#type: &'static str,
+            acts: &'a [Reviewed],
+        }
+        let what = "a review of the Security panel".into();
+        let body = Reviews {
+            r#type: "reviews",
+            acts,
+        };
+        self.record("/internal/security/event", what, &body).await
+    }
+
+    /// The omp and the launcher command the group `browser-relay` goes by. `omp` asks for the omp too, which the
+    /// engine may have to probe first.
+    ///
+    /// # Errors
+    /// [`CallError`] when the engine was not asked or did not answer.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the one field of the call"
+    )]
+    pub async fn relay_host(&self, omp: bool) -> Result<RelayHost, CallError> {
+        let body = serde_json::json!({ "omp": omp });
+        let answer = self.ask(
+            "/internal/browser-relay/host",
+            &body,
+            Some(FILES_WAIT),
+            ANSWER_MAX,
+        );
+        taken(answer.await?)?.ok_or_else(no_data)
+    }
+
+    /// Puts something that happened to a scheduled job into the audit, in 1 to 200 characters.
+    /// `Ok` as for [`Self::record_block`].
+    ///
+    /// # Errors
+    /// See [`Self::record_block`].
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the event's two two-way fields"
+    )]
+    pub async fn record_job(
+        &self,
+        allowed: bool,
+        medium: bool,
+        reason: &str,
+    ) -> Result<(), CallError> {
+        let body = serde_json::json!({
+            "type": "scheduled_job",
+            "tool": "scheduled_job",
+            "decision": if allowed { "allow" } else { "block" },
+            "severity": if medium { "medium" } else { "info" },
+            "reason": reason,
+        });
+        let what = "a scheduled job's event".into();
         self.record("/internal/security/event", what, &body).await
     }
 
@@ -1058,6 +1181,39 @@ impl InternalCalls {
         self.done("/internal/chat/folder-granted", &granted).await
     }
 
+    /// Asks the TypeScript engine `/internal/share/{what}` for a share this program hosts. `max`: the largest answer.
+    pub(crate) async fn share_ask(
+        &self,
+        what: &str,
+        body: &serde_json::Value,
+        max: usize,
+    ) -> Result<Option<serde_json::Value>, CallError> {
+        self.data(&format!("/internal/share/{what}"), body, max)
+            .await
+    }
+
+    /// The engine's states, as they change.
+    pub(crate) fn engine_states(&self) -> watch::Receiver<EngineState> {
+        self.engine.clone()
+    }
+
+    /// Puts what happened to a share or a guest of it into the audit. `Ok` as for [`Self::record_block`]. That a guest
+    /// came or left makes room for any other record, and takes none: guests decide how often it happens.
+    pub(crate) async fn share_audit(
+        &self,
+        action: &str,
+        meta: &serde_json::Value,
+    ) -> Result<(), CallError> {
+        let body = serde_json::json!({ "action": action, "meta": meta });
+        let what = "what happened to a share".into();
+        let rank = if action.starts_with("guest_") {
+            Rank::Spare
+        } else {
+            Rank::Held
+        };
+        self.keep("/internal/share/audit", what, &body, rank).await
+    }
+
     /// Gives that engine a note that waited here. `Ok` as for [`Self::record_block`].
     pub(crate) async fn hand_note(&self, note: &WaitingNote) -> Result<(), CallError> {
         let what = "a note for the agent".into();
@@ -1174,6 +1330,43 @@ impl InternalCalls {
         open.await?.ok_or_else(no_data)
     }
 
+    /// Whether the sign-in or sign-out (`verb`) of `body` may start, and how its program is started.
+    ///
+    /// # Errors
+    /// See [`CallError`]. Then nothing may be started.
+    pub(crate) async fn auth_broker(
+        &self,
+        verb: &str,
+        body: &serde_json::Value,
+    ) -> Result<SignInPlan, CallError> {
+        #[derive(Serialize)]
+        struct Broker<'a> {
+            verb: &'a str,
+            body: &'a serde_json::Value,
+        }
+        let sign_in = Broker { verb, body };
+        let plan = self.data("/internal/auth/broker", &sign_in, SKILLS_MAX);
+        plan.await?.ok_or_else(no_data)
+    }
+
+    /// Tells the TypeScript engine why a sign-in it never saw was ended, for its own card of that provider. `Ok` as
+    /// for [`Self::record_block`].
+    pub(crate) async fn sign_in_ended(&self, oauth_id: &str, why: &str) -> Result<(), CallError> {
+        let ended =
+            serde_json::json!({ "verb": "ended", "body": { "oauthId": oauth_id, "why": why } });
+        let what = "the end of a sign-in".into();
+        self.record("/internal/auth/broker", what, &ended).await
+    }
+
+    /// The models the user is on and the version that ran before, which `GET /api/auth` needs.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub(crate) async fn auth_seen(&self) -> Result<SignInSeen, CallError> {
+        let seen = self.data("/internal/auth/seen", &Nothing {}, ANSWER_MAX);
+        seen.await?.ok_or_else(no_data)
+    }
+
     /// Which sessions the main chat and the lanes hold.
     ///
     /// # Errors
@@ -1258,12 +1451,16 @@ impl InternalCalls {
         taken(answer.await?)?.ok_or_else(no_data)
     }
 
-    /// Records that the scan refused an attached file, in the audit of the security panel. `reason` is 1 to 300
-    /// characters (UTF-16 units). `Ok` as for [`Self::record_block`].
+    /// Records that the scan refused an attached file or a change to a picture, as an event of the security panel with
+    /// nothing to approve. `reason` is 1 to 300 characters (UTF-16 units). `Ok` as for [`Self::record_block`].
     ///
     /// # Errors
     /// See [`Self::record_block`].
-    pub async fn record_attachment_block(&self, reason: &str) -> Result<(), CallError> {
+    pub async fn record_scan_refusal(
+        &self,
+        tool: &'static str,
+        reason: &str,
+    ) -> Result<(), CallError> {
         #[derive(Serialize)]
         struct Refused<'a> {
             #[serde(rename = "type")]
@@ -1273,10 +1470,10 @@ impl InternalCalls {
         }
         let body = Refused {
             kind: "scanner_block",
-            tool: "attachment",
+            tool,
             reason,
         };
-        let what = "a blocked attachment".into();
+        let what = format!("a refusal of {tool}").into();
         self.record("/internal/security/event", what, &body).await
     }
 
@@ -1403,6 +1600,17 @@ impl InternalCalls {
         what: Cow<'static, str>,
         body: &impl Serialize,
     ) -> Result<(), CallError> {
+        self.keep(path, what, body, Rank::Held).await
+    }
+
+    /// [`Self::record`], with the rank it has when there is no room.
+    async fn keep(
+        &self,
+        path: &'static str,
+        what: Cow<'static, str>,
+        body: &impl Serialize,
+        rank: Rank,
+    ) -> Result<(), CallError> {
         let body = encoded(body)?;
         let outcome = {
             let mut kept = self.kept();
@@ -1413,6 +1621,7 @@ impl InternalCalls {
                 body,
                 what,
                 reply,
+                rank,
             };
             if !first {
                 record.say_waits();
@@ -1645,5 +1854,40 @@ fn taken<T>(answer: Answer<T>) -> Result<Option<T>, CallError> {
         Err(CallError::Refused(
             why.unwrap_or_else(|| "no reason given".to_owned()),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(what: &'static str, rank: Rank) -> Record {
+        Record {
+            path: "/internal/share/audit",
+            body: Bytes::new(),
+            what: what.into(),
+            reply: None,
+            rank,
+        }
+    }
+
+    #[test]
+    fn a_spare_record_makes_room_before_any_other() {
+        let mut kept = Kept::default();
+        kept.waiting.push_back(record("kept", Rank::Held));
+        kept.waiting.push_back(record("guest", Rank::Spare));
+        for _ in 2..=KEPT_MAX {
+            kept.waiting.push_back(record("other", Rank::Held));
+        }
+        kept.make_room();
+        assert_eq!(kept.waiting.len(), KEPT_MAX);
+        assert_eq!(kept.waiting[0].what, "kept");
+        assert!(kept.waiting.iter().all(|record| record.rank == Rank::Held));
+        // Full of others, a further spare one takes the place of none.
+        kept.waiting.push_back(record("guest", Rank::Spare));
+        kept.make_room();
+        assert_eq!(kept.waiting[0].what, "kept");
+        assert!(kept.waiting.iter().all(|record| record.rank == Rank::Held));
+        assert_eq!(kept.dropped, 2);
     }
 }

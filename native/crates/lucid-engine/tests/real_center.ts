@@ -3,7 +3,7 @@
 
 // The groups editor, preview-files and network-rules with the front door owning them, as the built-in table says, before the REAL
 // engine (desktop/dev.ts): every route is answered by the Rust program, a save goes through the real scanner, an app
-// start is in the engine's audit, the engine reads the network rules Rust wrote, and the engine writes on after the groups go back to it. Run by hand like
+// start is in the engine's audit, the preview frame is served here and a markdown file or a frame ticket by the engine, the engine reads the network rules Rust wrote, and the engine writes on after the groups go back to it. Run by hand like
 // real_engine.ts:
 //
 //   unshare -rn sh -c 'ip link set lo up && timeout 600 bun native/crates/lucid-engine/tests/real_center.ts BINARY'
@@ -12,7 +12,8 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, lucid, until } from "./real_common.ts";
 
-const L = await lucid(() => "");
+// Beside the Rust app, where the engine takes frame tickets (ADR-R010).
+const L = await lucid(() => "", { LUCID_COMPANION: "1" });
 const { home, ws, ask, reply } = L;
 const GROUPS = ["editor", "preview-files", "network-rules"];
 
@@ -56,8 +57,21 @@ await L.run(async () => {
   check("the egress check, without a project, asks", egress.by === "rust" && !egress.data.allow, egress);
   const image = await reply<{ path: string }>("/api/preview/image", "POST", { dataUrl: "data:image/png;base64,aGk=" });
   check("an image page is in the workspace", image.by === "rust" && image.data.path.startsWith(join(ws, ".omp", "images")), image);
-  const served = await ask("GET", `/api/preview/serve?path=${encodeURIComponent(image.data.path)}&t=${"ui".padEnd(64, "0")}`);
-  check("the engine serves it", served.headers.has("date") && (await served.text()).includes("data:image/png;base64,aGk="));
+  const noToken = { "x-lucid-token": "" };
+  const served = await ask("GET", `/api/preview/serve?path=${encodeURIComponent(image.data.path)}&t=${"ui".padEnd(64, "0")}`, undefined, noToken);
+  check("the front door serves it, the token in its address", !served.headers.has("date") && served.headers.get("content-security-policy")?.includes("connect-src 'none'") && (await served.text()).includes("data:image/png;base64,aGk="));
+  check("without a token it does not", (await ask("GET", `/api/preview/serve?path=${page}`, undefined, noToken)).status === 403);
+  const report = join(ws, "report.md");
+  writeFileSync(report, "# Report\n");
+  const rendered = await ask("GET", `/api/preview/serve?path=${encodeURIComponent(report)}`);
+  check("a markdown file is rendered by the engine", rendered.headers.has("date") && (await rendered.text()).includes("<h1>Report</h1>"));
+  const address = `/api/preview/serve?path=${page}`;
+  const ticket = "0123456789abcdef".repeat(2);
+  check("a frame ticket is registered", ((await (await ask("POST", "/api/frame-ticket", { ticket, address })).json()) as { ok: boolean }).ok);
+  const ticketed = await ask("GET", `${address}&k=${ticket}`, undefined, noToken);
+  check("the engine serves the address of the ticket", ticketed.status === 200 && ticketed.headers.has("date") && (await ticketed.text()).includes("<p/>"), ticketed.status);
+  const other = await ask("GET", `/api/preview/serve?path=${encodeURIComponent(report)}&k=${ticket}`, undefined, noToken);
+  check("and no other", other.status === 403, other.status);
   const started = await reply<{ launched: boolean }>("/api/preview/electron-launch", "POST", { path: join(app, "index.html") });
   check("the app starts", started.by === "rust" && started.data.launched, started);
   const audit = join(home, ".omp", "lucid-audit.jsonl");
@@ -70,6 +84,8 @@ await L.run(async () => {
   check("the engine reads what Rust wrote", theirs.data.map((e) => e.id).join() === "a", theirs);
   await reply("/api/whitelist", "POST", { id: "b", pattern: "example.org" });
   check("the engine writes on", (await reply<Entry[]>("/api/whitelist")).data.map((e) => e.id).join() === "a,b");
+  const old = await ask("GET", `/api/preview/serve?path=${page}`);
+  check("and serves the frame again", old.headers.has("date") && (await old.text()).includes("<p/>"));
   const again = await reply<{ content: string }>("/api/editor/file", "POST", { path: file });
   check("the editor is the engine's again", again.by === "typescript" && again.data.content === "one\n", again);
   await L.stop(door);

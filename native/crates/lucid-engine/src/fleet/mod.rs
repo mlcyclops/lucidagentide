@@ -10,12 +10,13 @@
 mod channels;
 pub mod goal;
 mod routes;
+mod sessions;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use lucid_base::leftover_reaper::{ProcessOps as _, QUERY_LIMIT, SystemProcesses, list_until};
@@ -79,8 +80,7 @@ impl fmt::Debug for FleetGroup {
 /// The lanes once somebody asked for them.
 struct Open {
     manager: LaneManager,
-    /// The watch thread ends when this is gone.
-    _watch: mpsc::Sender<()>,
+    watch: Watch,
 }
 
 impl FleetGroup {
@@ -112,7 +112,11 @@ impl FleetGroup {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(open) = open {
+            let home = self.config.home.clone();
+            // The watch first: it would write the record again.
+            open.watch.end();
             open.manager.shutdown();
+            sessions::withdraw(&home);
         }
     }
 
@@ -123,7 +127,7 @@ impl FleetGroup {
     }
 
     /// The lanes, opened on the first call. Blocks.
-    fn lanes(&self) -> LaneManager {
+    pub(crate) fn lanes(&self) -> LaneManager {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(open) = open.as_ref() {
             return open.manager.clone();
@@ -148,7 +152,7 @@ impl FleetGroup {
         let watch = watch(manager.clone(), self.config.home.clone());
         *open = Some(Open {
             manager: manager.clone(),
-            _watch: watch,
+            watch,
         });
         manager
     }
@@ -208,13 +212,20 @@ impl FleetGroup {
 }
 
 /// The stall ladder and the watch over open calls, until the sender is gone.
-fn watch(lanes: LaneManager, home: PathBuf) -> mpsc::Sender<()> {
+fn watch(lanes: LaneManager, home: PathBuf) -> Watch {
     let (stop, stopped) = mpsc::channel::<()>();
     let thread = thread::Builder::new().name("fleet watch".into());
     let started = thread.spawn(move || {
         let mut readings = 0_u32;
+        let mut told = sessions::Open::default();
         while stopped.recv_timeout(PRESSURE_EVERY) == Err(mpsc::RecvTimeoutError::Timeout) {
             readings = readings.wrapping_add(1);
+            // Told when it changes, and often enough that the record does not age out.
+            let open = sessions::open(&lanes);
+            if open != told || readings.is_multiple_of(READINGS_PER_LADDER) {
+                sessions::publish(&home, &open);
+                told = open;
+            }
             lanes.feel_pressure();
             if readings.is_multiple_of(READINGS_PER_LADDER) {
                 lanes.health_tick();
@@ -224,10 +235,27 @@ fn watch(lanes: LaneManager, home: PathBuf) -> mpsc::Sender<()> {
             }
         }
     });
-    if let Err(e) = started {
-        log(format_args!("fleet: nothing watches the lanes: {e}"));
+    let thread = started
+        .inspect_err(|e| log(format_args!("fleet: nothing watches the lanes: {e}")))
+        .ok();
+    Watch { stop, thread }
+}
+
+/// The thread that looks after the lanes.
+struct Watch {
+    stop: mpsc::Sender<()>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Watch {
+    /// Returns once the thread has done its last.
+    fn end(self) {
+        drop(self.stop);
+        if let Some(thread) = self.thread {
+            // One that panicked has done its last too.
+            let _ = thread.join();
+        }
     }
-    stop
 }
 
 /// One look at the processes under the lanes that wait for a call.

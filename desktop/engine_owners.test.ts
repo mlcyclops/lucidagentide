@@ -18,7 +18,7 @@ import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoff
 import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { APP_VERSION } from "./version.ts";
-import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_FOLDER_GRANTED, CHAT_FOLDERS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_NOTE, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, MODEL_COMPLETE, REPO_CLONE, SECURITY_EVENT, HISTORY_LIVE, HISTORY_STEPS, PLUGIN_STATE, SKILLS_DISCOVER, WORKSPACE_CHANGED } from "./internal_routes.ts";
+import { AGENT_HEADER, AGENT_PREPARE, AGENT_RESTART, BLOCK_RECORD, BUSY, CHAT_ANSWER, CHAT_ASK, CHAT_ENDED, CHAT_EVENTS, CHAT_FOLDER_GRANTED, CHAT_FOLDERS, CHAT_HANDOFF, CHAT_HELD, CHAT_LIMIT, CHAT_NEEDED, CHAT_NOTE, CHAT_PREAMBLE, CHAT_SYNC, COMMAND_EVENT, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, MODEL_COMPLETE, RELAY_HOST, REPO_CLONE, SECURITY_EVENT, SHARE_ACT, SHARE_AUDIT, SHARE_CONTEXT, SHARE_LANE, SHARE_STATE, SHARE_TAPS, SHARE_TRANSCRIBE, HISTORY_LIVE, HISTORY_STEPS, PLUGIN_STATE, SKILLS_DISCOVER, WORKSPACE_CHANGED, SIDE_VIEW } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -379,7 +379,7 @@ describe("the real engine", () => {
     }
     expect(wrong).toEqual([]);
     // What it still owns works, and reaches some of the files from its side.
-    for (const p of ["/api/health", "/api/security", "/api/processes", "/api/repo/context", "/api/build-info"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
+    for (const p of ["/api/health", "/api/security", "/api/processes", "/api/repo/context", "/api/audit"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
     // Without a token the answer is the usual one.
     expect((await ask(e, "POST", "/api/skills/remove", {})).status).toBe(403);
     expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"');
@@ -533,7 +533,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     // Its own, and the controller's two, which are no groups.
     expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["alone-0.lock", "controller-lanes.lock", "controller-pairings.json.lock"]);
-    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF, CHAT_HELD, CHAT_NEEDED, CHAT_NOTE, CHAT_FOLDERS, CHAT_FOLDER_GRANTED, CHAT_SYNC, WORKSPACE_CHANGED, MODEL_COMPLETE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE, SECURITY_EVENT, COMMAND_EVENT, HISTORY_LIVE, HISTORY_STEPS, SKILLS_DISCOVER, AGENT_PREPARE, CHAT_PREAMBLE, CHAT_ASK, CHAT_ENDED, CHAT_LIMIT, CHAT_EVENTS, CHAT_ANSWER, CHAT_HANDOFF, CHAT_HELD, CHAT_NEEDED, CHAT_NOTE, CHAT_FOLDERS, CHAT_FOLDER_GRANTED, CHAT_SYNC, WORKSPACE_CHANGED, MODEL_COMPLETE, SIDE_VIEW, RELAY_HOST, SHARE_STATE, SHARE_TAPS, SHARE_CONTEXT, SHARE_LANE, SHARE_ACT, SHARE_TRANSCRIBE, SHARE_AUDIT]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -555,6 +555,68 @@ describe("internal calls", () => {
     void call(CHAT_SYNC, { state: { ...state, sessionId: null, startedAt: null }, done: [{ n: 1, ok: true }] }).catch(() => {});
     await Bun.sleep(100);
     expect((await call(CURRENT_SESSION)).json.data).toMatchObject({ sessionId: null });
+  }, 120_000);
+
+  test("the share of the Rust engine gets its taps, lanes and context here, and has this engine act and audit", async () => {
+    const h = newHome({ username: "Hana" });
+    // Under a Rust engine that hosts the share: it is not this engine's group.
+    const e = await boot(h, { owners: without("share-host", "chat") });
+    const call = (path: string, body?: unknown): Promise<Reply> => ask(e, "POST", path, { [INTERNAL_HEADER]: e.internal }, body);
+    const ok = async (path: string, body?: unknown): Promise<any> => { const r = await call(path, body); expect(`${path} ${r.status} ${r.json?.ok}`).toBe(`${path} 200 true`); return r.json.data; };
+    const refused = async (path: string, bodies: unknown[]): Promise<void> => { for (const body of bodies) expect(`${path} ${JSON.stringify(body).slice(0, 80)} ${(await call(path, body)).status}`).toBe(`${path} ${JSON.stringify(body).slice(0, 80)} 400`); };
+    const state = { active: true, allowEdit: true, view: 1, edit: 1, promptWaiting: false };
+
+    await refused(SHARE_STATE, [{}, { ...state, view: "1" }, { ...state, promptWaiting: undefined }]);
+    expect(await ok(SHARE_STATE, state)).toBeNull();
+    expect(await ok(CHAT_NEEDED)).toEqual({ why: "a guest may drive" });
+    await ok(SHARE_STATE, { ...state, allowEdit: false, promptWaiting: true });
+    expect(await ok(CHAT_NEEDED)).toEqual({ why: "a guest's prompt waits" });
+    await ok(SHARE_STATE, state);
+
+    // A message for the chat of the Rust engine is a turn the guests see.
+    await ok(CHAT_ASK, { model: "p/m", asked: { text: "hello guests", from: "Gus" } });
+    expect((await ok(SHARE_TAPS, {})).taps).toContainEqual({ kind: "turn", text: "hello guests", from: "Gus" });
+
+    await refused(SHARE_CONTEXT, [{}, { favModels: "p/m" }, { favModels: [1] }]);
+    const context = await ok(SHARE_CONTEXT, { favModels: ["p/m"] });
+    expect(context.session).toEqual({ sessionId: expect.any(String), title: "LUCID session", model: expect.any(String), hostName: "Hana" });
+    expect(context.posture).toEqual({ cui: expect.any(Boolean), lockdown: false });
+    expect(Object.keys(context.options).sort()).toEqual(["activeModel", "activeWorkspaceId", "models", "workspaces"]);
+    expect(context.workspacePaths[context.options.activeWorkspaceId]).toBeTruthy();
+
+    await refused(SHARE_LANE, [{}, { laneId: "" }, { laneId: 1 }]);
+    expect(await ok(SHARE_LANE, { laneId: "none" })).toEqual({ turns: [] });
+
+    await refused(SHARE_ACT, [{}, { action: "interject", target: "master" }, { action: "fleet-answer", laneId: "none", askId: "a", allow: true, scope: "always", guest: "Gus" }]);
+    expect(await ok(SHARE_ACT, { action: "fleet-prompt", laneId: "none", text: "go" })).toEqual({ refused: null });
+    expect(await ok(SHARE_ACT, { action: "fleet-stop", laneId: "none" })).toEqual({ refused: null });
+    expect(await ok(SHARE_ACT, { action: "fleet-answer", laneId: "none", askId: "a", allow: false, guest: "Gus" })).toEqual({ refused: null });
+    // The chat is the Rust engine's, so a note for it is handed back there.
+    expect(await ok(SHARE_ACT, { action: "interject", target: "master", text: "look here" })).toEqual({ refused: null });
+    const synced = await ok(CHAT_SYNC, { state: { sessionId: "rust-1", startedAt: null, task: "", model: "p/m", fullAuto: false, guestGoal: null }, done: [] });
+    expect(synced.wants).toContainEqual(expect.objectContaining({ kind: "note", text: "look here", guest: true }));
+
+    await refused(SHARE_TRANSCRIBE, [{}, { data: "", mime: "audio/webm" }, { data: "AAAA", mime: "text/plain" }, { data: "not base64!", mime: "audio/webm" }]);
+    // No speech server is there.
+    expect(await ok(SHARE_TRANSCRIBE, { data: Buffer.alloc(100_000).toString("base64"), mime: "audio/webm" })).toEqual({ text: "" });
+
+    const audit = (): string => readFileSync(join(h.home, ".omp", "lucid-events.ndjson"), "utf8");
+    await refused(SHARE_AUDIT, [{}, { action: 1, meta: {} }, { action: "guest_joined" }, { action: "guest_joined", meta: [] }, { action: "guest_joined", meta: null }]);
+    expect(await ok(SHARE_AUDIT, { action: "other", meta: {} })).toEqual({ recorded: false });
+    expect(await ok(SHARE_AUDIT, { action: "share_stopped", meta: { transport: "relay", access: "edit", roomId: "room-7", reason: "relay_not_approved", key: "never written" } })).toEqual({ recorded: true });
+    expect(audit()).toContain('"collab_share_stopped"');
+    expect(audit()).toContain('"relay_not_approved"');
+    expect(audit()).not.toContain("never written");
+
+    // The share is over: nothing waits and nothing is needed.
+    await ok(CHAT_ASK, { model: "p/m", asked: { text: "unsent" } });
+    await ok(SHARE_STATE, { ...state, active: false });
+    expect(await ok(CHAT_NEEDED)).toEqual({ why: null });
+    await ok(SHARE_STATE, state);
+    await ok(CHAT_ASK, { model: "p/m", asked: { text: "sent" } });
+    const after = JSON.stringify(await ok(SHARE_TAPS, {}));
+    expect(after).toContain('"sent"');
+    expect(after).not.toContain('"unsent"');
   }, 120_000);
 
   test("each one needs its own token, does its work and takes no other method", async () => {
@@ -587,12 +649,14 @@ describe("internal calls", () => {
     await chat();
     const session = (await call(CURRENT_SESSION)).json.data.sessionId as string;
     expect(session).toBeTruthy();
+    expect((await call(SIDE_VIEW, { view: "session", arg: "" })).json).toEqual({ ok: true, data: { view: session } });
+    for (const bad of [{ view: "vault", arg: "" }, { view: "tail", arg: 1 }]) expect((await call(SIDE_VIEW, bad)).status).toBe(400);
     const agentToken = new URL(agents()[0]!.env.LUCID_INTERJECT_URL!).searchParams.get("t")!;
     expect(agentToken).toBeTruthy();
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [WORKSPACE_CHANGED], [MODEL_COMPLETE, { system: "s", user: "u" }], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_ANSWER, { id: "i", allow: false, reason: "" }], [CHAT_HANDOFF, { title: "t", args: {} }], [CHAT_HELD, { sessionId: "none" }], [CHAT_NEEDED], [CHAT_NOTE, { text: "t", guest: false }], [CHAT_FOLDERS, { rx: [], rw: [] }], [CHAT_FOLDER_GRANTED, { path: "C:\\none", mode: "rx", reason: "" }], [CHAT_SYNC, { state: { sessionId: null, startedAt: null, task: "", model: "" }, done: [] }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }], [SECURITY_EVENT, reachout], [COMMAND_EVENT, created], [WORKSPACE_CHANGED], [MODEL_COMPLETE, { system: "s", user: "u" }], [SIDE_VIEW, { view: "session", arg: "" }], [HISTORY_LIVE], [HISTORY_STEPS, { sessionId: "none", userTotal: 0 }], [SKILLS_DISCOVER, { workspace: h.ws }], [RELAY_HOST, { omp: false }], [AGENT_PREPARE, { workspace: h.ws }], [CHAT_PREAMBLE, { session: "s", creator: false }], [CHAT_ENDED, { session: "s", asked: "a", answer: "b", model: "m" }], [CHAT_LIMIT, { error: "x" }], [CHAT_EVENTS, { session: "s" }], [CHAT_ANSWER, { id: "i", allow: false, reason: "" }], [CHAT_HANDOFF, { title: "t", args: {} }], [CHAT_HELD, { sessionId: "none" }], [CHAT_NEEDED], [CHAT_NOTE, { text: "t", guest: false }], [CHAT_FOLDERS, { rx: [], rw: [] }], [CHAT_FOLDER_GRANTED, { path: "C:\\none", mode: "rx", reason: "" }], [CHAT_SYNC, { state: { sessionId: null, startedAt: null, task: "", model: "" }, done: [] }], [SHARE_STATE, { active: true, allowEdit: true, view: 0, edit: 0, promptWaiting: true }], [SHARE_TAPS, {}], [SHARE_CONTEXT, { favModels: [] }], [SHARE_LANE, { laneId: "none" }], [SHARE_ACT, { action: "fleet-stop", laneId: "none" }], [SHARE_TRANSCRIBE, { data: "AAAA", mime: "audio/webm" }], [SHARE_AUDIT, { action: "share_started", meta: {} }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
@@ -635,6 +699,15 @@ describe("internal calls", () => {
     expect((await call(SECURITY_EVENT, folder)).json).toEqual({ ok: true, data: null });
     expect(jsonl("lucid-audit.jsonl").filter((l) => (l as { message?: string }).message === folder.reason)).toEqual([expect.objectContaining({ unmapped: expect.objectContaining({ category: "approval", decision: "allow" }) })]);
 
+    // The acts of one request of the Rust engine's Security panel: one record, one audit entry per act.
+    const dismissed = (): Line[] => jsonl("lucid-audit.jsonl").filter((l) => l.finding_info?.types[0] === "block_dismissed");
+    const act = { type: "block_dismissed", severity: "low", tool: "read_untrusted", sessionId: "session-of-a-review" };
+    expect((await call(SECURITY_EVENT, { type: "reviews", acts: [act, { ...act, severity: "none" }] })).status).toBe(400);
+    expect((await call(SECURITY_EVENT, { type: "reviews", acts: act })).status).toBe(400);
+    expect(dismissed()).toEqual([]);
+    expect((await call(SECURITY_EVENT, { type: "reviews", acts: Array.from({ length: 1000 }, () => act) })).json).toEqual({ ok: true, data: null });
+    expect(dismissed().length).toBe(1000);
+
     const rejected = { event: "command_rejected", name: "fix", reason: "invalid" };
     for (const bad of [{}, { ...created, event: "skill_activated" }, { ...created, name: 1 }, { ...created, name: "" }, { ...created, name: "Fix" }, { ...created, name: "x".repeat(33) }, { ...created, mode: undefined }, { ...created, mode: "other" }, { event: "command_rejected", name: "fix", mode: "send" }, { ...rejected, name: "x".repeat(60_000) }, { ...rejected, reason: "" }, { ...rejected, reason: "x".repeat(301) }]) expect((await call(COMMAND_EVENT, bad)).status).toBe(400);
     expect(commandEvents()).toEqual([]);
@@ -644,6 +717,11 @@ describe("internal calls", () => {
       { ...created, session_id: "gui" },
       { event: "command_rejected", name: "", reason: "invalid", session_id: "gui" },
     ]);
+
+    // What the Rust engine's browser relay group cannot know: the launcher command on this engine's bun, and its omp.
+    for (const bad of [{}, { omp: "yes" }]) expect((await call(RELAY_HOST, bad)).status).toBe(400);
+    expect((await call(RELAY_HOST, { omp: false })).json.data).toEqual({ hostCommand: expect.arrayContaining([expect.stringContaining("lucid_acp.ts")]), ompBin: null });
+    expect((await call(RELAY_HOST, { omp: true })).json.data.ompBin).toBeString();
 
     for (const bad of [{}, { workspace: 1 }, { workspace: "" }, { workspace: "ws" }]) expect((await call(SKILLS_DISCOVER, bad)).status).toBe(400);
     const found = (await call(SKILLS_DISCOVER, { workspace: h.ws })).json;

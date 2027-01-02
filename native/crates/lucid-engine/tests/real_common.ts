@@ -87,8 +87,9 @@ export async function lucid(prelude: ((root: string) => string) | "real omp", mo
   const owners = join(root, "owners.json");
   const log = join(root, "log");
   const doors: Door[] = [];
-  const ask = (method: string, path: string, body?: unknown): Promise<Response> =>
-    fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  /** `headers` besides the token and the content type. */
+  const ask = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> =>
+    fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
 
   return {
     root, data, home, ws, ask, port,
@@ -101,10 +102,11 @@ export async function lucid(prelude: ((root: string) => string) | "real omp", mo
     },
     /** What the front door and the engine wrote so far. */
     log: (): string => readFileSync(log, "utf8"),
-    /** Starts a front door and waits for its engine. Without `to` the built-in table of owners counts. */
-    async start(to: Record<string, "rust" | "typescript"> = {}, line: { ompIdleMs?: number } = {}): Promise<Door> {
+    /** Starts a front door and waits for its engine. Without `to` the built-in table of owners counts; `more` is added to
+     *  its environment. */
+    async start(to: Record<string, "rust" | "typescript"> = {}, line: { ompIdleMs?: number } = {}, more: Record<string, string> = {}): Promise<Door> {
       writeFileSync(owners, JSON.stringify(to));
-      const door: Door = Bun.spawn([binary, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "pipe", stdout: "ignore", stderr: Bun.file(log) });
+      const door: Door = Bun.spawn([binary, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env: { ...env, ...more }, stdin: "pipe", stdout: "ignore", stderr: Bun.file(log) });
       doors.push(door);
       door.stdin.write(handoffLine({ mainToken: UI, ...line }));
       await door.stdin.flush();

@@ -4973,6 +4973,54 @@
         "name": "Nightly triage",
         "prompt": "triage the tickets",
         "cron": "0 2 * * *",
+        "armed": true,
+        "autoApprove": false,
+        "maxMinutes": 60,
+        "missed": "run-once",
+        "createdAt": 1791381600000,
+        "nextFireAt": 1791511200000,
+        "history": [],
+        "target": {
+         "laneId": "l1",
+         "name": "Customer Portal",
+         "cwd": "C:\\work\\portal",
+         "repo": "https://github.com/acme/portal.git"
+        },
+        "lastOutcome": "interrupted"
+       }
+      ],
+      "running": [],
+      "upcoming": [
+       {
+        "at": 1791511200000,
+        "jobId": "j1",
+        "name": "Nightly triage",
+        "lane": "Customer Portal",
+        "repo": "acme/portal"
+       }
+      ]
+     },
+     1791468000000
+    ],
+    "tz_offset_min": 0
+   },
+   "output": {
+    "n": "in 12h",
+    "label": "jobs",
+    "attn": true,
+    "tip": "1 armed job; the next fires in 12h. LUCID must stay open for a job to run. Hover for the week, click to manage."
+   }
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "jobs": [
+       {
+        "id": "j1",
+        "name": "Nightly triage",
+        "prompt": "triage the tickets",
+        "cron": "0 2 * * *",
         "armed": false,
         "autoApprove": false,
         "maxMinutes": 60,
@@ -5650,6 +5698,54 @@
         "name": "Nightly triage",
         "prompt": "triage the tickets",
         "cron": "0 2 * * *",
+        "armed": true,
+        "autoApprove": false,
+        "maxMinutes": 60,
+        "missed": "run-once",
+        "createdAt": 1791399600000,
+        "nextFireAt": 1791529200000,
+        "history": [],
+        "target": {
+         "laneId": "l1",
+         "name": "Customer Portal",
+         "cwd": "C:\\work\\portal",
+         "repo": "https://github.com/acme/portal.git"
+        },
+        "lastOutcome": "interrupted"
+       }
+      ],
+      "running": [],
+      "upcoming": [
+       {
+        "at": 1791529200000,
+        "jobId": "j1",
+        "name": "Nightly triage",
+        "lane": "Customer Portal",
+        "repo": "acme/portal"
+       }
+      ]
+     },
+     1791486000000
+    ],
+    "tz_offset_min": -300
+   },
+   "output": {
+    "n": "in 12h",
+    "label": "jobs",
+    "attn": true,
+    "tip": "1 armed job; the next fires in 12h. LUCID must stay open for a job to run. Hover for the week, click to manage."
+   }
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "jobs": [
+       {
+        "id": "j1",
+        "name": "Nightly triage",
+        "prompt": "triage the tickets",
+        "cron": "0 2 * * *",
         "armed": false,
         "autoApprove": false,
         "maxMinutes": 60,
@@ -6293,6 +6389,54 @@
          "repo": "https://github.com/acme/portal.git"
         },
         "lastOutcome": "waiting"
+       }
+      ],
+      "running": [],
+      "upcoming": [
+       {
+        "at": 1791491400000,
+        "jobId": "j1",
+        "name": "Nightly triage",
+        "lane": "Customer Portal",
+        "repo": "acme/portal"
+       }
+      ]
+     },
+     1791448200000
+    ],
+    "tz_offset_min": 330
+   },
+   "output": {
+    "n": "in 12h",
+    "label": "jobs",
+    "attn": true,
+    "tip": "1 armed job; the next fires in 12h. LUCID must stay open for a job to run. Hover for the week, click to manage."
+   }
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "jobs": [
+       {
+        "id": "j1",
+        "name": "Nightly triage",
+        "prompt": "triage the tickets",
+        "cron": "0 2 * * *",
+        "armed": true,
+        "autoApprove": false,
+        "maxMinutes": 60,
+        "missed": "run-once",
+        "createdAt": 1791361800000,
+        "nextFireAt": 1791491400000,
+        "history": [],
+        "target": {
+         "laneId": "l1",
+         "name": "Customer Portal",
+         "cwd": "C:\\work\\portal",
+         "repo": "https://github.com/acme/portal.git"
+        },
+        "lastOutcome": "interrupted"
        }
       ],
       "running": [],
@@ -9292,6 +9436,36 @@
        "cwd": "C:\\work\\portal",
        "repo": "https://github.com/acme/portal.git"
       },
+      "lastOutcome": "interrupted"
+     },
+     1791468000000,
+     false
+    ],
+    "tz_offset_min": 0
+   },
+   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill quarantined\">interrupted</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\">No runs yet.</div></div>\n  </div>"
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791381600000,
+      "nextFireAt": 1791511200000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
       "lastOutcome": "ok"
      },
      1791468000000,
@@ -9755,6 +9929,12 @@
         "note": "user"
        },
        {
+        "startedAt": 1791072000000,
+        "endedAt": 1791075600000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
+       },
+       {
         "startedAt": 1791028800000,
         "endedAt": 1791032400000,
         "outcome": "ok"
@@ -9772,7 +9952,7 @@
     ],
     "tz_offset_min": 0
    },
-   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill\">armed</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Thu, Oct 8, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">25 min</span></div><div class=\"job-run-file\"><span title=\"/r/&lt;a&gt; &amp; b.html\"><bdi>/r/&lt;a&gt; &amp; b.html</bdi></span><button type=\"button\" data-run-copy=\"/r/&lt;a&gt; &amp; b.html\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Wed, Oct 7, 2026, 12:00 PM</span><b class=\"bad\">Failed</b><span class=\"job-run-took\">1 min</span></div><div class=\"job-run-note\" title=\"lane stopped\">lane stopped</div><div class=\"job-run-file\"><span title=\"/r/run.sh\"><bdi>/r/run.sh</bdi></span><button type=\"button\" data-run-copy=\"/r/run.sh\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Tue, Oct 6, 2026, 12:00 PM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Mon, Oct 5, 2026, 12:00 PM</span><b class=\"bad\">Timed out</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot off\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 PM</span><b class=\"off\">Missed</b><span class=\"job-run-took\">90 min</span></div><div class=\"job-run-note\" title=\"user\">user</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Sat, Oct 3, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">60 min</span></div></div></div>\n  </div>"
+   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill\">armed</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Thu, Oct 8, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">25 min</span></div><div class=\"job-run-file\"><span title=\"/r/&lt;a&gt; &amp; b.html\"><bdi>/r/&lt;a&gt; &amp; b.html</bdi></span><button type=\"button\" data-run-copy=\"/r/&lt;a&gt; &amp; b.html\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Wed, Oct 7, 2026, 12:00 PM</span><b class=\"bad\">Failed</b><span class=\"job-run-took\">1 min</span></div><div class=\"job-run-note\" title=\"lane stopped\">lane stopped</div><div class=\"job-run-file\"><span title=\"/r/run.sh\"><bdi>/r/run.sh</bdi></span><button type=\"button\" data-run-copy=\"/r/run.sh\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Tue, Oct 6, 2026, 12:00 PM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Mon, Oct 5, 2026, 12:00 PM</span><b class=\"bad\">Timed out</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot off\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 PM</span><b class=\"off\">Missed</b><span class=\"job-run-took\">90 min</span></div><div class=\"job-run-note\" title=\"user\">user</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 AM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\">60 min</span></div><div class=\"job-run-note\" title=\"LUCID was restarted\">LUCID was restarted</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Sat, Oct 3, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">60 min</span></div></div></div>\n  </div>"
   },
   {
    "input": {
@@ -9981,6 +10161,36 @@
     "tz_offset_min": -300
    },
    "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill quarantined\">timeout</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\">No runs yet.</div></div>\n  </div>"
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791399600000,
+      "nextFireAt": 1791529200000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
+      "lastOutcome": "interrupted"
+     },
+     1791486000000,
+     false
+    ],
+    "tz_offset_min": -300
+   },
+   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill quarantined\">interrupted</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\">No runs yet.</div></div>\n  </div>"
   },
   {
    "input": {
@@ -10466,6 +10676,12 @@
         "note": "user"
        },
        {
+        "startedAt": 1791090000000,
+        "endedAt": 1791093600000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
+       },
+       {
         "startedAt": 1791046800000,
         "endedAt": 1791050400000,
         "outcome": "ok"
@@ -10483,7 +10699,7 @@
     ],
     "tz_offset_min": -300
    },
-   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill\">armed</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Thu, Oct 8, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">25 min</span></div><div class=\"job-run-file\"><span title=\"/r/&lt;a&gt; &amp; b.html\"><bdi>/r/&lt;a&gt; &amp; b.html</bdi></span><button type=\"button\" data-run-copy=\"/r/&lt;a&gt; &amp; b.html\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Wed, Oct 7, 2026, 12:00 PM</span><b class=\"bad\">Failed</b><span class=\"job-run-took\">1 min</span></div><div class=\"job-run-note\" title=\"lane stopped\">lane stopped</div><div class=\"job-run-file\"><span title=\"/r/run.sh\"><bdi>/r/run.sh</bdi></span><button type=\"button\" data-run-copy=\"/r/run.sh\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Tue, Oct 6, 2026, 12:00 PM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Mon, Oct 5, 2026, 12:00 PM</span><b class=\"bad\">Timed out</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot off\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 PM</span><b class=\"off\">Missed</b><span class=\"job-run-took\">90 min</span></div><div class=\"job-run-note\" title=\"user\">user</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Sat, Oct 3, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">60 min</span></div></div></div>\n  </div>"
+   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill\">armed</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Thu, Oct 8, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">25 min</span></div><div class=\"job-run-file\"><span title=\"/r/&lt;a&gt; &amp; b.html\"><bdi>/r/&lt;a&gt; &amp; b.html</bdi></span><button type=\"button\" data-run-copy=\"/r/&lt;a&gt; &amp; b.html\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Wed, Oct 7, 2026, 12:00 PM</span><b class=\"bad\">Failed</b><span class=\"job-run-took\">1 min</span></div><div class=\"job-run-note\" title=\"lane stopped\">lane stopped</div><div class=\"job-run-file\"><span title=\"/r/run.sh\"><bdi>/r/run.sh</bdi></span><button type=\"button\" data-run-copy=\"/r/run.sh\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Tue, Oct 6, 2026, 12:00 PM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Mon, Oct 5, 2026, 12:00 PM</span><b class=\"bad\">Timed out</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot off\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 PM</span><b class=\"off\">Missed</b><span class=\"job-run-took\">90 min</span></div><div class=\"job-run-note\" title=\"user\">user</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 AM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\">60 min</span></div><div class=\"job-run-note\" title=\"LUCID was restarted\">LUCID was restarted</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Sat, Oct 3, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">60 min</span></div></div></div>\n  </div>"
   },
   {
    "input": {
@@ -10692,6 +10908,36 @@
     "tz_offset_min": 330
    },
    "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill quarantined\">timeout</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\">No runs yet.</div></div>\n  </div>"
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791361800000,
+      "nextFireAt": 1791491400000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
+      "lastOutcome": "interrupted"
+     },
+     1791448200000,
+     false
+    ],
+    "tz_offset_min": 330
+   },
+   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill quarantined\">interrupted</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\">No runs yet.</div></div>\n  </div>"
   },
   {
    "input": {
@@ -11177,6 +11423,12 @@
         "note": "user"
        },
        {
+        "startedAt": 1791052200000,
+        "endedAt": 1791055800000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
+       },
+       {
         "startedAt": 1791009000000,
         "endedAt": 1791012600000,
         "outcome": "ok"
@@ -11194,7 +11446,7 @@
     ],
     "tz_offset_min": 330
    },
-   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill\">armed</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Thu, Oct 8, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">25 min</span></div><div class=\"job-run-file\"><span title=\"/r/&lt;a&gt; &amp; b.html\"><bdi>/r/&lt;a&gt; &amp; b.html</bdi></span><button type=\"button\" data-run-copy=\"/r/&lt;a&gt; &amp; b.html\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Wed, Oct 7, 2026, 12:00 PM</span><b class=\"bad\">Failed</b><span class=\"job-run-took\">1 min</span></div><div class=\"job-run-note\" title=\"lane stopped\">lane stopped</div><div class=\"job-run-file\"><span title=\"/r/run.sh\"><bdi>/r/run.sh</bdi></span><button type=\"button\" data-run-copy=\"/r/run.sh\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Tue, Oct 6, 2026, 12:00 PM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Mon, Oct 5, 2026, 12:00 PM</span><b class=\"bad\">Timed out</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot off\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 PM</span><b class=\"off\">Missed</b><span class=\"job-run-took\">90 min</span></div><div class=\"job-run-note\" title=\"user\">user</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Sat, Oct 3, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">60 min</span></div></div></div>\n  </div>"
+   "output": "<div class=\"job-row\" data-job=\"j1\">\n    <div class=\"job-head\">\n      <b class=\"job-name\">Nightly triage</b><span class=\"pill\">armed</span>\n      <span class=\"job-meta\">every day at 02:00 · next in 12h</span>\n    </div>\n    <div class=\"job-target\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.7 2h8A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z\"/></svg><span>Customer Portal · acme/portal · asks park · 60 min cap · missed: run-once</span></div>\n    \n    <div class=\"job-prompt\">triage the tickets</div>\n    <div class=\"job-acts\">\n      <button class=\"btn-mini \" data-job-arm=\"j1\" data-arm-to=\"0\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12\"/><path d=\"M18 6 6 18\"/></svg> Disarm</button>\n      <button class=\"btn-mini\" data-job-run=\"j1\"><svg class=\"ic ic-action\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3 6 13h5l-1 8 6-11h-5z\"/></svg> Run now</button>\n      <button class=\"btn-mini\" data-job-edit=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5.4 18.6l-1.4 1.4.9-3.6L15.2 5.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L7.6 19.5z\"/><path d=\"M13.6 7.2l3.2 3.2\"/></svg> Edit</button>\n      <button class=\"btn-mini\" data-job-hist=\"j1\" aria-expanded=\"false\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z\"/><path d=\"M12 8.5V12l2.5 1.6\"/></svg> History</button>\n      <button class=\"btn-mini danger\" data-job-del=\"j1\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14\"/><path d=\"M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7\"/><path d=\"M6.6 7l.8 11.1A1.6 1.6 0 0 0 9 19.6h6a1.6 1.6 0 0 0 1.6-1.5L17.4 7\"/><path d=\"M10 11v5\"/><path d=\"M14 11v5\"/></svg> Delete</button>\n    </div>\n    <div class=\"job-hist\" hidden><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Thu, Oct 8, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">25 min</span></div><div class=\"job-run-file\"><span title=\"/r/&lt;a&gt; &amp; b.html\"><bdi>/r/&lt;a&gt; &amp; b.html</bdi></span><button type=\"button\" data-run-copy=\"/r/&lt;a&gt; &amp; b.html\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Wed, Oct 7, 2026, 12:00 PM</span><b class=\"bad\">Failed</b><span class=\"job-run-took\">1 min</span></div><div class=\"job-run-note\" title=\"lane stopped\">lane stopped</div><div class=\"job-run-file\"><span title=\"/r/run.sh\"><bdi>/r/run.sh</bdi></span><button type=\"button\" data-run-copy=\"/r/run.sh\" aria-label=\"Copy this report's path\" title=\"Copy path\"><svg class=\"ic\" viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.5 9.5h8v8h-8z\"/><path d=\"M6.5 14.5H6A1.5 1.5 0 0 1 4.5 13V6A1.5 1.5 0 0 1 6 4.5h7A1.5 1.5 0 0 1 14.5 6v.5\"/></svg></button></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Tue, Oct 6, 2026, 12:00 PM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Mon, Oct 5, 2026, 12:00 PM</span><b class=\"bad\">Timed out</b><span class=\"job-run-took\"></span></div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot off\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 PM</span><b class=\"off\">Missed</b><span class=\"job-run-took\">90 min</span></div><div class=\"job-run-note\" title=\"user\">user</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot bad\"></i><span class=\"job-run-when\">Sun, Oct 4, 2026, 12:00 AM</span><b class=\"bad\">Interrupted</b><span class=\"job-run-took\">60 min</span></div><div class=\"job-run-note\" title=\"LUCID was restarted\">LUCID was restarted</div></div><div class=\"job-run\"><div class=\"job-run-h\"><i class=\"job-run-dot ok\"></i><span class=\"job-run-when\">Sat, Oct 3, 2026, 12:00 PM</span><b class=\"ok\">Succeeded</b><span class=\"job-run-took\">60 min</span></div></div></div>\n  </div>"
   }
  ],
  "outcome_pill": [
@@ -11441,6 +11693,38 @@
        "cwd": "C:\\work\\portal",
        "repo": "https://github.com/acme/portal.git"
       },
+      "lastOutcome": "interrupted"
+     },
+     false
+    ],
+    "tz_offset_min": 0
+   },
+   "output": {
+    "text": "interrupted",
+    "class": "quarantined"
+   }
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791381600000,
+      "nextFireAt": 1791511200000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
       "lastOutcome": "ok"
      },
      false
@@ -11932,6 +12216,12 @@
         "note": "user"
        },
        {
+        "startedAt": 1791072000000,
+        "endedAt": 1791075600000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
+       },
+       {
         "startedAt": 1791028800000,
         "endedAt": 1791032400000,
         "outcome": "ok"
@@ -12172,6 +12462,38 @@
    },
    "output": {
     "text": "timeout",
+    "class": "quarantined"
+   }
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791399600000,
+      "nextFireAt": 1791529200000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
+      "lastOutcome": "interrupted"
+     },
+     false
+    ],
+    "tz_offset_min": -300
+   },
+   "output": {
+    "text": "interrupted",
     "class": "quarantined"
    }
   },
@@ -12687,6 +13009,12 @@
         "note": "user"
        },
        {
+        "startedAt": 1791090000000,
+        "endedAt": 1791093600000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
+       },
+       {
         "startedAt": 1791046800000,
         "endedAt": 1791050400000,
         "outcome": "ok"
@@ -12927,6 +13255,38 @@
    },
    "output": {
     "text": "timeout",
+    "class": "quarantined"
+   }
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791361800000,
+      "nextFireAt": 1791491400000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
+      "lastOutcome": "interrupted"
+     },
+     false
+    ],
+    "tz_offset_min": 330
+   },
+   "output": {
+    "text": "interrupted",
     "class": "quarantined"
    }
   },
@@ -13440,6 +13800,12 @@
         "endedAt": 1791100800000,
         "outcome": "cancelled",
         "note": "user"
+       },
+       {
+        "startedAt": 1791052200000,
+        "endedAt": 1791055800000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
        },
        {
         "startedAt": 1791009000000,
@@ -13680,6 +14046,34 @@
        "cwd": "C:\\work\\portal",
        "repo": "https://github.com/acme/portal.git"
       },
+      "lastOutcome": "interrupted"
+     }
+    ],
+    "tz_offset_min": 0
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791381600000,
+      "nextFireAt": 1791511200000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
       "lastOutcome": "ok"
      }
     ],
@@ -14130,6 +14524,12 @@
         "note": "user"
        },
        {
+        "startedAt": 1791072000000,
+        "endedAt": 1791075600000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
+       },
+       {
         "startedAt": 1791028800000,
         "endedAt": 1791032400000,
         "outcome": "ok"
@@ -14335,6 +14735,34 @@
        "repo": "https://github.com/acme/portal.git"
       },
       "lastOutcome": "timeout"
+     }
+    ],
+    "tz_offset_min": -300
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791399600000,
+      "nextFireAt": 1791529200000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
+      "lastOutcome": "interrupted"
      }
     ],
     "tz_offset_min": -300
@@ -14812,6 +15240,12 @@
         "note": "user"
        },
        {
+        "startedAt": 1791090000000,
+        "endedAt": 1791093600000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
+       },
+       {
         "startedAt": 1791046800000,
         "endedAt": 1791050400000,
         "outcome": "ok"
@@ -15017,6 +15451,34 @@
        "repo": "https://github.com/acme/portal.git"
       },
       "lastOutcome": "timeout"
+     }
+    ],
+    "tz_offset_min": 330
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "args": [
+     {
+      "id": "j1",
+      "name": "Nightly triage",
+      "prompt": "triage the tickets",
+      "cron": "0 2 * * *",
+      "armed": true,
+      "autoApprove": false,
+      "maxMinutes": 60,
+      "missed": "run-once",
+      "createdAt": 1791361800000,
+      "nextFireAt": 1791491400000,
+      "history": [],
+      "target": {
+       "laneId": "l1",
+       "name": "Customer Portal",
+       "cwd": "C:\\work\\portal",
+       "repo": "https://github.com/acme/portal.git"
+      },
+      "lastOutcome": "interrupted"
      }
     ],
     "tz_offset_min": 330
@@ -15492,6 +15954,12 @@
         "endedAt": 1791100800000,
         "outcome": "cancelled",
         "note": "user"
+       },
+       {
+        "startedAt": 1791052200000,
+        "endedAt": 1791055800000,
+        "outcome": "interrupted",
+        "note": "LUCID was restarted"
        },
        {
         "startedAt": 1791009000000,

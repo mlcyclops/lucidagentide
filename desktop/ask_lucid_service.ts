@@ -32,7 +32,7 @@ import { actionText, knownFrom, parseActions, settingsContext, type AskAction } 
 import { unusedFeaturesContext } from "./ask_lucid_features.ts"; // P-ASKLUCID.6 (ADR-0587)
 import { splitFollowups } from "./ask_lucid_followups.ts"; // P-ASKLUCID.5 (ADR-0586)
 import { laneActivityContext, sessionsContext, type BriefMode } from "./ask_lucid_briefing.ts"; // P-ASKLUCID.4 (ADR-0585)
-import { normalizeScreen, REDACTED, screenContext } from "./ask_lucid_screen.ts"; // P-ASKLUCID.3 (ADR-0584)
+import { hasScreenText, normalizeScreen, screenContext } from "./ask_lucid_screen.ts"; // P-ASKLUCID.3 (ADR-0584)
 import { normalizeShot, shotDecision, SHOT_NOTE, type ShotSkip } from "./ask_lucid_shot.ts"; // P-ASKLUCID.7 (ADR-0588)
 import { base64Bytes, parseImageDataUrl } from "./renderer/image_data_url.ts"; // P-ASKLUCID.8: the composer's image checks, server-safe (P-IMG.1)
 
@@ -183,6 +183,7 @@ export async function answerAskLucid(question: string, history: readonly AskTurn
   const seen: AskSeen = { ...NOTHING_SEEN };
   const blocks: AskBlock[] = [];
   let screenRedacted = false;
+  let screenRead = false;
   const t0 = deps.now();
   deps.onPhase?.("reading");
 
@@ -190,9 +191,11 @@ export async function answerAskLucid(question: string, history: readonly AskTurn
   // posted digest is rebuilt from its named fields (bounded and redacted again), then scanned below like
   // every other view. No digest (an older renderer, or nothing readable) means no block.
   if (extras.screen !== undefined && extras.screen !== null) {
-    const s = screenContext(normalizeScreen(extras.screen));
+    const digest = normalizeScreen(extras.screen);
+    const s = screenContext(digest);
     seen.screen = s.surfaces;
-    screenRedacted = s.text.includes(REDACTED); // P-ASKLUCID.7: a screen that shows a key sends no picture
+    screenRedacted = digest?.noPicture ?? false; // P-ASKLUCID.7: a screen that shows a key sends no picture
+    screenRead = hasScreenText(digest);
     blocks.push({ name: "screen", text: s.text.length > ASK_BLOCK_MAX.screen ? s.text.slice(0, ASK_BLOCK_MAX.screen) : s.text });
   }
   // The raw views, kept so a proposed action can be checked against the ids Lucid was actually shown.
@@ -297,7 +300,7 @@ export async function answerAskLucid(question: string, history: readonly AskTurn
   const screenBlock = blocks.find((b) => b.name === "screen");
   const decision = shotDecision({
     shot,
-    screenSent: !!screenBlock,
+    screenSent: !!screenBlock && screenRead,
     screenWithheld: withheld.includes("screen"),
     screenRedacted: screenRedacted,
     modelRefused: !!shot && (deps.visionRefused?.(pin.model) ?? false),

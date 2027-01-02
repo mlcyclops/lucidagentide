@@ -12,7 +12,7 @@ import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts"; // P-TIP.1 (ADR-0599)
 
-export type JobOutcome = "ok" | "error" | "timeout" | "waiting" | "suspended" | "cancelled";
+export type JobOutcome = "ok" | "error" | "timeout" | "interrupted" | "waiting" | "suspended" | "cancelled";
 export interface JobRunView { startedAt: number; endedAt?: number; outcome: JobOutcome; laneId?: string; note?: string; /** P-SCHED.REPORT1: the run's HTML report on disk. */ report?: string }
 export interface JobView {
   id: string; name: string; prompt: string; cron: string; armed: boolean; autoApprove: boolean; maxMinutes: number;
@@ -108,7 +108,7 @@ export function jobsTile(data: JobsData | null, now: number): { n: string; label
   const next = armed.map((j) => j.nextFireAt).filter((n): n is number => n !== null).sort((a, b) => a - b)[0] ?? null;
   const running = data.running.length;
   const waiting = data.jobs.some((j) => j.lastOutcome === "waiting" || j.suspended);
-  const failed = data.jobs.some((j) => j.lastOutcome === "error" || j.lastOutcome === "timeout");
+  const failed = data.jobs.some((j) => j.lastOutcome === "error" || j.lastOutcome === "timeout" || j.lastOutcome === "interrupted");
   const n = running ? `${running} live` : armed.length ? fmtNext(next, now) : "off";
   const tip = running
     ? `${running} scheduled job${running === 1 ? "" : "s"} running now. Hover for the week, click to manage.`
@@ -166,7 +166,7 @@ function outcomePill(j: JobView, running: boolean): string {
   if (j.suspended) return `<span class="pill quarantined">suspended</span>`;
   if (!j.armed) return `<span class="pill dismissed">disarmed</span>`;
   if (j.lastOutcome === "waiting") return `<span class="pill dismissed">waiting on the agent</span>`;
-  if (j.lastOutcome === "error" || j.lastOutcome === "timeout") return `<span class="pill quarantined">${esc(j.lastOutcome)}</span>`;
+  if (j.lastOutcome === "error" || j.lastOutcome === "timeout" || j.lastOutcome === "interrupted") return `<span class="pill quarantined">${esc(j.lastOutcome)}</span>`;
   return `<span class="pill">armed</span>`;
 }
 
@@ -177,6 +177,7 @@ export function runState(r: JobRunView, running: boolean): { word: string; tone:
     case "ok": return { word: "Succeeded", tone: "ok" };
     case "error": return { word: "Failed", tone: "bad" };
     case "timeout": return { word: "Timed out", tone: "bad" };
+    case "interrupted": return { word: "Interrupted", tone: "bad" };
     case "suspended": return { word: "Not run", tone: "bad" };
     case "cancelled": return { word: "Missed", tone: "off" };
     case "waiting": return { word: "Waiting for the agent", tone: "off" };

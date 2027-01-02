@@ -1799,6 +1799,16 @@ impl Inner {
         Ok(question)
     }
 
+    /// Gives omp the answer to a question of `lane`. The light goes back before omp hears it, so that nothing it says
+    /// next comes first.
+    fn answer_turn(&self, lane: &Lane, question_id: &str, choice: Option<&str>) -> bool {
+        let sent = lane
+            .turns
+            .answer_then(question_id, choice, || self.back_to_work(lane));
+        self.after_answer(lane);
+        sent
+    }
+
     /// A question was answered or is gone: the next one is open now, and the light goes back when
     /// none waits.
     fn after_answer(&self, lane: &Lane) {
@@ -1806,6 +1816,11 @@ impl Inner {
             Self::opened(lane, &open.id);
             return;
         }
+        self.back_to_work(lane);
+    }
+
+    /// The lane showed a question and none waits now.
+    fn back_to_work(&self, lane: &Lane) {
         let back = {
             let state = lane.state();
             (state.status == LaneStatus::NeedsApproval).then(|| {
@@ -2917,8 +2932,7 @@ impl LaneManager {
         } else {
             None
         };
-        let sent = lane.turns.answer(&question.id, choice);
-        self.inner.after_answer(&lane);
+        let sent = self.inner.answer_turn(&lane, &question.id, choice);
         if !sent {
             return Answered::Nothing;
         }
@@ -2962,8 +2976,7 @@ impl LaneManager {
             Ok(question) => question,
             Err(answered) => return answered,
         };
-        let sent = lane.turns.answer(&question.id, choice);
-        self.inner.after_answer(&lane);
+        let sent = self.inner.answer_turn(&lane, &question.id, choice);
         if sent {
             Answered::Sent
         } else {
@@ -3003,7 +3016,7 @@ impl LaneManager {
                 .is_some_and(|command| command.always_ask);
             let once = question.choices.iter().find(|c| c.meaning == Meaning::Once);
             if let (false, Some(once)) = (always, once) {
-                lane.turns.answer(&question.id, Some(&once.id));
+                self.inner.answer_turn(lane, &question.id, Some(&once.id));
             }
         }
         self.inner.after_answer(lane);

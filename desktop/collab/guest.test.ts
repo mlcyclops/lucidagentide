@@ -45,6 +45,17 @@ describe("CollabGuest (P-COLLAB.4)", () => {
     expect(h.writeToken).toBeUndefined(); // view link → no token
   });
 
+  it("says hello again, with its token, when the host asks it to join again", () => {
+    const token = generateWriteToken();
+    const t = new MockTransport();
+    const g = new CollabGuest(t, { name: "bob", writeToken: token });
+    g.start();
+    t.host(welcome(false));
+    t.sent.length = 0;
+    t.host({ t: "rejoin" });
+    expect(t.sent.map((s) => s.frame)).toEqual([expect.objectContaining({ t: "hello", writeToken: b64url(token) })]);
+  });
+
   it("includes the base64url write token in hello when joined from a full link", () => {
     const token = generateWriteToken();
     const t = new MockTransport();

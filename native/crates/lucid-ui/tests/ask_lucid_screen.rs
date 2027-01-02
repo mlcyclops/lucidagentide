@@ -37,6 +37,7 @@ const WIDE: Vec2 = Vec2::new(1000.0, 640.0);
 const NARROW: Vec2 = Vec2::new(620.0, 640.0);
 const TYPED: &str = "hunter2 typed secret";
 const NOTE: &str = "Quarterly numbers are below";
+const KEY_ON_SCREEN: &str = "sk-abcdefghijklmnopqrstuvwxyz123456";
 
 /// Keeps every posted question and answers it as the engine does when a picture went.
 #[derive(Debug, Default, Clone)]
@@ -80,6 +81,8 @@ struct App {
     settings: Option<SettingsArea>,
     typed: String,
     cover: bool,
+    /// More rows than the text view holds, with a key in the last one.
+    report: bool,
     field: Rect,
     note: Rect,
     engine: Fake,
@@ -105,6 +108,13 @@ fn app_ui(ui: &mut egui::Ui, app: &mut App) {
                 .text_edit_singleline(&mut app.typed)
                 .labelled_by(label)
                 .rect;
+            if app.report {
+                for row in 0..24 {
+                    let words = "region by region, quarter by quarter, ".repeat(3);
+                    ui.add(egui::Label::new(format!("row {row} {words}")).extend());
+                }
+                ui.add(egui::Label::new(KEY_ON_SCREEN).extend());
+            }
         });
     egui::CentralPanel::default().show(ui, |ui| app.ask.show(ui, &ctx));
     if app.cover {
@@ -121,6 +131,7 @@ fn harness(palette: &'static Palette, size: Vec2) -> Harness<'static, App> {
         settings: None,
         typed: TYPED.to_owned(),
         cover: false,
+        report: false,
         field: Rect::NOTHING,
         note: Rect::NOTHING,
         engine: Fake::default(),
@@ -250,6 +261,17 @@ fn a_dialog_is_read_first_and_hides_what_it_covers() {
         !text.contains(NOTE),
         "covered text is not on screen: {text}"
     );
+}
+
+#[test]
+fn a_key_below_what_the_text_view_holds_is_still_noticed() {
+    let mut h = harness(theme::lucid_dark(), WIDE);
+    h.state_mut().report = true;
+    h.run();
+    ask(&mut h);
+    let screen = &h.state().engine.asked()["screen"];
+    assert!(!screen.to_string().contains(KEY_ON_SCREEN), "{screen}");
+    assert_eq!(screen["noPicture"], true, "{screen}");
 }
 
 #[test]

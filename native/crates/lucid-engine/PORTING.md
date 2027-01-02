@@ -18,6 +18,7 @@ commit in the last column.
 
 | TypeScript source | blob | as of |
 |---|---|---|
+| `desktop/browser_relay_host.ts` | `ed3296bcac41cd7f06816ed6155f6a3b2d52a5a7` | `023c1bb41` with the change of this port |
 | `harness/memory/obs_mirror.ts` (`readHarnessMirror`) | `55ae3bba4896c959ff1985cbc2fdedc81b026951` | `e9cd8d82` |
 | `harness/memory/obs_path.ts` (`obsDbPath`) | `371a5b83d47c49847ba8f7d2a966c68a1316bcb0` | `e9cd8d82` |
 | `desktop/workspace.ts` (`currentWorkspace`, `defaultWorkspace`) | `7190fb1459e3747c69a6e440fe9d96f67f10c67c` | `c7fbd4fe` |
@@ -406,9 +407,15 @@ The built-in table gives it to this program. It answers `/api/preview/file`, `/a
 `desktop/preview_file.ts`, `desktop/preview_electron.ts` and their handlers). A file is read only when its extension is
 one the panel renders, up to 5 MB of text or 25 MB of an image or a PDF, and what is no regular file is refused. An app
 is started only for a folder whose `package.json` names Electron, with this program's environment, not the TypeScript
-engine's, and the start goes into its audit (`/internal/security/event`). `/api/preview/serve`, `shot`, `shot-cache`,
-`open`, `inspect` and `act` stay with the TypeScript engine: the served frame renders markdown with `marked`, and the
-others are the panel's live state.
+engine's, and the start goes into its audit (`/internal/security/event`). `shot`, `shot-cache`, `inspect` and `act`
+are the group `preview-relay`; `open` stays with the TypeScript engine.
+
+`/api/preview/serve` (`src/preview_files/frame.rs`, as `desktop/preview_serve.ts`) answers the document of the preview
+frame: any local file the panel renders, to a request with the UI token in the header or in the address (`t`), with
+the frame's own content security policy (no network) and a page's own files folded in. The scripts a page carries are
+written in TypeScript; `bun tools/gen_preview_frame.ts` copies them beside the Rust source, and the module's test
+compares both engines' documents. Two requests are lent: a markdown file, which the TypeScript engine renders with
+`marked`, and one with a frame ticket (`k`) instead of a token, which only that engine can check (ADR-R010).
 
 Differences: a relative target is answered as not found, and holds no app, where the TypeScript engine reads it from its
 own folder. An `https` address of `?remote=1`, and one with a user name, is lent back to the TypeScript engine.
@@ -489,15 +496,71 @@ own lock holds them apart, and both wait 2 s for it. `src/settings/sign_in_provi
 `auth_status.ts`; the differential tests compare every row.
 
 Staying with the TypeScript engine (group `center`): `/api/accounts/remove` and `switch`, which must ask the running
-agent whether it is busy and change the credential in the same step, then restart it in its session; `/api/auth`, which
-tells what that engine holds in memory about failed sign-ins and updates; `/api/auth/oauth`, `oauth-code` and
-`login-warning`, which run omp or read its modules; `/api/auth/logout`, which runs `omp auth-broker logout`.
+agent whether it is busy and change the credential in the same step, then restart it in its session;
+`/api/auth/login-warning`, whose words come from omp's modules.
 
 Differences: clearing a key whose variable the engine was started with is passed to the engine, which also removes the
 variable from itself; a later answer of this program still shows that variable until the next start. A new key under a
 name no provider has and the engine reserves is stored but not put into the environment. A new account's key is named
 in the vault `account:<id>@<random>` and the file says so (`keyRef`), where the TypeScript owner keeps the implied name;
 both engines read both. A save that fails says "Nothing was saved: ..." as in the group `settings`.
+
+## The group `provider-sign-in`
+
+The built-in table gives it to this program (`src/settings/sign_in/provider.rs`, `broker.rs`). It answers
+`GET /api/auth`, `/api/auth/oauth`, `oauth-code` and `logout`. It writes the settings, so all its routes are lent as
+those of `sign-in`. It runs `omp auth-broker login <id>` itself and keeps in memory the programs that run and why the
+last sign-in of a provider failed. When the owner table gives this group or `settings` to the TypeScript engine, the
+sign-ins that run are ended, since no code could reach them any more, and the card of each provider says why, in both
+engines (`/internal/auth/broker`, `ended`). The programs end with this one too: their input is closed, and after 500 ms
+each is killed with all it started (its process group, on Windows its job). A sign-in ended so is no landing: the
+accounts of its provider stay as they are. A code over 8 KiB is refused, in both.
+
+Two things come from the TypeScript engine, which is asked per request. `/internal/auth/broker` says whether a sign-in
+may start (CUI lockdown, which it audits, and the acceptance of a risk-gated login) and gives the program, its folder
+and its environment as that engine would start it. `/internal/auth/seen` gives the model chosen, the model used last
+and the version that ran before; without an answer `GET /api/auth` notes no lost sign-in this time.
+
+Differences: a program that ended is noticed by looking every 20 ms while the request waits, then every 500 ms; the output of a program that it started and that
+holds its pipes open is waited for 500 ms. Of each stream the last 256 KiB are kept, where the TypeScript engine keeps
+all. A logout whose omp cannot be started still removes the credential, in both. `GET /api/auth` looks once for the
+sign-ins when asked; the look at the start of the program stays with the TypeScript engine, which makes it too.
+
+## The group `security-review`
+
+The built-in table gives it to this program (`src/security_review.rs`): `/api/security/approve`, `dismiss`,
+`dismiss-all` and `ack`, what the user does with a row of the Security panel. The block ledger
+(`~/.omp/lucid-blocks.jsonl`) and the ledger of reviewed rows (`lucid-sec-acks.jsonl`) are only ever added to, by both
+programs: the TypeScript engine writes each block and reads a ledger again when its size changed. The audit is that
+engine's, so the acts of one request are told to it through `/internal/security/event` as one record (`reviews`), which
+takes one place among the records kept for an engine that is down. That route takes the kind of each act, the tool, the
+severity and the session, derives the decision itself and audits one entry per act. `ack` with `findings: true` needs the provenance database and
+goes to the TypeScript engine as a whole (it is lent).
+
+Differences: both ledgers are read anew for each request. A last line that was cut off is closed before a mark is added,
+so the mark is not lost with it. In both engines a line of the block ledger that cannot be read is now passed over;
+before, everything after it was hidden.
+
+## The group `browser-relay`
+
+The built-in table gives it to this program (`src/browser_relay.rs`). It answers `/api/browser-relay/status` and
+`POST /api/browser-relay/install`, as `desktop/dev.ts` over `browser_relay_host.ts`: it runs `omp browser-relay install`,
+writes LUCID's launcher in `~/.omp/browser-relay/lucid` and the browsers' `sh.omp.browser.json` manifests (on Windows
+also the registry value), and at each start of the TypeScript engine registers or repairs the host as that engine does
+when it owns the group. The browser relay policy and `LUCID_JOB_TASK_OWNER` it reads itself.
+`/internal/browser-relay/host` gives what only the TypeScript engine knows: the omp it resolved and the gated launcher's
+command, which names its Bun. It is asked before the first write.
+
+In both engines: an install that fails is checked like one that worked, so that a launcher omp registered before it
+failed is pointed at the gated one; one that is out of time is ended with all it started (asked first on unix, killed
+after 1 s); a launcher, a manifest or the install registry is read only when it is a plain file of at most 1 MiB; and
+the TypeScript engine does not restart to update while it installs.
+
+Differences: omp gets this program's environment, without what the TypeScript engine has added to its own (vault
+credentials among it). An omp that writes more than 4 MiB on a stream has failed, and its streams are read at most as
+long as it may run. Installs run one at a time, and every front door on a data folder may own the group at once. The file staged beside each written file, and the probe of the extension folder, are
+new files: a link waiting at such a name is removed, where the TypeScript engine writes through it. A failed system call
+is worded nearly as Bun words it. A manifest that only Node's JSON reader takes (a lone surrogate) counts as damaged.
 
 ## The group `workspace`
 
@@ -937,3 +1000,112 @@ On purpose different:
   engine before did not say what it had open, or a note is not taken, the next turn tells the user.
 - A goal's checker model is chosen in the TypeScript engine from the models the chat offers, whichever engine has it
   (`listsThere` in `desktop/acp_backend.ts` asks `/api/config`), so the choice is the same.
+
+## The groups `assist`, `model-choice`, `ask` and `image-edit`
+
+What asks a model beside the chat (`src/side/`), the two model choices (`src/settings/model_choice.rs`) and the image
+editor (`src/image_edit.rs`). `bun tests/real_side.ts` sends the same requests to both owners before the real engine.
+
+| TypeScript source | here |
+|---|---|
+| `desktop/explain_command.ts`, `harness/voice/spoken_digest.ts`, `analyzeWork` of `desktop/skill_studio.ts` | `src/side/assist.rs` |
+| `desktop/ask_lucid_service.ts`, `desktop/agent_buddy_service.ts` | `src/side/ask.rs`, over `lucid_features` |
+| `Backend.complete` and `pinSessionModel` of `desktop/acp_backend.ts` | `src/side/`, over `lucid_models::short_answers` |
+| `desktop/image_edit.ts`, `desktop/ask_lucid_images.ts` | `src/image_edit.rs`, over `lucid_features::image_edit` |
+
+What the TypeScript engine holds (the open session, the model list, the fleet, the goal, the knowledge graph, stored
+sessions, the work of the last week) is read with `/internal/side/view`, one named view per call.
+
+Differences:
+
+- The block of a question's attached files is built and scanned by the TypeScript engine (the side view `attached`).
+  Without it the question is refused.
+- The organization's list of models also counts for the keyed request that explains a command.
+- A screen that gives no readable summary sends no picture of it.
+- A cut of a long text drops a character that would be split; the original keeps half of it.
+- The image editor follows no redirect, refuses a linked image folder and reads no file over the output limit.
+- The short-answer process is started by code that repeats `src/chat/launch.rs`. To be shared.
+- An image provider that answers and closes while a large upload is still being sent reads "Could not reach OpenAI";
+  the TypeScript engine shows the provider's answer. Seen with a test server only.
+
+The short-answer process starts again after a restart of the TypeScript engine's agent. It is ended, and none starts,
+while `/api/agents/folder` is with that engine, and it is ended when neither `ask` nor `assist` is owned here.
+
+## The group `browser`
+
+`src/browser.rs` is the mailbox of `desktop/browser_control.ts` and the fifteen `/api/browser/*` routes. The window
+side was already ported (`lucid-app/src/agent_browser.rs`). Who sent a tool's request only the TypeScript engine
+knows for its own agents and held lanes, so `src/agent_sender.rs` asks it (`/internal/browser`, `sender`) and has it
+prove the answer to a lane (`prove`); the chat of this program is named by the front door. The list of processes stays
+there, so each change of the window's status is sent over (`status`). A `close` stays queued until the window takes it.
+Checked by `tests/real_browser.ts`.
+
+A change of owner from the TypeScript engine to this program forgets that a window is open: `/api/browser/close` then
+answers `closed: true` and queues nothing. The Rust app closes such a window by itself; the Electron app leaves it open
+until the user closes it or an agent opens a page.
+
+## The group `preview-relay`
+
+`src/preview_relay.rs` holds an agent's `preview_inspect`, `preview_act` and `preview_screenshot` for the window.
+The glow of the panel belongs to the chat of the TypeScript engine, which is told (`activity`). `preview/open` stays
+there, since it speaks into that chat and reads the file with `preview_inline.ts`. Checked by
+`tests/real_preview_relay.ts`.
+
+## The groups `build-info` and `release-notice`
+
+The built-in table gives both to this program (`src/app_facts.rs`). `/api/build-info` is said from this program's own
+build and environment; the port is the front door's. `/api/release-cleanup` reads the report that the TypeScript engine
+writes at a start after a move from a development build to a release, and `ack` marks it. Both programs replace the file
+whole.
+
+Differences: a `LUCID_IDENTITY_PORT` that is not a plain port number counts as none.
+
+## The group `left-out`
+
+The built-in table gives it to this program (`src/left_out.rs`): `/api/left-out`, the files made for omp that a LUCID
+session does not load. The agents' folders it asks the TypeScript engine for (`GET /api/fleet/status`). Once the Fleet
+is this program's, that route has to be lent to the TypeScript engine or the folders asked within this program. What the user was
+told is kept in `lucid-left-out.json` with the same keys (`Bun.hash` of the paths), so a note read once stays read
+whichever program owns the group.
+
+Differences: `config.yml` is read as a stream of events, so an alias is never unfolded; of its types only the string
+matters, and the two YAML readers differ on some files that are broken. The folders are searched one after another, each with its own 3 s. A file that is no plain file is not opened.
+
+## `/api/secret/manager`, in the group `settings`
+
+The dialog's question about another secrets manager (`src/settings/manager_question.rs`). It is of the group `settings`
+because a manager named with the enterprise add-on becomes a vault destination in the settings file. The other
+`/api/secret/*` routes stay with the TypeScript engine: a question that waits is held in its memory, the chat's turn
+shows the dialog, and the agent's request token is made by that engine when it starts the agent.
+
+## The groups `share-guest` and `share-host`
+
+Sharing a session (`/api/collab/*`). `share-guest` is this device in another one's session, `share-host` is others in
+this one's. The protocol, the cryptography and the rules are the crate `lucid-relay-client`; `src/share/` has the
+socket, the routes and one thread for each share. A released app and this program join each other's shares.
+
+| What | Where it is |
+|---|---|
+| Room, key, links, roster, the relay and hosting policy, the guest inbox, the relay token | `share-host`, in memory |
+| What guests see of the session, and what they may do to it | The TypeScript engine: `/internal/share/taps` (asked over and over while a share runs), `context`, `lane`, `act`, `transcribe`, `state`, `audit` (`desktop/outside_share.ts`) |
+| Serving a relay from this device | The group `sharing`, still the TypeScript engine's; `share-host` asks `/api/collab/relay/status` |
+
+Without an answer of the TypeScript engine the posture is unknown, which guests get as the strictest, nothing of a lane
+is replayed and nothing is done. Each question to it has a time limit. A share ends when its group goes back to the
+TypeScript engine, when its relay closes the room for good, when this device stops serving the relay it runs on, and
+when a relay sends far more than a share needs (`FLOOD_*` in `relay_client.rs`).
+
+Differences, all on the strict side:
+
+- A guest's link is checked as the whole room address: user names, queries, fragments and other schemes than `ws` and
+  `wss` are refused, and the room id is made of letters, digits, `_` and `-`. No redirect is followed.
+- A message of a relay is at most 8 MiB, and what waits to be sent or read is bounded.
+- A join whose room was closed and opened again goes on watching only: the write token of the link is not said again,
+  and the window is told to join anew. The TypeScript guest ends when the room closes.
+
+Differences in what guests see:
+
+- After the host's connection came back, guests that the relay kept are back with their right without a new hello.
+- The window of a joined session says when it is being dialed again, and nothing is reported as sent meanwhile.
+
+Live test: `tests/real_share.ts`.

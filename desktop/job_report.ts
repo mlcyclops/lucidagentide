@@ -12,6 +12,7 @@
 // The page is one self-contained file that opens from disk: a CSP allows its own inline style and the one theme script
 // (by hash) and nothing from the network. PURE except saveReport, newReportIn and openReport at the bottom.
 
+import { mustOwn } from "./engine_owners.ts";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -192,11 +193,16 @@ function donutChart(c: ReportChart): string {
 }
 const chart = (c: ReportChart): string => `<figure class="panel">${c.title ? `<figcaption>${esc(c.title)}</figcaption>` : ""}${c.type === "line" ? lineChart(c) : c.type === "donut" ? donutChart(c) : barChart(c)}</figure>`;
 
+/** Beyond these a diagram is not drawn: laying one out takes long, holds the next job up, and nobody reads it. */
+const DRAWN = { nodes: 40, edges: 80 };
+
 function diagram(d: ReportDiagram, i: number): string {
   const { spec } = normalizeSpec(d.spec);
   if (!spec.nodes.length) return "";
-  const svg = renderSvg(spec, { theme: "light", showTitle: false, idPrefix: `d${i}`, embed: true });
-  return `<figure class="panel sketch">${d.heading ? `<figcaption>${esc(d.heading)}</figcaption>` : ""}${d.description ? `<p class="muted">${esc(d.description)}</p>` : ""}<div class="draw">${svg}</div></figure>`;
+  const drawing = spec.nodes.length > DRAWN.nodes || spec.edges.length > DRAWN.edges
+    ? `<p class="muted">This diagram is too large to draw here (more than ${DRAWN.nodes} boxes or ${DRAWN.edges} links).</p>`
+    : `<div class="draw">${renderSvg(spec, { theme: "light", showTitle: false, idPrefix: `d${i}`, embed: true })}</div>`;
+  return `<figure class="panel sketch">${d.heading ? `<figcaption>${esc(d.heading)}</figcaption>` : ""}${d.description ? `<p class="muted">${esc(d.description)}</p>` : ""}${drawing}</figure>`;
 }
 
 const table = (t: ReportTable): string => `${t.title ? `<h3>${esc(t.title)}</h3>` : ""}<div class="scroll"><table><thead><tr>${t.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>`
@@ -308,6 +314,7 @@ const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").
 /** Write one run's page and return its absolute path. The name carries the start to the second and the job id, so two
  *  runs never share a file. Throws when the folder cannot be written; the caller records that on the run. */
 export function saveReport(agent: string, jobId: string, startedAt: number, html: string): string {
+  mustOwn("jobs");
   const d = new Date(startedAt);
   const two = (n: number): string => String(n).padStart(2, "0");
   const dir = join(reportsRoot(), slug(agent));

@@ -37,7 +37,7 @@ function files(dir: string, at = ""): [string, string][] {
   return readdirSync(join(dir, at), { withFileTypes: true }).flatMap((e): [string, string][] => {
     const path = join(at, e.name);
     return e.isDirectory() ? files(dir, path) : [[plain(path), plain(readFileSync(join(dir, path), "utf8"))]];
-  }).sort(([a], [b]) => a.localeCompare(b));
+  }).sort(([a, x], [b, y]) => a.localeCompare(b) || x.localeCompare(y)); // two agents with minted ids have one path here
 }
 
 async function scenario(by: "rust" | "typescript"): Promise<{ answers: [string, string][]; written: [string, string][] }> {

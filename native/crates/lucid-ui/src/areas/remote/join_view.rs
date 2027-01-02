@@ -37,7 +37,7 @@ impl Content for JoinDock<'_> {
 
     fn head(&mut self, ui: &mut Ui) {
         let (dot, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
-        live_dot(ui, dot.center(), 8.0, self.join.is_live());
+        live_dot(ui, dot.center(), 8.0, self.join.is_linked());
     }
 
     fn body(&mut self, ui: &mut Ui, _sections: &mut Sections<'_>, ctx: &AreaCtx<'_>) {
@@ -96,7 +96,7 @@ impl JoinDock<'_> {
             row
         });
         // Measured first: the transcript takes what is left.
-        if let Some(note) = self.join.note.clone() {
+        if let Some(note) = self.join.said().map(str::to_owned) {
             let height = note_height(ui, &note, all.width());
             let at =
                 Rect::from_min_max(pos2(all.left(), bottom - height), pos2(all.right(), bottom));
@@ -113,7 +113,6 @@ impl JoinDock<'_> {
 
     /// `.join-head`.
     fn headline(&self, ui: &mut Ui, l: &Look) {
-        let live = self.join.is_live();
         let size = vec2(ui.available_width(), 21.0);
         ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -124,13 +123,19 @@ impl JoinDock<'_> {
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let (at, _) = ui.allocate_exact_size(vec2(13.0, 20.0), Sense::hover());
-                if live {
+                if self.join.is_linked() {
                     live_dot(ui, at.center(), 9.0, true);
                 } else {
                     let at = Rect::from_center_size(at.center(), Vec2::splat(13.0));
                     paint_icon(ui.painter(), at, "info", l.accent_2);
                 }
-                let verb = if live { "Watching" } else { "Ended" };
+                let verb = if self.join.is_redialing() {
+                    "Reconnecting"
+                } else if self.join.is_live() {
+                    "Watching"
+                } else {
+                    "Ended"
+                };
                 let words = match &self.join.header {
                     Some(h) => format!(
                         "{verb} {} \u{b7} {} \u{b7} {}",
@@ -242,7 +247,7 @@ fn note_height(ui: &Ui, note: &str, width: f32) -> f32 {
     g.size().y + 18.0
 }
 
-/// `.join-ended`: why it ended.
+/// `.join-ended`: why it ended, or what happens to the link while it goes on.
 fn ended(ui: &mut Ui, l: &Look, rect: Rect, note: &str) {
     ui.painter().rect(
         rect,

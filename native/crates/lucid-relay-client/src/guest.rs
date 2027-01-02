@@ -51,9 +51,16 @@ pub trait GuestTransport {
     fn send(&self, frame: &Frame, target_peer: u32);
     /// Closes.
     fn close(&self);
+    /// Whether the room was closed or gone and no host has been heard in it since.
+    fn room_lost(&self) -> bool {
+        false
+    }
 }
 
 impl GuestTransport for CollabSocket {
+    fn room_lost(&self) -> bool {
+        Self::room_lost(self)
+    }
     fn set_on_open(&self, sink: OpenHandler) {
         Self::set_on_open(self, sink);
     }
@@ -78,6 +85,9 @@ impl GuestTransport for CollabSocket {
 }
 
 impl GuestTransport for PreferP2PTransport {
+    fn room_lost(&self) -> bool {
+        Self::room_lost(self)
+    }
     fn set_on_open(&self, sink: OpenHandler) {
         Self::set_on_open(self, sink);
     }
@@ -169,7 +179,15 @@ pub trait GuestHooks {
     fn user_turn(&self, _text: &str, _from: &str, _seq: Option<u64>) {}
     /// Anything in [`CollabGuest::view`] may have changed.
     fn view_changed(&self) {}
+    /// The link dropped and is being dialed again.
+    fn reconnecting(&self, _note: &str) {}
+    /// The room was closed and opened again, so the join goes on watching only: the link's write token is not sent to
+    /// whoever holds the room now.
+    fn watching_only(&self, _note: &str) {}
 }
+
+/// What [`GuestHooks::watching_only`] says.
+pub const WATCHING_ONLY: &str = "the host's room was closed and opened again: you are watching only. To drive the session again, join once more with your invite link";
 
 /// `GuestStartOpts`.
 #[derive(Clone, PartialEq, Eq)]
@@ -240,6 +258,8 @@ struct State {
     since: u64,
     hello: Option<Hello>,
     sent: Vec<Sent>,
+    /// The room was lost once: this join says no write token any more.
+    tokenless: bool,
 }
 
 struct Inner {
@@ -299,6 +319,7 @@ impl CollabGuest {
                     since: 0,
                     hello: None,
                     sent: Vec::new(),
+                    tokenless: false,
                 }),
             }),
         }
@@ -470,6 +491,12 @@ impl CollabGuest {
         let seq = seq.floor() as u64;
         let mut s = self.inner.state.borrow_mut();
         s.since = s.since.max(seq);
+    }
+
+    /// Where the join stands.
+    #[must_use]
+    pub fn phase(&self) -> GuestPhase {
+        self.inner.state.borrow().view.phase
     }
 
     /// The highest settled turn held (0: none).
@@ -653,14 +680,15 @@ impl CollabGuest {
     }
 
     fn send_hello(&self) {
-        let (since, watching) = {
-            let s = self.inner.state.borrow();
-            (s.since, s.watching.clone())
+        let (since, watching, tokenless) = {
+            let mut s = self.inner.state.borrow_mut();
+            s.tokenless |= self.inner.transport.room_lost();
+            (s.since, s.watching.clone(), s.tokenless)
         };
         self.send(GuestFrame::Hello {
             protocol: json!(COLLAB_PROTOCOL_VERSION),
             name: self.inner.name.clone(),
-            write_token: self.inner.write_token.clone(),
+            write_token: self.inner.write_token.clone().filter(|_| !tokenless),
             since: (since > 0).then_some(since),
         });
         // The host keys lane subscriptions by peer id, and a reconnect gets a new one.
@@ -681,6 +709,9 @@ impl CollabGuest {
             HostFrame::Welcome(w) => {
                 self.apply_welcome(&w);
                 hooks.welcome(&w);
+                if self.inner.state.borrow().tokenless && self.inner.write_token.is_some() {
+                    hooks.watching_only(WATCHING_ONLY);
+                }
                 hooks.view_changed();
                 self.send_refused_again();
             }
@@ -842,12 +873,14 @@ impl CollabGuest {
             });
             return;
         }
+        let note = format!("connection lost - retrying ({reason})");
         {
             let mut s = self.inner.state.borrow_mut();
             s.view.phase = GuestPhase::Reconnecting;
             s.retrying = true;
-            s.view.note = Some(format!("connection lost - retrying ({reason})"));
+            s.view.note = Some(note.clone());
         }
+        self.inner.hooks.reconnecting(&note);
         self.inner.hooks.view_changed();
     }
 

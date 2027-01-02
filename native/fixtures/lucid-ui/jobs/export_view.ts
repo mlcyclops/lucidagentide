@@ -87,7 +87,7 @@ function cases(): Table {
   const tiles: (JobsData | null)[] = [
     null, { jobs: [], running: [], upcoming: [] }, data(), data({ jobs: [job({ armed: false })] }), data({ jobs: [job({ armed: false }), job({ id: "j2", armed: false })] }),
     data({ running: ["j1"] }), data({ running: ["j1", "j2"], jobs: [job(), job({ id: "j2" })] }), data({ jobs: [job({ lastOutcome: "error" })] }),
-    data({ jobs: [job({ lastOutcome: "timeout" })] }), data({ jobs: [job({ lastOutcome: "waiting" })] }),
+    data({ jobs: [job({ lastOutcome: "timeout" })] }), data({ jobs: [job({ lastOutcome: "waiting" })] }), data({ jobs: [job({ lastOutcome: "interrupted" })] }),
     data({ jobs: [job({ suspended: "folder gone", armed: false })] }), data({ jobs: [job({ osTask: reg })] }),
     data({ jobs: [job({ nextFireAt: now + 5 * H }), job({ id: "j2", nextFireAt: now + 2 * H }), job({ id: "j3", nextFireAt: null })] }),
     data({ jobs: [job({ nextFireAt: null })] }),
@@ -126,7 +126,7 @@ function cases(): Table {
   const rows: [JobView, boolean][] = [
     [job({ target: { laneId: "l1", name: "Portal", cwd: "C:\\w\\portal", model: "anthropic/claude-haiku-5-5", repo: "https://github.com/acme/portal.git" } }), false],
     [job({ armed: false }), false], [job({ suspended: "the lane's folder no longer exists: C:\\w" }), false], [job(), true],
-    [job({ lastOutcome: "waiting" }), false], [job({ lastOutcome: "error" }), false], [job({ lastOutcome: "timeout" }), false],
+    [job({ lastOutcome: "waiting" }), false], [job({ lastOutcome: "error" }), false], [job({ lastOutcome: "timeout" }), false], [job({ lastOutcome: "interrupted" }), false],
     [job({ lastOutcome: "ok" }), false], [job({ lastOutcome: "cancelled" }), false], [job({ lastOutcome: "suspended" }), false],
     [job({ osTask: reg }), false], [job({ osTask: mac }), false], [job({ osTask: linux }), false], [job({ osTask: offWin }), false],
     [job({ osTask: offNoReason }), false], [job({ armed: false, osTask: reg }), false], [job({ suspended: "x", osTask: reg }), false],
@@ -137,6 +137,7 @@ function cases(): Table {
       { startedAt: now - 26 * H, endedAt: now - 26 * H + 10_000, outcome: "error", note: "lane stopped", report: "/r/run.sh" },
       { startedAt: now - 50 * H, outcome: "waiting" }, { startedAt: now - 74 * H, endedAt: now - 74 * H, outcome: "timeout" },
       { startedAt: now - 98 * H, endedAt: now - 98 * H + 90 * 60_000, outcome: "cancelled", note: "user" },
+      { startedAt: now - 110 * H, endedAt: now - 109 * H, outcome: "interrupted", note: "LUCID was restarted" },
       { startedAt: now - 122 * H, endedAt: now - 121 * H, outcome: "ok" },
     ] }), false],
   ];

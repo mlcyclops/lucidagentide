@@ -86,6 +86,7 @@ const calls = {
     return [{ ...one, nativeInvocation: "/skill:one", hide: false }, one];
   },
   skillNames: async () => ["one"],
+  relayHost: (omp) => ({ hostCommand: ["/made/up/bun"], ompBin: omp ? "/made/up/omp" : null }),
   prepareAgent: async (workspace) => {
     if (workspace.endsWith("broken")) throw new Error("its skills cannot be read");
     return { skills: workspace + "/skills.json", env: { LUCID_KB_RETRIEVE_URL: "http://127.0.0.1:1/x?t=agent" }, mcpServers: [{ name: "one", key: "sk-1" }] };
@@ -167,7 +168,7 @@ const KNOWLEDGE: &str = "knowledge";
 const WRITE: &str = "/api/kb/create";
 const KNOWLEDGE_IN_RUST: &str = r#"{ "knowledge": "rust" }"#;
 /// It in Rust and the shared groups in TypeScript.
-const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript", "knowledge": "rust" }"#;
+const KNOWLEDGE_ALONE: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript", "image-edit": "typescript", "browser-relay": "typescript", "left-out": "typescript", "knowledge": "rust" }"#;
 const INCIDENTS_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "incidents": "rust", "knowledge": "rust" }"#;
 const USAGE_AND_KNOWLEDGE_IN_RUST: &str = r#"{ "usage": "rust", "knowledge": "rust" }"#;
 #[cfg(unix)]
@@ -485,7 +486,7 @@ const USAGE_BACK: &str = r#"{ "usage": "typescript" }"#;
 /// The way back for the group `skills`.
 const SKILLS_BACK: &str = r#"{ "skills": "typescript" }"#;
 /// All shared groups in TypeScript.
-const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript" }"#;
+const SHARED_BACK: &str = r#"{ "incidents": "typescript", "usage": "typescript", "skills": "typescript", "voice": "typescript", "reports": "typescript", "settings": "typescript", "fleet-boards": "typescript", "code-graph": "typescript", "network-rules": "typescript", "agent-builder": "typescript", "attachments": "typescript", "personal": "typescript", "plugins": "typescript", "image-edit": "typescript", "browser-relay": "typescript", "left-out": "typescript" }"#;
 
 /// A front door with its engine as processes of their own, as two LUCIDs on one data folder are.
 struct Front {
@@ -2292,6 +2293,7 @@ async fn the_public_port_passes_none_on(port: u16) {
     for path in [
         "/internal/agent/prepare",
         "/internal/agent/restart",
+        "/internal/browser-relay/host",
         "/internal/chat/ask",
         "/internal/chat/ended",
         "/internal/chat/preamble",
@@ -2376,6 +2378,13 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(calls.clone_repository("bad").await, Err(refused));
     assert_eq!(calls.workspace_changed().await, Ok(()));
     assert_eq!(lines(&done).last().map(String::as_str), Some("workspace"));
+    let host = calls.relay_host(true).await.expect("answered");
+    assert_eq!(host.host_command, Some(vec!["/made/up/bun".to_owned()]));
+    assert_eq!(host.omp_bin.as_deref(), Some("/made/up/omp"));
+    assert_eq!(
+        calls.relay_host(false).await.expect("answered").omp_bin,
+        None
+    );
 
     events_are_noted(&calls, &done).await;
     skills_are_found(&calls, &data.0).await;

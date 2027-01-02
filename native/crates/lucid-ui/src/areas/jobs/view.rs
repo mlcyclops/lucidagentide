@@ -83,7 +83,7 @@ pub struct JobRun {
     pub started_at: i64,
     /// End, epoch ms.
     pub ended_at: Option<i64>,
-    /// `ok`, `error`, `timeout`, `waiting`, `suspended` or `cancelled`.
+    /// `ok`, `error`, `timeout`, `interrupted`, `waiting`, `suspended` or `cancelled`.
     pub outcome: String,
     /// Optional note.
     pub note: Option<String>,
@@ -499,10 +499,12 @@ pub fn jobs_tile(data: Option<&JobsData>, now: i64, tz: i32) -> Option<Tile> {
         .jobs
         .iter()
         .any(|j| j.last_outcome.as_deref() == Some("waiting") || j.suspended.is_some());
-    let failed = data
-        .jobs
-        .iter()
-        .any(|j| matches!(j.last_outcome.as_deref(), Some("error" | "timeout")));
+    let failed = data.jobs.iter().any(|j| {
+        matches!(
+            j.last_outcome.as_deref(),
+            Some("error" | "timeout" | "interrupted")
+        )
+    });
     let n = if running > 0 {
         format!("{running} live")
     } else if armed.is_empty() {
@@ -813,7 +815,7 @@ pub fn outcome_pill(j: &Job, running: Running) -> Pill {
     } else {
         match j.last_outcome.as_deref() {
             Some("waiting") => ("waiting on the agent".to_owned(), "dismissed"),
-            Some(o @ ("error" | "timeout")) => (o.to_owned(), "quarantined"),
+            Some(o @ ("error" | "timeout" | "interrupted")) => (o.to_owned(), "quarantined"),
             _ => ("armed".to_owned(), ""),
         }
     };

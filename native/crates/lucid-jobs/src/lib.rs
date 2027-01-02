@@ -16,5 +16,7 @@ pub mod loop_preflight;
 pub mod loop_report;
 pub mod loop_runlog;
 mod plain_dir;
+pub mod redact;
 pub mod report_store;
 pub mod run;
+pub mod scheduled;

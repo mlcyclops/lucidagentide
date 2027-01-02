@@ -15,7 +15,7 @@ use lucid_features::lanes::review::{
 };
 use lucid_features::lanes::update::{stop_ids, stop_lanes_for_update, update_check};
 use lucid_features::lanes::view::{
-    Answered, ApprovalScope, LaneEvent, LaneImage, Staged, StagedPrompt,
+    Answered, ApprovalScope, LaneEvent, LaneImage, LaneView, Staged, StagedPrompt,
 };
 use lucid_features::lanes::worktree::{
     create_lane_worktree, lane_worktree_record, remove_lane_worktree,
@@ -518,6 +518,44 @@ impl FleetGroup {
         done(true)
     }
 
+    /// The recorded session a lane takes up again; `None` for a new one.
+    fn resume_of(&self, session: &str) -> Result<Option<Resume>, String> {
+        if session.is_empty() {
+            return Ok(None);
+        }
+        let (messages, turns) = (self.history.resume(session, TRANSCRIPT_MAX_TURNS))
+            .map_err(|why| format!("Could not restore the archived session: {why}"))?;
+        let transcript = (messages.into_iter())
+            .filter(|(_, text)| !text.trim().is_empty())
+            .map(|(user, text)| LaneTurnRecord {
+                role: if user { "user" } else { "assistant" }.to_owned(),
+                text,
+                thinking: None,
+                tools: None,
+                error: None,
+            });
+        Ok(Some(Resume {
+            session_id: session.to_owned(),
+            transcript: transcript.collect(),
+            turns,
+        }))
+    }
+
+    /// A gone agent brought back for a scheduled job, on its recorded session.
+    pub(crate) fn bring_back(
+        &self,
+        folder: &str,
+        name: &str,
+        model: Option<&str>,
+        session: Option<&str>,
+    ) -> Result<LaneView, String> {
+        let mut options = SpawnOptions::in_folder(folder);
+        options.name = Some(name.to_owned());
+        options.model = model.map(str::to_owned);
+        options.resume = self.resume_of(session.unwrap_or_default())?;
+        self.lanes().spawn(options)
+    }
+
     /// `/api/fleet/spawn`: a lane in a folder, a clone or a worktree of its own, new or on a recorded session.
     fn spawn(&self, lanes: &LaneManager, body: &Value) -> Outcome {
         let session = body
@@ -571,29 +609,9 @@ impl FleetGroup {
                 }
             }
         }
-        let resume = if session.is_empty() {
-            None
-        } else {
-            let (messages, turns) = match self.history.resume(session, TRANSCRIPT_MAX_TURNS) {
-                Ok(found) => found,
-                Err(why) => {
-                    return refused(format!("Could not restore the archived session: {why}"));
-                }
-            };
-            let transcript = (messages.into_iter())
-                .filter(|(_, text)| !text.trim().is_empty())
-                .map(|(user, text)| LaneTurnRecord {
-                    role: if user { "user" } else { "assistant" }.to_owned(),
-                    text,
-                    thinking: None,
-                    tools: None,
-                    error: None,
-                });
-            Some(Resume {
-                session_id: session.to_owned(),
-                transcript: transcript.collect(),
-                turns,
-            })
+        let resume = match self.resume_of(session) {
+            Ok(resume) => resume,
+            Err(why) => return refused(why),
         };
         let mut options = SpawnOptions::in_folder(cwd);
         options.model = given(body, "model").map(str::to_owned);

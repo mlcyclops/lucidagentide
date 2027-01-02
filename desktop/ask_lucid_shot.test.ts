@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { fitSize, maskRects, normalizeShot, parseShotDataUrl, SHOT_LIMITS, SHOT_NOTE, shotDecision, shotSkipLine, type ScreenShot } from "./ask_lucid_shot.ts";
+import { normalizeScreen } from "./ask_lucid_screen.ts";
 import { answerAskLucid, type AskDeps } from "./ask_lucid_service.ts";
 import { askLucidUser } from "./ask_lucid.ts";
 import { seenLine } from "./renderer/ask_lucid_panel.ts";
@@ -169,6 +170,39 @@ describe("answerAskLucid with a picture", () => {
     expect(calls[0]!.images).toBe(0);
     expect(r.picture).toBe("secret-on-screen");
     expect(calls[0]!.user).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
+  });
+  test("a key the text view cuts away or leaves out still keeps the picture back", async () => {
+    const key = "sk-abcdefghijklmnopqrstuvwxyz123456";
+    const long = "word ".repeat(400);
+    const full = Array.from({ length: 4 }, (_, i) => ({ kind: `K${i}`, text: long }));
+    const cases = {
+      "past the cut of one surface": [{ kind: "Chat", text: `${long}\n${key}` }],
+      "past the total": [...full, { kind: "Settings", text: key }],
+      "past the last surface": [...Array.from({ length: 8 }, (_, i) => ({ kind: `K${i}`, text: "ok" })), { kind: "Settings", text: key }],
+      "past the cut of a title": [{ kind: "Panel", title: `${"t".repeat(200)} ${key}`, text: "ok" }],
+    };
+    for (const [what, surfaces] of Object.entries(cases)) {
+      const { d, calls } = deps(() => "ok");
+      // Posted as the window posts it: already cut.
+      for (const screen of [{ surfaces }, normalizeScreen({ surfaces })]) {
+        const r = await answerAskLucid("what is this?", [], d, { screen, shot: SHOT });
+        expect([what, r.picture]).toEqual([what, "secret-on-screen"]);
+      }
+      expect(calls.map((c) => c.images)).toEqual([0, 0]);
+    }
+  });
+  test("a window that could not look at all of its text posts that, and no picture goes", async () => {
+    const { d, calls } = deps(() => "ok");
+    const r = await answerAskLucid("what is this?", [], d, { screen: { ...SCREEN, noPicture: true }, shot: SHOT });
+    expect(calls[0]!.images).toBe(0);
+    expect(r.picture).toBe("secret-on-screen");
+  });
+  test("a screen with facts and titles only was not read, so no picture goes", async () => {
+    const { d, calls } = deps(() => "ok");
+    const screen = { surfaces: [{ kind: "Window", title: "LUCID", text: "" }], facts: ["The window is 800 by 600 pixels."] };
+    const r = await answerAskLucid("what is this?", [], d, { screen, shot: SHOT });
+    expect(calls[0]!.images).toBe(0);
+    expect(r.picture).toBe("screen-not-sent");
   });
   test("a picture never goes without the screen text", async () => {
     const { d, calls } = deps(() => "ok");

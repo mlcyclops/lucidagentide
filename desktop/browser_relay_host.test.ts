@@ -10,7 +10,7 @@
 // fakes here do the same; never the host's `join`, which would differ on the machine running the test.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { getBrowserRelayInstallRegistryFile } from "@oh-my-pi/pi-utils";
@@ -18,7 +18,7 @@ import { extensionIdForPath as ompExtensionIdForPath } from "@oh-my-pi/pi-coding
 import { writeRelayNativeHost } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-host-manifest";
 import {
   autoRegisterRelayHost, BESIDE, browserManifestFiles, defaultExtensionDir, extensionIdForPath, hostDir, installArgv, installRelayHost,
-  launcherGated, launcherText, lucidHostDir, lucidLauncherCommand, manifestText, parseLauncher, parseManifest, parseRegDefault, RelayInstallRefused,
+  launcherGated, launcherText, lucidHostDir, lucidLauncherCommand, manifestText, parseLauncher, parseManifest, parseRegDefault, realRelayHostDeps, relayInstallRunning, RelayInstallRefused,
   relayHostStatus, RELAY_HOST_NAME, RELAY_REG_KEY, unpackedExtensionId, type RelayHostDeps, type RunResult,
 } from "./browser_relay_host.ts";
 import type { BrowserRelayPolicy } from "./managed_config.ts";
@@ -41,6 +41,8 @@ interface FakeOpts {
   reg?: string;
   writable?: boolean;
   installExit?: number;
+  /** A failing install that has registered omp's own launcher before it fails. */
+  halfInstall?: boolean;
   /** The argv the (simulated) omp install writes into the launcher: omp writes ITS OWN command. */
   installCommand?: string[];
   alive?: number[];
@@ -90,7 +92,7 @@ function fake(o: FakeOpts = {}) {
       if (argv[0] === REG && argv[1] === "add") { reg = argv[argv.indexOf("/d") + 1] ?? null; return done(0); }
       if (argv.includes("install")) {
         const exit = o.installExit ?? 0;
-        if (exit === 0) simulateInstall(argv[argv.indexOf("--dir") + 1]!);
+        if (exit === 0 || o.halfInstall) simulateInstall(argv[argv.indexOf("--dir") + 1]!);
         return done(exit, "Installed the omp extension", exit === 0 ? "" : "boom");
       }
       return done(1);
@@ -193,6 +195,26 @@ describe("command building", () => {
     expect(r.how).toBeNull();
     expect(r.detail).toContain("boom");
     expect(f.writes).toEqual([]);
+  });
+
+  test("a failed install that had registered omp's own launcher leaves the host on the gated one", async () => {
+    const f = fake({ installExit: 3, halfInstall: true });
+    const r = await installRelayHost(f.deps, USER);
+    expect(r.ok).toBe(false);
+    expect(r.how).toBeNull();
+    expect(r.message).toContain("exit 3");
+    expect(r.status.launcherGated).toBe(true);
+  });
+
+  test("a running install counts as work that a restart would cut off", async () => {
+    const f = fake();
+    const during: boolean[] = [];
+    const run = f.deps.run;
+    f.deps.run = async (argv, ms) => { during.push(relayInstallRunning()); return run(argv, ms); };
+    expect(relayInstallRunning()).toBe(false);
+    await installRelayHost(f.deps, USER);
+    expect(during).toContain(true);
+    expect(relayInstallRunning()).toBe(false);
   });
 });
 
@@ -542,6 +564,39 @@ describe("parity with omp 19", () => {
       expect(parseLauncher(readFileSync(launcher, "utf8"), platform)).toEqual(command);
       expect(parseManifest(readFileSync(targets[0]!, "utf8"))).toEqual({ launcher, ids: [...ids].sort() });
       if (platform !== "win32") expect(browserManifestFiles({ platform, home, env: {} })).toEqual(targets);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the real machine", () => {
+  const real = () => realRelayHostDeps({ home: homedir(), ompBin: () => "omp", hostCommand: () => null });
+
+  test("only a plain file of a normal size is read", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "lucid-brh-"));
+    try {
+      const small = path.join(root, "small");
+      const large = path.join(root, "large");
+      writeFileSync(small, "text");
+      writeFileSync(large, "x".repeat(2 << 20));
+      expect(await real().readText(small)).toBe("text");
+      expect(await real().readText(large)).toBeNull();
+      expect(await real().readText(root)).toBeNull();
+      expect(await real().readText(path.join(root, "absent"))).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("a run that is late ends with all it started", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "lucid-brh-"));
+    try {
+      const left = path.join(root, "left");
+      const result = await real().run(["/bin/sh", "-c", '(sleep 1; echo x > "$0") & echo out; wait', left], 300);
+      expect(result).toMatchObject({ timedOut: true, exitCode: null, stdout: "out\n" });
+      await Bun.sleep(1500); // longer than the program it started would have taken to write
+      expect(existsSync(left)).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -606,6 +606,74 @@ fn a_trouble_note_goes_when_the_session_comes_back() {
 }
 
 #[test]
+fn a_lost_link_is_said_until_it_is_back() {
+    const LOST: &str =
+        "connection lost - retrying (the relay closed the connection: 1006 abnormal closure)";
+    const WATCH: &str = "the host's room was closed and opened again: you are watching only. To drive the session again, join once more with your invite link";
+    let sizes = [
+        NARROW,
+        WIDE,
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+    let notice = |message: &str, redialing: bool| json!({"kind": "notice", "message": message, "redialing": redialing});
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in sizes {
+            let engine = Fake::default();
+            let mut h = window_at(&engine, theme, size);
+            let clean = |h: &H| {
+                let report = audit_harness(h);
+                let in_dock = |name: &str| DOCK.iter().any(|d| name.contains(d));
+                let real = report.violations.iter().filter(|v| {
+                    let (a, b) = v
+                        .message
+                        .split_once(" overlaps ")
+                        .unwrap_or((&v.message, ""));
+                    b.is_empty() || in_dock(a) == in_dock(b)
+                });
+                assert_eq!(real.count(), 0, "{theme} {size}: {report:?}");
+            };
+            join(&engine, &mut h);
+            engine.frame(&welcome(false));
+            h.run_steps(3);
+            type_into(&mut h, "Prompt for the host", "ship it");
+            engine.frame(&notice(LOST, true));
+            h.run_steps(3);
+            assert!(has(&h, "Reconnecting \u{b7} Release 2.1") && has(&h, LOST));
+            assert!(has(&h, "Reconnecting Release 2.1 \u{b7} mira \u{b7} opus"));
+            let draft = h
+                .get_by_role_and_label(Role::TextInput, "Prompt for the host")
+                .value();
+            assert_eq!(draft.as_deref(), Some("ship it"));
+            clean(&h);
+            // What was on its way still arrives; only the relay's own word says that the link is back.
+            engine.frame(&event(&json!({"type": "token", "text": "on"})));
+            h.run_steps(3);
+            assert!(has(&h, LOST));
+            engine.frame(
+                &json!({"kind": "state", "participants": [], "model": "opus", "contextPct": null}),
+            );
+            h.run_steps(3);
+            assert!(has(&h, "Watching \u{b7} Release 2.1") && !has(&h, LOST));
+            // A join that only watches from now on says so as long as it lasts.
+            engine.frame(&welcome(true));
+            engine.frame(&notice(WATCH, false));
+            engine.frame(
+                &json!({"kind": "state", "participants": [], "model": "opus", "contextPct": null}),
+            );
+            h.run_steps(3);
+            assert!(has(&h, "Watching \u{b7} Release 2.1") && has(&h, WATCH));
+            clean(&h);
+            engine.frame(&notice(LOST, true));
+            h.run_steps(3);
+            click(&mut h, "Leave");
+            assert!(has(&h, "you left the session") && !has(&h, LOST));
+            assert_eq!(engine.sent("/api/collab/leave").len(), 1);
+        }
+    }
+}
+
+#[test]
 fn a_silent_host_is_said_to_be_silent() {
     let engine = Fake::default();
     let mut h = window(&engine);

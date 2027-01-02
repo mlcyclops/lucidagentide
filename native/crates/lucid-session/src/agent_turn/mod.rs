@@ -1333,6 +1333,12 @@ impl Turns {
     /// An answer that counts for longer than the turn is saved first; when that fails the call is
     /// refused and the window hears of it. May wait for a file.
     pub fn answer(&self, id: &str, choice: Option<&str>) -> bool {
+        self.answer_then(id, choice, || {})
+    }
+
+    /// [`Self::answer`], calling `last` when no other question waits, before omp can hear the answer: what it says then
+    /// comes before anything omp says next.
+    pub fn answer_then(&self, id: &str, choice: Option<&str>, last: impl FnOnce()) -> bool {
         let mut slot = locked(&self.inner.live);
         let Some(live) = slot.as_mut() else {
             return false;
@@ -1357,10 +1363,17 @@ impl Turns {
         let choice = choice.filter(|_| !self.inner.forbidden_now(&parked.question));
         let meaning = choice.as_ref().map_or(Meaning::Refuse, |c| c.meaning);
         let mut saved = Ok(());
-        if meaning.stands() {
+        // A yes that is asked once more leaves its question waiting.
+        let done = live.parked.is_empty() && !(parked.confirm && meaning != Meaning::Refuse);
+        if meaning.stands() || done {
             let turn = Arc::clone(&live.inbox);
             drop(slot);
-            saved = self.inner.judge.remember(&parked.question, meaning);
+            if meaning.stands() {
+                saved = self.inner.judge.remember(&parked.question, meaning);
+            }
+            if done {
+                last();
+            }
             slot = locked(&self.inner.live);
             // The turn may be over by now, or stopped.
             let same = slot.as_ref().filter(|l| Arc::ptr_eq(&l.inbox, &turn));

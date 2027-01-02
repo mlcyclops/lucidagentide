@@ -14,7 +14,10 @@ mod chat_background;
 mod differential;
 mod gateway;
 mod host_name;
+pub(crate) use host_name::host_name;
 mod judgment;
+mod manager_question;
+mod model_choice;
 mod policy;
 mod profile;
 mod providers;
@@ -67,7 +70,9 @@ use crate::log::log;
 use crate::usage::{git_exe, js};
 use crate::workspace::Workspace;
 use agent::{Agent, Internal, Reminder};
-pub use sign_in::SignIn;
+pub use model_choice::ModelChoice;
+pub(crate) use sign_in::{Plan as SignInPlan, Seen as SignInSeen};
+pub use sign_in::{ProviderSignIns, SignIn};
 
 /// What the group is given at the start.
 #[expect(
@@ -123,6 +128,8 @@ pub struct SettingsGroup {
     /// Opened at the first request, which is when this program is the file's one writer: opening it repairs a damaged
     /// file.
     opened: Mutex<Option<Arc<Opened>>>,
+    /// See [`Self::oauth_memory`].
+    oauth_memory: Mutex<()>,
 }
 
 /// What works on the open settings.
@@ -427,6 +434,7 @@ impl SettingsGroup {
             workspace,
             agent,
             opened: Mutex::default(),
+            oauth_memory: Mutex::default(),
         }
     }
 
@@ -469,6 +477,7 @@ impl SettingsGroup {
             ("POST", "/api/auth/logout-all") => sign_in::logout_all,
             ("POST", "/api/auth/relogin-restored") => sign_in::relogin_restored,
             (_, "/api/judgment") => judgment::judgment,
+            (_, "/api/secret/manager") => manager_question::manager,
             ("POST", "/api/judgment/bans/reset") => judgment::reset_bans,
             (_, "/api/per-call-model") => judgment::per_call_model,
             (_, "/api/vault/list") => vault::all,
@@ -672,6 +681,14 @@ impl SettingsGroup {
     }
 
     /// The settings with their secrets.
+    /// Held from reading the sign-ins and `oauthMemory` to writing the memory, by every request that does either, so
+    /// that what one has just forgotten is not remembered again by another. Taken before the settings are read.
+    fn oauth_memory(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.oauth_memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn values(&self) -> Result<Object, Stop> {
         Ok(self.stored()?)
     }

@@ -41,6 +41,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::SCAN_WAIT;
 use crate::internal::{InternalCalls, PdfText};
 use crate::local::{Asked, Local, Outcome, body_json, number};
 use crate::log::log;
@@ -56,7 +57,6 @@ const DISABLED: &str = "File attachments are turned off by your organization's p
 const AROUND: u64 = 64 * 1024;
 const SOURCE_PATH_UNITS: usize = 1024;
 const DAY_MS: i64 = 86_400_000;
-const SCAN_WAIT: Duration = Duration::from_millis(8000);
 /// The sweep's times, those of `scheduleAttachmentSweep`: two minutes after the start, then every six hours.
 pub const SWEEP_FIRST: Duration = Duration::from_secs(120);
 /// See [`SWEEP_FIRST`].
@@ -631,7 +631,9 @@ impl Attachments {
     /// Puts a block of the scan into the audit of the TypeScript engine. The block stands whatever becomes of it.
     fn audit(&self, name: &str, reason: &str) {
         let reason = cut(format!("{name}: {reason}"), 200);
-        if let Err(e) = Handle::current().block_on(self.calls.record_attachment_block(&reason)) {
+        if let Err(e) =
+            Handle::current().block_on(self.calls.record_scan_refusal("attachment", &reason))
+        {
             log(format_args!(
                 "a blocked attachment is not in the audit: {e}"
             ));
