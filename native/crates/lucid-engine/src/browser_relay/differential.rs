@@ -187,10 +187,20 @@ impl Temp {
     }
 }
 
+/// The path of Bun: by its name alone it would be looked up on the made-up PATH it runs with.
+fn bun_path() -> OsString {
+    std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH").expect("a PATH"))
+            .map(|dir| dir.join("bun"))
+            .find(|bun| bun.is_file())
+            .expect("bun on PATH")
+            .into_os_string()
+    })
+}
+
 fn bun(temp: &Temp, script: &str, env: &HashMap<String, String>, op: &Value) -> Value {
     let output = temp.root.join("output");
-    let bun = std::env::var_os("LUCID_TEST_BUN").unwrap_or_else(|| OsString::from("bun"));
-    let ran = Command::new(bun)
+    let ran = Command::new(bun_path())
         .args(["-e", script])
         .env_clear()
         .envs(env)

@@ -403,6 +403,16 @@ fn bun(dir: &Path, zone: &str, cases: &[Value]) -> Value {
     serde_json::from_slice(&fs::read(&output).expect("the answers")).expect("JSON")
 }
 
+/// The page with the time of the run as Linux and Windows write it. Bun on macOS says "2026 at 12:04 AM" there.
+fn with_comma(html: &str) -> String {
+    const WHEN: &str = r#"<p class="when">"#;
+    let Some((before, rest)) = html.split_once(WHEN) else {
+        return html.to_owned();
+    };
+    let (when, after) = rest.split_once("</p>").expect("its end");
+    format!("{before}{WHEN}{}</p>{after}", when.replace(" at ", ", "))
+}
+
 #[test]
 fn reports_match_the_typescript() {
     let cases = cases();
@@ -440,7 +450,7 @@ fn reports_match_the_typescript() {
                 &c.answer,
                 &tz,
             );
-            let html = want["page"]["html"].as_str().unwrap();
+            let html = with_comma(want["page"]["html"].as_str().unwrap());
             if same_form(&want["parsed"]) != same_form(&got) {
                 let (a, b) = (
                     same_form(&want["parsed"]).to_string(),
@@ -455,7 +465,7 @@ fn reports_match_the_typescript() {
                 let _ = writeln!(
                     failed,
                     "{zone} case {i} html: {}",
-                    first_difference(html, &page.html)
+                    first_difference(&html, &page.html)
                 );
             }
             assert_eq!(
@@ -471,8 +481,8 @@ fn reports_match_the_typescript() {
             );
             if html == page.html {
                 assert_eq!(
-                    want["file"],
-                    json!(fs::read_to_string(&path).unwrap()),
+                    with_comma(want["file"].as_str().unwrap()),
+                    fs::read_to_string(&path).unwrap(),
                     "{zone} case {i}"
                 );
             }
