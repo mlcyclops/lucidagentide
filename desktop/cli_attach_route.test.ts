@@ -80,9 +80,11 @@ beforeAll(async () => {
   throw new Error(`engine did not boot (exit=${engine.exitCode}):\n${engineOut.slice(-2000)}`);
 }, 90_000);
 
-afterAll(() => {
+afterAll(async () => {
   for (const s of sleepers) try { s.kill("SIGKILL"); } catch { /* gone */ }
+  const gone = engine && engine.exitCode === null ? new Promise((done) => engine!.once("exit", done)) : null;
   try { engine?.kill(); } catch { /* gone */ }
+  await gone; // Windows keeps the files of a running program
   rmSync(ROOT, { recursive: true, force: true });
 });
 

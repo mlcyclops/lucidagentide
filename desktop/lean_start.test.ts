@@ -154,14 +154,15 @@ describe("a process that is stopped when idle", () => {
 
 describe("what omp still does without a turn", () => {
   const row = (pid: number, ppid: number, seconds: number, command = "x"): Running => ({ pid, ppid, ageMs: seconds * 1_000, command });
-  const omp = { pid: 10, firstPrompt: { date: Date.now() - 95_000, performance: performance.now() - 95_000 } };
+  // Made anew for each look: a busy machine can take seconds from the start of this file to a test.
+  const prompted = () => ({ pid: 10, firstPrompt: { date: Date.now() - 95_000, performance: performance.now() - 95_000 } });
   const file = join(ROOT, "s.jsonl");
   const message = (role: string, ...types: string[]) => JSON.stringify({ type: "message", message: { role, content: types.map((type) => ({ type })) } });
   const session = (lines: string[], age = 60_000) => {
     writeFileSync(file, `${JSON.stringify({ type: "session" })}\n${lines.map((l) => `${l}\n`).join("")}`);
     utimesSync(file, new Date(Date.now() - age), new Date(Date.now() - age));
   };
-  const work = (rows: Running[], from: string | null = file) => ompWork(omp, from, 1_000, async () => rows);
+  const work = (rows: Running[], from: string | null = file) => ompWork(prompted(), from, 1_000, async () => rows);
 
   test("programs: one from before the first prompt is omp's own, any later one is work", async () => {
     session([message("user", "text"), message("assistant", "text")]);
@@ -171,7 +172,7 @@ describe("what omp still does without a turn", () => {
     expect(await work([root, row(12, 11, 90), row(11, 10, 99)])).toBe("a program it started runs");
     expect(await work([root, row(11, 10, 90, "bun cli.js __omp_worker_daemon")])).toBeNull();
     // The clock was set back by an hour after the prompt.
-    const back = { ...omp, firstPrompt: { ...omp.firstPrompt, date: Date.now() + 3_600_000 } };
+    const now = prompted(), back = { ...now, firstPrompt: { ...now.firstPrompt, date: Date.now() + 3_600_000 } };
     expect(await ompWork(back, file, 1_000, async () => [root, row(11, 10, 90)])).toBe("a program it started runs");
     expect(await work([row(99, 1, 100)])).toBe("its processes could not be listed");
   });

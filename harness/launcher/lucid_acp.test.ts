@@ -448,16 +448,16 @@ test("a relative LUCID_WORKSPACE is taken from the folder the user is in, for om
 });
 
 test("P-SEC.SPAWNPATH1: the AppContainer helper named by its bare name is spawned by its PATH location and starts omp in the start folder", async () => {
-  const helper = "C:\\tools\\lucid-appcontainer.exe";
+  const helper = "C:\\tools\\lucid-appcontainer.exe", work = resolve("/work/dir");
   const sandbox = resolveBackend({ platform: "win32", which: (b) => b === helper, probe: () => true, locate: (b) => (b === "lucid-appcontainer" ? helper : null) });
   const spy = spawnSpy({ exit: 0 });
-  const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: {}, sandbox, proxyStart: async () => null, stderr: () => {} });
+  const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: work, env: {}, sandbox, proxyStart: async () => null, stderr: () => {} });
   expect(code).toBe(0);
   expect(spy.calls[0]!.cmd).toBe(helper); // never "lucid-appcontainer", which Windows looks up in the working folder first
   const { cwd, args } = spy.calls[0]!;
-  expect(args[args.indexOf("--workspace") + 1]).toBe("/work/dir");
+  expect(args[args.indexOf("--workspace") + 1]).toBe(work);
   expect(args[args.indexOf("--start-folder") + 1]).toBe(cwd);
-  expectStart({ cwd, args: ompArgs(args.slice(args.indexOf("--") + 2)) }, "/work/dir");
+  expectStart({ cwd, args: ompArgs(args.slice(args.indexOf("--") + 2)) }, work);
   // Not on PATH: no AppContainer backend at all (the disclosed passthrough), never the bare name.
   const none = resolveBackend({ platform: "win32", which: () => true, probe: () => true, locate: () => null });
   expect(none.ok && none.backend.name).toBe("noop");

@@ -23,7 +23,7 @@ const dirs: string[] = [], children: ChildProcessWithoutNullStreams[] = [];
 const tempDir = () => { const d = mkdtempSync(join(tmpdir(), "lucid-common-lock-")); dirs.push(d); return d; };
 afterAll(async () => {
   await Promise.all(children.map(end));
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) try { rmSync(d, { recursive: true, force: true }); } catch (e) { if (process.platform !== "win32") throw e; } // there a lock this process holds keeps its file
 });
 
 /** Ends our own child hard and waits until it is gone. */

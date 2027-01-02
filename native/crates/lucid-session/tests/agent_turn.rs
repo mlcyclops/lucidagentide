@@ -610,10 +610,13 @@ fn after_stop_no_answer_and_no_question_allows() {
     assert_eq!((questions, end.error), (1, None));
     let sent = bench.sent();
     assert_eq!(sent[1], "cancel");
+    // The question that was open and the ones that come later are answered by two threads, so in any order.
+    let mut replies = bench.replies();
+    replies.sort_by_key(ToString::to_string);
     let decline = json!({ "action": "decline" });
     assert_eq!(
-        bench.replies(),
-        [selected("reject_once"), cancelled(), cancelled(), decline]
+        replies,
+        [decline, cancelled(), cancelled(), selected("reject_once")]
     );
     assert_eq!(bench.how(), vec![(false, Decided::Stopped); 4]);
     assert!(!bench.turns.stop(), "nothing runs");
@@ -849,6 +852,8 @@ fn an_allowed_debugger_is_one_agents_and_ends_when_a_guest_speaks() {
         call("c1", "start", "launch"),
         call("c2", "main", "evaluate"),
         json!({ "chunk": "a sub-agent asks" }),
+        // Goes on once the sub-agent has its answer: two threads ask otherwise, in any order.
+        json!({ "file": "answered" }),
         call("c3", "main again", "evaluate"),
         call("c4", "restart", "launch"),
         call("c5", "after the guest", "evaluate"),
@@ -862,7 +867,11 @@ fn an_allowed_debugger_is_one_agents_and_ends_when_a_guest_speaks() {
     bench.run("Q", |event| {
         if matches!(event, TurnEvent::Token(_)) {
             let of_sub = json!({ "action": "evaluate", "command": "sub" });
-            let done = |allowed: bool| assert!(allowed);
+            let answered = bench.root.join("signals/answered");
+            let done = move |allowed: bool| {
+                assert!(allowed);
+                fs::write(answered, "").expect("written");
+            };
             (bench.turns).decide("s1", "sub", Some("Doer"), ("debug", &of_sub), done);
         }
         let Some(question) = asked(event) else { return };

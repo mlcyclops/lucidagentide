@@ -99,11 +99,13 @@ export function startFolder(root: string = defaultRoot()): string {
   throw noFolder(dir, last);
 }
 
+/** Read when this file loads: on Windows Bun takes it from the environment, which a test may change later. */
+const REAL_HOME = userInfo().homedir;
 /** The home folder of a program started with `env`; under `bun test` with the real one, a temp folder. */
 let testHome: string | null = null;
 export function userHome(env: Env = process.env): string {
   const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
-  if (process.env.NODE_ENV !== "test" || home !== userInfo().homedir) return home;
+  if (process.env.NODE_ENV !== "test" || home !== REAL_HOME) return home;
   return testHome ??= mkdtempSync(join(tmpdir(), "lucid-home-test-"));
 }
 

@@ -93,12 +93,19 @@ fn add(store: &Store, which: Which, key: &VaultKey, id: &str, statement: Text) {
     } else {
         "personal"
     };
-    store
-        .update(which, key, |g| {
-            g.facts.push(fact(id, statement, scope));
+    let fact = fact(id, statement, scope);
+    // Busy: the other writer kept the lock for the whole wait, and nothing was written.
+    for _ in 0..6 {
+        let added = store.update(which, key, |g| {
+            g.facts.push(fact.clone());
             Ok::<_, Error>(())
-        })
-        .unwrap();
+        });
+        match added {
+            Err(Error::Busy) => {}
+            added => return added.map(drop).unwrap(),
+        }
+    }
+    panic!("the store stays busy");
 }
 
 fn statements(graph: &Graph) -> Vec<Vec<u16>> {

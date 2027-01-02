@@ -451,14 +451,21 @@ async fn add_notes(front: &Front, meet: &Path, id: &str, who: &str, other: &str)
             std::thread::yield_now();
         }
         let body = json!({ "id": id, "outcome": "pending", "note": format!("{who} {round}") });
-        let (status, answer) = front
-            .json("POST", "/api/incidents/update", &body.to_string())
-            .await;
-        assert_eq!(
-            (status, &answer["data"]["id"]),
-            (200, &json!(id)),
-            "{who} {round}"
-        );
+        // A disk that is busy for seconds can hold the lock for longer than a change waits. The answer then says that
+        // nothing was written, so the note is given again.
+        soon("the note is taken", async {
+            loop {
+                let (status, answer) = front
+                    .json("POST", "/api/incidents/update", &body.to_string())
+                    .await;
+                assert_eq!(status, 200, "{who} {round}");
+                if !answer["data"].is_null() {
+                    assert_eq!(answer["data"]["id"], id, "{who} {round}");
+                    return;
+                }
+            }
+        })
+        .await;
     }
 }
 
