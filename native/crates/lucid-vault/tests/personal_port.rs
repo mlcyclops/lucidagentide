@@ -10,10 +10,11 @@
 mod common;
 mod personal_zip;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -28,7 +29,9 @@ use lucid_vault::personal::export::{
     AuditEvent, Designation, audit_line, build_cui_archive, build_vault, export_audit_fields,
     is_safe_url, locale_compare,
 };
-use lucid_vault::personal::importer::{Options, Summary, Tick, estimate, gather, load_export_data};
+use lucid_vault::personal::importer::{
+    Options, SCANNER_WAIT, Summary, Tick, estimate, gather, imported, load_export_data,
+};
 use lucid_vault::personal::ops::Scope;
 use lucid_vault::personal::unzip::{
     ZipError, list_zip_entries, read_all_zip_entries, read_zip_entries_matching, read_zip_entry,
@@ -365,6 +368,8 @@ fn said(texts: &[&str]) -> Vec<Conversation> {
     }]
 }
 
+static NOTHING_DONE: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
+
 fn options<'a>(extractor: &'a Extractor<'a>, cancel: Option<&'a AtomicBool>) -> Options<'a> {
     Options {
         vendor: Vendor::OpenAi,
@@ -373,6 +378,8 @@ fn options<'a>(extractor: &'a Extractor<'a>, cancel: Option<&'a AtomicBool>) -> 
         max_messages: None,
         cancel,
         halt: None,
+        scanner_wait: SCANNER_WAIT,
+        done: &NOTHING_DONE,
     }
 }
 
@@ -443,7 +450,7 @@ fn a_poisoned_message_teaches_nothing_and_the_rest_is_imported() {
 }
 
 #[test]
-fn a_dead_scanner_means_nothing_is_learned() {
+fn a_dead_scanner_fails_the_import_and_blocks_nothing() {
     let s = Scratch::new("personal-dead-scanner");
     let mut graph = Graph::new(Which::Main);
     let asked = AtomicBool::new(false);
@@ -453,21 +460,179 @@ fn a_dead_scanner_means_nothing_is_learned() {
     };
     let extractor = Extractor::Model(&model);
     let said = said(&["I prefer dark mode", "I use Docker"]);
-    let (summary, _) = import(
-        &mut graph,
-        &dead_scanner(&s),
-        &said,
-        &options(&extractor, None),
-    );
+    let scanner = dead_scanner(&s);
+    let options = Options {
+        scanner_wait: Duration::from_millis(1500),
+        ..options(&extractor, None)
+    };
+    let run = gather(&scanner, &said, &options, |_| {});
+    assert!(run.failure().unwrap().contains("did not answer"));
+    let summary = run.remember(&mut graph).unwrap();
     assert_eq!(
         (summary.messages, summary.learned, summary.blocked),
-        (2, 0, 2)
+        (0, 0, 0)
     );
     assert_eq!(graph, Graph::new(Which::Main));
     assert!(
         !asked.load(Ordering::Relaxed),
         "nothing is sent to a model without a scan"
     );
+}
+
+// ── a scanner that is slow to answer ─────────────────────────────────────────
+
+/// Starts after `__START__` seconds. A text with HANG-ONCE gets no answer the first time, one with HANG-ALWAYS
+/// none until a file `healed` lies beside the program.
+const STAND_IN: &str = r#"import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+def there(name): return os.path.exists(os.path.join(here, name))
+time.sleep(__START__)
+for line in sys.stdin:
+    request = json.loads(line)
+    if "HANG-ALWAYS" in request["text"] and not there("healed"):
+        time.sleep(600)
+    if "HANG-ONCE" in request["text"] and not there("hung"):
+        open(os.path.join(here, "hung"), "w").close()
+        time.sleep(600)
+    print(json.dumps({"id": request["id"], "findings": [], "scanner_version": "stand-in"}), flush=True)
+"#;
+
+/// A client of the stand-in that gives a scan one second, as the five of the product are too few on a slow
+/// computer.
+fn stand_in(s: &Scratch, start_seconds: &str) -> Scanner {
+    fs::write(
+        s.0.join("server.py"),
+        STAND_IN.replace("__START__", start_seconds),
+    )
+    .unwrap();
+    let mut env = environment();
+    env.insert(
+        "LUCID_SCANNER_DIR".into(),
+        s.0.to_string_lossy().into_owned(),
+    );
+    let limits = Limits {
+        timeout: Duration::from_secs(1),
+        ..Limits::default()
+    };
+    Scanner::new(env, s.0.to_string_lossy(), limits)
+}
+
+const THREE: [&str; 3] = [
+    "I prefer Rust",
+    "HANG-ALWAYS I like vim",
+    "I use Kubernetes",
+];
+
+#[test]
+fn an_import_waits_for_a_scanner_that_is_still_starting() {
+    let s = Scratch::new("personal-slow-scanner");
+    let mut graph = Graph::new(Which::Main);
+    let heuristic = Extractor::Heuristic;
+    let said = said(&["I prefer Rust", "I use Kubernetes"]);
+    let run = gather(
+        &stand_in(&s, "2.5"),
+        &said,
+        &options(&heuristic, None),
+        |_| {},
+    );
+    assert_eq!(run.failure(), None);
+    let summary = run.remember(&mut graph).unwrap();
+    assert_eq!((summary.messages, summary.blocked), (2, 0));
+    assert!(summary.learned >= 2);
+}
+
+#[test]
+fn the_wait_for_the_first_answer_can_be_stopped() {
+    let s = Scratch::new("personal-stopped-wait");
+    let heuristic = Extractor::Heuristic;
+    let said = said(&["I prefer Rust"]);
+    let cancel = AtomicBool::new(false);
+    let scanner = stand_in(&s, "600");
+    let started = std::time::Instant::now();
+    let run = std::thread::scope(|threads| {
+        // Set when the first tick says the run is under way.
+        let (begun, waiting) = std::sync::mpsc::channel();
+        let cancel = &cancel;
+        threads.spawn(move || {
+            waiting.recv().unwrap();
+            cancel.store(true, Ordering::Relaxed);
+        });
+        gather(
+            &scanner,
+            &said,
+            &options(&heuristic, Some(cancel)),
+            move |_| {
+                let _ = begun.send(());
+            },
+        )
+    });
+    let summary = run.summary();
+    assert!(summary.cancelled);
+    assert_eq!((summary.messages, summary.blocked), (0, 0));
+    assert_eq!(run.failure(), None);
+    assert!(started.elapsed() < Duration::from_secs(45), "{started:?}");
+}
+
+#[test]
+fn a_scan_without_an_answer_is_tried_once_more() {
+    let s = Scratch::new("personal-hung-once");
+    let mut graph = Graph::new(Which::Main);
+    let heuristic = Extractor::Heuristic;
+    let said = said(&["I prefer Rust", "HANG-ONCE I like vim", "I use Kubernetes"]);
+    let run = gather(
+        &stand_in(&s, "0"),
+        &said,
+        &options(&heuristic, None),
+        |_| {},
+    );
+    assert_eq!(run.failure(), None);
+    let summary = run.remember(&mut graph).unwrap();
+    assert_eq!((summary.messages, summary.blocked), (3, 0));
+    assert!(statements(&graph).join(" ").contains("vim"));
+}
+
+#[test]
+fn a_second_scan_without_an_answer_stops_the_import_and_the_same_file_adds_only_the_rest() {
+    let s = Scratch::new("personal-hung-twice");
+    let scanner = stand_in(&s, "0");
+    let mut graph = Graph::new(Which::Main);
+    let asked = std::sync::Mutex::new(Vec::new());
+    let model = |_: &str, user: &str| {
+        let mut asked = asked.lock().unwrap();
+        asked.push(user.to_owned());
+        Some(format!(
+            r#"[{{"kind":"user:skill","entity":"thing {n}","statement":"Said {n}"}}]"#,
+            n = asked.len()
+        ))
+    };
+    let extractor = Extractor::Model(&model);
+    let said = said(&THREE);
+    let import = |graph: &mut Graph| {
+        let done = imported(graph, Vendor::OpenAi, Scope::Work);
+        let options = Options {
+            scanner_wait: Duration::from_millis(1500),
+            done: &done,
+            ..options(&extractor, None)
+        };
+        let run = gather(&scanner, &said, &options, |_| {});
+        let failure = run.failure().map(str::to_owned);
+        (run.remember(graph).unwrap(), failure)
+    };
+
+    let (first, failure) = import(&mut graph);
+    assert_eq!((first.messages, first.learned, first.blocked), (1, 1, 0));
+    assert!(failure.unwrap().contains("stopped answering"));
+    // Nothing unscanned reaches the model.
+    assert_eq!(*asked.lock().unwrap(), [THREE[0]]);
+
+    fs::write(s.0.join("healed"), "").unwrap();
+    asked.lock().unwrap().clear();
+    let (again, failure) = import(&mut graph);
+    assert_eq!(failure, None);
+    assert_eq!((again.messages, again.learned, again.blocked), (2, 2, 0));
+    // What was imported is not asked about again.
+    assert_eq!(*asked.lock().unwrap(), [THREE[1], THREE[2]]);
+    assert_eq!(graph.facts.len(), 3);
 }
 
 #[test]

@@ -17,6 +17,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Finding } from "../contracts.ts";
 // P-PACKSCAN.1 (ADR-0368): the ONE probed repo root (ADR-0356). Same import direction the launcher
@@ -112,6 +113,8 @@ export class ScanUnavailableError extends Error {
   constructor(
     message: string,
     readonly cause?: unknown,
+    /** True when the scanner answered, with an error or a broken reply; false when no answer came. */
+    readonly answered = false,
   ) {
     super(message);
     this.name = "ScanUnavailableError";
@@ -160,6 +163,14 @@ export function scannerSpawnSpec(py: string, dir: string, env: NodeJS.ProcessEnv
   return { cmd: py, args: ["-E", "-s", "-B", "server.py"], options: { cwd: dir, env: own, stdio: ["pipe", "pipe", "pipe"] } };
 }
 
+/** One scan worth waiting for, the first of an import or one that got no answer before: a sidecar that just
+ *  ended is started again after its pause, and the answer may take `timeoutMs`. Aborting `signal` gives the
+ *  wait up and leaves the sidecar running. */
+export interface ScanWait {
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
 interface Pending {
   resolve: (r: ScanResponse) => void;
   reject: (e: unknown) => void;
@@ -199,8 +210,8 @@ export class ScannerClient {
   #restartAt = 0;
   #backoffMs = 0;
   #stderrTail = "";
-  /** Why this client is about to kill its own sidecar (a hung scan), reported instead of the signal. */
-  #killReason = "";
+  /** Ends the running sidecar's part in this client; set by start(). */
+  #die: ((why: string) => void) | undefined;
   #resolveDir: () => SidecarDir;
   #sidecar: SidecarDir | undefined;
   /** ADR-R008: the Rust scanner, compared and never obeyed. Undefined unless set. */
@@ -243,7 +254,6 @@ export class ScannerClient {
     this.#crashed = false;
     this.#buf = "";
     this.#stderrTail = "";
-    this.#killReason = "";
     const sidecar = this.#resolveDir();
     this.#sidecar = sidecar;
     // P-SCANLIVE.2 (ADR-0604): no server.py anywhere means nothing to spawn. Fail closed exactly like a
@@ -284,8 +294,9 @@ export class ScannerClient {
       // Close our end: on Windows a venv python.exe is a launcher, and a killed launcher can leave the
       // real interpreter running on the inherited pipe until it reads EOF.
       proc.stdin?.destroy();
-      this.#crash(this.#killReason || why);
+      this.#crash(why);
     };
+    this.#die = die;
     proc.on("exit", (code, signal) => die(`exited code=${code} signal=${signal}`));
     proc.on("error", (e) => die(`spawn error: ${String(e)}`));
     // A pipe that breaks (EPIPE while a scan is written, a closed stream) ends this sidecar: every waiting
@@ -343,11 +354,11 @@ export class ScannerClient {
     clearTimeout(pending.timer);
 
     if ("error" in r) {
-      pending.reject(new ScanUnavailableError(`scanner error: ${String(r.error)}`));
+      pending.reject(new ScanUnavailableError(`scanner error: ${String(r.error)}`, undefined, true));
       return;
     }
     if (!Array.isArray(r.findings) || typeof r.scanner_version !== "string") {
-      pending.reject(new ScanUnavailableError("malformed scan response"));
+      pending.reject(new ScanUnavailableError("malformed scan response", undefined, true));
       return;
     }
     this.#backoffMs = 0; // a sidecar that answers is healthy: the next death starts the backoff over
@@ -359,18 +370,27 @@ export class ScannerClient {
   }
 
   /** A scan timed out: the sidecar is hung or still busy with an oversized request, and every request
-   *  queued behind it would time out too. Kill it so the exit path rejects those and the next scan
-   *  respawns a fresh one. */
-  #killHung(): void {
+   *  queued behind it would time out too. Kill it and count it as gone at once, not when its exit is
+   *  heard of: those are rejected, and a scan asked right now waits for a fresh one. */
+  #killHung(timeoutMs: number): void {
     const proc = this.#proc;
     if (!proc) return;
-    this.#killReason = `no response within ${this.#timeoutMs}ms, killed`;
     proc.kill("SIGKILL");
+    this.#die?.(`no response within ${timeoutMs}ms, killed`);
   }
 
   /** Scan text. Resolves with findings on success; REJECTS (fail-closed) on any
    *  inability to obtain a valid result. */
-  scan(text: string, policy?: Record<string, unknown>): Promise<ScanResponse> {
+  scan(text: string, policy?: Record<string, unknown>, wait?: ScanWait): Promise<ScanResponse> {
+    const signal = wait?.signal;
+    const cancelled = () => new ScanUnavailableError("scan cancelled");
+    if (signal?.aborted) return Promise.reject(cancelled());
+    const pause = wait && this.#crashed ? Math.min(this.#restartAt - Date.now(), wait.timeoutMs) : 0;
+    if (wait && pause > 0) {
+      const rest = { timeoutMs: wait.timeoutMs - pause, signal };
+      return delay(pause, undefined, { signal }).then(() => this.scan(text, policy, rest), () => Promise.reject(cancelled()));
+    }
+    const timeoutMs = wait?.timeoutMs ?? this.#timeoutMs;
     if (!this.#alive && this.#crashed && Date.now() >= this.#restartAt) this.start();
     if (!this.#proc || !this.#alive) {
       const why = this.#crashed ? `scanner not running (last exit: ${this.#lastExit}; restart pending)` : "scanner not running";
@@ -382,10 +402,14 @@ export class ScannerClient {
     const answer = new Promise<ScanResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
-        reject(new ScanUnavailableError(`scan timeout after ${this.#timeoutMs}ms`));
-        this.#killHung();
-      }, this.#timeoutMs);
+        reject(new ScanUnavailableError(`scan timeout after ${timeoutMs}ms`));
+        this.#killHung(timeoutMs);
+      }, timeoutMs);
       this.#pending.set(id, { resolve, reject, timer });
+      signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        if (this.#pending.delete(id)) reject(cancelled());
+      }, { once: true });
 
       const stdin = this.#proc?.stdin;
       if (!stdin || !stdin.writable) {

@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::gate::Finding;
@@ -40,18 +41,59 @@ impl Default for Limits {
     }
 }
 
+/// One scan worth waiting for (`ScanWait`), the first of an import or one that got no answer before: a sidecar
+/// that just ended is started again after its pause, and the answer may take `timeout`. Setting `cancel` gives
+/// the wait up and leaves the sidecar running.
+#[derive(Debug, Clone, Copy)]
+#[expect(clippy::exhaustive_structs, reason = "a plain settings record")]
+pub struct Wait<'a> {
+    /// How long the scanner has for its answer.
+    pub timeout: Duration,
+    /// Set to stop waiting.
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+impl Wait<'_> {
+    pub(super) fn cancelled(&self) -> bool {
+        self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+}
+
+/// How often a wait looks whether it was given up.
+pub(super) const CANCEL_STEP: Duration = Duration::from_millis(50);
+
 /// Why there is no scan of a text (`ScanUnavailableError`). The gate blocks on it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct ScanUnavailable(String);
+#[error("{why}")]
+pub struct ScanUnavailable {
+    why: String,
+    answered: bool,
+}
 
 impl ScanUnavailable {
+    /// No answer came.
     pub(super) fn new(why: impl Into<String>) -> Self {
-        Self(why.into())
+        Self {
+            why: why.into(),
+            answered: false,
+        }
+    }
+
+    /// The scanner answered, and not with a scan.
+    pub(super) fn reply(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            answered: true,
+        }
     }
 
     pub(super) fn malformed() -> Self {
-        Self::new("malformed scan response")
+        Self::reply("malformed scan response")
+    }
+
+    /// True when the scanner answered, with an error or a broken reply; false when no answer came.
+    pub fn answered(&self) -> bool {
+        self.answered
     }
 }
 
@@ -124,7 +166,7 @@ struct Down {
 
 impl Down {
     fn refusal(&self) -> ScanUnavailable {
-        ScanUnavailable(format!(
+        ScanUnavailable::new(format!(
             "scanner not running (last exit: {}; restart pending)",
             self.why
         ))
@@ -186,9 +228,24 @@ impl Scanner {
     /// # Panics
     /// When an earlier call panicked while it held the client. [`super::scan_and_decide`] blocks then.
     pub fn scan(&self, text: &str) -> Result<ScanAnswer, ScanUnavailable> {
+        self.scan_waiting(text, None)
+    }
+
+    /// [`Self::scan`], and with `wait` a scan that is worth waiting for.
+    ///
+    /// # Errors
+    /// As [`Self::scan`], and when the wait was given up.
+    ///
+    /// # Panics
+    /// As [`Self::scan`].
+    pub fn scan_waiting(
+        &self,
+        text: &str,
+        wait: Option<&Wait<'_>>,
+    ) -> Result<ScanAnswer, ScanUnavailable> {
         let unguessable = getrandom::u64()
             .map_err(|e| ScanUnavailable::new(format!("no random request id: {e}")))?;
-        let reply = self.request(text, &format!("-{unguessable:016x}"))?;
+        let reply = self.request(text, &format!("-{unguessable:016x}"), wait)?;
         let findings = reply
             .findings
             .into_iter()
@@ -210,7 +267,7 @@ impl Scanner {
     /// # Panics
     /// As [`Self::scan`].
     pub fn check(&self, text: &str) -> Result<(), ScanUnavailable> {
-        self.request(text, "").map(drop)
+        self.request(text, "", None).map(drop)
     }
 
     /// The process id of the sidecar that runs, when one does.
@@ -233,8 +290,42 @@ impl Scanner {
         state.sidecar = None;
     }
 
+    /// Sleeps out the pause before a restart, as far as `wait` allows.
+    fn pause(&self, wait: &Wait<'_>) {
+        let due = {
+            let mut state = self.state.lock().expect("lock poisoned");
+            state.reap();
+            match &state.down {
+                Some(down) if state.sidecar.is_none() => down.restart_at,
+                _ => return,
+            }
+        };
+        let end = Instant::now()
+            .checked_add(wait.timeout)
+            .map_or(due, |end| end.min(due));
+        while !wait.cancelled() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(CANCEL_STEP));
+        }
+    }
+
     /// Sends `text` under the id `s<count><id_end>`.
-    fn request(&self, text: &str, id_end: &str) -> Result<Reply, ScanUnavailable> {
+    fn request(
+        &self,
+        text: &str,
+        id_end: &str,
+        wait: Option<&Wait<'_>>,
+    ) -> Result<Reply, ScanUnavailable> {
+        if let Some(wait) = wait {
+            self.pause(wait);
+            if wait.cancelled() {
+                return Err(ScanUnavailable::new("scan cancelled"));
+            }
+        }
+        let timeout = wait.map_or(self.limits.timeout, |w| w.timeout);
         let mut state = self.state.lock().expect("lock poisoned");
         if state.stopped {
             return Err(ScanUnavailable::new("scanner not running"));
@@ -263,7 +354,7 @@ impl Scanner {
         };
         state.sent += 1;
         let id = format!("s{}{id_end}", state.sent);
-        match sidecar.ask(&id, text, self.limits.timeout) {
+        match sidecar.ask(&id, text, timeout, wait.and_then(|w| w.cancel)) {
             Outcome::Answered(reply) => {
                 if reply.is_ok() {
                     state.backoff = Duration::ZERO;
@@ -273,12 +364,17 @@ impl Scanner {
             }
             Outcome::TimedOut => {
                 drop(sidecar);
-                let ms = self.limits.timeout.as_millis();
+                let ms = timeout.as_millis();
                 state.down(format!("no response within {ms}ms, killed"), Instant::now());
-                Err(ScanUnavailable(format!("scan timeout after {ms}ms")))
+                Err(ScanUnavailable::new(format!("scan timeout after {ms}ms")))
+            }
+            // Its late answer has an id no later request waits for.
+            Outcome::Cancelled => {
+                state.sidecar = Some(sidecar);
+                Err(ScanUnavailable::new("scan cancelled"))
             }
             Outcome::Ended(why) => {
-                let error = ScanUnavailable(format!("scanner sidecar unavailable: {why}"));
+                let error = ScanUnavailable::new(format!("scanner sidecar unavailable: {why}"));
                 state.down(why, Instant::now());
                 Err(error)
             }

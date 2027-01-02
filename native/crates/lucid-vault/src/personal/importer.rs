@@ -8,16 +8,24 @@
 //! every user message and keeps the candidates of the clean ones, [`ImportRun::remember`] adds them to the graph read
 //! afterwards. Only the user's own words teach, and a message that is not clean and trusted teaches nothing. Confining
 //! the picked path to the home folder is the caller's job.
+//!
+//! A message the scanner refuses is blocked, and the run goes on. A scanner that gives no answer is not a refusal:
+//! [`gather`] waits for its first answer before the first message, asks a second time about a message that got none,
+//! and then stops as failed ([`ImportRun::failure`]). A message an earlier run of the same vendor learned from is
+//! left alone ([`imported`]), so the same file can be imported again without doubles.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use lucid_base::scanner_sidecar::Scanner;
+use lucid_base::scanner_sidecar::{Scanner, Wait};
+use sha2::{Digest as _, Sha256};
 
 use super::adapters::{self, Conversation, ParsedExport, Role, Vendor};
-use super::distiller::{self, Candidate, Extractor, Turn};
+use super::distiller::{self, Candidate, Distilled, Extractor, Turn};
 use super::export::locale_compare;
 use super::json::{self, Object, Text, Value};
 use super::ops::{Isolation, Scope};
@@ -25,6 +33,11 @@ use super::{Graph, unzip};
 
 /// At most this many user messages get a model call per import.
 pub const MODEL_IMPORT_CAP: usize = 500;
+/// How long an import waits for a scanner that has not answered: a slow computer can need this to start one.
+pub const SCANNER_WAIT: Duration = Duration::from_mins(1);
+/// [`ImportRun::failure`] of a scanner that gave no first answer.
+const NOT_STARTED: &str = "The security scanner did not answer, so the import did not start. Nothing was imported. Try \
+                           the import again in a minute.";
 /// The files of `ChatGPT` and Claude, of Gemini Takeout and of Grok.
 const EXPORT_FILES: [&str; 3] = [
     "conversations.json",
@@ -48,6 +61,10 @@ pub struct Options<'a> {
     pub cancel: Option<&'a AtomicBool>,
     /// Set by an extractor that can ask no more: the run ends before the message it was asked about, not as cancelled.
     pub halt: Option<&'a AtomicBool>,
+    /// How long the scanner has when it has not answered: [`SCANNER_WAIT`].
+    pub scanner_wait: Duration,
+    /// What earlier runs learned from: [`imported`].
+    pub done: &'a HashSet<String>,
 }
 
 impl std::fmt::Debug for Options<'_> {
@@ -116,6 +133,8 @@ impl Summary {
 /// The candidates of one clean message.
 struct Pending<'a> {
     text: &'a Text,
+    /// Which message this was, noted on its facts.
+    source: String,
     run_id: String,
     found: Vec<Candidate>,
 }
@@ -128,6 +147,7 @@ pub struct ImportRun<'a> {
     summary: Summary,
     /// Conversations that were walked.
     walked: usize,
+    failed: Option<String>,
 }
 
 impl std::fmt::Debug for ImportRun<'_> {
@@ -142,6 +162,11 @@ impl ImportRun<'_> {
     /// What the run did so far; `learned` counts what [`ImportRun::remember`] will add.
     pub fn summary(&self) -> Summary {
         self.summary
+    }
+
+    /// Why the run stopped before its end, in words for the user. What was learned before is kept.
+    pub fn failure(&self) -> Option<&str> {
+        self.failed.as_deref()
     }
 
     /// Whether there is nothing to write.
@@ -163,7 +188,12 @@ impl ImportRun<'_> {
                 session_id: Some(&self.session_id),
                 run_id: Some(&message.run_id),
             };
+            let before = graph.facts.len();
             learned += distiller::remember(graph, &message.found, &turn)?;
+            for fact in &mut graph.facts[before..] {
+                fact.0
+                    .set("provenance_artifact_id", message.source.as_str());
+            }
         }
         Ok(Summary {
             learned,
@@ -195,6 +225,97 @@ fn teaches(message: &adapters::Message) -> bool {
     message.role == Role::User && !adapters::trim(&message.text).is_empty()
 }
 
+/// The session of a vendor's imported facts.
+fn session_of(vendor: Vendor) -> String {
+    format!("import:{}", vendor.as_str())
+}
+
+/// Which message this is, noted on its facts.
+fn source_of(text: &Text) -> String {
+    format!(
+        "msg:{:x}",
+        Sha256::digest(text.to_string_lossy().as_bytes())
+    )
+}
+
+/// The messages earlier imports of `vendor` into `scope` learned from, as the facts of `graph` say.
+pub fn imported(graph: &Graph, vendor: Vendor, scope: Scope) -> HashSet<String> {
+    let (session, scope) = (Text::from(session_of(vendor)), Text::from(scope.as_str()));
+    graph
+        .facts
+        .iter()
+        .filter(|f| f.source_session_id() == Some(&session) && f.scope() == &scope)
+        .filter_map(|f| f.provenance_artifact_id())
+        .map(|id| id.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Whether the scanner answers within `wait`. It is asked about no text, so the first message of an import is not
+/// refused for a scanner that is still starting.
+fn scanner_answers(scanner: &Scanner, wait: Duration, cancel: Option<&AtomicBool>) -> bool {
+    let until = Instant::now().checked_add(wait);
+    loop {
+        let left = until.map_or(wait, |until| {
+            until.saturating_duration_since(Instant::now())
+        });
+        if left.is_zero() || cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return false;
+        }
+        let asked = Wait {
+            timeout: left,
+            cancel,
+        };
+        match scanner.scan_waiting("", Some(&asked)) {
+            Ok(_) => return true,
+            // It is there; each message is judged on its own.
+            Err(e) if e.answered() => return true,
+            Err(_) => std::thread::sleep(left.min(Duration::from_millis(250))),
+        }
+    }
+}
+
+/// [`ImportRun::failure`] of a scanner that stopped answering on the way.
+fn stopped_after(messages: usize) -> String {
+    format!(
+        "The security scanner stopped answering, so the import stopped after {messages} messages. What was learned up \
+         to there is saved. Import the same file again for the rest."
+    )
+}
+
+/// The messages that teach, conversation by conversation, each with what it is noted as: only the user's own words,
+/// and only those no earlier run learned from.
+fn still_to_learn<'a>(
+    conversations: &'a [Conversation],
+    done: &HashSet<String>,
+) -> Vec<Vec<(&'a Text, String)>> {
+    conversations
+        .iter()
+        .map(|c| {
+            c.messages
+                .iter()
+                .filter(|m| teaches(m))
+                .map(|m| (&m.text, source_of(&m.text)))
+                .filter(|(_, source)| !done.contains(source))
+                .collect()
+        })
+        .collect()
+}
+
+/// The candidates of one message. No answer of the scanner is no verdict: it is asked once more, with the time a
+/// starting scanner needs.
+fn ask_about(
+    scanner: &Scanner,
+    text: &Text,
+    options: &Options<'_>,
+) -> Result<Vec<Candidate>, Distilled> {
+    let ask = |wait| distiller::candidates(scanner, text, options.extractor, options.cancel, wait);
+    let first = ask(None);
+    if matches!(&first, Err(refused) if refused.no_answer) {
+        return ask(Some(options.scanner_wait));
+    }
+    first
+}
+
 /// `importConversations` up to the write: asks the scanner, and for a clean message the extractor, about every user
 /// message. Blocks the calling thread. The caller checks the scope against its graph before
 /// ([`super::ops::check_scope`]).
@@ -207,15 +328,11 @@ pub fn gather<'a>(
     let stopped = || options.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
     let halted = || options.halt.is_some_and(|h| h.load(Ordering::Relaxed));
     let cap = options.max_messages.unwrap_or(usize::MAX);
-    let total_messages = conversations
-        .iter()
-        .flat_map(|c| &c.messages)
-        .filter(|m| teaches(m))
-        .count()
-        .min(cap);
+    let todo = still_to_learn(conversations, options.done);
+    let total_messages = todo.iter().map(Vec::len).sum::<usize>().min(cap);
     let mut run = ImportRun {
         scope: options.scope,
-        session_id: format!("import:{}", options.vendor.as_str()),
+        session_id: session_of(options.vendor),
         pending: Vec::new(),
         summary: Summary {
             vendor: options.vendor,
@@ -228,6 +345,7 @@ pub fn gather<'a>(
             cancelled: false,
         },
         walked: 0,
+        failed: None,
     };
     let mut tick = |walked: usize, s: &Summary| {
         progress(Tick {
@@ -240,28 +358,38 @@ pub fn gather<'a>(
         });
     };
     tick(0, &run.summary);
-    'all: for conversation in conversations {
+    if total_messages > 0 && !scanner_answers(scanner, options.scanner_wait, options.cancel) {
+        if stopped() {
+            run.summary.cancelled = true;
+        } else {
+            run.failed = Some(NOT_STARTED.to_owned());
+        }
+        return run;
+    }
+    // The messages this run learned from: the same words again teach nothing new.
+    let mut learned_from = HashSet::new();
+    'all: for conversation in &todo {
         if stopped() {
             run.summary.cancelled = true;
             break;
         }
         let run_id = format!("{}:{}", run.session_id, run.walked);
-        for message in &conversation.messages {
+        for (text, source) in conversation {
             // Asked about every message: one conversation can be hundreds of slow model calls.
             if stopped() {
                 run.summary.cancelled = true;
                 break;
-            }
-            if !teaches(message) {
-                continue;
             }
             if run.summary.messages >= cap {
                 run.summary.skipped += 1;
                 continue;
             }
             run.summary.messages += 1;
-            let found =
-                distiller::candidates(scanner, &message.text, options.extractor, options.cancel);
+            if learned_from.contains(source) {
+                tick(run.walked, &run.summary);
+                continue;
+            }
+            let found = ask_about(scanner, text, options);
             if halted() {
                 run.summary.messages -= 1;
                 break 'all;
@@ -270,12 +398,23 @@ pub fn gather<'a>(
                 Ok(found) => {
                     run.summary.learned += found.len();
                     if !found.is_empty() {
+                        learned_from.insert(source);
                         run.pending.push(Pending {
-                            text: &message.text,
+                            text,
+                            source: source.clone(),
                             run_id: run_id.clone(),
                             found,
                         });
                     }
+                }
+                Err(refused) if refused.no_answer => {
+                    run.summary.messages -= 1;
+                    if stopped() {
+                        run.summary.cancelled = true;
+                    } else {
+                        run.failed = Some(stopped_after(run.summary.messages));
+                    }
+                    break;
                 }
                 Err(refused) => run.summary.blocked += usize::from(refused.blocked),
             }
@@ -283,7 +422,7 @@ pub fn gather<'a>(
         }
         run.walked += 1;
         tick(run.walked, &run.summary);
-        if run.summary.cancelled {
+        if run.summary.cancelled || run.failed.is_some() {
             break;
         }
     }

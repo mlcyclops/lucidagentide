@@ -7437,3 +7437,6 @@ next: the Windows run and pull request of the share groups; then the three route
 shipped: share-engine: a Rust share stays responsive under a loud relay, keeps guests over a reconnect, ends with a reason when its relay is gone, and the join panel says when it is dialing again.
 stubbed: no Windows or macOS run; no demo_*.mjs or box audit for the join panel notice; redial screenshots in the dark theme at one size only.
 next: pull request of the share groups with the UX review; then the three routes left in sharing.
+shipped: import-waits: a chat export import waits for the security scanner (60 s, stoppable), asks once more after no answer, then fails with a sentence and keeps what it had; the same file again adds only the rest. Both engines.
+stubbed: no Windows or macOS run; attachments, chat and knowledge import still word "no answer" as blocked; one screenshot pair in the web window, dark theme.
+next: pull request of the engine batch with the UX review; then the same "no answer" wording where attachments and knowledge import show it.

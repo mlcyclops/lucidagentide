@@ -15,10 +15,10 @@ mod gate;
 mod sidecar;
 mod start;
 
-pub use client::{Limits, ScanAnswer, ScanUnavailable, Scanner};
+pub use client::{Limits, ScanAnswer, ScanUnavailable, Scanner, Wait};
 pub use gate::{
     Finding, FindingType, GateDecision, GatePolicy, Severity, TrustLabel, scan_and_decide,
-    scan_and_decide_large,
+    scan_and_decide_large, scan_and_decide_waiting,
 };
 pub use start::{
     DirSource, SidecarDir, SpawnSpec, choose_sidecar_dir, named_python, resolve_sidecar_dir,

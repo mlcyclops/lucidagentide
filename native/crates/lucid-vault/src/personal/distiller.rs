@@ -12,8 +12,11 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use lucid_base::scanner_sidecar::{GatePolicy, Scanner, TrustLabel as ScanLabel, scan_and_decide};
+use lucid_base::scanner_sidecar::{
+    GatePolicy, Scanner, TrustLabel as ScanLabel, Wait, scan_and_decide_waiting,
+};
 use lucid_policy::promotion_gate::TrustLabel;
 use regex::Regex;
 
@@ -405,6 +408,8 @@ pub struct Distilled {
     pub blocked: bool,
     /// Why nothing was looked at.
     pub reason: Option<String>,
+    /// Blocked only because the scanner gave no answer.
+    pub no_answer: bool,
 }
 
 /// The turn a fact is learned from.
@@ -435,18 +440,22 @@ pub fn candidates(
     user_text: &Text,
     extractor: &Extractor<'_>,
     cancel: Option<&AtomicBool>,
+    wait: Option<Duration>,
 ) -> Result<Vec<Candidate>, Distilled> {
     let stopped = || Distilled {
         learned: 0,
         blocked: false,
         reason: Some("cancelled".to_owned()),
+        no_answer: false,
     };
     if cancelled(cancel) {
         return Err(stopped());
     }
     // Half a surrogate pair is scanned as U+FFFD: the scanner has no finding for either.
     let text = user_text.to_string_lossy();
-    let decision = scan_and_decide(scanner, &text, &GatePolicy::default());
+    // With `wait`, the scan gets that long instead of the client's limit.
+    let wait = wait.map(|timeout| Wait { timeout, cancel });
+    let decision = scan_and_decide_waiting(scanner, &text, &GatePolicy::default(), wait.as_ref());
     if decision.block() || decision.trust_label() != ScanLabel::Trusted {
         let reason = if decision.block() {
             decision.reason().to_owned()
@@ -457,6 +466,7 @@ pub fn candidates(
             learned: 0,
             blocked: true,
             reason: Some(reason),
+            no_answer: decision.no_answer(),
         });
     }
     Ok(match extractor {
@@ -607,12 +617,13 @@ pub fn distill_turn(
     extractor: &Extractor<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Distilled, Isolation> {
-    match candidates(scanner, turn.user_text, extractor, cancel) {
+    match candidates(scanner, turn.user_text, extractor, cancel, None) {
         Err(nothing) => Ok(nothing),
         Ok(found) => Ok(Distilled {
             learned: remember(graph, &found, turn)?,
             blocked: false,
             reason: None,
+            no_answer: false,
         }),
     }
 }
@@ -640,7 +651,7 @@ pub fn learn_from_turn(
     let Some(key) = key.filter(|_| !trim(user_text).is_empty()) else {
         return Ok(Distilled::default());
     };
-    let found = match candidates(scanner, user_text, extractor, None) {
+    let found = match candidates(scanner, user_text, extractor, None, None) {
         Err(nothing) => return Ok(nothing),
         Ok(found) if found.is_empty() => return Ok(Distilled::default()),
         Ok(found) => found,
@@ -659,5 +670,6 @@ pub fn learn_from_turn(
         learned,
         blocked: false,
         reason: None,
+        no_answer: false,
     })
 }

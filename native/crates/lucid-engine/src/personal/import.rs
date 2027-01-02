@@ -279,6 +279,13 @@ impl Personal {
         if parsed.conversations.is_empty() {
             return Err("No conversations found in that export.".to_owned());
         }
+        let done = {
+            let graph = self
+                .store
+                .read(scope.store(), &key)
+                .map_err(|e| e.to_string())?;
+            importer::imported(&graph, parsed.vendor, scope)
+        };
         let model = wanted.model && self.complete.is_some();
         let lost = AtomicBool::new(false);
         let ask = |system: &str, user: &str| {
@@ -296,6 +303,8 @@ impl Personal {
             max_messages: model.then_some(MODEL_IMPORT_CAP),
             cancel: Some(cancel),
             halt: Some(&lost),
+            scanner_wait: importer::SCANNER_WAIT,
+            done: &done,
         };
         let run = importer::gather(&self.scanner, &parsed.conversations, &options, |at| {
             let mut slot = self.job();
@@ -319,6 +328,9 @@ impl Personal {
                 .map_err(|e| e.to_string())?
         };
         self.audit(AuditEvent::FactsImported, &run.audit_fields(&summary));
+        if let Some(why) = run.failure() {
+            return Err(why.to_owned());
+        }
         if lost.load(Ordering::Relaxed) {
             return Err(format!(
                 "The model could no longer be asked, so the import stopped after {} messages. What was learned up to \

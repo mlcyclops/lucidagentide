@@ -15,7 +15,7 @@
 // actually remembered, so a hallucinated or injected "fact" can't bypass the scan.
 
 import { DEFAULT_POLICY, scanAndDecide } from "../security/gate.ts";
-import type { ScannerClient } from "../security/scanner_client.ts";
+import type { ScanWait, ScannerClient } from "../security/scanner_client.ts";
 import type { Telemetry } from "../telemetry/events.ts";
 import type { PersonalScope, PersonalStore, UserKind } from "./store.ts";
 
@@ -128,7 +128,7 @@ export function modelExtractor(callModel: CompleteFn): Extractor {
 }
 
 // ── the gated pipeline ───────────────────────────────────────────────────────────
-export interface DistillResult { learned: number; blocked: boolean; reason?: string }
+export interface DistillResult { learned: number; blocked: boolean; reason?: string; /** Blocked only because the scanner gave no answer. */ noAnswer?: boolean }
 
 // Cross-turn linking (#1): when a new turn RE-MENTIONS a concept already in the graph, connect
 // this turn's new fact to that prior entity with a weak "mentioned with" edge — so related ideas
@@ -146,14 +146,14 @@ const CROSS_LINK_STOP = new Set([
 export async function distillTurn(
   store: PersonalStore,
   scanner: ScannerClient,
-  opts: { userText: string; assistantText?: string; scope: PersonalScope; sessionId?: string; runId?: string; extract: Extractor; telemetry?: Telemetry; persist?: boolean; signal?: AbortSignal },
+  opts: { userText: string; assistantText?: string; scope: PersonalScope; sessionId?: string; runId?: string; extract: Extractor; telemetry?: Telemetry; persist?: boolean; signal?: AbortSignal; /** Give the scan this long instead of the client's limit. */ wait?: ScanWait; /** Noted on the facts as their source. */ sourceArtifactId?: string },
 ): Promise<DistillResult> {
   // 0. Canceled before we started: learn nothing, and do NOT count it as a gate block.
   if (opts.signal?.aborted) return { learned: 0, blocked: false, reason: "cancelled" };
   // 1. Scan the SOURCE (the user's own text). Anything not clean+trusted => learn nothing.
-  const decision = await scanAndDecide(scanner, opts.userText, DEFAULT_POLICY);
+  const decision = await scanAndDecide(scanner, opts.userText, DEFAULT_POLICY, opts.wait);
   if (decision.block || decision.trustLabel !== "trusted") {
-    return { learned: 0, blocked: true, reason: decision.block ? decision.reason : `source is ${decision.trustLabel}` };
+    return { learned: 0, blocked: true, reason: decision.block ? decision.reason : `source is ${decision.trustLabel}`, ...(decision.noAnswer ? { noAnswer: true } : {}) };
   }
   // 2. Extract candidates, then write the clean ones into the active compartment.
   const candidates = await opts.extract({ user: opts.userText, assistant: opts.assistantText ?? "", signal: opts.signal });
@@ -172,7 +172,7 @@ export async function distillTurn(
   const linkSeen = new Set<string>();
   for (const c of candidates) {
     const entityId = idByName.get(c.entity.toLowerCase())!;
-    store.addFact({ entityId, statement: c.statement, trustLabel: "trusted", scope: opts.scope, confidence: c.confidence, sourceSessionId: opts.sessionId, sourceRunId: opts.runId });
+    store.addFact({ entityId, statement: c.statement, trustLabel: "trusted", scope: opts.scope, confidence: c.confidence, sourceSessionId: opts.sessionId, sourceRunId: opts.runId, provenanceArtifactId: opts.sourceArtifactId });
     for (const rel of c.relations ?? []) {
       const toName = clip(String(rel?.to ?? ""), 60).toLowerCase().slice(0, 48);
       if (toName.length < 2 || toName === c.entity.toLowerCase()) continue; // no self-loops
