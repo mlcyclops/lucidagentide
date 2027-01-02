@@ -4,18 +4,20 @@
 # Tries the built Windows installers on one of our Windows runners, with administrator rights: it installs and removes
 # for real, and test_remove.ps1 runs before and after it. Never run this on a computer somebody uses.
 #   test_installers.ps1 -Dir <folder with the signing job's LucidAgent-Setup.exe and LucidAgent-<version>-x64.msi>
-#     -Released 2.8.4 [-Only <groups>]
+#     -Released 2.8.4 [-Only <groups>] [-Unsigned]
 # Setup: over the released Electron app with a file held, then while it runs, as electron-updater starts it; the start
 # of the new app and its `lucid`; as 2.8.4 starts it; over itself while it runs, with a file held, twice at once,
 # stopped while it unpacks and while it removes the old app, and beside files and links that are not ours; the
 # uninstaller; an update that would take an install for all users; folders the user picked; a full disk; back to the
 # released app; over the released MSI. MSI: a failed upgrade of the released one, the upgrade, removal.
 # -Only runs the named groups, each of which needs no other: update (from the released app to the uninstaller),
-# picked, disk, back, over-msi, msi. Each case has 15 minutes; one that takes longer is named and ends the test.
+# picked, disk, back, over-msi, msi. -Unsigned is for installers made without a certificate. Each case has 30 minutes
+# (the MSI case alone takes 14); one that takes longer is named and ends the test.
 param(
   [Parameter(Mandatory = $true)] [string] $Dir,
   [Parameter(Mandatory = $true)] [string] $Released,
-  [ValidateSet('update', 'picked', 'disk', 'back', 'over-msi', 'msi')] [string[]] $Only
+  [ValidateSet('update', 'picked', 'disk', 'back', 'over-msi', 'msi')] [string[]] $Only,
+  [switch] $Unsigned
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -27,7 +29,7 @@ $script:watch = $null
 function Case([string] $name) {
   if ($script:watch) { Stop-Process -Id $script:watch.Id -Force -ErrorAction SilentlyContinue }
   Write-Host "--- $(Get-Date -Format HH:mm:ss) $name"
-  $code = "if (-not (Get-Process -Id $PID).WaitForExit(900000)) { Write-Output '::error::the case `"$($name -replace "'", "''")`" did not end'; taskkill.exe /T /F /PID $PID }"
+  $code = "if (-not (Get-Process -Id $PID).WaitForExit(1800000)) { Write-Output '::error::the case `"$($name -replace "'", "''")`" did not end'; taskkill.exe /T /F /PID $PID }"
   $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
   $script:watch = Start-Process powershell.exe -NoNewWindow -PassThru -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
 }
@@ -36,7 +38,8 @@ function Check([bool] $ok, [string] $what) {
 }
 function Run([string] $file, [string[]] $arguments) {
   $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
-  if (-not $p.WaitForExit(600000)) {
+  # The released Setup takes four minutes on our runner, and two of these jobs run side by side.
+  if (-not $p.WaitForExit(1200000)) {
     # What hangs, and the window it may wait in.
     $hung = Get-CimInstance Win32_Process |
       Where-Object { $_.Name -match 'Lucid|Uninstall|Un_|msiexec|old-' } |
@@ -145,7 +148,8 @@ if (Wanted 'update') {
   Check (-not (Test-Path "$app\resources\app.asar")) 'the old program is gone'
   Check ((Get-Content "$app\resources\install-kind" -Raw).Trim() -eq 'nsis') 'install-kind is nsis'
   foreach ($signed in "$app\LucidAgentIDE.exe", $uninstaller) {
-    Check ($null -ne (Get-AuthenticodeSignature -LiteralPath $signed).SignerCertificate) "$signed is signed"
+    $certificate = (Get-AuthenticodeSignature -LiteralPath $signed).SignerCertificate
+    Check (($null -eq $certificate) -eq $Unsigned.IsPresent) "$signed is $(if ($Unsigned) { 'not ' })signed"
   }
   Check ((Get-Item "$app\LucidAgentIDE.exe").VersionInfo.CompanyName -eq 'TECHLEAD 187 LLC') 'the program names its maker'
   Check ((icacls $app | Out-String) -match 'ALL APPLICATION PACKAGES') 'sandboxes may read the program'
@@ -236,6 +240,9 @@ if (Wanted 'update') {
   $mine = Start-Process -FilePath "$app\mine.exe" -ArgumentList '-n', '3600', '127.0.0.1' -PassThru -WindowStyle Hidden
   Check ((Run $setup '/S') -eq 0) 'Setup installs'
   Check (-not $mine.HasExited) 'the program that is not ours runs on'
+  # Moved in beside it: nothing of the unpacked copy is left.
+  Check (Test-Path -LiteralPath "$app\mine.exe") 'and is still there'
+  Check (-not (Test-Path -LiteralPath "$app.new")) 'the unpacked copy is gone'
   Check-Install $app
   # Beside a file that is not its own Setup copies the app in, file by file, which takes minutes: the cases up to the
   # uninstall, which do not need it, run without.

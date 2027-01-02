@@ -325,7 +325,9 @@ jobs:
         run: ./native/packaging/windows/test_remove.ps1
       - name: Install, update, uninstall
         shell: powershell
-        run: ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED
+        run: >-
+          ./native/packaging/windows/test_installers.ps1 -Dir release -Released $env:ELECTRON_RELEASED
+          -Unsigned:$${{ needs.sign-windows.outputs.signed == 'false' }}
       - name: Remove everything the test installed
         if: always()
         shell: powershell
