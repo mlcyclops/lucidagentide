@@ -18,8 +18,10 @@ use lucid_ui_kit::widgets::tooltip;
 use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
+use crate::areas::ModeMark;
 use crate::areas::providers::ShowModels;
-use crate::areas::{AreaCtx, AreaId, ShellEvent};
+use crate::areas::providers::full_auto::{MAY_BE_ON_TIP, ON_TIP, UNREAD_TIP};
+use crate::areas::{AreaCtx, AreaId, LoginDot, ShellEvent};
 
 /// `.titlebar` height.
 pub(super) const HEIGHT: f32 = 40.0;
@@ -31,6 +33,7 @@ const CHIP_H: f32 = 24.0;
 /// The search field: `min(340px, 50%)` of the free room by 28; an icon under 200 px of room, gone
 /// under 40.
 const SEARCH: (f32, f32) = (340.0, 28.0);
+const SEARCH_ICON_ROOM: f32 = 40.0;
 /// `.win-ctrls button`, and the dead strip before Close.
 const WIN_BUTTON: (f32, f32) = (30.0, 26.0);
 const CLOSE_GAP: f32 = 12.0;
@@ -251,6 +254,8 @@ struct Chip<'a> {
     icon: Option<&'a str>,
     /// Token of a status dot before the text.
     dot: Option<&'a str>,
+    /// A short word in full auto's amber, ahead of the text.
+    word: Option<&'a str>,
     chevron: bool,
     max_w: f32,
 }
@@ -261,7 +266,12 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         Some(_) => 19.0,
         None => 0.0,
     };
-    let lead = icon_w + if chip.dot.is_some() { 13.0 } else { 0.0 };
+    let word = chip.word.map(|w| {
+        let ink = color(p, "amber-txt");
+        paint::line(ui, w, FontId::proportional(11.0), ink, 0.0, chip.max_w)
+    });
+    let word_w = word.as_ref().map_or(0.0, |w| w.size().x + 7.0);
+    let lead = icon_w + word_w + if chip.dot.is_some() { 13.0 } else { 0.0 };
     let tail = if chip.chevron { 20.0 } else { 0.0 };
     let text = paint::line(
         ui,
@@ -286,13 +296,20 @@ fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
         x += 13.0;
     }
     if let Some(icon) = chip.icon {
-        let tint = if hot {
+        // The note is only ever full auto's, in its amber.
+        let tint = if icon == "info" {
+            color(p, "amber-txt")
+        } else if hot {
             color(p, "accent-2")
         } else {
             ink.gamma_multiply(0.85)
         };
         paint::icon(painter, pos2(x + 7.0, y), 14.0, icon, tint);
         x += 19.0;
+    }
+    if let Some(word) = word {
+        painter.galley(pos2(x, y - word.size().y / 2.0), word, ink);
+        x += word_w;
     }
     painter.galley(pos2(x, y - text.size().y / 2.0), text, ink);
     if chip.chevron {
@@ -357,8 +374,14 @@ impl Shell {
         let short = used + GAP + self.bar_end_w > right;
         let end = right - self.bar_end_w + if short { words } else { 0.0 };
         // The areas' chips take what is left, and leave the bar when that is too little.
+        // The chips leave the search its icon in a folded (narrow or zoomed) window.
+        let kept = if self.frame.folded() {
+            GAP + SEARCH_ICON_ROOM
+        } else {
+            0.0
+        };
         let used = ui
-            .scope_builder(row(used + GAP, end - GAP), |ui| {
+            .scope_builder(row(used + GAP, end - GAP - kept), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
                     .with_prefs(self.prefs.as_ref());
@@ -391,15 +414,56 @@ impl Shell {
             self.toggle_sidebar();
         }
         let (id, name) = self.frame.model();
-        let label = format!("Model: {name}");
+        // P-AUTO.FULL2: full auto shows on the badge that opens its switch.
+        let mark = self
+            .areas
+            .iter()
+            .map(|a| a.mode_mark())
+            .find(|m| *m != ModeMark::Off)
+            .unwrap_or_default();
+        // A word, not a bolt: the bolt is the Fleet's.
+        let word = (mark == ModeMark::Full).then_some("AUTO");
+        let (said, tip, icon) = match mark {
+            ModeMark::Full => (". Full auto is on", Some(ON_TIP), None),
+            ModeMark::UnreadWasFull => (
+                ". Full auto may be on: the mode could not be read",
+                Some(MAY_BE_ON_TIP),
+                Some("info"),
+            ),
+            ModeMark::Unread => (
+                ". The mode could not be read",
+                Some(UNREAD_TIP),
+                Some("info"),
+            ),
+            _ => ("", None, None),
+        };
+        let lost = self.requests.login_dot() == LoginDot::Lost;
+        // A lost sign-in is said beside the mode: the dot alone is only a colour.
+        let (login_said, login_tip) = if lost {
+            (
+                ". A sign-in is needed",
+                " A saved sign-in ended: log in again.",
+            )
+        } else {
+            ("", "")
+        };
+        let label = format!("Model: {name}{said}{login_said}");
+        let mut tip = tip.map_or_else(
+            || format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
+            str::to_owned,
+        );
+        tip.push_str(login_tip);
         let model = chip(
             ui,
             p,
             &Chip {
                 name: &label,
                 text: name,
-                icon: None,
-                dot: Some(if self.engine.is_running() {
+                icon,
+                word,
+                dot: Some(if lost {
+                    "amber"
+                } else if self.engine.is_running() {
                     "green"
                 } else {
                     "txt-4"
@@ -407,9 +471,10 @@ impl Shell {
                 chevron: true,
                 max_w: bar_w * 0.24,
             },
-            &format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
+            &tip,
         );
         self.model_chip = Some(model.rect);
+        self.requests.set_model_chip(model.rect, model.id);
         if model.clicked() {
             self.open_area(ui.ctx(), AreaId::Providers);
             AreaCtx::new(p, &self.requests, self.engine.as_ref()).raise(ShellEvent::of(ShowModels));
@@ -419,7 +484,7 @@ impl Shell {
     /// `.tb-search`, centered in the room between the two groups.
     fn search_field(&mut self, ui: &Ui, p: &Palette, bar: Rect, (from, to): (f32, f32)) {
         let room = to - from;
-        if room <= 40.0 {
+        if room < SEARCH.1 {
             return;
         }
         let small = room <= 200.0;
@@ -505,6 +570,7 @@ impl Shell {
                 name: ASK_LUCID,
                 text: if short { "" } else { ASK_LUCID },
                 icon: Some("spark"),
+                word: None,
                 dot: None,
                 chevron: false,
                 max_w: 120.0,

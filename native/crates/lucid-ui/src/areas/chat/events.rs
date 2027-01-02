@@ -233,9 +233,13 @@ pub enum ChatEvent {
         model: Option<String>,
         /// It died of a usage limit after output.
         usage_limit: bool,
+        /// The provider refused the request with this HTTP status; the reply is its error.
+        provider_status: Option<u16>,
     },
     /// `note`: one line the transcript keeps as a note chip.
     Note(String),
+    /// The engine took nothing of the message just sent, and says why: it goes back into the box.
+    Returned(String),
     /// `extension-left-out`: a part of LUCID that protects nothing did not load; its name for the user.
     ExtensionLeftOut(String),
     /// `health`: the harness probed or recovered the session by itself.
@@ -460,12 +464,17 @@ impl ChatEvent {
                 text: opt_s(v, "text"),
                 model: opt_s(v, "model"),
                 usage_limit: flag(v, "usageLimit"),
+                provider_status: v
+                    .get("providerStatus")
+                    .and_then(Json::as_u64)
+                    .and_then(|s| u16::try_from(s).ok()),
             },
             "health" => Self::Health {
                 action: s(v, "action"),
                 reason: s(v, "reason"),
                 needs_user: flag(v, "needsUser"),
             },
+            "note" if v.get("returned") == Some(&Json::Bool(true)) => Self::Returned(s(v, "text")),
             "note" => Self::Note(s(v, "text")),
             "extension-left-out" => Self::ExtensionLeftOut(s(v, "name")),
             "error" => Self::Error(s(v, "message")),
@@ -533,10 +542,12 @@ impl From<lucid_api::ChatEvent> for ChatEvent {
                 text,
                 model,
                 usage_limit,
+                provider_status,
             } => Self::Done {
                 text,
                 model,
                 usage_limit: usage_limit == Some(true),
+                provider_status,
             },
             Api::Error(m) => Self::Error(m),
             Api::LaneError(_) => Self::Unknown("lane-error".to_owned()),
@@ -599,7 +610,8 @@ mod tests {
             Ok(ChatEvent::Done {
                 text: None,
                 model: None,
-                usage_limit: false
+                usage_limit: false,
+                provider_status: None,
             })
         );
         assert_eq!(

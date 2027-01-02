@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { sha256Bytes } from "../../harness/kb/pack.ts";
 import type { PluginGate, PluginKind } from "../../harness/plugins/package.ts";
 import { installPluginBytes, installWorldBytes, logPluginAttempt, verifyPackageBytes, type InstallDeps } from "./install.ts";
+import { mustOwn } from "../engine_owners.ts";
 import { listInstalled, pluginsRoot, readInstalled, worldPackagePath } from "./installed.ts";
 import { backupsDir, quarantineDir, readLedger, recordInstall, updateLedgerEntry, type LedgerEntry, type LedgerPatch } from "./ledger.ts";
 import { installedFilesProblem } from "./runtime.ts";
@@ -184,6 +185,7 @@ export interface HealReport { adopted: string[]; outcomes: RestoreOutcome[] }
 
 /** Adopt, then restore every recorded item that is missing or broken. Never throws; one log line per item. */
 export async function selfHeal(deps: RestoreDeps = {}, log: (line: string) => void = console.log): Promise<HealReport> {
+  mustOwn("plugins");
   let adopted: string[] = [];
   try { adopted = adoptInstalled(deps); } catch (e) { log(`[plugins] adopting existing installs failed: ${(e as Error).message}`); }
   for (const id of adopted) log(`[plugins] ${id}: recorded in the install ledger`);

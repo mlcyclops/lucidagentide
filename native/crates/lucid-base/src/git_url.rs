@@ -223,7 +223,7 @@ pub fn token_host(address: &str) -> Option<String> {
 }
 
 /// JavaScript `\s`, a backslash or a control character.
-fn breaks_address(c: char) -> bool {
+pub fn breaks_address(c: char) -> bool {
     c == '\\'
         || c <= '\u{1f}'
         || c == '\u{7f}'

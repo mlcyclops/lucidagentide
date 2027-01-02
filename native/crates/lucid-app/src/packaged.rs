@@ -15,12 +15,24 @@ use lucid_shell::engine::launch::runtime_path;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-/// The port that names the data folder of an installed Rust app (`LucidAgentIDE-5329`), next to the
-/// released app's 5319: the two are then two instances, as with `LUCID_PORT`, and share what instances share
-/// (`~/.omp`: sessions, settings, models). When the Rust app is the released one, this goes.
-/// `lucid` in a terminal looks for this folder by its name: `RUST_INSTALLED` in `lucid-cli/src/data_root.rs`, and its twin
-/// `harness/launcher/data_root.ts`.
+/// The port that names the data folder of a preview (`LucidAgentIDE-5329`), next to the released app's 5319: the two
+/// are then two instances, as with `LUCID_PORT`, and share what instances share (`~/.omp`: sessions, settings,
+/// models). A release has the released app's port, so its folder is `LucidAgentIDE`.
+/// `lucid` in a terminal looks for these folders by their names: `RUST_INSTALLED` in `lucid-cli/src/data_root.rs`, and
+/// its twin `harness/launcher/data_root.ts`.
 pub(crate) const PORT: &str = "5329";
+
+/// Which app a package is, as `cargo xtask package` wrote it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Channel {
+    /// Runs beside the released app and registers nothing.
+    #[default]
+    Preview,
+    /// Takes the released app's place: its port and names, the `lucid://` scheme, its system tasks and its browser
+    /// relay host.
+    Release,
+}
 
 /// A file that a start needs, as `parts.json` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -34,6 +46,8 @@ struct Part {
 /// The list `cargo xtask package` writes.
 #[derive(Debug, Deserialize)]
 struct List {
+    #[serde(default)]
+    channel: Channel,
     /// By the path from `resources`.
     needs: BTreeMap<String, Part>,
 }
@@ -41,6 +55,8 @@ struct List {
 /// The folders of an installed app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Package {
+    /// A preview or a release.
+    pub(crate) channel: Channel,
     /// `process.resourcesPath`.
     pub(crate) resources: PathBuf,
     /// The Bun of the package.
@@ -118,6 +134,7 @@ pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String
     };
     let python = if win { "python.exe" } else { "bin/python3" };
     Ok(Some(Package {
+        channel: list.channel,
         bun: join(&resources, &format!("runtimes/bun{ext}")),
         omp: join(&resources, &format!("repo/node_modules/.bin/omp{ext}")),
         python: join(
@@ -132,21 +149,23 @@ pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String
     }))
 }
 
-/// What keeps an installed app, which runs beside an installed LUCID, to its own data folder `data` and `~/.omp`:
-/// - `LUCID_JOB_TASK_OWNER`: one of several installs on the job list, so it registers no
-///   system task and no browser relay host and changes none of another install (`desktop/job_os_task.ts`,
-///   `desktop/browser_relay_host.ts`);
+/// What keeps an installed app to its own data folder `data` and `~/.omp`:
+/// - `LUCID_JOB_TASK_OWNER`, in a preview, which runs beside an installed LUCID: it is one of several installs on the
+///   job list, so it registers no system task and no browser relay host and changes none of another install
+///   (`desktop/job_os_task.ts`, `desktop/browser_relay_host.ts`). A release is the install those belong to;
 /// - Bun keeps the files it has translated in the data folder, not in `~/.bun`.
-pub(crate) fn beside_env(data: &Path) -> Vec<(String, String)> {
-    [
-        ("LUCID_JOB_TASK_OWNER", format!("rust:{}", data.display())),
-        (
-            "BUN_RUNTIME_TRANSPILER_CACHE_PATH",
-            data.join("bun-cache").display().to_string(),
-        ),
-    ]
-    .map(|(k, v)| (k.to_owned(), v))
-    .into()
+pub(crate) fn own_env(data: &Path, channel: Channel) -> Vec<(String, String)> {
+    let mut env = vec![(
+        "BUN_RUNTIME_TRANSPILER_CACHE_PATH".to_owned(),
+        data.join("bun-cache").display().to_string(),
+    )];
+    if channel == Channel::Preview {
+        env.push((
+            "LUCID_JOB_TASK_OWNER".to_owned(),
+            format!("rust:{}", data.display()),
+        ));
+    }
+    env
 }
 
 /// What the installed LUCID and this app both use in `~/.omp`: settings, the vault's file, the job list.
@@ -360,14 +379,14 @@ impl Package {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::boot::platform;
 
     const ENGINE: &str = "the engine's text";
 
     /// A package in a folder with a blank and an umlaut. Returns the program.
-    fn package(name: &str) -> PathBuf {
+    pub(crate) fn package(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
             "lucid packaged {name} \u{fc} {}",
             std::process::id()
@@ -389,7 +408,7 @@ mod tests {
         exe
     }
 
-    fn found(exe: &Path) -> Package {
+    pub(crate) fn found(exe: &Path) -> Package {
         find(exe, platform()).expect("complete").expect("a package")
     }
 
@@ -461,15 +480,21 @@ mod tests {
     }
 
     #[test]
-    fn what_bun_and_the_job_list_keep_goes_to_the_data_folder() {
+    fn only_a_preview_leaves_the_system_tasks_to_the_installed_app() {
         let data = Path::new("/home/u/.config/LucidAgentIDE-5329");
-        let env = beside_env(data);
-        let get = |k: &str| &env.iter().find(|(n, _)| n == k).expect(k).1;
-        assert_eq!(
-            get("LUCID_JOB_TASK_OWNER"),
-            "rust:/home/u/.config/LucidAgentIDE-5329"
-        );
-        assert!(Path::new(get("BUN_RUNTIME_TRANSPILER_CACHE_PATH")).starts_with(data));
+        for (channel, owner) in [
+            (
+                Channel::Preview,
+                Some("rust:/home/u/.config/LucidAgentIDE-5329"),
+            ),
+            (Channel::Release, None),
+        ] {
+            let env = own_env(data, channel);
+            let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+            assert_eq!(get("LUCID_JOB_TASK_OWNER"), owner, "{channel:?}");
+            let cache = get("BUN_RUNTIME_TRANSPILER_CACHE_PATH").expect("cache");
+            assert!(Path::new(cache).starts_with(data));
+        }
     }
 
     /// A home with the three shared files (the vault's 0600) and an empty data folder. Returns `(omp, data)`.

@@ -8,7 +8,8 @@ stand for during its whole run: `lane-holders` in the data folder (its agents th
 `controller-lanes` in the data folder for its run; an engine that does not get it brings no controller lane back,
 takes none back from a holder and starts none, and asks again every 2 s, so it has them once the other LUCID has closed.
 A change of `controller-pairings.json` or `controller-lanes.json` is made under `locks/<file name>.lock`, held for that
-one change. While both engines run side by side, `lucid-engine-rs` also holds the lock of each group with state files
+one change. So is a change of the settings file, under `locks/settings-file.lock` beside it: the vault's own locks are taken
+inside this one, never the other way round. While both engines run side by side, `lucid-engine-rs` also holds the lock of each group with state files
 it owns, shared for the groups that several of them own together, and `owner-switch` while it takes or gives those
 locks; the TypeScript engine behind it holds `engine-<port>` ([README.md](README.md), "Engine owners"). Code:
 `desktop/common_lock.ts` (Bun, Node, Electron) and
@@ -31,10 +32,17 @@ both believe they own a group, for example after an update that moved a group wh
 The group lock lies beside the files and not always in the data folder. Files under `~/.omp` are shared by instances on
 different ports, which have different data folders and are allowed to run together. For such a group, only one instance can
 own the lock for its whole run, so there everyone takes the lock around each write instead and lets go after it.
-Such a lock for one write has a name of its own (`skills-write-<hash>`, `usage-write`), because an engine holds
+Such a lock for one write has a name of its own (`skills-write-<hash>`, `usage-write`, `agent-builder-write`), because an engine holds
 `skills.lock` and `usage.lock` for its run and the files may lie in its data folder. The same holds for what is fetched into
 `~/.omp/whisper`: `whisper-server` is held while the pinned server is staged there, `whisper-model` while a model is
 downloaded.
+
+A standing answer to an approval question is saved under `~/.omp/locks/policy-write.lock`. `lucid-exec.json` and
+`lucid-egress.json` are each loaded, changed and saved while it is held, by every writer of either engine, so no saved
+"allow" or "never" is dropped by another writer. A save that cannot have the lock within two seconds writes nothing:
+the request the answer was about is denied and the chat says that nothing was saved. Code: `desktop/policy_lock.ts`
+and `store_lock::policy_write` of `lucid-policy`; test: `native/crates/lucid-policy/tests/policy_lock.rs`. The egress
+and whitelist files also keep their own `<file>.lock`, taken inside it.
 
 The writes of the group `skills` go to folders that must not take a lock file: a workspace is the user's own folder,
 often a git repository, where `git add` stops at a file without access rights, and an agent writes there; the folder

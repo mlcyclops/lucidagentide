@@ -96,6 +96,14 @@ pub fn account_suffix(a: &AccountView) -> String {
 
 /// The question asked before removing an account.
 pub fn remove_confirm(a: &AccountView) -> String {
+    if a.active {
+        let what = if a.oauth {
+            "disconnect it"
+        } else {
+            "remove it and its saved key"
+        };
+        return format!("\"{}\" is the account in use. Really {what}?", a.name);
+    }
     if a.oauth {
         format!("Disconnect this account from omp: remove \"{}\"?", a.name)
     } else {
@@ -430,6 +438,7 @@ pub fn accounts_block(
         let hint = format!("Paste {}\u{2026}", p.env);
         let adding = edit.adding;
         let (name, key) = (&mut edit.add_name, &mut edit.add_key);
+        let mut entered = false;
         let (_, add) = bare_row(
             ui,
             name_w,
@@ -444,11 +453,13 @@ pub fn accounts_block(
                 // Not the variable's name: the provider's own key field below carries that.
                 let field = TextInput::new(key, "Key for the new account").hint(&hint);
                 let field = field.secret();
-                ui.add(field.width(key_w));
+                let typed = ui.add(field.width(key_w));
+                entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 icon_btn(ui, "plus", "Add account", ButtonKind::Ok).clicked()
             },
         );
-        if add {
+        // Enter in the key field adds, as in a form.
+        if add || entered {
             let name = edit.add_name.trim().to_owned();
             let key = edit.add_key.trim().to_owned();
             act = Some(if name.is_empty() || key.is_empty() {
@@ -515,7 +526,11 @@ mod tests {
         assert_eq!(account_pill(&[]), None);
         assert_eq!(
             remove_confirm(&a[0]),
-            "Disconnect this account from omp: remove \"Work\"?"
+            "\"Work\" is the account in use. Really disconnect it?"
+        );
+        assert_eq!(
+            remove_confirm(&a[1]),
+            "Disconnect this account from omp: remove \"Home\"?"
         );
         assert_eq!(remove_confirm(&a[2]), "Remove \"Key\" and its saved key?");
         assert_eq!(oauth_accounts_key(Some(a)), "*oauth:a@x.com\noauth:b@x.com");

@@ -12,6 +12,7 @@ Rust port of pure TypeScript modules from `desktop/`. Library only; std plus `ge
 | `src/ooxml_text.rs` | `desktop/ooxml_text.ts` | 1025490c03d8d5a379f0e169983ddf594dfc10e5 |
 | `src/preview_activity.rs` | `desktop/preview_activity.ts` | 187fed9d1754f3f0f2073752842901c2d84167f5 |
 | `src/preview_inspect_relay.rs` | `desktop/preview_inspect_relay.ts` | 2c72bff7c4765304a857b9da8b93a581b2b80255 |
+| `src/preview_paths.rs` (`normalizePreviewPath`, `previewOpenPath`, `previewablePath`) | `desktop/preview_resolve.ts` | b12afb579577887e1eeb8eb3641caaec487f00b6 |
 | `src/preview_pick.rs`, `src/preview_pick/*.js` | `desktop/preview_pick.ts` | a584985c3e4f13663972e516dc9a1df463e748d7 |
 | `src/viz_artifact_gate.rs` | `desktop/viz_artifact_gate.ts` | 2a5222599df404c136f7f7d6e70bd377777ea5fb |
 
@@ -41,7 +42,7 @@ All exported functions, classes and constants of these modules, with the frozen 
 - `attach_ext`: leading-dot files (".bashrc") and trailing dots have no extension; only the last `/` or `\` segment counts, on every host.
 - `fs_browse` `within`: tests `root + sep` as a prefix, so a drive or filesystem root (`C:\`, `/`) never contains its children (`C:\\` and `//` prefixes).
 - `fs_browse` sort: `localeCompare` (ICU) is not reproducible. Rust sorts case-insensitively (Unicode lowercase), then lowercase before uppercase. Differs from ICU for punctuation, digits vs letters, accents and some scripts. Fixtures use names where both agree.
-- `fs_browse` win32 path ops are a minimal hand copy of Node: drive, UNC and rooted forms, `.`/`..` collapse, trailing-separator keep in `join`. Drive-relative `C:foo` resolves to `C:\foo` (Node consults a per-drive cwd). Relative paths use `std::env::current_dir`.
+- `fs_browse` win32 path ops are a minimal hand copy of Node: drive, UNC and rooted forms, `.`/`..` collapse, trailing-separator keep in `join`. Drive-relative `C:foo` resolves to `C:\foo` (Node consults a per-drive cwd). Relative paths use `std::env::current_dir`, and a rooted path without a drive (`/`, `\folder`) takes the drive of it.
 - `fs_browse` default `readdir` returns empty on error (TS try/catch yields an empty listing); non-UTF-8 names are lossy.
 - Relay truncation counts UTF-16 units like JS `slice`; a cut inside a surrogate pair drops the whole pair (JS would leave a lone surrogate, which a Rust `String` cannot hold).
 - `artifact_shape_problem`: length in UTF-16 units; `trim` is JS `trim`, so a BOM-only artifact is empty.

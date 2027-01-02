@@ -58,7 +58,9 @@ CI does that in `.github/workflows/settings-path.yml` on Linux and Windows.
 - The work after a change follows only what was written. A change that was in the file already starts none.
 - The change to an entry of a setting that is no map in the file is answered with `changed`.
 - A message without changes that does not say `credentials` is `invalid`.
-- A save that changes a secret needs a usable vault in every part, the owner included.
+- A machine that can keep no vault (`Vault::is_there`) has its secrets in the settings file, as in TypeScript. The
+  owner alone puts them there. A sender still needs a usable vault to change a secret, and a vault that is there and
+  cannot store saves nothing.
 - The bytes of a damaged file are kept before it is repaired. When they cannot be kept, the file stays as it is, the
   settings come from `.bak`, and nothing can be saved until the repair works.
 - When `.bak` cannot be written, a line in the log says so and the file is written.

@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chat_fake::stream_over;
 use egui::{Key, Modifiers, Vec2};
@@ -21,8 +22,8 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::chat::composer::attach_menu::{
-    PATH_FIELD_FILES, PATH_FIELD_FOLDER, PLUS_BUTTON_NAME, PlusItemId, PlusMenuConfig, item_text,
-    plus_button_tip,
+    PATH_FIELD_FILES, PATH_FIELD_FOLDER, PLUS_BUTTON_NAME, PlusItemId, PlusMenuConfig,
+    READING_FOLDER, item_text, plus_button_tip,
 };
 use lucid_ui::areas::chat::composer::kinds::StagedAttachment;
 #[cfg(unix)]
@@ -30,8 +31,8 @@ use lucid_ui::areas::chat::composer::tray::folder_files;
 use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray};
 use lucid_ui::areas::chat::composer::{Composer, ComposerAction, ComposerOpts, DROP_LABEL};
 use lucid_ui::areas::{
-    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
-    StreamCall,
+    Area, AreaCtx, AreaId, DialogTicket, Engine, EngineCall, EngineError, EngineReply,
+    EngineStream, FakeDialogs, FileDialog, FileDialogResult, FileDialogs, Requests, StreamCall,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
@@ -198,13 +199,66 @@ fn file(dir: &Path, name: &str, body: &[u8]) -> PathBuf {
     p
 }
 
-/// "+" > Add files or photos, then the path typed into the path field and Enter.
-fn pick<S>(h: &mut Harness<'static, S>, path: &Path) {
+/// Steps until `done`: folders and images are read on threads of their own. egui's clock is held
+/// meanwhile, so that how long a read takes does not move the picture a snapshot takes.
+fn until<S>(
+    h: &mut Harness<'static, S>,
+    what: &str,
+    mut done: impl FnMut(&Harness<'static, S>) -> bool,
+) {
+    let end = Instant::now() + Duration::from_secs(60);
+    let now = h.ctx.input(|i| i.time);
+    while !done(h) {
+        assert!(Instant::now() < end, "{what} never came");
+        std::thread::sleep(Duration::from_millis(5));
+        h.input_mut().time = Some(now);
+        h.step();
+    }
+    // The clock runs on from here: a set time stays set.
+    h.input_mut().time = None;
+    h.run();
+}
+
+/// Steps until `count` images are on the strip.
+fn images_until<S>(h: &mut Harness<'static, S>, count: usize) {
+    until(h, "the images", |h| {
+        h.query_all_by_label("Remove image").count() == count
+    });
+}
+
+/// Steps until a toast titled `title` came; the toasts taken up to then.
+fn toasts_until(h: &mut Harness<'static, Direct>, title: &str) -> Vec<(String, String)> {
+    let mut all = toasts(h);
+    let end = Instant::now() + Duration::from_secs(60);
+    while !all.iter().any(|t| t.0 == title) {
+        assert!(Instant::now() < end, "no '{title}' toast: {all:?}");
+        std::thread::sleep(Duration::from_millis(5));
+        h.step();
+        all.extend(toasts(h));
+    }
+    h.run();
+    all.extend(toasts(h));
+    all
+}
+
+/// "+" > Add files or photos, then `path` picked in the system dialog.
+fn pick(h: &mut Harness<'static, Direct>, path: &Path) {
     h.get_by_label(PLUS_BUTTON_NAME).click();
     h.run();
     h.get_by_label("Add files or photos").click();
     h.run();
-    add_path(h, PATH_FIELD_FILES, path);
+    answer(h, FileDialogResult::PickedMany(vec![path.to_owned()]));
+}
+
+/// Ends the one dialog the bar has open with `result`.
+fn answer(h: &mut Harness<'static, Direct>, result: FileDialogResult) -> FileDialog {
+    let mut open = h.state().requests.take_dialogs();
+    assert_eq!(open.len(), 1, "one dialog: {open:?}");
+    let (ticket, dialog) = open.remove(0);
+    h.state().requests.deliver_dialog(ticket, result);
+    h.run();
+    h.run();
+    dialog
 }
 
 fn add_path<S>(h: &mut Harness<'static, S>, field: &str, path: &Path) {
@@ -731,6 +785,7 @@ fn turn_end_never_sweeps_images_or_files_into_the_staged_send() {
     assert!(h.query_by_label("next turn").is_some(), "A is staged");
     let d = tmp("sweep");
     drop_paths(&mut h, &[file(&d, "shot.png", b"\x89PNG\r\n\x1a\nabc")]);
+    images_until(&mut h, 1);
     pick(&mut h, &file(&d, "notes.txt", b"hello"));
     assert!(h.query_by_label("notes.txt, 5 B").is_some());
     eng.release();
@@ -760,10 +815,12 @@ fn folder_add_cuts_to_the_limit_with_a_note() {
     h.run();
     h.get_by_label("Add folder").click();
     h.run();
-    add_path(&mut h, PATH_FIELD_FOLDER, &root);
-    for _ in 0..12 {
-        h.run();
-    }
+    let asked = answer(&mut h, FileDialogResult::Picked(root));
+    assert!(matches!(asked, FileDialog::PickFolder { .. }), "{asked:?}");
+    until(&mut h, "the folder", |h| {
+        h.query_by_label("f00.txt, 1 B").is_some()
+    });
+    assert!(h.query_by_label(READING_FOLDER).is_none(), "read");
     assert_eq!(
         toasts(&h),
         [(
@@ -788,6 +845,7 @@ fn dropped_folder_note_and_ctrl_u() {
     let d = tmp("drop");
     let sub = d.join("sub");
     std::fs::create_dir_all(&sub).expect("sub");
+    file(&d, "sub2/c.txt", b"c");
     drop_paths(&mut h, &[sub, file(&d, "a.txt", b"a")]);
     assert_eq!(
         toasts(&h),
@@ -806,6 +864,9 @@ fn dropped_folder_note_and_ctrl_u() {
     h.run();
     h.key_press_modifiers(Modifiers::COMMAND, Key::U);
     h.run();
+    let why = "no file dialog on this system";
+    let asked = answer(&mut h, FileDialogResult::Failed(why.to_owned()));
+    assert!(matches!(asked, FileDialog::PickFiles { .. }), "{asked:?}");
     assert!(
         h.query_by_label(PATH_FIELD_FILES).is_some(),
         "path field open"
@@ -816,6 +877,25 @@ fn dropped_folder_note_and_ctrl_u() {
         h.query_by_label(PATH_FIELD_FILES).is_none(),
         "Esc closes it"
     );
+    // Where no dialog opens, a typed path is added as a picked one is.
+    h.get_by_label(PLUS_BUTTON_NAME).click();
+    h.run();
+    h.get_by_label("Add folder").click();
+    h.run();
+    answer(
+        &mut h,
+        FileDialogResult::Failed("no folder dialog on this system".to_owned()),
+    );
+    add_path(&mut h, PATH_FIELD_FOLDER, &d.join("gone"));
+    assert!(h.query_by_label("No folder at that path.").is_some());
+    h.get_by_label(PATH_FIELD_FOLDER).focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    add_path(&mut h, PATH_FIELD_FOLDER, &d.join("sub2"));
+    assert!(h.query_by_label(PATH_FIELD_FOLDER).is_none(), "added");
+    until(&mut h, "the folder", |h| {
+        h.query_by_label("c.txt, 1 B").is_some()
+    });
     // The drop highlight.
     h.input_mut()
         .hovered_files
@@ -838,7 +918,7 @@ fn images_go_to_the_strip() {
     let png = b"\x89PNG\r\n\x1a\nabc";
     drop_paths(&mut h, &[file(&d, "shot.png", png)]);
     assert_eq!(
-        toasts(&h),
+        toasts_until(&mut h, "Image attached"),
         [(
             "Image attached".to_owned(),
             "Add instructions, then press Enter to send.".to_owned()
@@ -868,7 +948,7 @@ fn images_go_to_the_strip() {
         .map(|i| file(&d, &format!("s{i}.png"), png))
         .collect();
     drop_paths(&mut h, &more);
-    let t = toasts(&h);
+    let t = toasts_until(&mut h, "Couldn't attach image");
     assert_eq!(
         t.last(),
         Some(&(
@@ -892,6 +972,7 @@ fn remove_image_thumb() {
     let mut h = direct(&eng);
     let d = tmp("thumb");
     drop_paths(&mut h, &[file(&d, "a.gif", b"GIF89a")]);
+    images_until(&mut h, 1);
     h.get_by_label("Remove image").click();
     h.run();
     assert!(h.query_by_label("Remove image").is_none());
@@ -1038,6 +1119,7 @@ fn tray_evidence(theme: &str, size: Vec2, tag: &str) {
             file(&d, "screenshot.png", b"\x89PNG\r\n\x1a\nabc"),
         ],
     );
+    images_until(&mut h, 1);
     eng.hold("/api/attachments");
     drop_paths(&mut h, &[file(&d, "notes.md", b"# notes")]);
     // The bar under a file being scanned goes round every 1.25 s: the picture is taken at a fixed time, however
@@ -1174,6 +1256,7 @@ fn a_second_press_takes_no_second_attachment() {
             file(&d, "c.gif", b"GIF89a"),
         ],
     );
+    images_until(&mut h, 3);
     double_press::one_each(&mut h, "Remove image", |h| {
         3 - h.query_all_by_label("Remove image").count()
     });
@@ -1184,4 +1267,337 @@ fn a_second_press_takes_no_second_attachment() {
     double_press::one_each(&mut h, "Remove n.txt", |h| {
         3 - h.query_all_by_label("Remove n.txt").count()
     });
+}
+
+/// A picked element from the Preview goes on the main composer: the document is staged and scanned
+/// like any file, the picture goes to the image strip.
+#[test]
+fn a_picked_element_is_staged_under_lucids_own_name() {
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(4, 4, image::Rgb([1, 2, 3]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("png");
+    let picked = lucid_ui::areas::preview::PickedElement {
+        file_name: "picked-element-1.md".to_owned(),
+        selector: "#go > b".to_owned(),
+        document: Arc::from(&b"# Element picked"[..]),
+        shot: Some(("picked-element-1.png".to_owned(), png.into_inner().into())),
+    };
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+    s.area
+        .on_event(&lucid_ui::areas::ShellEvent::of(picked), &ctx);
+    h.run();
+    h.run();
+    let staged = eng.calls_to("/api/attachments");
+    assert_eq!(staged.len(), 1, "{staged:?}");
+    assert_eq!(staged[0]["name"], "picked-element-1.md");
+    assert_eq!(staged[0]["dataBase64"], "IyBFbGVtZW50IHBpY2tlZA==");
+    assert!(staged[0]["sourcePath"].is_null(), "{staged:?}");
+    assert!(
+        h.query_all_by_label_contains("#go > b").next().is_some(),
+        "the chip names the element"
+    );
+    assert!(
+        h.query_all_by_label_contains("picked-element-1.png")
+            .next()
+            .is_some(),
+        "the picture"
+    );
+}
+
+/// [`FakeDialogs`] the test keeps a hand on while the shell runs it.
+#[derive(Debug, Clone, Default)]
+struct Picker(Arc<Mutex<FakeDialogs>>);
+
+impl FileDialogs for Picker {
+    fn open(&mut self, ticket: DialogTicket, dialog: FileDialog) {
+        self.0.lock().expect("picker").open(ticket, dialog);
+    }
+
+    fn poll(&mut self) -> Vec<(DialogTicket, FileDialogResult)> {
+        self.0.lock().expect("picker").poll()
+    }
+}
+
+/// A press and release of the pointer at the middle of `label`: whatever lies on top there
+/// gets it.
+fn press(h: &mut Harness<'static, Shell>, label: &str) {
+    let at = h.get_by_label(label).rect().center();
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run();
+}
+
+fn dialog_shell(engine: &Eng, picker: &Picker, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(engine.clone())).with_dialogs(Box::new(picker.clone()));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_max_steps(64)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    h
+}
+
+#[test]
+fn add_files_and_folder_use_the_system_dialog_at_every_size() {
+    // CHAT-003, CHAT-004
+    let d = tmp("dialog");
+    let one = file(&d, "a.txt", b"a");
+    file(&d, "proj/b.txt", b"bb");
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in [
+            NARROW,
+            WIDE,
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
+        ] {
+            let at = format!("{theme} {size}");
+            let eng = Eng::new(POLICY_ON);
+            let picker = Picker::default();
+            picker.0.lock().expect("picker").script.extend([
+                FileDialogResult::Cancelled,
+                FileDialogResult::PickedMany(vec![one.clone()]),
+                FileDialogResult::Picked(d.join("proj")),
+                FileDialogResult::Failed("no file dialog on this system".to_owned()),
+            ]);
+            let mut h = dialog_shell(&eng, &picker, theme, size);
+            let choose = |h: &mut Harness<'static, Shell>, row: &str| {
+                press(h, PLUS_BUTTON_NAME);
+                press(h, row);
+                h.step();
+                h.run();
+            };
+            choose(&mut h, "Add files or photos");
+            assert!(eng.calls_to("/api/attachments").is_empty(), "{at}: cancel");
+            assert!(h.query_by_label(PATH_FIELD_FILES).is_none(), "{at}");
+            assert!(h.get_by_label(PLUS_BUTTON_NAME).is_focused(), "{at}");
+            choose(&mut h, "Add files or photos");
+            choose(&mut h, "Add folder");
+            until(&mut h, "the folder", |_| {
+                eng.calls_to("/api/attachments").len() == 2
+            });
+            let staged: Vec<_> = eng
+                .calls_to("/api/attachments")
+                .iter()
+                .map(|b| b["name"].as_str().expect("name").to_owned())
+                .collect();
+            assert_eq!(staged, ["a.txt", "b.txt"], "{at}");
+            choose(&mut h, "Add files or photos");
+            assert!(h.get_by_label(PATH_FIELD_FILES).is_focused(), "{at}");
+            assert!(
+                h.query_by_label("no file dialog on this system: type the path instead.")
+                    .is_some(),
+                "{at}"
+            );
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{at}: {report:?}");
+            h.key_press(Key::Escape);
+            h.run();
+            h.run();
+            assert!(h.query_by_label(PATH_FIELD_FILES).is_none(), "{at}: Esc");
+            assert!(h.get_by_label(PLUS_BUTTON_NAME).is_focused(), "{at}");
+            let asked = &picker.0.lock().expect("picker").asked;
+            assert!(
+                matches!(
+                    asked.as_slice(),
+                    [
+                        FileDialog::PickFiles { title: files, .. },
+                        FileDialog::PickFiles { .. },
+                        FileDialog::PickFolder { title: folder, .. },
+                        FileDialog::PickFiles { .. },
+                    ] if files == "Add files or photos" && folder == "Add folder"
+                ),
+                "{at}: {asked:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_second_pick_waits_for_the_open_dialog() {
+    // A dialog that has not answered yet must not get a sibling.
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    for row in ["Add files or photos", "Add folder"] {
+        h.get_by_label(PLUS_BUTTON_NAME).click();
+        h.run();
+        h.get_by_label(row).click();
+        h.run();
+    }
+    let asked = answer(&mut h, FileDialogResult::Cancelled);
+    assert!(matches!(asked, FileDialog::PickFiles { .. }), "{asked:?}");
+}
+
+/// A bar of its own, with what it asked to send.
+#[cfg(unix)]
+struct Bar {
+    c: Composer,
+    requests: Requests,
+    engine: Eng,
+    sent: Vec<ComposerAction>,
+}
+
+/// An image read that does not end until the test writes to the pipe: what only an image read off
+/// the UI thread survives.
+#[cfg(unix)]
+fn pipe(dir: &Path, name: &str) -> PickedFile {
+    let path = dir.join(name);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "{made}");
+    let mut file = PickedFile::named(name.to_owned(), 8);
+    file.path = Some(path);
+    file
+}
+
+#[cfg(unix)]
+#[test]
+fn an_image_still_being_read_holds_send_and_keeps_its_place() {
+    let eng = Eng::new(POLICY_ON);
+    let state = Bar {
+        c: Composer::new(ComposerOpts::default().with_attachments(PlusMenuConfig::full())),
+        requests: Requests::default(),
+        engine: eng,
+        sent: Vec::new(),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Bar| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.sent.extend(s.c.ui_with(ui, false, &ctx));
+        },
+        state,
+    );
+    h.run();
+    let d = tmp("pipe");
+    let slow = pipe(&d, "slow.png");
+    let pipe_path = slow.path.clone().expect("a path");
+    // Two picks: the second is read while the first still waits.
+    let fast = PickedFile::from_path(&file(&d, "fast.png", b"\x89PNG\r\n\x1a\n")).expect("fast");
+    for picked in [slow, fast] {
+        let s = h.state_mut();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+        s.c.add_files(vec![picked], AddFrom::Files, &ctx);
+    }
+    h.run_steps(3);
+    assert_eq!(
+        h.state().c.draft_atts(),
+        2,
+        "both count while they are read"
+    );
+    assert!(
+        h.query_by_label("Remove image").is_none(),
+        "none is shown yet"
+    );
+
+    let field = h.get_by_role(egui::accesskit::Role::MultilineTextInput);
+    field.focus();
+    h.run_steps(2);
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .type_text("look");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().sent.is_empty(), "held");
+    assert_eq!(h.state().c.text(), "look", "the prompt stays");
+    let titles: Vec<_> = h
+        .state()
+        .requests
+        .take_toasts()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert!(
+        titles.iter().any(|t| t == "Files are still being scanned"),
+        "{titles:?}"
+    );
+
+    let writer = std::thread::spawn(move || std::fs::write(pipe_path, b"\x89PNG\r\n\x1a\n"));
+    images_until(&mut h, 2);
+    writer.join().expect("writer").expect("written");
+    let names: Vec<_> = h
+        .state()
+        .c
+        .images()
+        .iter()
+        .filter_map(|a| a.name.as_deref())
+        .collect();
+    assert_eq!(
+        names,
+        ["slow.png", "fast.png"],
+        "the order they were picked in"
+    );
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().sent, [ComposerAction::Send("look".to_owned())]);
+}
+
+/// The pointer rests on the chip and its tooltip gives `line`.
+fn chip_says(h: &mut Harness<'static, Direct>, chip: &str, line: &str) {
+    let at = h.get_by_label(chip).rect().center();
+    h.hover_at(at);
+    for _ in 0..40 {
+        h.step();
+    }
+    assert!(h.query_by_label_contains(line).is_some(), "{chip}: {line}");
+}
+
+fn pick_many(h: &mut Harness<'static, Direct>, paths: Vec<PathBuf>) {
+    h.get_by_label(PLUS_BUTTON_NAME).click();
+    h.run();
+    h.get_by_label("Add files or photos").click();
+    h.run();
+    answer(h, FileDialogResult::PickedMany(paths));
+}
+
+#[test]
+fn several_picked_files_stage_and_a_bad_one_is_blocked() {
+    // CHAT-003
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    let d = tmp("many");
+    pick_many(
+        &mut h,
+        vec![
+            file(&d, "a.txt", b"a"),
+            d.join("gone.txt"),
+            file(&d, "b.txt", b"bb"),
+        ],
+    );
+    assert!(h.query_by_label("a.txt, 1 B").is_some());
+    assert!(h.query_by_label("b.txt, 2 B").is_some());
+    chip_says(
+        &mut h,
+        "gone.txt, Blocked",
+        "Blocked: The file could not be read.",
+    );
+    assert_eq!(eng.calls_to("/api/attachments").len(), 2);
+}
+
+#[test]
+fn picked_files_over_the_limit_say_so() {
+    // CHAT-003
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    let d = tmp("many-over");
+    let paths = (0..11)
+        .map(|i| file(&d, &format!("f{i:02}.txt"), b"x"))
+        .collect();
+    pick_many(&mut h, paths);
+    for _ in 0..12 {
+        h.run();
+    }
+    assert_eq!(eng.calls_to("/api/attachments").len(), 10);
+    chip_says(
+        &mut h,
+        "f10.txt, Blocked",
+        "Blocked: Up to 10 files per message, images included.",
+    );
 }

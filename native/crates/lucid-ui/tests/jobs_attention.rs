@@ -1089,3 +1089,23 @@ fn security_165_an_unreadable_list_shows_an_error() {
     h.get_by_label("The list could not be read.");
     assert!(h.query_by_label("Nothing needs you right now.").is_none());
 }
+
+/// What the row says about the agent is never cut; a long name gives way instead.
+#[test]
+fn bell_row_shows_why_and_when_whole() {
+    let mut h = harness(&one(1, "needs-approval"));
+    h.get_by_label("Needs you: 1 open").click();
+    h.run();
+    for (seq, kind, label) in [
+        (2, "needs-approval", "Needs approval"),
+        (3, "needs-input", "Waiting on you"),
+    ] {
+        set_list(&h, &one(seq, kind));
+        poll(&mut h);
+        let meta = format!("{label} \u{b7} now");
+        let whole = h.output().shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == meta && !t.galley.elided)
+        });
+        assert!(whole, "{meta}");
+    }
+}

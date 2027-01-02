@@ -44,31 +44,40 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use lucid_base::health_watch::{
+    CompactionWatch, HealthAction, HealthEpisode, new_episode, on_activity,
+};
 use lucid_models::acp::{AcpClient, AcpError, HeldIo, Pending, RequestOpts, Trim};
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready, remove_held_folder};
+use lucid_policy::managed_config::{DangerKind, danger_mode_allowed, managed_policy_now};
+use lucid_relay_client::answer_chips::{ChipCode, ToolOutcome, tool_chip};
+use lucid_relay_client::linediff::DiffStat;
 use lucid_session::agent_turn::{
-    Command, Decision, Judge, Limits, Meaning, Prompt, Question, Request, TurnEvent, Turns, Verdict,
+    CHANGES_SETTINGS, Command, Decision, Judge, Limits, MAY_CHANGE_SETTINGS, Meaning, Prompt,
+    Question, Request, TurnEvent, Turns, Verdict,
 };
 use lucid_session::session_owner::{OwnerLane, lane_holds_session};
+use lucid_session::tool_code::ToolCode;
 use lucid_workspace::fleet_resources::{PressureSample, lane_admission, push_sample};
 use lucid_workspace::write_claims::{WaitView, WriteClaims};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::channel::LaneChannels;
+use super::channel::{CHANNEL_ENV, LaneChannels, mint_channel_key, without_agent_token};
 use super::holder::{
     HELD_BUSY_KEEP, HELD_IDLE_KEEP, HeldLaneRecord, HeldSpawn, HolderIdentity, HolderLink,
     HolderPool, InFlight, LaneTurnRecord, RemotePolicy, SystemProbe, end_holder_process,
     holder_identity, holder_process_alive,
 };
 use super::view::{
-    Answered, ApprovalScope, FleetStatus, LaneEvent, LaneImage, LaneSession, LaneSessionRecord,
-    LaneStatus, LaneView, LiveTurn, PendingApproval, Promoted, QueuedView, Resources, Staged,
-    StagedPrompt, ToolStatus, UsageView,
+    Answered, ApprovalScope, FleetStatus, HealthMark, LaneEvent, LaneImage, LaneSession,
+    LaneSessionRecord, LaneStatus, LaneView, LiveTurn, PendingApproval, Promoted, QueuedView,
+    Resources, Staged, StagedPrompt, ToolStatus, UsageView,
 };
 use crate::aos::AosLaneInput;
-use crate::turn_progress::DurationHistory;
+use crate::call_pulse::PulseTracker;
+use crate::turn_progress::{DurationHistory, LastHealth, ProgressInput, progress_view};
 
 /// A question nobody answered is refused after this long.
 const APPROVAL_TIMEOUT: Duration = Duration::from_mins(10);
@@ -91,6 +100,10 @@ const QUEUE_MAX: usize = 8;
 const STAGE_IDS_KEPT: usize = 64;
 /// Writes that wait for their call to end, per lane.
 const WRITES_KEPT: usize = 256;
+
+mod health;
+
+pub use health::{HealthActed, LaneHealth, OpenCallView, PulseTarget, StoppedCommand};
 
 const BUSY: &str = "agent is busy - one turn at a time per agent";
 
@@ -123,6 +136,23 @@ fn clipped(text: &str, max: usize) -> String {
 /// `text.replace(/\s+/g, " ").trim()`.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Anything omp says of the lane's session is a sign of life; its compaction notices hold the ladder off.
+fn heard(state: &mut State, method: &str, params: &Value, now: i64) {
+    let Some(session) = params["sessionId"].as_str() else {
+        return;
+    };
+    if state.session_id.as_deref() != Some(session) {
+        return;
+    }
+    if method == "session/update" {
+        state.last_activity_at = now;
+        state.episode = on_activity(&state.episode, ms_f64(now));
+    } else {
+        let owner = state.session_id.clone();
+        state.compaction.observe(method, session, owner.as_deref());
+    }
 }
 
 fn says_cancel(text: &str) -> bool {
@@ -195,6 +225,9 @@ pub trait LaneHost: Send + Sync {
     }
     /// Append a line to the durable ledger of lane sessions. Must not fail the lane.
     fn record_lane_session(&self, _record: &LaneSessionRecord) {}
+    /// Hand the running turn of a lane an operator note. Without it a silent lane is not asked, and is restarted as the
+    /// ladder says.
+    fn interject(&self, _lane_id: &str, _note: &str) {}
     /// The operator notes still waiting for this lane; they open its next prompt.
     fn carried_notes(&self, _lane_id: &str) -> String {
         String::new()
@@ -205,6 +238,12 @@ pub trait LaneHost: Send + Sync {
     }
     /// A write of this lane to `path` completed.
     fn on_write(&self, _lane: &LaneRef, _path: &str) {}
+    /// A tool call of a lane, as omp sent it, for the tracker of the repository it works on.
+    fn observe_call(&self, _session_id: Option<&str>, _call: &Value, _cwd: &str) {}
+    /// What that tracker has cached for a lane. Read for every view, so it must not wait.
+    fn repo(&self, _session_id: Option<&str>, _cwd: &str) -> Option<Value> {
+        None
+    }
     /// A reading of the machine, when one is to be had now.
     fn pressure(&self) -> Option<PressureSample> {
         None
@@ -415,21 +454,40 @@ fn told_of(request: &Request<'_>) -> String {
 impl Judge for LaneJudge {
     fn judge(&self, request: Request<'_>) -> Verdict {
         let verdict = self.inner.judge(request);
-        let always = match &verdict {
+        let switched = self.flags.auto.load(Ordering::SeqCst);
+        // Organization policy may forbid auto mode while it is on; a lane then asks as any other.
+        let auto =
+            switched && danger_mode_allowed(DangerKind::Exec, managed_policy_now().policy.config());
+        let (always, settings) = match &verdict {
             Verdict::Allow { .. } | Verdict::Refuse { .. } => return verdict,
-            Verdict::Ask => false,
-            Verdict::AskCommand(command) => command.always_ask,
+            // A plan starts when a person says so.
+            Verdict::Ask => (request.plan, false),
+            Verdict::AskCommand(command) => (
+                // A command that only names a settings file is not held up in auto mode.
+                command.always_ask && !(auto && command.reason == MAY_CHANGE_SETTINGS),
+                command.reason == CHANGES_SETTINGS,
+            ),
+            Verdict::AskSite { confirm, .. } => (*confirm, false),
+            Verdict::AskFolder(_) => (true, false),
         };
         if self.flags.remote.load(Ordering::SeqCst) {
             return Verdict::Refuse {
                 reason: "a remote agent's questions are decided by its pairing, which is not connected here".into(),
             };
         }
+        // Auto mode asks nothing, and a change of the settings is a person's: it is refused then.
+        if settings && switched {
+            return Verdict::Refuse {
+                reason: format!(
+                    "{CHANGES_SETTINGS}, which full auto does not allow. Ask the user to do it"
+                ),
+            };
+        }
         if always {
             return verdict;
         }
         let asked = Grant::of(request.tool, request.kind);
-        let mode = if self.flags.auto.load(Ordering::SeqCst) {
+        let mode = if auto {
             "auto"
         } else if locked(&self.flags.session_allow).contains(&asked) {
             "session"
@@ -447,8 +505,12 @@ impl Judge for LaneJudge {
         }
     }
 
-    fn remember(&self, command: &Command, meaning: Meaning) {
-        self.inner.remember(command, meaning);
+    fn denied_now(&self, command: &Command) -> bool {
+        self.inner.denied_now(command)
+    }
+
+    fn remember(&self, question: &Question, meaning: Meaning) -> Result<(), String> {
+        self.inner.remember(question, meaning)
     }
 
     fn record(&self, decision: &Decision) {
@@ -495,6 +557,8 @@ struct State {
     live_thinking: String,
     live_tool_records: Vec<Value>,
     open_calls: usize,
+    /// Calls of this turn that ended.
+    steps_done: u32,
     /// Writes named by an open call: the call's id and the path.
     writes: Vec<(String, String)>,
     last_prompt: Option<String>,
@@ -519,6 +583,16 @@ struct State {
     worktree: Option<Value>,
     recovering: bool,
     last_recovery: Result<(), String>,
+    /// The stall episode of the turn: how often it was asked and restarted.
+    episode: HealthEpisode,
+    /// The compaction omp says it is in, which holds the ladder off.
+    compaction: CompactionWatch,
+    /// What the ladder did last: how, why and when.
+    last_health: Option<(HealthAction, String, i64)>,
+    /// The ladder ended the omp of the turn that runs.
+    restarted: bool,
+    /// The watch over the oldest open call.
+    pulse: PulseTracker,
     /// Changes whenever the lane is used; a park that was planned for another value is void.
     idle_mark: u64,
     parked: bool,
@@ -927,16 +1001,44 @@ impl Inner {
     ) -> Result<(Omp, Option<PathBuf>), StartError> {
         // Only a reattach connects a lane that has its holder already.
         let running = lane.state().held.is_some();
-        let ready = self
-            .host
-            .ready(&lane.reference(), running)
-            .map_err(StartError::Refused)?;
+        // A lane that is this engine's own child calls back on a channel of its own, as a held one
+        // does, and has no agent token.
+        let key = if self.holders.is_some() {
+            None
+        } else {
+            let key = mint_channel_key().map_err(|e| StartError::Failed(e.to_string()))?;
+            let taken = self.channels.register(&lane.id, &key);
+            taken.map_err(StartError::Failed)?;
+            Some(key)
+        };
+        let mut ready = self.host.ready(&lane.reference(), running).map_err(|why| {
+            if key.is_some() {
+                self.channels.forget(&lane.id);
+            }
+            StartError::Refused(why)
+        })?;
+        if let Some(key) = key {
+            ready.map_env(|env| {
+                let mut env = without_agent_token(env);
+                env.retain(|(name, _)| name != CHANNEL_ENV);
+                env.push((CHANNEL_ENV.to_owned(), key));
+                env
+            });
+        }
         let generation = {
             let mut state = lane.state();
             state.generation += 1;
             state.generation
         };
         let mut handlers = lane.turns.handlers();
+        let (turns_notify, weak) = (handlers.on_notify, Arc::downgrade(lane));
+        let host = Arc::clone(&self.host);
+        handlers.on_notify = Box::new(move |method, params| {
+            if let Some(lane) = weak.upgrade() {
+                heard(&mut lane.state(), method, params, host.now());
+            }
+            turns_notify(method, params);
+        });
         let (inner, weak) = (Arc::downgrade(self), Arc::downgrade(lane));
         handlers.on_exit = Box::new(move |_| {
             if let (Some(inner), Some(lane)) = (inner.upgrade(), weak.upgrade()) {
@@ -1248,7 +1350,10 @@ impl Inner {
             state.live_thinking.clear();
             state.live_tool_records.clear();
             state.open_calls = 0;
+            state.steps_done = 0;
             state.writes.clear();
+            state.episode = new_episode(ms_f64(self.host.now()));
+            state.restarted = false;
             state.turn_started_at = Some(self.host.now());
             if record_user {
                 let said = match images.len() {
@@ -1315,6 +1420,8 @@ impl Inner {
             state.turn_started_at = None;
             state.open_calls = 0;
             state.writes.clear();
+            state.compaction.reset();
+            state.pulse.reset();
             state.idle_mark += 1;
             if let Some(id) = sink_id {
                 state.sinks.retain(|(known, _)| *known != id);
@@ -1416,15 +1523,20 @@ impl Inner {
         end: Option<&lucid_session::agent_turn::TurnEnd>,
         model: &str,
     ) {
-        let (recovering, stopped) = {
-            let state = lane.state();
-            (state.recovering, state.status == LaneStatus::Stopped)
+        let (recovering, stopped, restarted) = {
+            let mut state = lane.state();
+            let restarted = std::mem::take(&mut state.restarted);
+            (
+                state.recovering,
+                state.status == LaneStatus::Stopped,
+                restarted,
+            )
         };
         let failure = match &end {
             None => Some("The agent stopped before the message could be sent.".to_owned()),
             Some(end) => end.error.as_ref().map(ToString::to_string),
         };
-        if failure.is_some() && (recovering || stopped) {
+        if restarted || (failure.is_some() && (recovering || stopped)) {
             // A replacement or a Stop ended the old omp on purpose: report its outcome, not the
             // teardown of the old connection.
             fold_live(&mut lane.state(), None);
@@ -1508,6 +1620,7 @@ impl Inner {
                 code,
                 input,
                 intent,
+                ..
             } => {
                 let mut state = lane.state();
                 state.last_activity_at = now;
@@ -1541,6 +1654,11 @@ impl Inner {
                     if let Value::Object(fields) = &mut record {
                         fields.shift_remove("type");
                         fields.shift_remove("status");
+                        // The lines the call adds and removes, counted as the window counts them.
+                        if let Some(stat) = line_counts(name, detail, code.as_ref()) {
+                            fields.insert("add".into(), json!(stat.add));
+                            fields.insert("del".into(), json!(stat.del));
+                        }
                     }
                     state.live_tool_records.push(record);
                 }
@@ -1551,12 +1669,14 @@ impl Inner {
                 name,
                 ok,
                 elapsed,
+                ..
             } => {
                 let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
                 let (detail, wrote) = {
                     let mut state = lane.state();
                     state.last_activity_at = now;
                     state.open_calls = state.open_calls.saturating_sub(1);
+                    state.steps_done += 1;
                     let record = state.live_tool_records.iter_mut().find(|r| r["id"] == **id);
                     let detail = record.map(|record| {
                         record["ok"] = json!(ok);
@@ -1591,6 +1711,14 @@ impl Inner {
                     }),
                     elapsed_ms: Some(ms),
                 })
+            }
+            TurnEvent::Called(call) => {
+                let session = lane.state().session_id.clone();
+                let observed = AssertUnwindSafe(|| {
+                    self.host.observe_call(session.as_deref(), call, &lane.cwd);
+                });
+                let _ = catch_unwind(observed);
+                None
             }
             TurnEvent::Usage(usage) => {
                 let view = UsageView {
@@ -1758,9 +1886,38 @@ impl Inner {
 
     // ── Views ──────────────────────────────────────────────────────────────────────────────────
 
-    fn view(lane: &Lane) -> LaneView {
+    fn view(&self, lane: &Lane) -> LaneView {
         let pending_approval = lane.turns.waiting().first().map(approval_of);
+        let steps_open = lane.turns.open_calls();
+        let session = lane.state().session_id.clone();
+        let repo = self.host.repo(session.as_deref(), &lane.cwd);
         let state = lane.state();
+        let dead = state.omp.as_ref().is_some_and(|omp| omp.client().is_dead());
+        let progress = (state.busy || dead).then(|| {
+            let history = locked(&self.history);
+            progress_view(&ProgressInput {
+                busy: state.busy,
+                compacting: state.compaction.active(),
+                dead,
+                started_at: state.turn_started_at.map(ms_f64),
+                last_activity_at: ms_f64(state.last_activity_at),
+                steps_done: f64::from(state.steps_done),
+                steps_open: &steps_open,
+                last_health: state
+                    .last_health
+                    .as_ref()
+                    .map(|(action, _, at)| LastHealth {
+                        action: *action,
+                        at: ms_f64(*at),
+                    }),
+                model: &state.model,
+                scope: Some(state.session_id.as_deref().unwrap_or("")),
+                history: &history,
+                tool_name_of: None,
+                pulse: state.pulse.evidence().filter(|_| state.open_calls > 0),
+                now: ms_f64(self.host.now()),
+            })
+        });
         LaneView {
             id: lane.id.clone(),
             name: state.name.clone(),
@@ -1804,6 +1961,16 @@ impl Inner {
             },
             promoted: state.promoted,
             open_calls: state.open_calls,
+            last_health: state
+                .last_health
+                .as_ref()
+                .map(|(action, reason, at)| HealthMark {
+                    action: action.as_str(),
+                    reason: reason.clone(),
+                    at: *at,
+                }),
+            repo,
+            progress,
             usage: state.last_usage.clone(),
             pending_approval,
             waiting: state.waiting.clone(),
@@ -1913,6 +2080,16 @@ fn record(transcript: &mut Vec<LaneTurnRecord>, turn: LaneTurnRecord) {
     transcript.drain(..over);
 }
 
+fn line_counts(name: &str, detail: &str, code: Option<&ToolCode>) -> Option<DiffStat> {
+    let code = code.map(|c| ChipCode {
+        content: c.content.as_deref(),
+        old_text: c.old_text.as_deref(),
+        new_text: c.new_text.as_deref(),
+        patch: c.patch.as_deref(),
+    });
+    tool_chip(name, detail, code.as_ref(), ToolOutcome::Ran).diffstat
+}
+
 /// Fold the streaming turn (its text, its tool titles, any error) into the transcript.
 fn fold_live(state: &mut State, error: Option<&str>) {
     let mut text = String::new();
@@ -2020,6 +2197,7 @@ impl LaneManager {
     }
 
     fn blank(&self, name: String, model: String, now: i64) -> State {
+        let clock = Arc::clone(&self.inner.host);
         State {
             name,
             model,
@@ -2042,6 +2220,7 @@ impl LaneManager {
             live_thinking: String::new(),
             live_tool_records: Vec::new(),
             open_calls: 0,
+            steps_done: 0,
             writes: Vec::new(),
             last_prompt: None,
             last_images: Vec::new(),
@@ -2061,6 +2240,11 @@ impl LaneManager {
             worktree: None,
             recovering: false,
             last_recovery: Ok(()),
+            episode: new_episode(ms_f64(now)),
+            compaction: CompactionWatch::new(move || ms_f64(clock.now())),
+            last_health: None,
+            restarted: false,
+            pulse: PulseTracker::default(),
             idle_mark: 0,
             parked: false,
             parking: false,
@@ -2175,7 +2359,7 @@ impl LaneManager {
             Ok(()) => {
                 inner.set_status(&lane, LaneStatus::AwaitingInput);
                 inner.plan_park(&lane);
-                Ok(Inner::view(&lane))
+                Ok(self.inner.view(&lane))
             }
             Err(error) => {
                 let confirmed = Inner::stop_client(&lane);
@@ -2232,7 +2416,7 @@ impl LaneManager {
                 continue;
             }
             let lane = self.adopt_parked(record);
-            back.push((id, Ok(Inner::view(&lane))));
+            back.push((id, Ok(self.inner.view(&lane))));
         }
         back
     }
@@ -2296,7 +2480,7 @@ impl LaneManager {
         self.inner
             .host
             .log(&format!("[fleet] lane {}: {why}; it is parked", lane.id));
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     /// Bring back a lane whose omp a holder kept running while no engine was attached. It comes
@@ -2385,6 +2569,12 @@ impl LaneManager {
             .as_ref()
             .map(|turn| turn.answered.clone())
             .unwrap_or_default();
+        // This engine answers the omp's calls back from now on, which carry the channel the first
+        // engine gave it. Without it the lane is left with its holder for a later start.
+        if let Err(why) = pool.channels().register(&id, &record.channel) {
+            link.detach();
+            return Err(why);
+        }
         let omp = match inner.connect(&lane, answered) {
             Ok((omp, _)) => omp,
             Err(error) => {
@@ -2393,8 +2583,6 @@ impl LaneManager {
                 return Err(error.into_text());
             }
         };
-        // This engine now answers the omp's calls back, which carry the channel the first gave it.
-        pool.channels().register(&id, &record.channel);
         locked(&inner.lanes).push(Arc::clone(&lane));
         omp.client().reserve_ids(record.last_request_id);
         if let Some(turn) = record.in_flight {
@@ -2437,7 +2625,7 @@ impl LaneManager {
             inner.plan_park(&lane);
         }
         inner.ledger(&lane, "reattach", false);
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     /// Wait for the end of the turn a reattach resumed on `lane_id`. False when it has none.
@@ -2697,7 +2885,7 @@ impl LaneManager {
             return Err("agent is mid-turn - cancel it first".into());
         }
         self.inner.recover(&lane)?;
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     /// Answer the lane's open question, named by the id its view carries: allow this call, or
@@ -2797,7 +2985,7 @@ impl LaneManager {
             return Err("a controller agent stays supervised - auto needs the controller consent (P-CTRL.4)".into());
         }
         self.apply_auto(&lane, on);
-        Ok(Inner::view(&lane))
+        Ok(self.inner.view(&lane))
     }
 
     fn apply_auto(&self, lane: &Lane, on: bool) {
@@ -2965,6 +3153,16 @@ impl LaneManager {
         }
     }
 
+    /// Take a reading of the machine into the window the admission of a new lane looks at, while a
+    /// lane is there to add to the load.
+    pub fn feel_pressure(&self) {
+        let live = (locked(&self.inner.lanes).iter())
+            .any(|lane| lane.state().status != LaneStatus::Stopped);
+        if live {
+            self.inner.admission();
+        }
+    }
+
     /// Every lane, the machine's pressure, the main model and the hub.
     pub fn status(&self) -> FleetStatus {
         let admission = self.inner.admission();
@@ -2988,7 +3186,7 @@ impl LaneManager {
         self.inner
             .all()
             .iter()
-            .map(|lane| Inner::view(lane))
+            .map(|lane| self.inner.view(lane))
             .collect()
     }
 
@@ -3093,7 +3291,7 @@ impl LaneManager {
         lane.state().idle_mark += 1;
         inner.set_promoted(&lane, true);
         Ok(Promoted {
-            lane: Inner::view(&lane),
+            lane: self.inner.view(&lane),
             transcript: self.lane_transcript(lane_id),
             live: self.lane_live_turn(lane_id),
         })
@@ -3111,7 +3309,7 @@ impl LaneManager {
             inner.set_promoted(&lane, false);
             inner.plan_park(&lane);
         }
-        Some(Inner::view(&lane))
+        Some(self.inner.view(&lane))
     }
 
     /// The lane the composer is attached to.
@@ -3121,7 +3319,7 @@ impl LaneManager {
             .all()
             .into_iter()
             .find(|lane| lane.state().promoted)?;
-        Some(Inner::view(&lane))
+        Some(self.inner.view(&lane))
     }
 
     /// Every lane that is not stopped, as the checkout register reads it.

@@ -9,7 +9,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::{Conn, Door, SmallEngine, door_with, header, up};
+use common::{Conn, Door, SmallEngine, bun_at, door_with, header, up};
 use lucid_engine::bundled::Bundled;
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
@@ -116,6 +116,45 @@ async fn the_guides_that_are_there_are_named_in_the_order_of_the_manifest() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// The handler of `/api/arcade/games`.
+const GAMES: &str = r#"
+const { existsSync } = await import("node:fs");
+const { join } = await import("node:path");
+const { ARCADE_GAMES } = await import("./desktop/arcade_games.ts");
+const { renderer } = await Bun.stdin.json();
+const out = {};
+for (const [id, game] of Object.entries(ARCADE_GAMES)) {
+  const abs = join(renderer, "games", game.file);
+  if (existsSync(abs)) out[id] = abs;
+}
+console.log(JSON.stringify({ text: JSON.stringify({ ok: true, data: out }), files: Object.values(ARCADE_GAMES).map((g) => g.file) }));
+"#;
+
+#[tokio::test]
+async fn the_games_that_are_there_are_named_as_typescript_names_them() {
+    let folder = desktop("games", &[]);
+    let renderer = folder.join("renderer");
+    let games = renderer.join("games");
+    let ask = || bun_at(&folder, GAMES, &serde_json::json!({ "renderer": renderer }));
+    std::fs::create_dir_all(&games).expect("a folder");
+    let files = ask()["files"].clone();
+    // Every game of the manifest but the first.
+    for file in files.as_array().expect("files").iter().skip(1) {
+        std::fs::write(games.join(file.as_str().expect("a name")), "g").expect("written");
+    }
+    let engine = engine().await;
+    let door = door(&engine, OwnerTable::embedded(), &folder).await;
+    let mut client = Conn::open(door.addr).await;
+    let (code, _, body) = client.ask(get(&door, "/api/arcade/games", &token())).await;
+    assert_eq!(
+        (code, &*text(&body)),
+        (200, ask()["text"].as_str().expect("text"))
+    );
+    let (code, _, _) = client.ask(get(&door, "/api/arcade/games", "")).await;
+    assert_eq!(code, 403);
+    assert_eq!(engine.accepted(), 0, "nothing reached the engine");
+    let _ = std::fs::remove_dir_all(&folder);
+}
 #[tokio::test]
 async fn the_guides_need_the_ui_token_in_its_header() {
     let folder = desktop("token", &[("renderer/guides/openai_plans.html", "o")]);

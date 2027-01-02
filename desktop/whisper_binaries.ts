@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/whisper_binaries.ts - P-STT.2c: WHICH whisper.cpp server binary to bundle per OS/arch, PINNED and
-// SHA-256 verified (same supply-chain posture as build/fetch-runtimes.ts). Windows + Linux use the official
+// SHA-256 verified (same supply-chain posture as native/packaging/scripts/fetch-runtimes.ts). Windows + Linux use the official
 // ggml-org release archives (each committed hash was cross-checked against the GitHub release API digest, not
 // merely "whatever downloaded"). macOS has NO prebuilt server asset in the release (only a Swift xcframework),
 // so it is BUILT FROM SOURCE at package time - the same path proven live this session.

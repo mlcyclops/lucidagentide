@@ -17,7 +17,7 @@ use lucid_ui_kit::parts::{Chosen, paint_part};
 use lucid_ui_kit::type_scale::{LABEL, ROW, TypeStyle};
 use serde_json::Value;
 
-use super::{Card, CardReq};
+use super::{Card, CardReq, policy_notes};
 use crate::areas::AreaCtx;
 use crate::areas::settings::fetch::{Fetch, Load, arr, b, s};
 
@@ -29,6 +29,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 /// The routes the tiles read (`hydrateSettings`), each the one its own card reads.
 #[derive(Debug)]
 struct Overview {
+    managed: Fetch,
     workspace: Fetch,
     auth: Fetch,
     asksage: Fetch,
@@ -42,6 +43,7 @@ struct Overview {
 impl Default for Overview {
     fn default() -> Self {
         Self {
+            managed: Fetch::new("/api/managed"),
             workspace: Fetch::new("/api/workspace"),
             auth: Fetch::new("/api/auth"),
             asksage: Fetch::new("/api/asksage"),
@@ -479,6 +481,7 @@ fn draw_tile(ui: &mut Ui, t: &Tile, width: f32) -> bool {
 impl Card for Overview {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, req: &mut CardReq) {
         let tiles = self.tiles(ctx);
+        policy_notes(ui, ctx, self.managed.poll(ctx));
         let avail = ui.available_width();
         // Column count rounds toward zero: f32 to usize has no lossless cast, so count up.
         let mut cols = 1_usize;

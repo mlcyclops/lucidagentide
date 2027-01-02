@@ -34,6 +34,8 @@ struct State {
     saved: Vec<serde_json::Value>,
     /// The answer to a read, `None` for an error.
     disk: Option<String>,
+    /// The reply links to the file, and a read of it is refused with this.
+    refused: Option<&'static str>,
     /// Hold save replies instead of answering.
     hold: bool,
     /// Hold the answer of the next read.
@@ -81,13 +83,17 @@ impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         match call.path.as_str() {
             "/api/chat" => {
+                let text = match self.state().refused {
+                    Some(_) => "See [the file](/w/src/greet.ts).",
+                    None => "Done.",
+                };
                 let step = serde_json::json!({"type": "tool", "id": "t1", "name": "write",
                     "detail": "greet.ts", "input": "{}", "intent": "Writing greet",
                     "code": {"path": PATH, "content": DISK}});
                 let mut body = vec![
                     step.to_string(),
-                    serde_json::json!({"type": "token", "text": "Done."}).to_string(),
-                    serde_json::json!({"type": "done", "text": "Done.", "model": "m"}).to_string(),
+                    serde_json::json!({"type": "token", "text": text}).to_string(),
+                    serde_json::json!({"type": "done", "text": text, "model": "m"}).to_string(),
                 ];
                 if self.state().design {
                     body.insert(
@@ -103,9 +109,12 @@ impl Engine for Fake {
                     s.held.push(reply);
                     return;
                 }
-                let disk = s.disk.clone();
+                let (disk, refused) = (s.disk.clone(), s.refused);
                 drop(s);
-                reply(read_ok(disk.as_deref()));
+                reply(match refused {
+                    Some(error) => ok(&serde_json::json!({"ok": false, "error": error})),
+                    None => read_ok(disk.as_deref()),
+                });
             }
             "/api/editor/save" => {
                 let mut s = self.state();
@@ -120,6 +129,7 @@ impl Engine for Fake {
                 drop(s);
                 reply(next);
             }
+            "/api/chat/file-link" => reply(ok(&serde_json::json!({"path": PATH}))),
             "/api/design" => reply(ok(&serde_json::json!({"exists": false}))),
             _ => reply(Ok(r#"{"ok":true}"#.to_owned())),
         }
@@ -593,4 +603,45 @@ fn the_design_toast_opens_the_doc_or_says_there_is_none() {
             .next()
             .is_some()
     );
+}
+
+#[test]
+fn a_file_that_does_not_open_says_why() {
+    const WHY: &str =
+        "This file is not UTF-8 text, so the editor does not open it: saving it would damage it.";
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in [
+            WIDE,
+            Vec2::new(940.0, 600.0),
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
+        ] {
+            let fake = Fake::default();
+            fake.state().refused = Some(WHY);
+            let mut h = app(&fake, &Shared::default(), &Dialogs::default());
+            h.state_mut().set_theme(theme);
+            h.set_size(size);
+            h.run_steps(2);
+            ask(&mut h);
+            h.get_by_role_and_label(Role::Link, "the file").click();
+            h.run_steps(8);
+            if let Ok(dir) = std::env::var("SHOT_DIR") {
+                let picture = h.render().expect("rendered");
+                picture
+                    .save(format!("{dir}/rust-{theme}-{}.png", size.x))
+                    .expect("saved");
+            }
+            assert!(has(&h, WHY), "{theme} {size:?}");
+            assert!(has(&h, "Couldn't open the file"), "{theme} {size:?}");
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let said = h.get_by_label(WHY).rect();
+            assert!(window.contains_rect(said), "{theme} {size:?} {said:?}");
+            // A toast floats over the window, so its own button may touch what is under it.
+            let mut report = lucid_ui_kit::audit::audit_harness(&h);
+            report
+                .violations
+                .retain(|v| !v.message.contains("Dismiss notification"));
+            assert!(report.violations.is_empty(), "{theme} {size:?}: {report:?}");
+        }
+    }
 }

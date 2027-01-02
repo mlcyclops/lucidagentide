@@ -22,7 +22,7 @@ use egui::{
     ViewportId, pos2, vec2,
 };
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog};
-use lucid_ui_kit::widgets::{ToastOpts, button, icon_button, text_field};
+use lucid_ui_kit::widgets::{ToastOpts, button, icon_button, keep_clear, text_field};
 
 use super::chat::parts::send_to_chat::SendToChat;
 use super::{Area, AreaCtx, AreaId, ShellEvent};
@@ -104,7 +104,7 @@ impl IdeArea {
         };
         let (mut send, mut pop, mut close, mut toggle, mut save) =
             (false, false, false, false, false);
-        ui.horizontal(|ui| {
+        let row = ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 close = icon_button(ui, "close", "Close (Esc)").clicked();
                 pop = icon_button(ui, "expand", "Pop out|Pop out a detached copy").clicked();
@@ -147,6 +147,7 @@ impl IdeArea {
                 });
             });
         });
+        keep_clear(ui.ctx(), row.response.rect);
         if send {
             ctx.raise(ShellEvent::of(SendToChat(doc.fenced())));
             doc.set_status(Status::Sent);
@@ -390,12 +391,13 @@ impl Area for IdeArea {
                             ),
                         );
                         egui::ScrollArea::both().show(ui, |ui| {
-                            let out = ui.add(
+                            let mut out = ui.add(
                                 egui::TextEdit::multiline(&mut p.text)
                                     .id(lucid_ui_kit::widgets::field_id(ui, "detached copy"))
                                     .code_editor()
                                     .desired_width(f32::INFINITY),
                             );
+                            lucid_ui_kit::widgets::clipboard_menu(&mut out, &mut p.text);
                             let _named = out.labelled_by(bar.id);
                         });
                     });

@@ -9,9 +9,9 @@
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { _setVaultBackendForTest, type OsKeyStore } from "./engine_vault.ts";
 import { MARKET_AUTH_REF, MARKET_RECEIPTS_REF, readMarketAuth, readReceipts } from "./market_auth_store.ts";
 import { handleMarketAuthRoutes, MARKET_AUTH_ROUTES, type MarketAuthRouteCtx } from "./market_auth_routes.ts";
@@ -73,6 +73,24 @@ describe("market auth routes", () => {
     expect((await call("/api/market/auth", { record: { idToken: "", expiresAt: 1 } })).status).toBe(400);
     expect(await handleMarketAuthRoutes(req("/api/market/other"), "/api/market/other", { uiToken: UI })).toBeNull();
     expect(await handleMarketAuthRoutes(req("/api/vault/list"), "/api/vault/list", { uiToken: UI })).toBeNull();
+  });
+
+  test("a vault that does not open refuses sign-in and receipts and stays as it is", async () => {
+    expect((await seedExpired()).status).toBe(200);
+    const vault = join(dirname(process.env.LUCID_GUI_SETTINGS_FILE!), "lucid-engine-vault");
+    const files = () => [readdirSync(vault).filter((n) => n.startsWith("secrets.v1")), readFileSync(join(vault, "secrets.v1.json"), "base64")];
+    const before = files();
+    const other = randomBytes(32);
+    _setVaultBackendForTest(() => ({ kind: "dpapi", read: () => Buffer.from(other), create: () => false }));
+    for (const [path, body] of [
+      ["/api/market/auth", { record: { idToken: "eyJ-NEW", expiresAt: NOW + 3600_000 } }],
+      ["/api/market/receipts", { set: { "world-christmas": NOW } }],
+      ["/api/market/receipts", { drop: ["world-christmas"] }],
+    ] as const) {
+      const r = await call(path, body);
+      expect([r.status, r.json.error]).toEqual([500, "the key store could not be opened, so nothing was changed"]);
+      expect(files()).toEqual(before);
+    }
   });
 
   test("the sign-in is held in the engine vault; the refresh token goes in and never comes back out", async () => {

@@ -31,6 +31,7 @@ import { extractPdfText } from "../harness/knowledge/pdf.ts";
 import { sanitize } from "../harness/memory/sanitize.ts";
 import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
 import { ATTACH_LIMITS, attachExt, attachKindOf, attachRefusal, formatBytes, type AttachKind, type AttachPolicyView, type StagedAttachment, type StageResult } from "./attach_kinds.ts";
+import { mustOwn } from "./engine_owners.ts";
 import { extractOoxmlText, OOXML_LIMITS } from "./ooxml_text.ts";
 import { pathWithin } from "./path_guard.ts";
 
@@ -119,7 +120,7 @@ export function sanitizeAttachName(raw: string): string | null {
   if (name.length > NAME_MAX) {
     const ext = attachExt(name);
     const tail = ext && ext.length <= 16 ? `.${ext}` : "";
-    name = `${name.slice(0, NAME_MAX - tail.length).replace(/[. ]+$/, "")}${tail}`;
+    name = `${clipChars(name, NAME_MAX - tail.length).replace(/[. ]+$/, "")}${tail}`;
   }
   return name;
 }
@@ -186,11 +187,24 @@ export function findStaged(root: string, id: string): string | null {
   return null;
 }
 
+/** What the Rust engine's attachments group gets for a PDF (internal_routes.ts): its text as staging joins it,
+ *  that the text is over the extraction limit, or why there is none. */
+export type PdfTextReply = { text: string; pages: number } | { over: true } | { error: string };
+
+export async function pdfTextReply(data: Uint8Array, pdf: NonNullable<AttachDeps["pdf"]> = extractPdfText): Promise<PdfTextReply> {
+  try {
+    const r = await pdf(data);
+    const text = r.pages.join("\n\n");
+    return text.length > ATTACH_LIMITS.extractChars ? { over: true } : { text, pages: r.totalPages };
+  } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
+}
+
 /** Copy, extract, scan and record one file. Every refusal after the folder exists deletes it. */
 export async function stageAttachment(
   input: { name: string; data: Uint8Array; mimeType?: string; sourcePath?: string },
   deps: AttachDeps,
 ): Promise<StageResult> {
+  mustOwn("attachments");
   const policy = deps.policy ?? DEFAULT_POLICY;
   if (!policy.enabled) return { ok: false, error: ATTACH_DISABLED };
   const name = sanitizeAttachName(input.name);
@@ -286,6 +300,7 @@ export async function stageAttachment(
 
 /** Delete one staged file's folder. False when the id is unknown. */
 export function removeStagedAttachment(root: string, id: string): boolean {
+  mustOwn("attachments");
   const dir = findStaged(root, id);
   if (!dir) return false;
   try { rmSync(dir, { recursive: true, force: true }); return true; } catch { return false; }
@@ -368,7 +383,7 @@ export async function attachmentsPromptBlock(rawIds: unknown, deps: Pick<AttachD
   let budget = ATTACH_LIMITS.promptCharsTotal;
   for (const id of ids) {
     const dir = findStaged(deps.root, id);
-    if (!dir) continue;
+    if (!dir) return { ok: false, error: "A file you attached is no longer there. Remove it and add it again." };
     const meta = readMeta(dir, id);
     if (!meta) return { ok: false, error: "An attached file's record is damaged. Remove it and add the file again." };
     if (meta.kind === "image") { images++; continue; }
@@ -416,6 +431,7 @@ export async function attachmentsPromptBlock(rawIds: unknown, deps: Pick<AttachD
 /** Delete staged folders older than `retentionDays` (by meta.createdAt, else the folder's mtime), then empty
  *  day folders. Only real folders named like ours, inside `root`; a link or junction is never followed. */
 export function sweepAttachments(root: string, opts: { now: number; retentionDays: number }): { removed: number } {
+  mustOwn("attachments");
   let removed = 0;
   if (!realDir(root)) return { removed };
   const cutoff = opts.now - Math.max(1, opts.retentionDays) * DAY_MS;

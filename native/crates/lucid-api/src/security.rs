@@ -613,6 +613,12 @@ pub struct ManagedPolicy {
     pub managed: bool,
     /// The organization's name.
     pub org_name: String,
+    /// The policy source that cannot be read; the strictest settings are then in force.
+    pub damaged: Option<String>,
+    /// Why it cannot be read, as a clause.
+    pub reason: Option<String>,
+    /// The `LUCID_MANAGED_CONFIG` file that is not used, because an administrator's policy exists.
+    pub ignored_variable_path: Option<String>,
 }
 
 /// A secret the agent asked for and the dialog has not answered yet (`SecretRequestView`).

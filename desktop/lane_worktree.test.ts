@@ -185,6 +185,64 @@ describe("host git on an agent-writable repository", () => {
     } finally { rmSync(s.base, { recursive: true, force: true }); }
   }, 60_000);
 
+  // status.showUntrackedFiles=no (a setting people use on large repositories) hides new files from `git status`,
+  // and the removal deletes them. The close asks for them whatever the settings say.
+  test("closing keeps an untracked file when status.showUntrackedFiles is no", async () => {
+    const s = scratch();
+    try {
+      s.git(s.repo, "config", "status.showUntrackedFiles", "no");
+      const wt = await createLaneWorktree(s.repo, "untracked");
+      if (!wt.ok) throw new Error(wt.reason);
+      writeFileSync(join(wt.path, "b.txt"), "agent work\n");
+      const closed = await closeLaneWorktree(wt, "lane snapshot");
+      if (!closed.ok) throw new Error(closed.reason);
+      expect(s.git(s.repo, "show", `${wt.branch}:b.txt`)).toBe("agent work");
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // The close removes a folder. It does so only while that folder is still the worktree it was made as, on its branch.
+  const replaced: Record<string, (s: ReturnType<typeof scratch>, path: string) => void> = {
+    "another repository": (s, path) => {
+      rmSync(path, { recursive: true, force: true });
+      mkdirSync(path);
+      s.git(path, "init", "-q", "-b", "main");
+      writeFileSync(join(path, "keep.md"), "kept\n");
+      s.git(path, "add", "-A");
+      s.git(path, "commit", "-q", "-m", "theirs");
+    },
+    "a plain folder inside an outer repository": (s, path) => {
+      s.git(s.base, "init", "-q", "-b", "outer");
+      s.git(s.base, "commit", "-q", "--allow-empty", "-m", "outer");
+      rmSync(path, { recursive: true, force: true });
+      mkdirSync(path);
+      writeFileSync(join(path, "keep.md"), "kept\n");
+    },
+    "a detached HEAD with a commit": (s, path) => {
+      s.git(path, "checkout", "-q", "--detach");
+      writeFileSync(join(path, "keep.md"), "kept\n");
+      s.git(path, "add", "-A");
+      s.git(path, "commit", "-q", "--no-verify", "-m", "detached");
+    },
+    "another branch": (s, path) => {
+      s.git(path, "checkout", "-q", "-b", "elsewhere");
+      writeFileSync(join(path, "keep.md"), "kept\n");
+    },
+  };
+  for (const [what, replace] of Object.entries(replaced)) {
+    test(`closing leaves a folder that is no longer the lane's worktree: ${what}`, async () => {
+      const s = scratch();
+      try {
+        const wt = await createLaneWorktree(s.repo, "moved");
+        if (!wt.ok) throw new Error(wt.reason);
+        replace(s, wt.path);
+        const closed = await closeLaneWorktree(wt, "lane snapshot");
+        expect(closed.ok).toBe(false);
+        expect(existsSync(join(wt.path, "keep.md"))).toBe(true);
+        if (what === "a plain folder inside an outer repository") expect(s.git(s.base, "log", "--format=%s")).toBe("outer");
+      } finally { rmSync(s.base, { recursive: true, force: true }); }
+    }, 60_000);
+  }
+
   test("a repository whose config defines a smudge filter, in the shared file or in its own per-worktree file, gets no worktree; the key is named and the filter never runs", async () => {
     const s = scratch();
     try {

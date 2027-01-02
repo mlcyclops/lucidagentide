@@ -216,6 +216,14 @@ impl Lanes {
         self.cards.get(id).is_some_and(|c| c.pushing) || self.actions.iter().any(|(k, _)| k == id)
     }
 
+    /// Whether any lane's strip holds a staged prompt.
+    pub(super) fn has_staged(&self, lanes: &[Lane]) -> bool {
+        lanes.iter().any(|l| {
+            let own = self.cards.get(&l.id).and_then(|c| c.queued.as_ref());
+            !own.unwrap_or(&l.card.queued).is_empty()
+        })
+    }
+
     /// `setLaneNote` from the card actions: the card's one transient note line.
     pub(crate) fn note(&mut self, id: &str, now: f64, text: &str) {
         self.cards.entry(id.to_owned()).or_default().note(now, text);
@@ -238,6 +246,12 @@ impl Lanes {
             c.held_at = None;
             c.queued = None;
         }
+    }
+
+    /// The lanes whose box holds a prompt that was not sent.
+    pub(super) fn unsent(&self) -> impl Iterator<Item = &str> {
+        let drafts = self.cards.iter().filter(|(_, c)| c.has_draft());
+        drafts.map(|(id, _)| id.as_str())
     }
 
     /// Opens clicked links, runs pressed controls, settles their replies, and asks the transcript reads due

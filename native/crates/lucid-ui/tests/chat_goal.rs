@@ -4,6 +4,8 @@
 //! The goal loop inside the shell, against a fake engine: the form, the run in the thread, Stop,
 //! the saved automations, and what a refused or unanswered call shows.
 
+mod double_press;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -35,6 +37,8 @@ struct Fake {
     sends: Arc<Mutex<usize>>,
     /// The turns the window attached to.
     attached: Arc<Mutex<Vec<StreamSink>>>,
+    /// The engine is gone.
+    down: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl fmt::Debug for Fake {
@@ -108,11 +112,16 @@ impl Engine for Fake {
             return;
         }
         let body = self.answers.lock().expect("lock").get(&path).cloned();
+        // Unless a test says otherwise, the chat is in Agent: the goal form runs nothing without the mode.
+        let body = body
+            .or_else(|| (path == "/api/modes").then(|| mode_answer("agent", FullAutoIs::Accepted)))
+            // Nor does a loop drive the chat.
+            .or_else(|| (path == "/api/session/busy").then(|| busy_answer("")));
         reply(body.ok_or(EngineError::NotStarted));
     }
 
     fn is_running(&self) -> bool {
-        true
+        !self.down.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn stream(&self, call: StreamCall) -> EngineStream {
@@ -362,6 +371,7 @@ fn a_loop_out_of_the_thread_can_be_stopped_and_gets_no_staged_prompt() {
         text: None,
         model: None,
         usage_limit: None,
+        provider_status: None,
     });
     round.finish(Ok(()));
     settle(&mut h);
@@ -1119,7 +1129,7 @@ fn the_form_opens_at_its_top_again() {
     let mut h = harness(&engine);
     open_advanced(&mut h);
     let top = h.get_by_label("Guided walkthrough").rect().top();
-    h.get_by_role_and_label(Role::Button, "Cancel")
+    h.get_by_role_and_label(Role::ComboBox, "Schedule")
         .scroll_to_me();
     settle(&mut h);
     assert!(
@@ -1163,4 +1173,972 @@ fn a_reports_charts_are_drawn_as_bars() {
     settle(&mut h);
     assert!(h.query_by_role_and_label(Role::Image, "bash: 2").is_some());
     assert!(!has(&h, "pie showData"));
+}
+
+// Full auto (P-AUTO.FULL2): the engine decides, the window asks and shows.
+
+/// What the engine says of the organization's policy and the risk note.
+#[derive(Clone, Copy)]
+enum FullAutoIs {
+    New,
+    Accepted,
+    Forbidden,
+}
+
+/// `GET /api/modes` and `POST /api/uimode` answers.
+fn mode_answer(ui: &str, full: FullAutoIs) -> String {
+    let allowed = !matches!(full, FullAutoIs::Forbidden);
+    let accepted = !matches!(full, FullAutoIs::New);
+    json!({ "ok": true, "data": {
+        "ui": ui,
+        "fullAuto": { "allowed": allowed, "accepted": accepted, "guests": true },
+    } })
+    .to_string()
+}
+
+fn badge_says_full_auto(h: &Harness<'static, Shell>) -> bool {
+    has(h, ". Full auto is on")
+}
+
+/// Opens the model picker from the title bar and Agent's two kinds.
+fn open_kinds(h: &mut Harness<'static, Shell>) {
+    let badge = h
+        .get_all_by_label_contains("Model: ")
+        .next()
+        .expect("badge");
+    badge.click_accesskit();
+    settle(h);
+    h.get_by_role_and_label(Role::RadioButton, "Agent").click();
+    settle(h);
+}
+
+fn press_full_auto(h: &mut Harness<'static, Shell>) {
+    h.get_by_label_contains("Full auto: ").click();
+    settle(h);
+}
+
+#[test]
+fn full_auto_takes_the_risk_note_first_and_the_badge_shows_only_what_the_engine_took() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+        .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/fleet/auto", r#"{"ok":true}"#);
+    let mut h = harness(&engine);
+    assert!(!badge_says_full_auto(&h));
+    open_kinds(&mut h);
+    press_full_auto(&mut h);
+    assert!(has(&h, "Enable full auto-mode?"), "the note comes first");
+    assert!(has(&h, "Whoever you give an edit link"));
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!has(&h, "Enable full auto-mode?"));
+    assert_eq!(engine.count("/api/uimode"), 0, "Esc sends nothing");
+
+    h.get_by_role_and_label(Role::RadioButton, "Agent").click();
+    settle(&mut h);
+    press_full_auto(&mut h);
+    // From here the engine is in full auto, also for a read.
+    engine.answers.lock().expect("lock").insert(
+        "/api/modes".into(),
+        mode_answer("auto", FullAutoIs::Accepted),
+    );
+    press(&mut h, "Accept risk and enable");
+    let body = engine.body_of("/api/uimode");
+    assert_eq!(body, json!({ "uiMode": "auto", "acceptRisk": true }));
+    assert_eq!(engine.count("/api/fleet/auto"), 0, "the box was not ticked");
+    assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+    assert!(has(&h, "Mode: Full auto"));
+}
+
+#[test]
+fn a_refused_full_auto_is_never_shown_as_on() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer(
+            "/api/uimode",
+            r#"{"ok":false,"error":"your organization turned full auto off"}"#,
+        );
+    let mut h = harness(&engine);
+    open_kinds(&mut h);
+    press_full_auto(&mut h);
+    assert_eq!(engine.count("/api/uimode"), 1, "accepted before: no note");
+    assert!(!badge_says_full_auto(&h));
+    assert!(has(&h, "your organization turned full auto off"));
+}
+
+#[test]
+fn a_policy_that_forbids_full_auto_blocks_the_choice() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("agent", FullAutoIs::Forbidden));
+    let mut h = harness(&engine);
+    open_kinds(&mut h);
+    assert!(has(&h, "Your organization turned full auto off."));
+    press_full_auto(&mut h);
+    assert_eq!(engine.count("/api/uimode"), 0);
+    assert!(!has(&h, "Enable full auto-mode?"));
+}
+
+#[test]
+fn the_badge_drops_full_auto_when_the_engine_is_gone_or_says_something_else() {
+    // Left on at the last run: shown at once, without the picker.
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+
+    engine
+        .down
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    settle(&mut h);
+    assert!(!badge_says_full_auto(&h), "no engine: off");
+
+    // The engine that comes back restored nothing it could read.
+    engine.answers.lock().expect("lock").insert(
+        "/api/modes".into(),
+        mode_answer("turbo", FullAutoIs::Accepted),
+    );
+    engine
+        .down
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    settle(&mut h);
+    assert!(!badge_says_full_auto(&h), "an unknown answer: off");
+}
+
+#[test]
+fn the_mode_is_read_again_when_a_turn_ends() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    engine.answers.lock().expect("lock").insert(
+        "/api/modes".into(),
+        mode_answer("agent", FullAutoIs::Accepted),
+    );
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(!badge_says_full_auto(&h));
+}
+
+fn open_dial(h: &mut Harness<'static, Shell>) {
+    h.get_by_label("Speed vs risk \u{b7} per-command auto-run ceiling")
+        .click_accesskit();
+    settle(h);
+}
+
+#[test]
+fn unmoved_dial_rows_stand_at_their_defaults() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    for (word, rows) in [
+        ("T0 read-only", 1),
+        ("T1 allowed", 1),
+        ("T0 blocked", 1),
+        ("T2 allowed", 3),
+    ] {
+        assert_eq!(h.query_all_by_label(word).count(), rows, "{word}");
+    }
+}
+
+#[test]
+fn in_full_auto_the_dial_is_locked_at_t4_and_a_schedule_is_saved_in_full_auto_after_the_note() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::New))
+        .answer("/api/automations", r#"{"ok":true,"data":{"id":"a1"}}"#);
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert_eq!(h.query_all_by_label("T4 full auto").count(), 6);
+    let row = h.get_by_role_and_label(Role::Slider, "Delete auto-run ceiling");
+    assert!(row.accesskit_node().is_disabled());
+    assert!(has(&h, "every row at T4"));
+
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    assert!(has(&h, "Enable full auto-mode?"));
+    let saved = |e: &Fake| {
+        let calls = e.calls.lock().expect("lock");
+        calls
+            .iter()
+            .filter(|c| c.path == "/api/automations" && c.body.is_some())
+            .count()
+    };
+    assert_eq!(saved(&engine), 0, "nothing before the note");
+    press(&mut h, "Accept risk and enable");
+    let body = engine.body_of("/api/automations");
+    assert_eq!(body["fullAuto"], true);
+    assert_eq!(body["acceptRisk"], true);
+    assert!(has(&h, "Run a goal loop"), "the form stays");
+}
+
+#[test]
+fn a_saved_automations_full_auto_takes_the_note_before_it_is_turned_on() {
+    let list = json!({ "ok": true, "data": [
+        { "id": "a1", "goal": "nightly", "cadence": { "kind": "daily", "hhmm": "02:00" },
+          "enabled": false, "fullAuto": false },
+        { "id": "a2", "goal": "an agent", "kind": "agent",
+          "cadence": { "kind": "daily", "hhmm": "03:00" }, "enabled": false },
+    ] });
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+        .answer("/api/automations", &list.to_string())
+        .answer("/api/automations/full-auto", r#"{"ok":false,"error":"no"}"#);
+    let mut h = harness(&engine);
+    open_form(&mut h);
+    assert_eq!(
+        h.query_all_by_role_and_label(Role::Button, "Full auto")
+            .count(),
+        1,
+        "a built agent has none"
+    );
+    press(&mut h, "Full auto");
+    assert_eq!(engine.count("/api/automations/full-auto"), 0);
+    press(&mut h, "Accept risk and enable");
+    let body = engine.body_of("/api/automations/full-auto");
+    assert_eq!(body, json!({ "id": "a1", "on": true, "acceptRisk": true }));
+    assert!(has(&h, "The schedule keeps its setting."));
+}
+
+/// The four window sizes of the UX checklist, smallest first.
+const SIZES: [Vec2; 4] = [
+    Vec2::new(940.0, 600.0),
+    Vec2::new(1320.0, 860.0),
+    Vec2::new(1920.0, 1080.0),
+    Vec2::new(2560.0, 1440.0),
+];
+
+fn sized(engine: &Fake, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut h = harness(engine);
+    h.state_mut().set_theme(theme);
+    h.set_size(size);
+    settle(&mut h);
+    h
+}
+
+/// A press with the pointer at the control's middle: it works only when nothing lies over it.
+fn point<S>(h: &mut Harness<'static, S>, role: Role, label: &str) {
+    h.get_by_role_and_label(role, label).scroll_to_me();
+    settle(h);
+    // What is still under a dialog's fold is brought to the middle with the wheel, as a user does; a
+    // control that does not move is in no scrolled list, or at its end.
+    for _ in 0..60 {
+        let window = h.ctx.content_rect();
+        let y = h.get_by_role_and_label(role, label).rect().center().y;
+        if (y - window.center().y).abs() < window.height() * 0.2 {
+            break;
+        }
+        h.hover_at(window.center());
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, if y > window.center().y { -60.0 } else { 60.0 }),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        // egui scrolls smoothly: read the place once it stands.
+        settle(h);
+        if (h.get_by_role_and_label(role, label).rect().center().y - y).abs() < 0.5 {
+            break;
+        }
+    }
+    let at = h.get_by_role_and_label(role, label).rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    settle(h);
+}
+
+fn clean<S>(h: &Harness<'static, S>, what: &str) {
+    let report = lucid_ui_kit::audit::audit_harness(h);
+    assert!(report.is_clean(), "{what}: {report:?}");
+}
+
+/// With `LUCID_SHOTS` set, the frame goes there as `<name>.png`.
+fn shot<S>(h: &mut Harness<'static, S>, name: &str) {
+    if let Ok(dir) = std::env::var("LUCID_SHOTS") {
+        let png = h.render().expect("render");
+        png.save(format!("{dir}/{name}.png")).expect("save");
+    }
+}
+
+fn focused<S>(h: &Harness<'static, S>, role: Role, label: &str) -> bool {
+    h.query_all_by_role_and_label(role, label)
+        .any(|n| n.accesskit_node().is_focused())
+}
+
+#[test]
+fn the_mode_row_and_the_risk_note_work_by_pointer_and_keys_at_every_size() {
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in SIZES {
+            let at = format!("{theme} {}x{}", size.x, size.y);
+            let shade = theme.trim_start_matches("lucid-");
+            let engine = Fake::default()
+                .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+                .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted));
+            let mut h = sized(&engine, theme, size);
+            let badge = h
+                .get_all_by_label_contains("Model: ")
+                .next()
+                .expect("badge")
+                .rect()
+                .center();
+            h.hover_at(badge);
+            h.drag_at(badge);
+            h.drop_at(badge);
+            settle(&mut h);
+            point(&mut h, Role::RadioButton, "Agent");
+            clean(&h, &format!("{at} kinds"));
+            // Both kinds are whole inside the window, also where the description wraps.
+            let last = h.get_by_label_contains("Full auto: ").rect();
+            assert!(last.max.y <= size.y - 8.0, "{at}: {last:?}");
+            shot(&mut h, &format!("mode-kinds-{shade}-{}", size.x));
+            let full = "Full auto: Never asks. Runs every command and opens every site; only CUI lockdown and your organization's policy stop it.";
+            point(&mut h, Role::RadioButton, full);
+            assert!(focused(&h, Role::Button, "Cancel"), "{at}: focus goes in");
+            clean(&h, &format!("{at} note"));
+            shot(&mut h, &format!("risk-note-{shade}-{}", size.x));
+            h.key_press(Key::Escape);
+            settle(&mut h);
+            assert!(!has(&h, "Enable full auto-mode?"), "{at}: Esc closes");
+            assert!(
+                focused(&h, Role::RadioButton, "Agent"),
+                "{at}: focus returns"
+            );
+            // The keyboard alone: Space on Agent opens its kinds.
+            h.key_press(Key::Space);
+            settle(&mut h);
+            point(&mut h, Role::RadioButton, full);
+            engine.answers.lock().expect("lock").insert(
+                "/api/modes".into(),
+                mode_answer("auto", FullAutoIs::Accepted),
+            );
+            point(&mut h, Role::Button, "Accept risk and enable");
+            assert!(badge_says_full_auto(&h), "{at}: {:?}", engine.paths());
+            shot(&mut h, &format!("badge-on-{shade}-{}", size.x));
+        }
+    }
+}
+
+#[test]
+fn the_dial_the_schedule_box_and_the_automations_switch_work_by_pointer_at_every_size() {
+    let list = json!({ "ok": true, "data": [
+        { "id": "a1", "goal": "nightly", "cadence": { "kind": "daily", "hhmm": "02:00" },
+          "enabled": false, "fullAuto": false },
+    ] });
+    for theme in ["lucid-dark", "lucid-light"] {
+        for size in SIZES {
+            let at = format!("{theme} {}x{}", size.x, size.y);
+            let shade = theme.trim_start_matches("lucid-");
+            let engine = Fake::default()
+                .answer("/api/modes", &mode_answer("agent", FullAutoIs::New))
+                .answer("/api/automations", &list.to_string())
+                .answer("/api/automations/full-auto", r#"{"ok":true,"data":{}}"#);
+            let mut h = sized(&engine, theme, size);
+            open_form(&mut h);
+            point(&mut h, Role::Button, "Full auto");
+            assert!(focused(&h, Role::Button, "Cancel"), "{at}: focus goes in");
+            clean(&h, &format!("{at} schedule note"));
+            h.key_press(Key::Escape);
+            settle(&mut h);
+            assert!(has(&h, "Run a goal loop"), "{at}: only the note closes");
+            assert!(
+                focused(&h, Role::Button, "Full auto"),
+                "{at}: focus returns"
+            );
+            assert_eq!(engine.count("/api/automations/full-auto"), 0);
+            shot(&mut h, &format!("goal-automations-{shade}-{}", size.x));
+
+            point(&mut h, Role::Button, "Advanced");
+            open_dial(&mut h);
+            h.get_all_by_label("T2 allowed")
+                .last()
+                .expect("row")
+                .scroll_to_me();
+            settle(&mut h);
+            shot(&mut h, &format!("goal-dial-{shade}-{}", size.x));
+            choose(&mut h, "Schedule", "Daily at\u{2026}");
+            assert!(
+                h.query_by_label("Run once now").is_none(),
+                "{at}: the list closed with the pick"
+            );
+            point(&mut h, Role::CheckBox, "Run it in full auto");
+            shot(&mut h, &format!("goal-schedule-{shade}-{}", size.x));
+            let ticked = h
+                .get_by_role_and_label(Role::CheckBox, "Run it in full auto")
+                .accesskit_node()
+                .toggled();
+            assert_eq!(ticked, Some(egui::accesskit::Toggled::True), "{at}");
+            clean(&h, &format!("{at} form"));
+            point(&mut h, Role::Button, "Full auto");
+            point(&mut h, Role::Button, "Accept risk and enable");
+            let body = engine.body_of("/api/automations/full-auto");
+            assert_eq!(body["on"], true, "{at}");
+        }
+    }
+}
+
+/// The first click of a double click opens Agent's kinds, which moves the row: the second one lands on Full
+/// auto and must answer nothing.
+#[test]
+fn a_double_click_on_agent_turns_nothing_on() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    let badge = h
+        .get_all_by_label_contains("Model: ")
+        .next()
+        .expect("badge");
+    badge.click_accesskit();
+    settle(&mut h);
+    let at = h
+        .get_by_role_and_label(Role::RadioButton, "Agent")
+        .rect()
+        .center();
+    double_press::double_click(&mut h, at);
+    settle(&mut h);
+    assert_eq!(engine.count("/api/uimode"), 0, "{:?}", engine.paths());
+    assert!(!badge_says_full_auto(&h));
+}
+
+const UNREAD: &str = r#"{"ok":false,"error":"no"}"#;
+
+fn set_answer(engine: &Fake, path: &str, body: &str) {
+    engine
+        .answers
+        .lock()
+        .expect("lock")
+        .insert(path.to_owned(), body.to_owned());
+}
+
+#[test]
+fn a_failed_read_after_full_auto_is_not_shown_as_off() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    set_answer(&engine, "/api/modes", UNREAD);
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(has(&h, "Full auto may be on: the mode could not be read"));
+}
+
+#[test]
+fn a_first_read_that_fails_is_said() {
+    let engine = Fake::default().answer("/api/modes", UNREAD);
+    let mut h = harness(&engine);
+    // Asked again after five seconds; that answer is no better.
+    h.run_steps(400);
+    assert!(has(&h, "The mode could not be read"));
+}
+
+/// `switchBlocker`'s answer while a goal loop drives the chat, a scheduled one too
+/// (`desktop/acp_backend_recovery.test.ts`).
+const LOOP_RUNS: &str = "a goal loop is running";
+
+fn busy_answer(busy: &str) -> String {
+    json!({ "ok": true, "data": { "busy": busy } }).to_string()
+}
+
+/// A timer-started goal without full auto, over a chat that is in full auto: what the engine says is the
+/// schedule's, and the badge must not take it for the chat's.
+#[test]
+fn a_scheduled_goal_does_not_turn_the_badge_off() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy_answer(""));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    set_answer(&engine, "/api/session/busy", &busy_answer(LOOP_RUNS));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(has(&h, "Full auto may be on: the mode could not be read"));
+    // The run ends: the chat's mode is read again.
+    set_answer(&engine, "/api/session/busy", &busy_answer(""));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    h.run_steps(200);
+    assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+}
+
+/// Whether a schedule runs could not be read, so whose mode the engine said is not known.
+#[test]
+fn a_mode_is_not_taken_for_the_chats_when_it_is_not_known_whose_it_is() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    assert!(badge_says_full_auto(&h));
+    set_answer(&engine, "/api/session/busy", UNREAD);
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(has(&h, "Full auto may be on: the mode could not be read"));
+    // Asked again after five seconds: no schedule ran, the chat is in Agent.
+    set_answer(&engine, "/api/session/busy", &busy_answer(""));
+    h.run_steps(200);
+    assert!(!badge_says_full_auto(&h));
+    assert!(!has(&h, "could not be read"), "{:?}", engine.paths());
+}
+
+/// The chat's own mode is in no doubt, whatever else could not be read.
+#[test]
+fn the_mode_the_chat_was_in_stays_when_the_rest_could_not_be_read() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", UNREAD);
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(badge_says_full_auto(&h));
+    assert!(!has(&h, "could not be read"));
+}
+
+#[test]
+fn a_window_at_rest_does_not_ask_for_ever_whose_mode_it_is() {
+    let engine = Fake::default().answer("/api/session/busy", UNREAD);
+    let mut h = harness(&engine);
+    h.run_steps(1500);
+    assert!(has(&h, "The mode could not be read"));
+    let asked = engine.count("/api/modes");
+    h.run_steps(1500);
+    assert_eq!(engine.count("/api/modes"), asked);
+    assert!(asked <= 4, "{asked}");
+}
+
+#[test]
+fn a_goal_form_promises_no_limits_when_it_is_not_known_whose_mode_it_is() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", UNREAD);
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert!(has(&h, "Couldn't read the mode"));
+    assert!(!has(&h, "runs read-only commands only"));
+    let run = h.get_by_role_and_label(Role::Button, "Run loop");
+    assert!(run.accesskit_node().is_disabled());
+}
+
+/// What the loop takes is what stood at the press: the fields rest until the mode is read.
+#[test]
+fn run_loop_runs_the_fields_as_they_stood_at_the_press() {
+    let engine = Fake::default();
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "fix it");
+    let engine = engine
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .hold("/api/modes");
+    press(&mut h, "Run loop");
+    let rests = |h: &Harness<'static, Shell>, role, label: &str| {
+        let field = h.get_by_role_and_label(role, label);
+        field.accesskit_node().is_disabled()
+    };
+    assert!(
+        rests(&h, Role::ComboBox, "Schedule"),
+        "Daily cannot be picked"
+    );
+    assert!(rests(&h, Role::MultilineTextInput, "Goal"));
+    assert!(!rests(&h, Role::Button, "Cancel"));
+    assert_eq!(engine.stream_count(), 0);
+    engine.release();
+    settle(&mut h);
+    assert_eq!(engine.stream_count(), 1);
+    assert_eq!(engine.stream_at(0).1["goal"], "fix it");
+}
+
+#[test]
+fn the_fields_answer_again_when_the_mode_changed_or_could_not_be_read() {
+    for (answer, says) in [
+        (
+            mode_answer("auto", FullAutoIs::Accepted),
+            "The mode changed",
+        ),
+        (UNREAD.to_owned(), "Couldn't read the mode"),
+    ] {
+        let engine = Fake::default();
+        let mut h = harness(&engine);
+        open_advanced(&mut h);
+        type_in(&mut h, Role::MultilineTextInput, "Goal", "fix it");
+        set_answer(&engine, "/api/modes", &answer);
+        press(&mut h, "Run loop");
+        assert!(has(&h, says));
+        let schedule = h.get_by_role_and_label(Role::ComboBox, "Schedule");
+        assert!(!schedule.accesskit_node().is_disabled(), "{says}");
+        assert_eq!(engine.stream_count(), 0);
+    }
+}
+
+/// The user's own goal in full auto answers the mode the chat was in: nothing is in doubt.
+#[test]
+fn the_users_own_goal_in_full_auto_stays_quiet() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy_answer(""));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", &busy_answer(LOOP_RUNS));
+    type_message(&mut h, "hello");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(badge_says_full_auto(&h));
+    assert!(!has(&h, "could not be read"));
+}
+
+/// Full auto picked while a schedule runs: the engine keeps the choice and answers with the
+/// schedule's mode, so the badge does not claim it is off.
+#[test]
+fn full_auto_picked_during_a_schedule_is_not_shown_as_off() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer("/api/uimode", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy_answer(""));
+    let mut h = harness(&engine);
+    // A schedule starts.
+    set_answer(&engine, "/api/session/busy", &busy_answer(LOOP_RUNS));
+    open_kinds(&mut h);
+    press_full_auto(&mut h);
+    assert!(
+        has(&h, "The mode could not be read"),
+        "{:?}",
+        engine.paths()
+    );
+    // The run ends: the chat is in full auto, and the badge says so.
+    set_answer(&engine, "/api/session/busy", &busy_answer(""));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    h.run_steps(200);
+    assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+}
+
+/// The form takes the mode for the chat's by the same rule.
+#[test]
+fn a_goal_form_opened_over_a_schedule_promises_no_limits() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer("/api/session/busy", &busy_answer(""));
+    let mut h = harness(&engine);
+    set_answer(&engine, "/api/session/busy", &busy_answer(LOOP_RUNS));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::Accepted),
+    );
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert!(has(&h, "a goal or schedule is running"));
+    assert!(!has(&h, "runs read-only commands only"));
+    let run = h.get_by_role_and_label(Role::Button, "Run loop");
+    assert!(run.accesskit_node().is_disabled());
+}
+
+#[test]
+fn run_loop_reads_the_mode_again_and_starts_nothing_when_it_changed() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 0, "not on limits that changed");
+    assert!(has(&h, "The mode changed"));
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 1, "what is shown now runs");
+}
+
+#[test]
+fn a_mode_read_that_hangs_offers_retry_and_holds_resume_and_run_now() {
+    let list = json!({ "ok": true, "data": [
+        { "id": "a1", "goal": "nightly", "cadence": { "kind": "daily", "hhmm": "02:00" },
+          "enabled": false },
+    ] });
+    let engine = Fake::default()
+        .answer("/api/automations", &list.to_string())
+        .answer(
+            "/api/goal/resumable",
+            r#"{"ok":true,"data":[{"rel":"g/1","goal":"fix it","condition":"","command":"","iterations":2}]}"#,
+        )
+        .hold("/api/modes");
+    let mut h = harness(&engine);
+    open_form(&mut h);
+    assert!(!has(&h, "Retry"), "a read is given its time");
+    let run_now = h.get_by_role_and_label(Role::Button, "Run now");
+    assert!(run_now.accesskit_node().is_disabled());
+    let resume = h.get_by_label_contains("fix it");
+    assert!(resume.accesskit_node().is_disabled());
+    h.run_steps(160);
+    let before = engine.count("/api/modes");
+    press(&mut h, "Retry");
+    assert_eq!(engine.count("/api/modes"), before + 1);
+}
+
+/// A timer-started schedule answers the mode with its own choice. The badge says it cannot tell, and reads
+/// the chat's mode again once the run ended.
+#[test]
+fn a_schedules_mode_is_not_taken_for_the_chats() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer(
+            "/api/session/busy",
+            &busy_answer("an automation is running"),
+        );
+    let mut h = harness(&engine);
+    assert!(has(&h, "The mode could not be read"));
+    set_answer(&engine, "/api/session/busy", &busy_answer(""));
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    // Asked again after five seconds.
+    h.run_steps(200);
+    assert!(badge_says_full_auto(&h), "{:?}", engine.paths());
+}
+
+#[test]
+fn the_goal_form_runs_nothing_and_promises_no_limits_without_the_mode() {
+    let engine = Fake::default().answer("/api/modes", UNREAD);
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    open_dial(&mut h);
+    assert!(has(&h, "Couldn't read the mode"));
+    assert!(!has(&h, "runs read-only commands only"));
+    let run = h.get_by_role_and_label(Role::Button, "Run loop");
+    assert!(run.accesskit_node().is_disabled());
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("agent", FullAutoIs::New),
+    );
+    press(&mut h, "Retry");
+    assert!(has(&h, "runs read-only commands only"));
+}
+
+#[test]
+fn an_empty_goal_is_said_before_the_risk_note() {
+    let engine = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::New));
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    assert!(has(&h, "Add a goal"));
+    assert!(!has(&h, "Enable full auto-mode?"));
+}
+
+#[test]
+fn a_refused_schedule_full_auto_is_said() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted))
+        .answer(
+            "/api/automations",
+            r#"{"ok":true,"data":{"id":"a1","fullAuto":false}}"#,
+        );
+    let mut h = harness(&engine);
+    open_advanced(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    assert!(has(&h, "Full auto was not turned on for it"));
+}
+
+/// The kinds close when one is picked: the keyboard stays on Agent's segment.
+#[test]
+fn a_picked_kind_leaves_the_focus_on_agents_segment() {
+    let engine = Fake::default()
+        .answer("/api/modes", &mode_answer("agent", FullAutoIs::Accepted))
+        .answer("/api/uimode", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&engine);
+    open_kinds(&mut h);
+    set_answer(
+        &engine,
+        "/api/modes",
+        &mode_answer("auto", FullAutoIs::Accepted),
+    );
+    press_full_auto(&mut h);
+    assert!(focused(&h, Role::RadioButton, "Full auto"));
+}
+
+/// The window at its smallest and its usual size.
+const FOLD: [Vec2; 2] = [Vec2::new(940.0, 600.0), Vec2::new(1320.0, 860.0)];
+
+/// A press with the pointer where the control is drawn now: no scrolling to it first.
+fn tap<S>(h: &mut Harness<'static, S>, role: Role, label: &str) {
+    h.get_by_role_and_label(role, label).click();
+    settle(h);
+}
+
+fn saved_list(n: usize) -> String {
+    let list: Vec<_> = (0..n)
+        .map(|i| {
+            json!({ "id": format!("a{i}"), "goal": format!("nightly {i}"), "enabled": false,
+                "cadence": { "kind": "daily", "hhmm": "02:00" } })
+        })
+        .collect();
+    json!({ "ok": true, "data": list }).to_string()
+}
+
+#[test]
+fn next_and_back_are_on_screen_at_every_step_of_the_guided_goal() {
+    for size in FOLD {
+        let mut h = sized(&Fake::default(), "lucid-dark", size);
+        open_form(&mut h);
+        type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+        for step in 1..5 {
+            tap(&mut h, Role::Button, "Next");
+            assert!(
+                has(&h, &format!("STEP {} OF 5", step + 1)),
+                "{size:?}: Next of step {step} is out of reach"
+            );
+        }
+        for step in (2..=5).rev() {
+            tap(&mut h, Role::Button, "Back");
+            assert!(
+                has(&h, &format!("STEP {} OF 5", step - 1)),
+                "{size:?}: Back of step {step} is out of reach"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_closed_goal_form_keeps_the_typed_goal_until_it_is_used() {
+    let engine = Fake::default().answer("/api/automations", r#"{"ok":true,"data":[]}"#);
+    let mut h = harness(&engine);
+    let goal = |h: &Harness<'static, Shell>| {
+        h.get_by_role_and_label(Role::MultilineTextInput, "Goal")
+            .value()
+            .unwrap_or_default()
+    };
+    open_form(&mut h);
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "tidy");
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!has(&h, "Run a goal loop"));
+    open_form(&mut h);
+    assert_eq!(goal(&h), "tidy", "after Escape");
+    press(&mut h, "Cancel");
+    open_advanced(&mut h);
+    assert_eq!(goal(&h), "tidy", "after Cancel");
+    // Saved: nothing is left over.
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    press(&mut h, "Save automation");
+    press(&mut h, "Cancel");
+    open_form(&mut h);
+    assert_eq!(goal(&h), "", "after a save");
+    type_in(&mut h, Role::MultilineTextInput, "Goal", "sweep");
+    press(&mut h, "Run loop");
+    assert_eq!(engine.stream_count(), 1);
+    engine.stream_at(0).2.finish(Ok(()));
+    settle(&mut h);
+    open_form(&mut h);
+    assert_eq!(goal(&h), "", "after a start");
+}
+
+#[test]
+fn a_schedule_leaves_one_main_button() {
+    let mut h = harness(&Fake::default());
+    open_advanced(&mut h);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Run loop")
+            .is_some()
+    );
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Run loop")
+            .is_none()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Save automation")
+            .is_some()
+    );
+}
+
+#[test]
+fn the_last_step_says_in_words_when_the_run_is_in_full_auto() {
+    const NOW: &str = "this loop will use every tool without asking";
+    const LATER: &str = "each scheduled run will use every tool without asking";
+    let auto = Fake::default().answer("/api/modes", &mode_answer("auto", FullAutoIs::Accepted));
+    let mut h = harness(&auto);
+    open_advanced(&mut h);
+    assert!(has(&h, NOW) && !has(&h, LATER));
+    choose(&mut h, "Schedule", "Daily at\u{2026}");
+    assert!(has(&h, LATER) && !has(&h, NOW));
+    h.get_by_role_and_label(Role::CheckBox, "Run it in full auto")
+        .click_accesskit();
+    settle(&mut h);
+    assert!(!has(&h, LATER), "the box is off");
+    let mut h = harness(&Fake::default());
+    open_advanced(&mut h);
+    assert!(!has(&h, NOW) && !has(&h, LATER), "an Agent chat");
+}
+
+#[test]
+fn saving_an_automation_does_not_move_the_buttons() {
+    for size in FOLD {
+        let engine = Fake::default().answer("/api/automations", &saved_list(0));
+        let mut h = sized(&engine, "lucid-dark", size);
+        open_form(&mut h);
+        type_in(&mut h, Role::MultilineTextInput, "Goal", "g");
+        for _ in 1..5 {
+            press(&mut h, "Next");
+        }
+        choose(&mut h, "Schedule", "Daily at\u{2026}");
+        let at = |h: &Harness<'static, Shell>| {
+            ["Back", "Cancel", "Save automation"]
+                .map(|b| h.get_by_role_and_label(Role::Button, b).rect())
+        };
+        let before = at(&h);
+        set_answer(&engine, "/api/automations", &saved_list(4));
+        tap(&mut h, Role::Button, "Save automation");
+        assert!(has(&h, "nightly 3"), "{size:?}: the list is shown");
+        assert_eq!(at(&h), before, "{size:?}");
+    }
+}
+
+#[test]
+fn deleting_a_saved_automation_asks_first() {
+    let engine = Fake::default().answer("/api/automations", &saved_list(1));
+    let mut h = harness(&engine);
+    open_form(&mut h);
+    let ask = "Delete this automation?";
+    tap(&mut h, Role::Button, "Delete");
+    assert_eq!(engine.count("/api/automations/delete"), 0, "asked first");
+    assert!(has(&h, ask));
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!has(&h, ask));
+    assert!(
+        has(&h, "Run a goal loop"),
+        "Escape closes the question only"
+    );
+    assert!(focused(&h, Role::Button, "Delete"), "focus is back");
+    tap(&mut h, Role::Button, "Delete");
+    tap(&mut h, Role::Button, "OK");
+    assert_eq!(
+        engine.body_of("/api/automations/delete"),
+        json!({ "id": "a0" })
+    );
 }

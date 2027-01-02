@@ -6,7 +6,7 @@
 //!
 //! The settings are only read, their owner repairs a damaged file. Until then the copy read last counts, at the first
 //! read the file's `.bak`, and without one the read is refused. Nor is the file copied out of `~/.omp` here
-//! (`migrateLegacySettings`), which the app and the TypeScript engine do when they start.
+//! (`migrateLegacySettings`), which the app and the owner of the settings do when they start.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ use lucid_policy::incident_store::engine_data_root;
 use lucid_settings::FileError;
 use lucid_settings::sender::Reader;
 use lucid_settings::settings::Settings;
+use lucid_vault::env_name_policy::provider_config_envs;
 use lucid_workspace::agent_folder::real_path;
 use serde_json::Value;
 
@@ -100,6 +101,19 @@ impl Workspace {
         } else {
             self.folder.clone()
         })
+    }
+
+    /// `liveProviderNames()` with `saved`, the names of the vault's keys: also what Settings > Providers configures and
+    /// the keys the settings file holds itself. Blocks.
+    ///
+    /// # Errors
+    /// When the settings cannot be read.
+    pub(crate) fn provider_names(&self, mut saved: Vec<String>) -> Result<Vec<String>, FileError> {
+        saved.extend(provider_config_envs().into_iter().map(str::to_owned));
+        if let Some(Value::Object(keys)) = self.load()?.values.get("keys") {
+            saved.extend(keys.keys().cloned());
+        }
+        Ok(saved)
     }
 
     /// The workspace the settings name, when it exists.

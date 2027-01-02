@@ -10,12 +10,13 @@
 //! out: `PORTING.md` in this folder.
 
 mod actions;
+pub(crate) use actions::{RiskBox, RiskPress, risk_dialog};
 pub mod activate;
 mod agents;
 pub(crate) use agents::{Purpose, Theme, purpose_of, theme_palette};
 pub(crate) mod allowed;
 pub mod builder;
-mod card_models;
+pub(crate) mod card_models;
 mod dock;
 mod headroom;
 mod lane;
@@ -45,6 +46,7 @@ use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
 use crate::old_window::Returned;
+use crate::shell::AtRisk;
 
 /// `POLL_MS`: the status poll.
 const POLL: Duration = Duration::from_millis(2500);
@@ -211,6 +213,21 @@ impl FleetArea {
 impl Area for FleetArea {
     fn id(&self) -> AreaId {
         AreaId::Fleet
+    }
+
+    fn at_risk(&self) -> Vec<AtRisk> {
+        let name = |id: &str| {
+            let lanes = self.fleet.last.iter().flat_map(|s| &s.lanes);
+            let mut named = lanes.filter(|l| l.id == id).map(|l| l.name.clone());
+            named.next().unwrap_or_default()
+        };
+        let drafts = self.fleet.lanes.unsent();
+        let lanes = self.fleet.last.as_ref().map_or(&[][..], |s| &s.lanes);
+        let staged = self.fleet.lanes.has_staged(lanes).then_some(AtRisk::Staged);
+        drafts
+            .map(|id| AtRisk::FleetAgent(name(id)))
+            .chain(staged)
+            .collect()
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {

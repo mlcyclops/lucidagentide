@@ -594,13 +594,13 @@ export interface ModeState { available: ModeOption[]; current: string; ui?: UiMo
 export interface FullAutoState { allowed: boolean; accepted: boolean; guests: boolean }
 export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
-export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
+export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true; damaged?: true; unreadable?: true }
 /** P-SESSXFER.1 (ADR-0682): mirrors desktop/session_transfer.ts and session_transfer_routes.ts. */
 export interface HistoryTransferInfo { project: string; sessions: number; lanes: { id: string; name: string; sessions: number }[] }
 export type HistoryExportScope = { kind: "project" } | { kind: "lane"; laneId: string } | { kind: "sessions"; ids: string[] };
 export interface HistoryExportView {
   ok: boolean; error?: string; stage: string; file?: string; filename?: string; payloadSha256?: string; exported: number; blocked: number;
-  report: { id: string; title: string; status: "exported" | "blocked" | "skipped"; reason?: string }[];
+  report: { id: string; title: string; status: "exported" | "blocked" | "skipped" | "left_out"; reason?: string }[];
 }
 export interface HistoryImportView {
   ok: boolean; error?: string; stage: string; imported: string[]; skipped: string[]; conflicts: string[];
@@ -1632,7 +1632,8 @@ export interface LucidBridge {
   setSessionMode(mode: "cui" | "search", id?: string): Promise<{ id: string; mode: "cui" | "search" } | null>;
   // ADR-0221: BYO-embeddings config for semantic knowledge search.
   embeddingsConfig(): Promise<{ config: EmbeddingsConfigView | null; active: boolean } | null>;
-  setEmbeddingsConfig(config: EmbeddingsConfigView | null): Promise<{ config: EmbeddingsConfigView | null; active: boolean; error?: string } | null>;
+  /** `confirm` in the answer: nothing is saved until the same call says yes to that host and key. */
+  setEmbeddingsConfig(config: EmbeddingsConfigView | null, yes?: { origin: string; vaultRef: string } | null): Promise<{ config: EmbeddingsConfigView | null; active: boolean; error?: string; confirm?: { origin: string; vaultRef: string } } | null>;
   embeddingsTest(input: { baseUrl: string; model: string; authKind: string; headerName?: string; secret?: string }): Promise<{ ok: boolean; dim?: number; error?: string } | null>;
   embeddingsReindex(): Promise<{ ok: boolean; kgs?: number; pages?: number; stored?: number; error?: string } | null>;
   // P-MEET.1: the Meetings panel's view of the loopback Lucid Meeting Hub (reads, plus marking an action item
@@ -2043,8 +2044,15 @@ async function getData(path: string): Promise<any> {
   try { return (await (await fetch(path, { cache: "no-store", headers: authHeaders() })).json())?.data ?? null; } catch { return null; }
 }
 async function post(path: string, body: unknown): Promise<any> {
-  try { return (await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json())?.data ?? null; } catch { return null; }
+  try {
+    const r = await (await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) })).json();
+    if (r?.ok === true && typeof r.savedNote === "string") showSavedNote(r.savedNote);
+    return r?.data ?? null;
+  } catch { return null; }
 }
+let showSavedNote: (note: string) => void = () => {};
+/** What the engine says beside the answer to a saved change: the running agent does not have it yet. */
+export function onSavedNote(show: (note: string) => void): void { showSavedNote = show; }
 /** KG4 (ADR-0710): a POST whose refusal reason must reach the user (post() keeps only `data`): the data on
  *  `{ ok: true, data }`, else the engine's `error`, else a generic "no answer". */
 async function postReply<T>(path: string, body: unknown): Promise<KgwReply<T>> {
@@ -2463,7 +2471,11 @@ export const bridge: LucidBridge = {
   setCheckerModel: (value) => post("/api/checker-model", { value }),
   config: async () => (await getData("/api/config")) ?? FALLBACK_CONFIG,
   refreshConfig: async () => (await post("/api/config/refresh", {})) ?? FALLBACK_CONFIG,
-  setConfig: async (id, value) => (await post("/api/setConfig", { configId: id, value })) ?? FALLBACK_CONFIG,
+  setConfig: async (id, value) => {
+    const r = await postReply<ConfigOption[]>("/api/setConfig", { configId: id, value });
+    if (!r.ok) throw new Error(r.error); // the picker says so
+    return r.data;
+  },
   chosenModel: async () => (await getData("/api/model/chosen")) ?? "",
   setChosenModel: (value) => post("/api/model/chosen", { value }),
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2
@@ -2820,7 +2832,7 @@ export const bridge: LucidBridge = {
   sessionMode: (id) => getData(id ? `/api/session-mode?id=${encodeURIComponent(id)}` : "/api/session-mode"), // ADR-0219
   setSessionMode: (mode, id) => post("/api/session-mode", { mode, ...(id ? { id } : {}) }),
   embeddingsConfig: () => getData("/api/embeddings-config"), // ADR-0221
-  setEmbeddingsConfig: (config) => post("/api/embeddings-config", { config }),
+  setEmbeddingsConfig: (config, yes) => post("/api/embeddings-config", { config, ...(yes ? { confirmOrigin: yes.origin, confirmVaultRef: yes.vaultRef } : {}) }),
   embeddingsTest: (input) => post("/api/embeddings/test", input),
   embeddingsReindex: () => post("/api/embeddings/reindex", {}),
   // P-MEET.1

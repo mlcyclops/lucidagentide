@@ -9,14 +9,17 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::fsread::{FileRead, read_bounded};
 use crate::json::Value;
 use crate::jsutil::{Json, js_trim, os_home_dir};
 use crate::managed_config::{
-    EVERY_PROGRAM, ManagedExecPolicy, PolicyList, RiskTier, managed_config,
+    EVERY_PROGRAM, ManagedExecPolicy, PolicyList, RiskTier, managed_policy_now,
 };
+use crate::network_whitelist::{Keep, StoreFile, read_store_file, write_store_file};
+use crate::store_lock;
 
 /// A regex built once. `{s}` in the pattern is the body of JS `\s`, for use inside `[...]`.
 macro_rules! re {
@@ -33,12 +36,14 @@ mod classify;
 mod fatal;
 mod git;
 mod programs;
+mod starts;
 mod windows;
 
 pub use classify::{
     UNKNOWN_PROGRAM, classify_command, classify_command_in, classify_eval, is_destructive_program,
     is_rated_program,
 };
+pub use starts::starts_a_program;
 
 // ---- types --------------------------------------------------------------------------------------
 
@@ -492,6 +497,13 @@ impl fmt::Debug for ExecAsk {
 /// the stricter tier, and no standing allow covers the pair.
 pub fn classify_exec_ask(tool_call: &Value, tool_name: &str) -> Option<ExecAsk> {
     let input = ask_input(tool_call);
+    let started = ["kind", "name", "toolName"]
+        .into_iter()
+        .filter_map(|k| tool_call.get(k)?.as_str())
+        .find_map(|tool| starts::classify_start(tool, input));
+    if started.is_some() {
+        return started;
+    }
     let command = input.and_then(|i| texts_in(i, &["command", "cmd", "script"]));
     if re!("(?-u:\\b)eval(?-u:\\b)").is_match(tool_name) {
         let code = input.and_then(|i| texts_in(i, &["code", "source", "input"]));
@@ -730,8 +742,14 @@ fn store_from(v: &Value) -> Option<ExecStore> {
     })
 }
 
-/// Writes the store by temp file and rename. Best effort: a failed write never breaks a turn.
+/// Writes the whole store, best effort. A change of what is in the file goes through [`update_exec`], or a change of
+/// another writer between the load and this write is lost.
 pub fn save_exec(path: &Path, store: &ExecStore) {
+    let _ = write_exec(path, store, Keep::Nothing);
+}
+
+/// Replaces the file by temp file and rename.
+fn write_exec(path: &Path, store: &ExecStore, keep: Keep) -> io::Result<()> {
     let list = |v: &[String]| Json::Arr(v.iter().map(|x| Json::Str(x.clone())).collect());
     let mut members = vec![
         ("dangerMode", Json::Bool(store.danger_mode)),
@@ -740,7 +758,7 @@ pub fn save_exec(path: &Path, store: &ExecStore) {
     if !store.deny_programs.is_empty() {
         members.push(("denyPrograms", list(&store.deny_programs)));
     }
-    let _ = lucid_base::atomic_file::write_atomic(path, Json::Obj(members).pretty().as_bytes());
+    write_store_file(path, Json::Obj(members).pretty().as_bytes(), keep, "")
 }
 
 fn live_store(path: Option<&Path>) -> ExecStore {
@@ -749,7 +767,7 @@ fn live_store(path: Option<&Path>) -> ExecStore {
 
 /// The user's store clamped by the live policy (`execStore`).
 pub fn exec_store() -> ExecStore {
-    let managed = managed_config()
+    let managed = managed_policy_now()
         .policy
         .config()
         .and_then(crate::managed_config::ManagedConfig::exec_policy);
@@ -759,21 +777,41 @@ pub fn exec_store() -> ExecStore {
     )
 }
 
-/// Held by [`update_exec`] from its load to its write.
+/// Held across a change within this process, so that its threads wait for one another without using up the wait of the
+/// policy lock, which keeps the other processes out.
 static ONE_CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Changes the store at `path`: it is loaded, changed by `change` and saved as one step within this process, or two
-/// changes at once each drop the other's. Every change of the file goes through here. Another process is not kept out.
-pub fn update_exec(path: &Path, change: impl FnOnce(&ExecStore) -> ExecStore) {
+/// Changes the store at `path`: it is loaded, changed by `change` and saved under the policy lock, so no writer of
+/// either engine drops what another saved. Every change of the file goes through here. Over a file that cannot be read,
+/// its old text is kept beside it.
+///
+/// # Errors
+/// The change was not saved: the lock could not be had or the write failed. A request the change stood for is denied.
+pub fn update_exec(path: &Path, change: impl FnOnce(&ExecStore) -> ExecStore) -> io::Result<()> {
     let _one = ONE_CHANGE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    save_exec(path, &change(&load_exec(path)));
+    let _held = store_lock::policy_write(path)?;
+    let (store, keep) = match read_store_file(path) {
+        StoreFile::Missing => (ExecStore::default(), Keep::Nothing),
+        StoreFile::Object(v) => match store_from(&v) {
+            Some(store) => (store, Keep::Nothing),
+            None => (ExecStore::default(), Keep::Unreadable),
+        },
+        StoreFile::Unreadable => (ExecStore::default(), Keep::Unreadable),
+    };
+    write_exec(path, &change(&store), keep)
 }
 
-/// Persists the user's choice (`recordExec`) with [`update_exec`].
-pub fn record_exec(cls: &ExecClass, choice: ExecChoice) {
-    if let Some(path) = default_exec_path() {
-        update_exec(&path, |store| apply_exec_choice(store, cls, choice));
+/// Persists the user's choice (`recordExec`) with [`update_exec`]. The other choices save nothing.
+///
+/// # Errors
+/// As [`update_exec`], or there is no home folder.
+pub fn record_exec(cls: &ExecClass, choice: ExecChoice) -> io::Result<()> {
+    if !matches!(choice, ExecChoice::AllowProgram | ExecChoice::Danger) {
+        return Ok(());
     }
+    let path = default_exec_path()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))?;
+    update_exec(&path, |store| apply_exec_choice(store, cls, choice))
 }

@@ -157,7 +157,7 @@ jobs:
       - name: Stage Azure Artifact Signing tools (Windows)
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh
-        run: ./desktop/build/stage-trusted-signing.ps1
+        run: ./native/packaging/windows/stage-trusted-signing.ps1
 
       - name: Build Creator installer (${{ matrix.script }})
         run: bun run ${{ matrix.script }}
@@ -181,7 +181,7 @@ jobs:
         if: runner.os == 'Windows' && env.LUCID_WIN_AZURE_SIGN == '1'
         shell: pwsh
         working-directory: desktop
-        run: ./build/verify-win-signatures.ps1 -ReleaseDir release-creator -InstallerExtensions .exe
+        run: ../native/packaging/windows/verify-win-signatures.ps1 -ReleaseDir release-creator -InstallerExtensions .exe
 
       # The three release gates that protect Agent bytes, pointed at CREATOR bytes. All three scripts
       # default to desktop/release; Creator packages into desktop/release-creator, so without

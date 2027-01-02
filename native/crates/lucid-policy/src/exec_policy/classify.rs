@@ -23,7 +23,7 @@ use crate::jsutil::js_trim;
 use crate::managed_config::RiskTier;
 
 /// The longest command that is read, in bytes.
-const MAX_COMMAND: usize = 64 * 1024;
+pub(super) const MAX_COMMAND: usize = 64 * 1024;
 
 /// Read-only programs, safe without a flag that writes or runs. An unknown program is risky.
 const SAFE_PROGRAMS: &[&str] = &[
@@ -640,7 +640,12 @@ fn without_quoted(raw: &str, line: &Line<'_>) -> String {
     out
 }
 
-fn risky(tier: RiskTier, key: Option<String>, reason: &str, programs: Vec<String>) -> ExecClass {
+pub(super) fn risky(
+    tier: RiskTier,
+    key: Option<String>,
+    reason: &str,
+    programs: Vec<String>,
+) -> ExecClass {
     ExecClass {
         risk: ExecRisk::Risky,
         tier,

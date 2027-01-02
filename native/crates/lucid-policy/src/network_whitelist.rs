@@ -1136,6 +1136,16 @@ fn store_json(store: &WhitelistStore) -> Json {
     ])
 }
 
+/// The entries as the engine's routes send them: the fields of the file.
+#[must_use]
+pub fn entries_value(store: &WhitelistStore) -> serde_json::Value {
+    // Read back from the text, so a whole number stays one.
+    serde_json::from_str::<serde_json::Value>(&store_json(store).pretty())
+        .ok()
+        .and_then(|mut v| v.get_mut("entries").map(serde_json::Value::take))
+        .unwrap_or_default()
+}
+
 /// Held across every change within this process, so that its threads wait for one another without using up the wait
 /// of the file lock, which keeps the other processes out.
 static ONE_WRITER: Mutex<()> = Mutex::new(());

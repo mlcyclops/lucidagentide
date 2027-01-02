@@ -7,7 +7,7 @@
 
 use egui::{Key, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// Two clicks at `at` within egui's double-click time, whatever the harness's own step length is (egui
 /// sees no double click between frames a quarter of a second apart).
@@ -81,4 +81,72 @@ pub(crate) fn enter_repeat<S>(h: &Harness<'_, S>) {
         repeat: true,
         modifiers: egui::Modifiers::default(),
     });
+}
+
+/// A real press at `at`: the pointer moves there, goes down and comes up, each in its own frame.
+pub(crate) fn press_at<S>(h: &mut Harness<'_, S>, at: Pos2) {
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.drop_at(at);
+    h.run_steps(4);
+}
+
+/// The window sizes of the UX checklist, smallest first.
+pub(crate) const UX_SIZES: [egui::Vec2; 4] = [
+    egui::vec2(940.0, 600.0),
+    egui::vec2(1320.0, 860.0),
+    egui::vec2(1920.0, 1080.0),
+    egui::vec2(2560.0, 1440.0),
+];
+
+/// Brings the first `role` node named `label` into view and checks a press can reach it: inside the
+/// window, below the shell's title bar, and with `layer` on top at its center. Returns the center.
+pub(crate) fn reach<S>(
+    h: &mut Harness<'static, S>,
+    role: egui::accesskit::Role,
+    label: &str,
+    layer: &str,
+) -> Pos2 {
+    let first = |h: &Harness<'static, S>| {
+        h.query_all_by_role_and_label(role, label)
+            .next()
+            .unwrap_or_else(|| panic!("no {label}"))
+            .rect()
+    };
+    h.query_all_by_role_and_label(role, label)
+        .next()
+        .unwrap_or_else(|| panic!("no {label}"))
+        .scroll_to_me();
+    h.run_steps(8);
+    let rect = first(h);
+    let window = h.ctx.content_rect();
+    assert!(
+        window.contains_rect(rect),
+        "{label}: {rect:?} outside {window:?}"
+    );
+    assert!(
+        rect.top() >= 40.0,
+        "{label}: {rect:?} under the title bar at {window:?}"
+    );
+    let top = h.ctx.layer_id_at(rect.center()).map(|l| l.id);
+    assert_eq!(
+        top,
+        Some(egui::Id::unique(layer)),
+        "{label}: covered at {window:?}"
+    );
+    rect.center()
+}
+
+/// Every button on screen has a name.
+pub(crate) fn all_buttons_named<S>(h: &Harness<'_, S>) {
+    for n in h.query_all_by_role(egui::accesskit::Role::Button) {
+        let name = n.accesskit_node().label().unwrap_or_default();
+        assert!(
+            !name.trim().is_empty(),
+            "a button with no name at {:?}",
+            n.rect()
+        );
+    }
 }

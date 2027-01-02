@@ -16,7 +16,7 @@
 // the renderer keeps its in-memory copy for the session.
 
 import { parseTokenRecord, renewRecord, viewOf, type AuthView, type RenewReply, type TokenRecord } from "./market_token.ts";
-import { vaultDelete, vaultGet, vaultPut } from "./vault_store.ts";
+import { vaultDelete, vaultGet, vaultUpdate } from "./vault_store.ts";
 
 export const MARKET_AUTH_REF = "market:auth";
 export const MARKET_RECEIPTS_REF = "market:receipts";
@@ -31,9 +31,10 @@ export function readMarketAuth(): TokenRecord | null {
   try { return parseTokenRecord(JSON.parse(raw)); } catch { return null; }
 }
 
-/** Hold `rec` (a lucid://auth sign-in, a migrated localStorage record, a renewal). Throws when the vault refuses. */
+/** Hold `rec` (a lucid://auth sign-in, a migrated localStorage record, a renewal). Throws when the vault refuses;
+ *  one that does not open refuses too and stays as it is. */
 export function setMarketAuth(rec: TokenRecord): void {
-  vaultPut({ ref: MARKET_AUTH_REF, value: JSON.stringify(rec), kind: "oauth", label: "LUCID store sign-in", source: "typed" });
+  vaultUpdate({ ref: MARKET_AUTH_REF, kind: "oauth", label: "LUCID store sign-in", source: "typed" }, () => JSON.stringify(rec));
 }
 
 /** Forget the sign-in (Sign out, or Google refused the refresh token). Receipts stay: they are the offline grace. */
@@ -79,7 +80,10 @@ export function renewMarketAuth(o: RenewOptions): Promise<RenewReply> {
 
 /** Every held receipt (`{ [worldId]: at }`); empty when none or unreadable. */
 export function readReceipts(): Record<string, number> {
-  const raw = vaultGet(MARKET_RECEIPTS_REF);
+  return parseReceipts(vaultGet(MARKET_RECEIPTS_REF));
+}
+
+function parseReceipts(raw: string | null | undefined): Record<string, number> {
   if (!raw) return {};
   let v: unknown;
   try { v = JSON.parse(raw); } catch { return {}; }
@@ -90,17 +94,21 @@ export function readReceipts(): Record<string, number> {
 }
 
 /** Merge receipt changes in one vault write: `set` stamps (a newer stamp wins), `drop` removes. Malformed ids and
- *  times are skipped; the oldest go first beyond MAX_RECEIPTS. Returns the count held. Throws when the vault refuses. */
+ *  times are skipped; the oldest go first beyond MAX_RECEIPTS. Returns the count held. Throws when the vault refuses,
+ *  as it does when it does not open. */
 export function writeReceipts(patch: { set?: Record<string, unknown>; drop?: readonly unknown[] }): number {
-  const all = readReceipts();
-  for (const [id, at] of Object.entries(patch.set ?? {})) {
-    if (!RECEIPT_ID_RE.test(id) || typeof at !== "number" || !Number.isFinite(at) || at <= 0) continue;
-    const prev = all[id];
-    if (prev === undefined || prev < at) all[id] = at;
-  }
-  for (const id of patch.drop ?? []) if (typeof id === "string") delete all[id];
-  const kept = Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, MAX_RECEIPTS);
-  if (!kept.length) { vaultDelete(MARKET_RECEIPTS_REF); return 0; }
-  vaultPut({ ref: MARKET_RECEIPTS_REF, value: JSON.stringify(Object.fromEntries(kept)), kind: "json", label: "LUCID store world receipts", source: "typed" });
-  return kept.length;
+  let count = 0;
+  vaultUpdate({ ref: MARKET_RECEIPTS_REF, kind: "json", label: "LUCID store world receipts", source: "typed" }, (held) => {
+    const all = parseReceipts(held);
+    for (const [id, at] of Object.entries(patch.set ?? {})) {
+      if (!RECEIPT_ID_RE.test(id) || typeof at !== "number" || !Number.isFinite(at) || at <= 0) continue;
+      const prev = all[id];
+      if (prev === undefined || prev < at) all[id] = at;
+    }
+    for (const id of patch.drop ?? []) if (typeof id === "string") delete all[id];
+    const kept = Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, MAX_RECEIPTS);
+    count = kept.length;
+    return count ? JSON.stringify(Object.fromEntries(kept)) : null;
+  });
+  return count;
 }

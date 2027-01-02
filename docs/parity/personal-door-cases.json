@@ -1,0 +1,384 @@
+{
+  "about": "The personal door: the TypeScript engine asks the Rust engine for the personal store it may not open while Rust owns the group `personal`. Made-up data. Both languages test against this file: native/crates/lucid-engine/tests/personal_door.rs and the TypeScript tests.",
+  "startLine": {
+    "personalKey": "64 lowercase hex digits, new for each run of lucid-engine-rs; a channel key of harness/omp/engine_channel.ts",
+    "personalUrl": "http://127.0.0.1:<public port>/internal/personal",
+    "rule": "Both are in the start line exactly when the owners of that line give `personal` to rust; else neither. Never in env, argv or an agent."
+  },
+  "request": {
+    "method": "POST",
+    "url": "<personalUrl>/<op>, no query",
+    "headers": {
+      "content-type": "application/json",
+      "x-lucid-channel-nonce": "16 random bytes, hex, never reused",
+      "x-lucid-channel-time": "epoch ms, decimal, within 60 s",
+      "x-lucid-channel-mac": "channelRequestMac(personalKey, nonce, \"POST\", \"/internal/personal/<op>\", time, body)"
+    },
+    "body": "a JSON object, at most 8 MiB"
+  },
+  "reply": {
+    "headers": {
+      "content-type": "application/json",
+      "x-lucid-channel-proof": "channelProof(personalKey, request mac, status, body bytes)"
+    },
+    "rule": "Read the body only after the proof holds. A reply without a good proof is a failed call, whatever its status.",
+    "body": "200 {\"ok\":true,\"data\":...}; else {\"ok\":false,\"error\":\"...\"}"
+  },
+  "refusals": [
+    {
+      "when": "no, wrong or replayed MAC, stale time, another method, or personal is not Rust's",
+      "status": 403,
+      "proven": false
+    },
+    {
+      "when": "the owner of `personal` is being changed",
+      "status": 503,
+      "proven": false
+    },
+    {
+      "when": "no such op",
+      "status": 404,
+      "proven": true,
+      "reply": {
+        "ok": false,
+        "error": "no such operation"
+      }
+    },
+    {
+      "when": "the body is no JSON object or a field is missing or of another type",
+      "status": 400,
+      "proven": true,
+      "reply": {
+        "ok": false,
+        "error": "invalid request"
+      }
+    },
+    {
+      "when": "the store cannot be read or written (ops that say so)",
+      "status": 500,
+      "proven": true,
+      "reply": {
+        "ok": false,
+        "error": "<why, without stored text>"
+      }
+    },
+    {
+      "when": "the store is locked (groom-write)",
+      "status": 409,
+      "proven": true,
+      "reply": {
+        "ok": false,
+        "error": "the personal graph is locked"
+      }
+    }
+  ],
+  "ops": [
+    {
+      "op": "recall-preamble",
+      "about": "The block put before a turn: the profile, the locked-vault hint, or \"\" (off, nothing, or the store cannot be read).",
+      "request": {},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "block": "<user-profile>...</user-profile>"
+        }
+      }
+    },
+    {
+      "op": "learn",
+      "about": "One finished turn. Answered after the learning is done; with a model (personalAiExtract) that takes as long as /internal/complete does, so no short time limit. A locked or off store learns nothing and answers learned 0.",
+      "request": {
+        "userText": "I prefer tabs over spaces.",
+        "assistantText": "Noted."
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "learned": 1,
+          "blocked": false
+        }
+      }
+    },
+    {
+      "op": "agent-recall",
+      "about": "memory_recall. query is a string; kinds (strings) and limit (number) only when given. data is AgentRecallResult. Locked, off or unreadable: ok true, locked true, no hits, a reason.",
+      "request": {
+        "query": "indentation",
+        "kinds": [
+          "user:preference"
+        ],
+        "limit": 5
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "ok": true,
+          "hits": [
+            {
+              "id": "0000000000000001",
+              "kind": "user:preference",
+              "subject": "Indentation",
+              "text": "Prefers tabs.",
+              "trust": "trusted",
+              "confidence": 1,
+              "score": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "agent-retain",
+      "about": "memory_retain. input is the agent's JSON body as parsed, sourceTrust included. data is AgentRetainResult: {ok:true,id} or {ok:false,locked?,refused}.",
+      "request": {
+        "input": {
+          "kind": "user:preference",
+          "subject": "Indentation",
+          "text": "Prefers tabs.",
+          "sourceTrust": "trusted"
+        }
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "ok": true,
+          "id": "0000000000000002"
+        }
+      }
+    },
+    {
+      "op": "groom-ready",
+      "about": "GroomFactSink.ready(): why facts cannot be written now, or null.",
+      "request": {},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "reason": null
+        }
+      },
+      "reasons": [
+        "Facts about you go into your personal graph, and personalization is off. Turn it on in Settings, or untick the facts.",
+        "Your personal graph is locked. Unlock it in Settings, or untick the facts.",
+        "Groomed facts are not added to the CUI compartment. Switch to Work or Personal, or untick the facts."
+      ]
+    },
+    {
+      "op": "groom-write",
+      "about": "GroomFactSink.write(): every fact, labeled untrusted, into work or personal, in one write. 409 when the store is locked, 500 when it cannot be read or written; nothing is written then.",
+      "request": {
+        "facts": [
+          {
+            "entity": "Your habits",
+            "kind": "user:behavior",
+            "statement": "Writes tests first.",
+            "runId": "groom-1",
+            "provenance": "artifact-1"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "written": 1
+        }
+      }
+    },
+    {
+      "op": "graph-texts",
+      "about": "For the trivia reseed: the statements, then the node names, of the view selected; empty when off or locked. 500 when the store cannot be read.",
+      "request": {},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "texts": [
+            "Prefers tabs.",
+            "Indentation"
+          ]
+        }
+      }
+    },
+    {
+      "op": "lock",
+      "about": "which main locks both stores, cui only the CUI store. For a settings change the TypeScript engine made.",
+      "request": {
+        "which": "cui"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {}
+      }
+    },
+    {
+      "op": "import-status",
+      "about": "jobId is optional. data is ImportJobView or null.",
+      "request": {},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": null
+      }
+    },
+    {
+      "op": "import-cancel",
+      "about": "jobId is optional.",
+      "request": {},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "ok": false
+        }
+      }
+    }
+  ],
+  "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "mac": [
+    {
+      "op": "recall-preamble",
+      "nonce": "00000000000000000000000000000001",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/recall-preamble",
+      "body": "{}",
+      "requestMac": "404484743bebd19d4e6e22289e843b530a716208c12e583111fe086d827a8798",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"block\":\"<user-profile>...</user-profile>\"}}",
+      "proof": "58e2813130f406800921c715b05b934aa1b7285575ca190caa478a1c63fd3a8e"
+    },
+    {
+      "op": "learn",
+      "nonce": "00000000000000000000000000000002",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/learn",
+      "body": "{\"userText\":\"I prefer tabs over spaces.\",\"assistantText\":\"Noted.\"}",
+      "requestMac": "e33a890a01c75e133448e90030279d15db3a45ab586397e9d94230a2cbf4037f",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"learned\":1,\"blocked\":false}}",
+      "proof": "06889f840dc170534adb816341d91ccc1621c21c4093c0a3c6780a44fbbc7ee0"
+    },
+    {
+      "op": "agent-recall",
+      "nonce": "00000000000000000000000000000003",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/agent-recall",
+      "body": "{\"query\":\"indentation\",\"kinds\":[\"user:preference\"],\"limit\":5}",
+      "requestMac": "b90a1a391256ae77516cad3340d738a3baa098de7135dafe6aff63e26cd24708",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"ok\":true,\"hits\":[{\"id\":\"0000000000000001\",\"kind\":\"user:preference\",\"subject\":\"Indentation\",\"text\":\"Prefers tabs.\",\"trust\":\"trusted\",\"confidence\":1,\"score\":3}]}}",
+      "proof": "ad0737009da06ff9d106090a4240b0a1e6056e50a139b66c600bad6d2dc97c46"
+    },
+    {
+      "op": "agent-retain",
+      "nonce": "00000000000000000000000000000004",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/agent-retain",
+      "body": "{\"input\":{\"kind\":\"user:preference\",\"subject\":\"Indentation\",\"text\":\"Prefers tabs.\",\"sourceTrust\":\"trusted\"}}",
+      "requestMac": "bca00061538b55173e5c4f0f559e20da273c8ac1a177317b47798c0e58f7ddc2",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"ok\":true,\"id\":\"0000000000000002\"}}",
+      "proof": "cef97d8ac1572463a9e5bc776420cfd4c41bd6032ad97779a4ed9cb4d6811f59"
+    },
+    {
+      "op": "groom-ready",
+      "nonce": "00000000000000000000000000000005",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/groom-ready",
+      "body": "{}",
+      "requestMac": "3e176c696637584c95d606930a02f9e87993181d0f5bac00f7b20b580df4b25c",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"reason\":null}}",
+      "proof": "ba837fe27ba1df8b5046b0c2fc50a780b4f05b274fdcef0948e4d28d0f890677"
+    },
+    {
+      "op": "groom-write",
+      "nonce": "00000000000000000000000000000006",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/groom-write",
+      "body": "{\"facts\":[{\"entity\":\"Your habits\",\"kind\":\"user:behavior\",\"statement\":\"Writes tests first.\",\"runId\":\"groom-1\",\"provenance\":\"artifact-1\"}]}",
+      "requestMac": "0309421ebf0d836a8651e2c9f7a58565a378267bc24668dd9b7abf71e54a8622",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"written\":1}}",
+      "proof": "80897b1699bac69bcb8c419ff228deb9900a0ff82c67083d5603d235d1110efe"
+    },
+    {
+      "op": "graph-texts",
+      "nonce": "00000000000000000000000000000007",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/graph-texts",
+      "body": "{}",
+      "requestMac": "2f1bcfcb9b697d5882fc1d6846bdf56a8211382303e9850f41cffa47b7594d85",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"texts\":[\"Prefers tabs.\",\"Indentation\"]}}",
+      "proof": "04602e3e33228659f97e65b5159678af013a447c9e8dbecaca1bd945e6b3b637"
+    },
+    {
+      "op": "lock",
+      "nonce": "00000000000000000000000000000008",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/lock",
+      "body": "{\"which\":\"cui\"}",
+      "requestMac": "20455cb6036a2418677705ebc7b83719abc92b805d7d69807550cf6d2322502e",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{}}",
+      "proof": "1ed39261002d21f237dcc18025bb3b35dc8d12ba22858df0fa44f3b67ef2f1f8"
+    },
+    {
+      "op": "import-status",
+      "nonce": "00000000000000000000000000000009",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/import-status",
+      "body": "{}",
+      "requestMac": "ab76862bbf99c79695c8a80022b59886e44fbc725c27d515d67bfb47689f0c9f",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":null}",
+      "proof": "cb33b79d60f0e130b0db6a7c69e8102008e396af16d0a06b3783cec841f13257"
+    },
+    {
+      "op": "import-cancel",
+      "nonce": "0000000000000000000000000000000a",
+      "time": "1798761600000",
+      "method": "POST",
+      "target": "/internal/personal/import-cancel",
+      "body": "{}",
+      "requestMac": "e7848af837047a086afdcb7cd3f5369a444cae1799607c1ef4e8e08eb3f15a8a",
+      "status": 200,
+      "reply": "{\"ok\":true,\"data\":{\"ok\":false}}",
+      "proof": "a1b80d8a9648ad651877d78e566c704f048e9cbdbe7a2e7265f3910e5d2be063"
+    }
+  ],
+  "internalComplete": {
+    "about": "The other direction (docs/parity/internal-calls.md): Rust asks the TypeScript engine over its socket, x-lucid-internal, to run the model for learning. Rust scans the user text before. TypeScript answers with backend.complete and passes req.signal to it; Rust closes the connection to abort (import cancel). No 30 s limit.",
+    "method": "POST",
+    "path": "/internal/complete",
+    "request": {
+      "system": "<system prompt>",
+      "user": "<text>"
+    },
+    "limits": {
+      "requestBytes": 8388608,
+      "answerBytes": 4194304
+    },
+    "reply": {
+      "ok": true,
+      "data": {
+        "text": "<model answer, \"\" on any failure>"
+      }
+    }
+  }
+}

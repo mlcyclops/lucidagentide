@@ -44,7 +44,21 @@ const MOMENT: Duration = Duration::from_millis(250);
 
 /// The groups that every front door on a data folder may own at once, because their files stay sound when several
 /// processes write them (`docs/parity/README.md`, "While both engines run"). All others belong to one at a time.
-const SHARED: &[&str] = &["usage", "incidents", "skills", "voice", "reports"];
+const SHARED: &[&str] = &[
+    "usage",
+    "incidents",
+    "skills",
+    "voice",
+    "reports",
+    "settings",
+    "fleet-boards",
+    "code-graph",
+    "network-rules",
+    "attachments",
+    "agent-builder",
+    "personal",
+    "plugins",
+];
 
 /// Held alone while a front door takes and gives the locks of groups. So of two that start at once one is first, and the
 /// next one that finds a group shared knows that its holder has looked for TypeScript engines.
@@ -77,7 +91,7 @@ pub struct Guards(Arc<RwLock<()>>);
 pub struct Guard(#[expect(dead_code, reason = "held, not read")] OwnedRwLockReadGuard<()>);
 
 /// While this is held, nothing of this program is at work on its groups and nothing begins.
-pub(crate) type Hold = OwnedRwLockWriteGuard<()>;
+pub type Hold = OwnedRwLockWriteGuard<()>;
 
 impl Guards {
     /// A guard for work on `group`. While a change of owner holds them back it waits, for up to `wait`. `None` when
@@ -90,15 +104,12 @@ impl Guards {
     ) -> Option<Guard> {
         let guard = timeout(wait, Arc::clone(&self.0).read_owned()).await.ok()?;
         // Asked with the guard held, so that no change comes in between.
-        let ours = served
-            .borrow()
-            .groups()
-            .any(|g| g.name() == group && g.owner() == Owner::Rust);
+        let ours = served.borrow().is_ours(group);
         ours.then_some(Guard(guard))
     }
 
     /// The hold, when every guard is back within `wait`. Until then, and while it is held, no further one is given out.
-    pub(crate) async fn hold(&self, wait: Duration) -> Option<Hold> {
+    pub async fn hold(&self, wait: Duration) -> Option<Hold> {
         timeout(wait, Arc::clone(&self.0).write_owned()).await.ok()
     }
 }

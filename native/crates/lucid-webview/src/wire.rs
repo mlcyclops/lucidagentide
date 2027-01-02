@@ -7,6 +7,8 @@
 
 use serde_json::{Value, json};
 
+#[cfg(any(test, web_host))]
+use crate::agent::AgentWindow;
 #[cfg(any(test, not(web_host)))]
 use crate::message::LucidMessage;
 use crate::views::{Command, Event, Source, ViewId};
@@ -49,6 +51,12 @@ pub(crate) fn command_out(command: Command) -> Parts {
             }),
             Vec::new(),
         ),
+        Command::Load(id, Source::Agent(a)) => (
+            id,
+            json!({ "do": "agent", "port": a.engine_port, "store": a.store.to_string_lossy() }),
+            Vec::new(),
+        ),
+        Command::Ask(id, n, what) => (id, json!({ "do": "ask", "n": n, "what": what }), Vec::new()),
         Command::Call(id, call) => (id, json!({ "do": "call", "call": call }), Vec::new()),
         Command::Shot(id) => (id, json!({ "do": "shot" }), Vec::new()),
         Command::Blur(id) => (id, json!({ "do": "blur" }), Vec::new()),
@@ -101,6 +109,18 @@ pub(crate) fn command_in(head: &[u8], body: &[u8]) -> Option<Command> {
                 })),
             )
         }
+        "agent" => Command::Load(
+            id,
+            Source::Agent(AgentWindow {
+                engine_port: head["port"].as_u64()?.try_into().ok()?,
+                store: text("store")?.into(),
+            }),
+        ),
+        "ask" => Command::Ask(
+            id,
+            head["n"].as_u64()?,
+            serde_json::from_value(head.get_mut("what")?.take()).ok()?,
+        ),
         "call" => Command::Call(id, head.get_mut("call")?.take()),
         "shot" => Command::Shot(id),
         "blur" => Command::Blur(id),
@@ -168,6 +188,7 @@ fn fixed(text: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::{Do, Modifier, Mouse};
 
     const ID: ViewId = ViewId::from_number(7);
 
@@ -199,6 +220,18 @@ mod tests {
                     store: "/home/\u{fc}/x y".into(),
                 })),
             ),
+            Command::Load(
+                ID,
+                Source::Agent(AgentWindow {
+                    engine_port: 5319,
+                    store: "/home/\u{fc}/x y".into(),
+                }),
+            ),
+            Command::Ask(ID, 1, Do::Load("https://x/\"".into())),
+            Command::Ask(ID, 2, Do::Mouse(Mouse::Drag, 1.5, 0.0)),
+            Command::Ask(ID, 3, Do::Key("a".into(), vec![Modifier::Control])),
+            Command::Ask(ID, 4, Do::Shot(1100)),
+            Command::Ask(ID, 5, Do::Size),
             Command::Shot(ID),
             Command::Blur(ID),
             Command::Close(ID),

@@ -89,6 +89,80 @@ pub fn run_bounded(command: Command, timeout: Duration, max: u64) -> io::Result<
     })
 }
 
+/// What a finished child of [`run_held`] left.
+#[derive(Debug)]
+#[expect(clippy::exhaustive_structs, reason = "a plain result record")]
+pub struct Held {
+    /// Exit code; `None` when a signal ended it.
+    pub code: Option<i32>,
+    /// Its output.
+    pub stdout: Vec<u8>,
+    /// Its messages.
+    pub stderr: Vec<u8>,
+}
+
+/// Runs `command`, which starts another program and waits for it, with no stdin. On Windows it runs in a job, so what
+/// it started ends with it, also when this process is killed, and nothing leaves that job. It shares this program's
+/// console.
+///
+/// # Errors
+///
+/// The spawn or read failure, `TimedOut` past `timeout`, `FileTooLarge` past `max` bytes on a stream. The child and on
+/// unix its process group, on Windows its job, are killed in each case after the spawn.
+pub fn run_held(command: Command, timeout: Duration, max: usize) -> io::Result<Held> {
+    let limits = Limits {
+        stdin: None,
+        timeout,
+        max,
+        grace: Duration::ZERO,
+        hold: false,
+        stderr: true,
+        group: true,
+    };
+    #[cfg(not(windows))]
+    let done = run(command, limits)?;
+    #[cfg(windows)]
+    let done = in_job(command, limits)?;
+    Ok(Held {
+        code: done.status.code(),
+        stdout: done.stdout,
+        stderr: done.stderr,
+    })
+}
+
+/// [`run`] in a job that ends with this call.
+#[cfg(windows)]
+fn in_job(mut command: Command, limits: Limits<'_>) -> io::Result<Finished> {
+    use std::os::windows::io::AsHandle as _;
+    use std::os::windows::process::CommandExt as _;
+
+    use crate::owned_child::{Breakaway, SUSPENDED, hold_until_closed};
+
+    let deadline = Instant::now()
+        .checked_add(limits.timeout)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(SUSPENDED);
+    let mut child = command.spawn()?;
+    let held = hold_until_closed(child.as_handle(), child.id(), Breakaway::Forbidden);
+    let result = match &held {
+        Ok(_) => {
+            let pipes = (child.stdout.take(), child.stderr.take());
+            watch(&mut child, pipes, deadline, limits)
+        }
+        Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
+    };
+    if result.is_err() {
+        kill(&mut child, limits);
+        // Fails only when the child is already gone.
+        let _ = child.wait();
+    }
+    result
+}
+
 /// Runs `command` to its end with its output captured. Blocks the calling thread.
 ///
 /// # Errors
@@ -297,6 +371,28 @@ mod tests {
             .expect_err("times out");
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_held_run_gives_both_streams_and_ends_what_it_started_at_the_timeout_or_the_limit() {
+        let long = Duration::from_secs(10);
+        let out = run_held(sh("echo out; echo err >&2; exit 3"), long, 16).expect("runs");
+        assert_eq!(
+            (out.code, out.stdout.as_slice(), out.stderr.as_slice()),
+            (Some(3), &b"out\n"[..], &b"err\n"[..])
+        );
+        // The grandchild writes the file when it outlives the run.
+        let left = std::env::temp_dir().join(format!("lucid-held-{}", std::process::id()));
+        let script = format!("(sleep 1; echo x > '{}') & wait", left.display());
+        let late = run_held(sh(&script), Duration::from_millis(200), 16).expect_err("late");
+        assert_eq!(late.kind(), io::ErrorKind::TimedOut);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!left.exists());
+        for stream in ["", " >&2"] {
+            let script = format!("echo 12345678901234567890{stream}");
+            let much = run_held(sh(&script), long, 16).expect_err("too much");
+            assert_eq!(much.kind(), io::ErrorKind::FileTooLarge, "{stream}");
+        }
     }
 
     /// Gives `left` once, then fails.

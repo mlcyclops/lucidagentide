@@ -4,6 +4,7 @@
 //! The floating dock Session Share and a joined session live in (`share_dock.ts`, `.share-dock`):
 //! where it is, what is remembered of it, its frame, and the pill it minimizes to.
 
+use lucid_ui_kit::widgets::keep_clear;
 use std::collections::BTreeMap;
 
 use egui::{
@@ -77,6 +78,10 @@ pub(super) struct Dock {
     dirty: bool,
     /// Bring it to the front on the next draw.
     raise: bool,
+    /// Take the keys on the next draw.
+    take_focus: bool,
+    /// What had the keys when it opened, to give them back.
+    opener: Option<Id>,
 }
 
 impl Dock {
@@ -90,6 +95,8 @@ impl Dock {
             open: false,
             dirty: false,
             raise: false,
+            take_focus: false,
+            opener: None,
         }
     }
 
@@ -110,6 +117,8 @@ impl Dock {
     /// Shows the dock, in front: a fresh one, or the one behind its pill.
     pub(super) fn open(&mut self, prefs: &dyn UiPrefs) {
         self.load(prefs);
+        // The join dock (the left one) puts the keys in its link field itself.
+        self.take_focus = !self.spec.left;
         self.open = true;
         self.raise = true;
         // A pill left from the last run must not hide what was just asked for.
@@ -125,6 +134,24 @@ impl Dock {
 
     pub(super) fn close(&mut self) {
         self.open = false;
+    }
+
+    /// Gives the keys back to what had them when it opened; call it every frame. Only once the click that
+    /// closed it is over: a second pass of that frame would take them from the button again.
+    pub(super) fn give_back(&mut self, ctx: &egui::Context) {
+        if self.open || self.opener.is_none() {
+            return;
+        }
+        if ctx.input(|i| i.pointer.any_click() || i.pointer.any_down()) {
+            ctx.request_repaint();
+            return;
+        }
+        // Not while the typing already belongs to a field.
+        if let Some(id) = self.opener.take()
+            && !ctx.text_edit_focused()
+        {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
     }
 
     pub(super) fn layer(&self) -> LayerId {
@@ -193,6 +220,11 @@ impl Dock {
         let mut press = None;
         let mut next = None;
         let mut folded = false;
+        if self.take_focus
+            && let Some(id) = ui.memory(egui::Memory::focused)
+        {
+            self.opener = Some(id);
+        }
         EguiArea::new(layer.id)
             .order(Order::Middle)
             .role(egui::accesskit::Role::Dialog)
@@ -219,7 +251,8 @@ impl Dock {
                     &l.dock.rest
                 };
                 face.paint(ui.painter(), rect);
-                press = self.head(ui, l, rect.with_max_y(rect.top() + HEAD_H), content);
+                let head = rect.with_max_y(rect.top() + HEAD_H);
+                press = self.head(ui, l, head, content);
                 let body = Rect::from_min_max(pos2(rect.left(), rect.top() + HEAD_H), rect.max)
                     .shrink2(vec2(1.0, 0.0));
                 let body = body.with_max_y(body.bottom() - 1.0);
@@ -258,7 +291,14 @@ impl Dock {
     }
 
     /// `.share-dock-head`.
-    fn head(&self, ui: &mut Ui, l: &Look, rect: Rect, content: &mut dyn Content) -> Option<Press> {
+    fn head(
+        &mut self,
+        ui: &mut Ui,
+        l: &Look,
+        rect: Rect,
+        content: &mut dyn Content,
+    ) -> Option<Press> {
+        keep_clear(ui.ctx(), rect);
         let top = CornerRadius {
             nw: 11,
             ne: 11,
@@ -281,12 +321,17 @@ impl Dock {
             .layout(egui::Layout::right_to_left(egui::Align::Center));
         ui.scope_builder(row, |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if head_button(ui, l, self.spec.close, |p, at, ink| {
+            let close = head_button(ui, l, self.spec.close, |p, at, ink| {
                 paint_icon(p, at, "close", ink);
-            }) {
+            });
+            // Left set by the draw that opened it.
+            if std::mem::take(&mut self.take_focus) {
+                close.request_focus();
+            }
+            if close.clicked() {
                 press = Some(Press::Close);
             }
-            if head_button(ui, l, self.spec.minimize, up_arrow) {
+            if head_button(ui, l, self.spec.minimize, up_arrow).clicked() {
                 press = Some(Press::Minimize);
             }
             content.head(ui);
@@ -324,7 +369,7 @@ fn head_button(
     l: &Look,
     tip: &str,
     glyph: impl FnOnce(&egui::Painter, Rect, egui::Color32),
-) -> bool {
+) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(BUTTON_W, BUTTON_W), Sense::click());
     let name = tip.split('|').next().unwrap_or(tip);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
@@ -338,7 +383,7 @@ fn head_button(
     }
     let at = Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
     glyph(ui.painter(), at, ink);
-    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip).clicked()
+    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip)
 }
 
 /// `.share-dock-rz.se::after`.

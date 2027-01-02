@@ -17,7 +17,8 @@ const RETRY_S: f64 = 10.0;
 /// A landed read: its list, `None` when it failed, and whether omp's own list is still to come.
 #[derive(Debug)]
 struct Landed {
-    list: Option<Vec<ModelOption>>,
+    /// The list and the session's current model.
+    list: Option<(Vec<ModelOption>, String)>,
     old: bool,
 }
 
@@ -31,6 +32,8 @@ pub(crate) struct CardModels {
     /// The unfiltered list; `None` until a read answered.
     all: Option<Vec<ModelOption>>,
     offered: Vec<ModelOption>,
+    /// The model the session runs on.
+    current: String,
     /// The [`PolicyReads::changes`] that `offered` was filtered with.
     policy_seen: u64,
 }
@@ -40,6 +43,22 @@ impl CardModels {
     pub(crate) fn offered(&self) -> Option<&[ModelOption]> {
         let known = self.all.as_ref().is_some_and(|all| !all.is_empty());
         known.then_some(&self.offered)
+    }
+
+    /// The model the session runs on, "" until a read answered.
+    pub(crate) fn current(&self) -> &str {
+        &self.current
+    }
+
+    /// A schedule's model choices as `(value, label)` (`modelOptionsHtml`): a picked model that
+    /// is no longer offered stays listed.
+    pub(crate) fn choices(&self, picked: &str) -> Vec<(String, String)> {
+        let offered = self.offered().unwrap_or_default();
+        let gone = !picked.is_empty() && !offered.iter().any(|o| o.value == picked);
+        gone.then(|| (picked.to_owned(), picked.to_owned()))
+            .into_iter()
+            .chain(offered.iter().map(|o| (o.value.clone(), o.label.clone())))
+            .collect()
     }
 
     /// The list may have changed: the next pump reads it again.
@@ -63,7 +82,10 @@ impl CardModels {
         let news = landed.is_some();
         if let Some(l) = landed {
             match l.list {
-                Some(list) => self.all = Some(list),
+                Some((list, current)) => {
+                    self.all = Some(list);
+                    self.current = current;
+                }
                 None => self.due = Some(now + RETRY_S),
             }
             if l.old {
@@ -92,7 +114,7 @@ impl CardModels {
                 let body = r.ok();
                 let landed = Landed {
                     old: body.as_deref().is_some_and(list_is_old),
-                    list: body.and_then(|b| parse_models(&b)).map(|(list, _)| list),
+                    list: body.and_then(|b| parse_models(&b)),
                 };
                 *inbox.lock().unwrap_or_else(PoisonError::into_inner) = Some(landed);
             }),

@@ -23,6 +23,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use lucid_features::lanes::channel::ChannelMirror;
 use lucid_features::lanes::holder::{HolderPool, ProcessProbe as _, SystemProbe};
 use lucid_features::lanes::manager::{
     Force, LaneConfig, LaneHost, LaneManager, LaneRef, Sink, SpawnOptions, Towards,
@@ -33,7 +34,9 @@ use lucid_features::lanes::view::{
 };
 use lucid_features::turn_progress::DurationHistory;
 use lucid_models::omp_start::{Isolation, Ready, Sandbox, Session};
-use lucid_session::agent_turn::{Command as Asked, Decision, Judge, Meaning, Request, Verdict};
+use lucid_session::agent_turn::{
+    CHANGES_SETTINGS, Command as Asked, Decision, Judge, Meaning, Question, Request, Verdict,
+};
 use lucid_workspace::write_claims::{Claimant, WriteClaims, WriteVerdict};
 use serde_json::{Value, json};
 
@@ -80,6 +83,8 @@ const PROMPTS: &str = r#"{
   "again": [{ "chunk": "back" }],
   "twice": [{ "ask": "first" }, { "chunk": "a " }, { "file": "go" }, { "ask": "second" }, { "chunk": "b" }],
   "hang": [{ "hang": true }],
+  "compact": [{ "notify": "_omp/compaction/start" }, { "hang": true }],
+  "call": [{ "update": { "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "sleep 600", "kind": "execute", "status": "pending" } }, { "hang": true }],
   "bash": [{ "permission": { "name": "bash", "kind": "execute", "rawInput": { "command": "ls" } } }],
   "eval": [{ "permission": { "name": "eval", "kind": "execute", "rawInput": { "code": "1" } } }],
   "server": [{ "permission": { "name": "mcp__notes__add", "kind": "other", "rawInput": { "text": "a" } } }],
@@ -112,14 +117,21 @@ fn bench(name: &str) -> PathBuf {
 struct Rule {
     ask: Arc<AtomicBool>,
     always: Arc<AtomicBool>,
+    settings: Arc<AtomicBool>,
 }
 
 impl Judge for Rule {
     fn judge(&self, _request: Request<'_>) -> Verdict {
-        if self.always.load(Ordering::SeqCst) {
+        let settings = self.settings.load(Ordering::SeqCst);
+        if settings || self.always.load(Ordering::SeqCst) {
+            let reason = if settings {
+                CHANGES_SETTINGS
+            } else {
+                "the test always asks"
+            };
             let command = Asked {
                 program: None,
-                reason: "the test always asks".into(),
+                reason: reason.into(),
                 always_ask: true,
                 programs: Vec::new(),
                 reach: 0,
@@ -133,7 +145,9 @@ impl Judge for Rule {
             }
         }
     }
-    fn remember(&self, _command: &Asked, _meaning: Meaning) {}
+    fn remember(&self, _: &Question, _: Meaning) -> Result<(), String> {
+        Ok(())
+    }
     fn record(&self, _decision: &Decision) {}
 }
 
@@ -141,11 +155,15 @@ struct Host {
     root: PathBuf,
     ask: Arc<AtomicBool>,
     always: Arc<AtomicBool>,
+    settings: Arc<AtomicBool>,
     cap: Option<usize>,
     /// Refuse every start of an omp that does not run already.
     no_new_start: AtomicBool,
     main_session: Mutex<Option<String>>,
     ledger: Mutex<Vec<LaneSessionRecord>>,
+    /// How far this host's clock is ahead.
+    ahead_ms: AtomicUsize,
+    notes: Mutex<Vec<String>>,
 }
 
 impl Host {
@@ -154,9 +172,12 @@ impl Host {
             root: root.to_owned(),
             ask: Arc::new(AtomicBool::new(false)),
             always: Arc::new(AtomicBool::new(false)),
+            settings: Arc::new(AtomicBool::new(false)),
             cap: None,
             no_new_start: AtomicBool::new(false),
             main_session: Mutex::new(None),
+            ahead_ms: AtomicUsize::new(0),
+            notes: Mutex::default(),
             ledger: Mutex::new(Vec::new()),
         })
     }
@@ -182,6 +203,11 @@ impl LaneHost for Host {
         };
         let mut launch = omp::launch(&self.root, chat);
         launch.workspace.clone_from(&lane.cwd);
+        // A link as the engine hands them out, with its agent token.
+        launch.base.environment.lucid.insert(
+            "LUCID_LINK_URL".into(),
+            "http://127.0.0.1:1/x?t=agent-token".into(),
+        );
         let checked = launch.check().map_err(|e| e.to_string())?;
         let sandbox = Sandbox::Unavailable {
             reason: "no sandbox backend exists for this test".into(),
@@ -193,6 +219,7 @@ impl LaneHost for Host {
         Box::new(Rule {
             ask: Arc::clone(&self.ask),
             always: Arc::clone(&self.always),
+            settings: Arc::clone(&self.settings),
         })
     }
     fn master_model(&self) -> String {
@@ -206,6 +233,17 @@ impl LaneHost for Host {
     }
     fn record_lane_session(&self, record: &LaneSessionRecord) {
         self.ledger.lock().expect("ledger").push(record.clone());
+    }
+    fn interject(&self, _lane_id: &str, note: &str) {
+        self.notes.lock().expect("notes").push(note.to_owned());
+    }
+    fn now(&self) -> i64 {
+        let real = std::time::UNIX_EPOCH
+            .elapsed()
+            .expect("a clock")
+            .as_millis();
+        let ahead = self.ahead_ms.load(Ordering::SeqCst);
+        i64::try_from(real).expect("fits") + i64::try_from(ahead).expect("fits")
     }
 }
 
@@ -402,6 +440,73 @@ fn a_lane_without_a_holder_runs_a_turn_and_ends_with_the_engine() {
         ["agent is stopped - respawn it to continue"]
     );
     let _ = fs::remove_dir_all(&fleet.root);
+}
+
+/// The engine that takes the calls of the lanes, as far as their keys go.
+#[derive(Default)]
+struct Other {
+    refuses: AtomicBool,
+    /// Lane, key, and whether it was taken back.
+    told: Mutex<Vec<(String, String, bool)>>,
+}
+
+impl ChannelMirror for Other {
+    fn register(&self, lane: &str, key: &str) -> Result<(), String> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err("it did not answer".into());
+        }
+        let mut told = self.told.lock().expect("told");
+        told.push((lane.to_owned(), key.to_owned(), false));
+        Ok(())
+    }
+
+    fn forget(&self, lane: &str, key: &str) {
+        let mut told = self.told.lock().expect("told");
+        told.push((lane.to_owned(), key.to_owned(), true));
+    }
+}
+
+#[test]
+fn a_lane_starts_only_when_the_other_engine_takes_its_key() {
+    for held in [false, true] {
+        let fleet = fleet(if held { "keys-held" } else { "keys" }, held);
+        let other = Arc::new(Other::default());
+        let mirror: Arc<dyn ChannelMirror> = Arc::<Other>::clone(&other);
+        fleet.manager.channels().mirror(mirror);
+
+        other.refuses.store(true, Ordering::SeqCst);
+        let failed = fleet.manager.spawn(SpawnOptions::in_folder(fleet.ws()));
+        let failed = failed.expect_err("no channel");
+        assert!(failed.contains("it did not answer"), "{failed}");
+        assert_eq!(fleet.manager.lane_views().len(), 0, "held {held}");
+        assert_eq!(records(&fleet.root), [], "held {held}");
+
+        other.refuses.store(false, Ordering::SeqCst);
+        let id = fleet.open();
+        let told = other.told.lock().expect("told").clone();
+        let (lane, key, _) = told.last().expect("told").clone();
+        assert_eq!(lane, id);
+        assert!(fleet.manager.channels().knows(&id, &key));
+        // What omp got: its own channel, and no agent token in any link.
+        let got = fs::read(fleet.root.join("variables")).expect("variables");
+        let got: Value = serde_json::from_slice(&got).expect("JSON");
+        assert_eq!(got["LUCID_LANE_CHANNEL"], json!(key), "held {held}");
+        assert_eq!(
+            got["LUCID_LINK_URL"], "http://127.0.0.1:1/x?t=",
+            "held {held}"
+        );
+
+        assert_eq!(fleet.manager.remove(&id, Force::Yes), Ok(()));
+        let told = other.told.lock().expect("told").clone();
+        assert_eq!(
+            told.last(),
+            Some(&(id.clone(), key.clone(), true)),
+            "held {held}"
+        );
+        assert!(!fleet.manager.channels().knows(&id, &key));
+        fleet.manager.shutdown();
+        let _ = fs::remove_dir_all(&fleet.root);
+    }
 }
 
 #[test]
@@ -602,6 +707,15 @@ fn a_question_waits_for_a_person_and_every_other_end_refuses() {
     );
     assert!(fleet.answer(&other, false, ApprovalScope::Once));
     turn.join().expect("turn");
+
+    // A change of the settings is refused in auto mode: no question, no answer for it.
+    fleet.host.settings.store(true, Ordering::SeqCst);
+    let heard = say(&fleet, &other, "ask");
+    assert!(m.lane_views()[1].pending_approval.is_none());
+    assert!(!heard.lock().expect("heard").iter().any(|event| matches!(
+        event,
+        LaneEvent::AutoApproved { .. } | LaneEvent::Permission { .. }
+    )));
     fleet.manager.shutdown();
     let _ = fs::remove_dir_all(&fleet.root);
 }
@@ -751,6 +865,37 @@ fn mark_started(root: &Path, id: &str) {
     let mut record: Value = serde_json::from_str(&text).expect("JSON");
     record["started"] = json!(true);
     fs::write(&path, record.to_string()).expect("record");
+}
+
+#[test]
+fn full_auto_the_organization_forbids_answers_nothing() {
+    // The policy is read from the environment, so the check runs in a process of its own.
+    if std::env::var_os("LUCID_MANAGED_CONFIG").is_none() {
+        let root = bench("forbidden-auto-policy");
+        let file = root.join("policy.json");
+        let forbids = r#"{"security":{"exec":{"disableDangerMode":true}}}"#;
+        fs::write(&file, forbids).expect("written");
+        let run = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "full_auto_the_organization_forbids_answers_nothing",
+            ])
+            .env("LUCID_MANAGED_CONFIG", &file)
+            .output()
+            .expect("run");
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && said.contains("1 passed"), "{said}");
+        let _ = fs::remove_dir_all(&root);
+        return;
+    }
+    let fleet = fleet("forbidden-auto", false);
+    fleet.host.ask.store(true, Ordering::SeqCst);
+    let id = fleet.open();
+    fleet.manager.set_auto(&id, true).expect("auto");
+    let summary = asked_by(&fleet, &id, "intent").summary;
+    assert!(summary.contains("wc -l notes.txt"), "{summary}");
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
 }
 
 #[test]
@@ -1602,4 +1747,115 @@ fn twelve_lanes_survive_an_engine_that_is_killed() {
         ready["ms"], restored["ms"], removed["ms"]
     );
     let _ = fs::remove_dir_all(&root);
+}
+
+/// The lane has sent its prompt `n` to omp.
+fn prompted(fleet: &Fleet, n: usize) {
+    until("the prompt", || {
+        let trace = fs::read_to_string(fleet.root.join("trace")).unwrap_or_default();
+        trace.matches("\"session/prompt\"").count() >= n
+    });
+}
+
+fn later(fleet: &Fleet, seconds: usize) {
+    fleet.host.ahead_ms.store(seconds * 1000, Ordering::SeqCst);
+}
+
+#[test]
+fn a_silent_turn_is_asked_and_then_gets_a_fresh_omp() {
+    let fleet = fleet("stall", false);
+    let id = fleet.open();
+    let (turn, heard) = start(&fleet, &id, "hang");
+    prompted(&fleet, 1);
+    assert!(fleet.manager.health_tick().is_empty(), "nothing is silent");
+
+    later(&fleet, 200);
+    let acted = fleet.manager.health_tick();
+    assert_eq!(acted.len(), 1);
+    assert_eq!(acted[0].action, "probe");
+    assert_eq!(
+        *fleet.host.notes.lock().expect("notes"),
+        [lucid_base::health_watch::HEALTH_PROBE_NOTE]
+    );
+    assert!(fleet.manager.health_tick().is_empty(), "just acted");
+
+    later(&fleet, 500);
+    assert_eq!(fleet.manager.health_tick()[0].action, "recover");
+    turn.join().expect("the turn ends");
+    let heard = heard.lock().expect("heard").clone();
+    let asks_the_user = |e: &&LaneEvent| {
+        matches!(
+            e,
+            LaneEvent::Health {
+                needs_user: true,
+                ..
+            }
+        )
+    };
+    assert_eq!(heard.iter().filter(asks_the_user).count(), 1, "{heard:?}");
+    assert!(
+        !heard.iter().any(|e| matches!(e, LaneEvent::Error(_))),
+        "{heard:?}"
+    );
+    let view = fleet.manager.lane_views().remove(0);
+    assert_eq!(view.respawns, 1);
+    assert_eq!(view.last_health.expect("what was done").action, "recover");
+    let ledger = fleet.host.ledger.lock().expect("ledger");
+    let events: Vec<_> = ledger.iter().map(|r| r.event).collect();
+    assert!(
+        events.contains(&"probe") && events.contains(&"recover"),
+        "{events:?}"
+    );
+    drop(ledger);
+    assert_eq!(text_of(&say(&fleet, &id, "hello")), "hi");
+    fleet.manager.shutdown();
+}
+
+#[test]
+fn a_compaction_and_an_open_call_hold_the_ladder_off() {
+    let fleet = fleet("held-off", false);
+    let (compacting, calling) = (fleet.open(), fleet.open());
+    let (first, _) = start(&fleet, &compacting, "compact");
+    prompted(&fleet, 1);
+    let (second, _) = start(&fleet, &calling, "call");
+    prompted(&fleet, 2);
+    until("the call", || {
+        fleet.manager.lane_views().iter().any(|v| v.open_calls == 1)
+    });
+
+    later(&fleet, 500);
+    assert_eq!(fleet.manager.health_tick().len(), 0);
+    let report = fleet.manager.health_report();
+    let of = |id: &str| report.iter().find(|l| l.lane_id == id).expect("the lane");
+    assert!(of(&compacting).reason.contains("compacting"), "{report:?}");
+    assert_eq!(of(&calling).action, "quiet", "{report:?}");
+    assert_eq!(of(&calling).open_calls.len(), 1, "{report:?}");
+
+    // Only the lane with a call is watched, and a call with no process of its own has nothing to stop.
+    let watched = fleet.manager.pulse_targets();
+    assert_eq!(watched.len(), 1, "{watched:?}");
+    assert_eq!(watched[0].lane_id, calling);
+    let platform = if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let mut ops = lucid_base::leftover_reaper::SystemProcesses::new();
+    let stopped = fleet.manager.stop_open_call(&calling, &mut ops, platform);
+    assert!(!stopped.ok, "{stopped:?}");
+    assert!(
+        stopped.reason.contains("no process of its own"),
+        "{stopped:?}"
+    );
+    let idle = fleet
+        .manager
+        .stop_open_call("lane-00000000", &mut ops, platform);
+    assert!(idle.reason.starts_with("No tool call"), "{idle:?}");
+
+    assert!(fleet.manager.cancel(&compacting));
+    assert!(fleet.manager.cancel(&calling));
+    first.join().expect("the turn ends");
+    second.join().expect("the turn ends");
+    assert_eq!(fleet.manager.pulse_targets().len(), 0);
+    fleet.manager.shutdown();
 }

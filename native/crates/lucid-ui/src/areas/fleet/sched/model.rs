@@ -14,18 +14,7 @@ use super::cron::{DOW, Zone, describe_cron, fires_between, hhmm, parse_cron, wal
 /// One day, ms.
 const DAY: i64 = 86_400_000;
 
-/// One run in a job's history (`JobRunView`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct JobRun {
-    /// Start, epoch ms.
-    pub started_at: i64,
-    /// End, epoch ms.
-    pub ended_at: Option<i64>,
-    /// `ok`, `error`, `timeout`, `waiting`, `suspended` or `cancelled`.
-    pub outcome: String,
-    /// The engine's note.
-    pub note: Option<String>,
-}
+pub use crate::areas::jobs::view::JobRun;
 
 /// The lane a job wakes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -80,6 +69,10 @@ pub struct Job {
     pub next_fire_at: Option<i64>,
     /// Runs, newest first.
     pub history: Vec<JobRun>,
+    /// The job's own model, "" for the agent's.
+    pub model: String,
+    /// Each run writes an HTML report.
+    pub report: bool,
     /// The lane.
     pub target: JobTarget,
     /// Its OS task, from an engine with P-WAKE.1.
@@ -171,20 +164,6 @@ fn target(v: &Json) -> JobTarget {
 
 /// Reads one job (`JobView`).
 pub fn parse_job(v: &Json) -> Job {
-    let history = v
-        .get("history")
-        .and_then(Json::as_array)
-        .map(|a| {
-            a.iter()
-                .map(|r| JobRun {
-                    started_at: ms(r, "startedAt").unwrap_or(0),
-                    ended_at: ms(r, "endedAt"),
-                    outcome: s(r, "outcome"),
-                    note: opt_s(r, "note").filter(|n| !n.is_empty()),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     Job {
         id: s(v, "id"),
         name: s(v, "name"),
@@ -197,7 +176,13 @@ pub fn parse_job(v: &Json) -> Job {
         last_outcome: opt_s(v, "lastOutcome"),
         suspended: opt_s(v, "suspended").filter(|x| !x.is_empty()),
         next_fire_at: ms(v, "nextFireAt"),
-        history,
+        history: v
+            .get("history")
+            .and_then(Json::as_array)
+            .map(|a| a.iter().map(JobRun::from_json).collect())
+            .unwrap_or_default(),
+        model: s(v, "model"),
+        report: b(v, "report"),
         target: v.get("target").map(target).unwrap_or_default(),
         os_task: v.get("osTask").filter(|o| o.is_object()).map(|o| OsTask {
             platform: s(o, "platform"),
@@ -533,40 +518,6 @@ pub fn outcome_pill(j: &Job, running: &[String]) -> (String, Tone) {
     }
 }
 
-/// The en-US `toLocaleString` of an instant: `10/9/2026, 2:00:00 AM`.
-fn locale_string(at: i64, zone: &dyn Zone) -> String {
-    let w = wall(zone, at);
-    let (h12, ap) = match w.hour {
-        0 => (12, "AM"),
-        h @ 1..=11 => (h, "AM"),
-        12 => (12, "PM"),
-        h => (h - 12, "PM"),
-    };
-    format!(
-        "{}/{}/{}, {h12}:{:02}:{:02} {ap}",
-        w.month, w.day, w.year, w.minute, w.second
-    )
-}
-
-/// A history line: `<when>: <outcome> (N min) - <note>` (`runLine`).
-#[expect(
-    clippy::as_conversions,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "Math.round of minutes"
-)]
-pub fn run_line(r: &JobRun, zone: &dyn Zone) -> String {
-    let mut out = format!("{}: {}", locale_string(r.started_at, zone), r.outcome);
-    if let Some(end) = r.ended_at.filter(|&e| e > r.started_at) {
-        let mins = ((end - r.started_at) as f64 / 60_000.0 + 0.5).floor() as i64;
-        let _ = write!(out, " ({} min)", mins.max(1));
-    }
-    if let Some(n) = &r.note {
-        let _ = write!(out, " - {n}");
-    }
-    out
-}
-
 /// The armed job's OS task line and whether it is registered (`osTaskLine`); `None` when the
 /// job is disarmed, suspended, or the engine predates P-WAKE.1.
 pub fn os_task_line(j: &Job) -> Option<(String, bool)> {
@@ -608,8 +559,14 @@ pub fn row_target(j: &Job) -> String {
         t.name,
         repo_label(t.repo.as_deref(), &t.cwd)
     );
-    if let Some(m) = t.model.as_deref().filter(|m| !m.is_empty()) {
+    let model = Some(j.model.as_str())
+        .filter(|m| !m.is_empty())
+        .or(t.model.as_deref());
+    if let Some(m) = model.filter(|m| !m.is_empty()) {
         let _ = write!(out, " \u{b7} {m}");
+    }
+    if j.report {
+        out.push_str(" \u{b7} HTML report");
     }
     out.push_str(if j.auto_approve {
         " \u{b7} auto-mode"
@@ -682,6 +639,10 @@ pub struct FormValues {
     pub max_minutes: f64,
     /// `run-once` or `skip`.
     pub missed: String,
+    /// The job's model, "" for the agent's own.
+    pub model: String,
+    /// Write an HTML report of each run.
+    pub report: bool,
 }
 
 impl Default for FormValues {
@@ -699,6 +660,8 @@ impl Default for FormValues {
             armed: false,
             max_minutes: 60.0,
             missed: "run-once".to_owned(),
+            model: String::new(),
+            report: false,
         }
     }
 }
@@ -755,6 +718,8 @@ pub fn job_form_values(j: &Job) -> FormValues {
         armed: j.armed,
         max_minutes: j.max_minutes,
         missed: j.missed.clone(),
+        model: j.model.clone(),
+        report: j.report,
     }
 }
 
@@ -777,6 +742,10 @@ pub struct JobSpec {
     pub max_minutes: f64,
     /// Missed-fire policy.
     pub missed: String,
+    /// The model, "" for the agent's own.
+    pub model: String,
+    /// Write an HTML report of each run.
+    pub report: bool,
 }
 
 /// The client-side checks shared by create and edit (`jobSpecFrom`). Editing keeps the saved
@@ -813,6 +782,8 @@ pub fn job_spec_from(
         armed: v.armed,
         max_minutes: v.max_minutes,
         missed: v.missed.clone(),
+        model: v.model.clone(),
+        report: v.report,
     })
 }
 
@@ -837,6 +808,7 @@ pub fn spec_json(s: &JobSpec) -> Json {
     json!({
         "name": s.name, "prompt": s.prompt, "cron": s.cron, "target": target_json(&s.target),
         "autoApprove": s.auto_approve, "armed": s.armed, "maxMinutes": s.max_minutes, "missed": s.missed,
+        "model": s.model, "report": s.report,
     })
 }
 
@@ -860,6 +832,8 @@ pub fn job_patch(j: &Job, s: &JobSpec) -> Map<String, Json> {
         ("armed", j.armed != s.armed),
         ("maxMinutes", cap_changed),
         ("missed", j.missed != s.missed),
+        ("model", j.model != s.model),
+        ("report", j.report != s.report),
     ];
     for (k, diff) in changed {
         if diff && let Some(v) = full.get(k) {

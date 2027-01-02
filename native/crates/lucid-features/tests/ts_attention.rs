@@ -70,18 +70,31 @@ fn said(looks: &[&[&str]]) -> Vec<Vec<String>> {
 }
 
 #[test]
+fn a_lane_nobody_prompted_is_not_waiting_on_the_user() {
+    assert_eq!(
+        walk(&[lane("starting"), lane("awaiting-input")]),
+        said(&[&[], &[]])
+    );
+    assert_eq!(walk(&[lane("awaiting-input")]), said(&[&[]]));
+    assert_eq!(
+        walk(&[lane("stopped"), lane("awaiting-input")]),
+        said(&[&[], &[]])
+    );
+}
+
+#[test]
 fn a_lane_that_comes_up_and_waits_for_a_prompt_notifies_needs_input_once() {
     assert_eq!(
         walk(&[
             lane("starting"),
-            lane("awaiting-input"),
-            lane("awaiting-input")
+            turns("awaiting-input", 1),
+            turns("awaiting-input", 1)
         ]),
         said(&[&[], &["needs-input:true"], &[]])
     );
     // first seen already waiting (spawned between two looks): read as coming from starting
     assert_eq!(
-        walk(&[lane("awaiting-input")]),
+        walk(&[turns("awaiting-input", 1)]),
         said(&[&["needs-input:true"]])
     );
 }
@@ -151,11 +164,11 @@ fn a_canceled_turn_lands_in_awaiting_input_as_an_unread_mark_only() {
 #[test]
 fn a_lane_that_comes_back_from_an_error_or_a_respawn_and_waits_notifies() {
     assert_eq!(
-        walk(&[lane("error"), lane("starting"), lane("awaiting-input")]),
+        walk(&[lane("error"), lane("starting"), turns("awaiting-input", 1)]),
         said(&[&["failed:false"], &[], &["needs-input:true"]])
     );
     assert_eq!(
-        walk(&[lane("stopped"), lane("awaiting-input")]),
+        walk(&[lane("stopped"), turns("awaiting-input", 1)]),
         said(&[&[], &["needs-input:true"]])
     );
 }
@@ -213,7 +226,10 @@ fn a_lane_created_before_the_baseline_is_recorded_silently_then_followed() {
     // a lane born after the baseline is news
     let born = attention_transitions(
         &AttentionSnapshot::default(),
-        &[created("awaiting-input", T0 + 1.0)],
+        &[AttentionLane {
+            turns: 1,
+            ..created("awaiting-input", T0 + 1.0)
+        }],
         T0 + 2.0,
         Some(T0),
     );

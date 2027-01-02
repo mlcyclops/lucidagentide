@@ -344,7 +344,7 @@ pub fn safe_link(url: &str) -> bool {
         .is_some_and(|r| r.starts_with("lucid-agents.com/"))
 }
 
-/// The card's step (`UpdateCardPhase`).
+/// The card's step (`UpdateCardPhase`), and the one the Rust app adds for installs it cannot replace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[expect(clippy::exhaustive_enums, reason = "the closed UpdateCardPhase union")]
 pub enum UpdatePhase {
@@ -354,6 +354,8 @@ pub enum UpdatePhase {
     Verify,
     /// Ready to install.
     Ready,
+    /// A new version this install does not put in itself; no steps and no bar.
+    Available,
 }
 
 impl UpdatePhase {
@@ -431,10 +433,12 @@ impl UpdateState {
 
     /// The card title.
     pub fn title(&self) -> String {
-        if self.phase == UpdatePhase::Ready {
-            format!("LUCID {} is ready to install", self.version)
-        } else {
-            format!("Updating to LUCID {}", self.version)
+        match self.phase {
+            UpdatePhase::Ready => format!("LUCID {} is ready to install", self.version),
+            UpdatePhase::Available => format!("LUCID {} is available", self.version),
+            UpdatePhase::Download | UpdatePhase::Verify => {
+                format!("Updating to LUCID {}", self.version)
+            }
         }
     }
 
