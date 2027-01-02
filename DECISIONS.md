@@ -30585,3 +30585,22 @@ omp asks about each browser operation, including listing tabs and taking a scree
 **Proof.** `make demo-P-CHAT.COMPACT1` drives it in a real browser, wide and narrow, in both themes: a request with 400 lines went from 347 px to under 100, and to one line once answered.
 
 **Consequences.** A long request can now be allowed without having been opened. The phone page keeps showing live thinking; it has its own build.
+
+## ADR-0877: P-COST.1, a turn's cost is that turn's, and subagents are part of the spend (2027-01-02)
+
+**Status:** accepted. Corrects ADR-0011 (usage ledger), ADR-0056 (goal budget) and ADR-0187 (latency log).
+
+**Context.** Measuring the models for ADR-0875 showed two wrong figures.
+- omp's `usage_update.cost` is the session's running total. LUCID took it for the turn's. On this machine 287 logged turns add up to $25,434, and the sessions' own totals to $2,860. The /goal budget added these totals round after round, so a cap stopped a loop long before the money was spent: a $2.50 cap in a session that had spent $3 ended after one round of $1. The Engineering Report's run cost had the same fault.
+- The usage ledger read each session's transcript and not its subagents', which omp writes to files of their own. They are $23,714 of $33,565 here.
+
+**Decision.**
+1. `costSince` (`tools/session_metrics.ts`) reads what a turn cost from the transcripts: the model answers written since the prompt was sent, in the session and in its subagents. It needs no earlier total, so it holds for a resumed session too. It reads backwards from the end of each file. What it cannot know is absent, never 0.
+2. The turn's `done` event carries it. The latency log stores it with `costOf: "turn"`, and the Engineering Report uses it. The line under a running answer says that its figure is the session's.
+3. A goal adds up these costs. Without one it adds how far the session's total grew, and with nothing to compare it counts the whole total: a cap may stop early, never late. When the cap ends a turn, the loop says it was the cap; it used to say "stopped by you".
+4. Older latency lines stay as they are. `ingestLatency` turns their totals into what each turn added, and corrects rows already stored. No table changed.
+5. The ledger counts a subagent's transcript, and its subagents', with its session. The shared index lists them once and again when the watcher sees a change. The first read takes about 20 s here, so a call reads new ones for at most 1.5 s, and the panel says how many are still missing.
+
+**Consequences.** The spend shown goes up, here from about $9,900 to $33,600. It was spent before; it was not shown. A subagent that goes on after its parent's turn ended is in the ledger, and in no turn's cost.
+
+**Verification.** `make demo-P-COST.1`: unit tests, then three turns and a capped goal at exactly $1 each on the real engine and omp, and the panel in a browser.

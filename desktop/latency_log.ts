@@ -30,6 +30,7 @@ export interface LatencyCapture {
   ok: boolean;
   tokensIn?: number;
   tokensOut?: number;
+  /** What this turn cost (P-COST.1), not the session's running total. */
   costUsd?: number;
 }
 
@@ -47,7 +48,7 @@ export function recordLatency(c: LatencyCapture, opts: { logPath?: string } = {}
       ok: c.ok,
       tokensIn: c.tokensIn != null ? Math.trunc(c.tokensIn) : undefined,
       tokensOut: c.tokensOut != null ? Math.trunc(c.tokensOut) : undefined,
-      costUsd: c.costUsd != null ? c.costUsd : undefined,
+      ...(c.costUsd != null ? { costUsd: c.costUsd, costOf: "turn" as const } : {}),
       sessionId: c.sessionId || undefined,
     };
     const path = opts.logPath ?? LOG_PATH;

@@ -7334,3 +7334,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** One-line approvals, collapsed thinking, and two fixes for agent sessions that ended during long shell loops or on very large messages (#1423, #1437).
 - **stubbed:** nothing.
 - **next:** verify signed installers, update feeds, the live sites, and the Tahiti Intune package.
+
+## P-COST.1: a turn's cost is that turn's, and subagents are part of the spend (ADR-0877)
+- **shipped:** The cost of each turn is measured instead of taken from omp's running total, in the latency log, the Engineering Report and the /goal budget cap, which used to stop loops too early; the cost ledger counts subagents and shows their part.
+- **stubbed:** nothing.
+- **next:** a record of each harness change with its predicted and its observed effect.

@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { __resetSessionFiles, __sessionFilesStats, noteSessionFileChanged, sessionFiles, sessionFilesSync, sessionFilesVersion } from "./session_files.ts";
+import { __resetSessionFiles, __sessionFilesStats, noteSessionFileChanged, sessionFiles, sessionFilesSync, sessionFilesVersion, subagentFiles } from "./session_files.ts";
 import { ASK_LUCID_SYSTEM } from "../desktop/ask_lucid.ts";
 import { __resetSessionIndex, clearAskLucidSessions } from "../desktop/sessions.ts";
 
@@ -164,3 +164,20 @@ test("the Ask Lucid sweep reads only a bounded head: a brief beyond it is never 
   expect(existsSync(near)).toBe(false);
   expect(existsSync(far)).toBe(true);
 });
+
+test("P-COST.1: a session's subagents are listed once, and again after the watcher saw one change or start", async () => {
+  __resetSessionFiles({ hotMs: 0, fallbackMs: HOUR, safetyMs: HOUR });
+  const { root, a } = tree(), one = join(a, "one.jsonl"), two = join(a, "two.jsonl");
+  mkdirSync(join(a, "one"));
+  writeFileSync(join(a, "one", "Scout.jsonl"), "1");
+  await sessionFiles(root);
+  const list = async (): Promise<string[]> => ((await subagentFiles(root, [one, two])).get(one) ?? []).map((e) => `${e.name}:${e.size}`).sort();
+  expect(await list()).toEqual(["Scout.jsonl:1"]);
+  expect((await subagentFiles(root, [two])).get(two)).toEqual([]);
+  expect((await subagentFiles(root, [one])).get(one)).toBe((await subagentFiles(root, [one])).get(one)!); // not listed again
+  appendFileSync(join(a, "one", "Scout.jsonl"), "1");
+  await until("the subagent's new step", async () => (await list()).includes("Scout.jsonl:2"));
+  writeFileSync(join(a, "one", "Writer.jsonl"), "333");
+  await until("the second subagent", async () => (await list()).length === 2);
+  expect(await names(root)).not.toContain("Scout.jsonl"); // never a session of its own
+}, 30_000);

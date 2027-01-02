@@ -27,6 +27,9 @@ export interface LatencySample {
   tokensIn?: number;
   tokensOut?: number;
   costUsd?: number;
+  /** P-COST.1 (ADR-0877): "turn" when `costUsd` is this turn's cost. A line without it is older: its `costUsd` is the
+   *  session's running total. */
+  costOf?: "turn";
   sessionId?: string;
 }
 
@@ -53,13 +56,16 @@ function validSample(s: unknown): s is LatencySample {
     && typeof o.ok === "boolean";
 }
 
-/** Ingest every latency sample from `jsonlPath` into api_latency. Idempotent on `id`. */
+/** Ingest every latency sample from `jsonlPath` into api_latency. Idempotent on `id`. An older line's cost becomes what
+ *  the total grew by since the session's line before it (unknown for the session's first line, which may not have been
+ *  its first turn), also in a row stored before this was known. */
 export async function ingestLatency(db: Db, jsonlPath: string): Promise<IngestStats> {
   const text = readFileSync(jsonlPath, "utf8");
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const before = await count(db);
   let processed = 0;
   let skipped = 0;
+  const totals = new Map<string, number>();
   const ingestedAt = new Date().toISOString();
 
   for (const line of lines) {
@@ -69,11 +75,18 @@ export async function ingestLatency(db: Db, jsonlPath: string): Promise<IngestSt
       if (!validSample(parsed)) { skipped++; continue; }
       s = parsed;
     } catch { skipped++; continue; }
+    let cost = s.costUsd != null && Number.isFinite(Number(s.costUsd)) ? Number(s.costUsd) : null;
+    if (cost !== null && s.costOf !== "turn") {
+      const total = cost, before = s.sessionId ? totals.get(s.sessionId) : undefined;
+      cost = before !== undefined && total >= before ? total - before : null;
+      if (s.sessionId) totals.set(s.sessionId, total);
+    }
     try {
       await db.run(
-        `INSERT OR IGNORE INTO api_latency
+        `INSERT INTO api_latency
            (id, model, ts, ttft_ms, total_ms, ok, tokens_in, tokens_out, cost_usd, session_id, ingested_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         ON CONFLICT (id) DO UPDATE SET cost_usd = excluded.cost_usd`,
         [
           s.id,
           s.model,
@@ -83,7 +96,7 @@ export async function ingestLatency(db: Db, jsonlPath: string): Promise<IngestSt
           s.ok,
           s.tokensIn != null ? Math.trunc(s.tokensIn) : null,
           s.tokensOut != null ? Math.trunc(s.tokensOut) : null,
-          s.costUsd != null ? Number(s.costUsd) : null,
+          cost,
           s.sessionId ?? null,
           ingestedAt,
         ],

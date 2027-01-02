@@ -22,7 +22,8 @@ export type TurnRecoveryEvent =
 
 /** P-ACCT.2 (ADR-0831): how a turn ended. `model`: the model it ran on (the engine's, not the picker's).
  *  `usageLimit`: it died of a provider usage limit after streaming output. */
-export interface TurnEnd { model?: string; usageLimit?: boolean }
+/** `costUsd` (P-COST.1): what this turn cost, its subagents included; absent when it is not known. */
+export interface TurnEnd { model?: string; usageLimit?: boolean; costUsd?: number }
 
 export interface TurnAttachment {
   attached: boolean;

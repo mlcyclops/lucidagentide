@@ -93,7 +93,8 @@ import { WriteClaims, type WaitView } from "./write_claims.ts"; // P-WAIT.1: fil
 import { toolInput, toolIntent } from "./tool_input.ts"; // P-PROGRESS.1
 import { emitSecurityEvent } from "./audit_export.ts";
 import { aggregateRuns, type LoopRunRecord, type RunStats, summarizeRunStats, toRunRecord } from "./loop_runlog.ts";
-import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
+import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget, turnSpendUsd } from "./loop_budget.ts";
+import { costSince, sessionPathById } from "../tools/session_metrics.ts"; // P-COST.1 (ADR-0877)
 import { formatSpend } from "./loop_report.ts";
 import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, type PreflightSpec, preflightSystemPrompt, preflightUserPrompt, type ReadinessReport, relevantPriorRuns, renderLoopDesign, successCriteria, summarizePriorRuns } from "./loop_preflight.ts";
 import { type Automation, agentAutomationGate, automationDigest, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
@@ -839,7 +840,7 @@ export type ChatEvent =
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
-  | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
+  | { type: "done"; text?: string; model?: string; usageLimit?: boolean; costUsd?: number }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output; costUsd = P-COST.1 (ADR-0877), what this turn cost (usage.cost is the session's running total)
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
 // "Open in editor" need an ABSOLUTE path, so resolve any relative path against the workspace (a path that
@@ -2345,10 +2346,10 @@ class Backend {
     };
     let enqueueErr = 0; // counts browser-stream write failures (orphaned/closed client stream)
     // P-EVAL.2 (ADR-0187): per-turn latency taps. t_sent set at the send; t_first_token on the first
-    // token/thinking chunk; the latest usage carries context tokens + cost; errored gates `ok`.
+    // token/thinking chunk; the latest usage carries context tokens; errored gates `ok`.
     let tSent = 0;
     let tFirstToken: number | null = null;
-    const usage: { tokensIn?: number; costUsd?: number } = {}; // holder (mutated in the sink closure)
+    const usage: { tokensIn?: number } = {}; // holder (mutated in the sink closure)
     let errored = false;
     let sawOutput = false; // P-NORESP.1: did the turn emit ANY content (token / thinking / tool)?
     let lastStopReason: string | undefined; // omp's stopReason — extra signal for a silent empty turn
@@ -2359,7 +2360,7 @@ class Backend {
       arm();
       if (e.type === "token" || e.type === "thinking" || e.type === "tool" || e.type === "tool-image" || e.type === "subagent") sawOutput = true;
       if (tFirstToken === null && (e.type === "token" || e.type === "thinking")) tFirstToken = Date.now();
-      else if (e.type === "usage") { usage.tokensIn = e.used; usage.costUsd = e.cost; }
+      else if (e.type === "usage") usage.tokensIn = e.used;
       if (isLearnableAssistantText(e)) turn.text += e.text;
       try { onEvent(e); } catch { enqueueErr++; }
     };
@@ -2521,8 +2522,10 @@ class Backend {
     // P-ACCT.2 (ADR-0831): `done` also names the model the turn ran on, and a turn that died of a usage limit
     // AFTER output (mid-run, after some tool calls) says so, so the renderer can offer the provider's other
     // account under the partial answer.
+    const costUsd = tSent > 0 ? await costSince(sessionPathById(this.sessionId), tSent) : null; // P-COST.1: this turn's, not the session's
+    if (this.recoveryTurn !== turn) return;
     const model = this.activeModel();
-    turn.finish({ ...(model ? { model } : {}), ...(usageLimit && sawOutput ? { usageLimit } : {}) });
+    turn.finish({ ...(model ? { model } : {}), ...(usageLimit && sawOutput ? { usageLimit } : {}), ...(costUsd !== null ? { costUsd } : {}) });
     void learnFromTurn(text, turn.text, (sys, usr) => this.complete(sys, usr)); // best-effort
     // ADR-0009 Phase B (issue #12): capture the turn for traceability. Sanitized + sha only,
     // GUI-side (can't co-write DuckDB); fully guarded so it never affects the chat.
@@ -2549,7 +2552,7 @@ class Backend {
     if (tSent > 0) recordLatency({
       model: this.activeModel(), sessionId: this.sessionId ?? undefined,
       tSent, tFirstToken, tEnd: Date.now(), ok: produced,
-      tokensIn: usage.tokensIn, costUsd: usage.costUsd, // tokens_out has no reliable server-side per-turn count
+      tokensIn: usage.tokensIn, costUsd: costUsd ?? undefined, // tokens_out has no reliable server-side per-turn count
     });
     } finally {
       clearTimeout(slow);
@@ -2619,9 +2622,10 @@ class Backend {
     let lastSig = "";       // P-GOAL.9 (#2 Infinite Fix Loop): the prior round's blocker signature
     let stallCount = 0;     // consecutive rounds stuck on the SAME blocker
     let lastIterErrors = 0; // P-GOAL.9 (#3): tool failures last round, fed back into the next prompt
-    // P-GOAL.11 (ADR-0056): live spend + budget kill switch. We own the turn boundaries, so spend is
-    // just the sum of each maker turn's PEAK cost; context tokens are tracked as a peak, never summed.
+    // P-GOAL.11 (ADR-0056): live spend + budget kill switch. Spend is the sum of what
+    // each maker turn cost (P-COST.1: omp reports the session's running total, see turnSpendUsd); context tokens are tracked as a peak, never summed.
     let spend: LoopSpend = newLoopSpend();
+    let sessionTotal: number | null = null; // that running total at the end of the last turn
     let sawUsage = false;   // false ⇒ no usage telemetry at all ⇒ report spend as "unknown", not "$0"
     try {
       for (let i = 1; i <= maxIters; i++) {
@@ -2633,9 +2637,10 @@ class Backend {
         let iterTools = 0, iterErrors = 0;
         let iterThink = 0, iterThinkChars = 0; // P-GOAL-DIAG.1 (ADR-0074): catch a thinking-only maker turn
         let turnPeakCost = 0, turnPeakCtx = 0, budgetHit = false;
+        let turnCost: number | undefined;
         // Forward the maker's stream, but swallow the per-iteration `done` so the client sees ONE loop.
         const sink = (e: ChatEvent) => {
-          if (e.type === "done") return;
+          if (e.type === "done") { turnCost = e.costUsd; return; }
           if (e.type === "token") work += e.text;
           if (e.type === "tool") { actedThisIter = true; iterTools++; const t = normalizeToolName(e.name); toolCalls[t] = (toolCalls[t] ?? 0) + 1; for (const u of extractUrls(e.detail)) websites.add(u); }
           else if (e.type === "subagent") { actedThisIter = true; iterTools++; toolCalls.subagent = (toolCalls.subagent ?? 0) + 1; }
@@ -2651,7 +2656,12 @@ class Backend {
             turnPeakCost = Math.max(turnPeakCost, e.cost);
             turnPeakCtx = Math.max(turnPeakCtx, e.used);
             // P-GOAL.11 kill switch: abort THIS turn the instant running spend crosses the cap.
-            if (!budgetHit && overBudget(spend.usd + turnPeakCost, budgetUsd)) { budgetHit = true; this.cancel(); }
+            if (!budgetHit && sessionTotal !== null && overBudget(spend.usd + turnSpendUsd(undefined, turnPeakCost, sessionTotal), budgetUsd)) {
+              budgetHit = true;
+              const byUser = this.goalCancelled;
+              this.cancel();
+              this.goalCancelled = byUser; // P-COST.1: the cap ends this turn; the loop then says so, not "stopped by you"
+            }
           }
           onEvent(e);
         };
@@ -2669,7 +2679,9 @@ class Backend {
         this.turnDiag(`goal.iter ${i} maker-turn: answer_chars=${work.length} thinking=${iterThink}/${iterThinkChars}c tools=${iterTools} blocks=${iterErrors} acted=${actedThisIter}`);
         for (const u of extractUrls(work)) websites.add(u); // links the maker mentioned in its own text
         lastIterErrors = iterErrors;
-        spend = addTurnSpend(spend, turnPeakCost, turnPeakCtx); // P-GOAL.11: fold this turn's peak into the running spend
+        if (turnCost !== undefined) sawUsage = true;
+        spend = addTurnSpend(spend, turnSpendUsd(turnCost, turnPeakCost, sessionTotal), turnPeakCtx); // P-GOAL.11
+        sessionTotal = Math.max(sessionTotal ?? 0, turnPeakCost);
         if (this.goalCancelled) { perIteration.push({ n: i, tools: iterTools, errors: iterErrors, done: false, reason: "cancelled" }); terminalOutcome = "cancelled"; terminalReason = "stopped by you"; onEvent({ type: "goal-stop", reason: terminalReason }); finishGoalMemory(mem, terminalReason); return; }
         // P-GOAL.11 (ADR-0056): budget kill switch — once spend crosses the cap, stop the loop (the
         // current turn was already aborted mid-stream above). The bill can't run away unattended.

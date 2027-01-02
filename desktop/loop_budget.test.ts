@@ -4,10 +4,10 @@
 // desktop/loop_budget.test.ts — P-GOAL.11 (ADR-0056): the per-loop spend meter + budget kill switch.
 
 import { describe, expect, test } from "bun:test";
-import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
+import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget, turnSpendUsd } from "./loop_budget.ts";
 
 describe("addTurnSpend", () => {
-  test("sums per-turn peak cost and counts turns", () => {
+  test("sums per-turn cost and counts turns", () => {
     let s = newLoopSpend();
     s = addTurnSpend(s, 0.02, 1200);
     s = addTurnSpend(s, 0.05, 3400);
@@ -59,5 +59,21 @@ describe("normalizeBudget", () => {
     expect(normalizeBudget(-3)).toBe(0);
     expect(normalizeBudget("abc")).toBe(0);
     expect(normalizeBudget(undefined)).toBe(0);
+  });
+});
+
+describe("turnSpendUsd (P-COST.1: omp reports the session's running total)", () => {
+  test("three $1 turns in a session that had spent $5 are $3, not $6 + $7 + $8", () => {
+    let spend = newLoopSpend(), before: number | null = 5;
+    for (const total of [6, 7, 8]) { spend = addTurnSpend(spend, turnSpendUsd(undefined, total, before), 0); before = total; }
+    expect(spend.usd).toBe(3);
+  });
+  test("a cost read from the transcripts wins, also when it is zero", () => {
+    expect(turnSpendUsd(0.4, 100, null)).toBe(0.4);
+    expect(turnSpendUsd(0, 100, null)).toBe(0);
+  });
+  test("with nothing to compare, the whole total counts; a total that fell counts as nothing", () => {
+    expect(turnSpendUsd(undefined, 2, null)).toBe(2);
+    expect(turnSpendUsd(undefined, 0, 2)).toBe(0);
   });
 });

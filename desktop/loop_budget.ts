@@ -8,13 +8,14 @@
 // its mitigation is a "daily budget limit" / "kill switch". ADR-0049 already shows a pre-run cost
 // ESTIMATE; this adds the ACTUALS and a hard ceiling that halts the loop the moment spend crosses it.
 //
-// PURE module (no I/O, no Date.now()), unit-tested. The backend folds each maker turn's peak usage into
-// a running `LoopSpend`; because runGoal owns the turn boundaries, accounting is just "sum the per-turn
-// peak cost" — exact for omp's per-turn `cost`, with no fragile counter-reset detection. Context tokens
+// PURE module (no I/O, no Date.now()), unit-tested. The backend folds each maker turn's cost into
+// a running `LoopSpend`; P-COST.1 (ADR-0877): that cost is read from the transcripts (costSince in
+// tools/session_metrics.ts), or is the growth of the cost omp reports, which is the SESSION's running total. Summed as
+// it came, it counted every earlier turn again, and a cap stopped the loop before the money was spent. Context tokens
 // (`used`) are cumulative within the persistent maker session, so they are tracked as a PEAK, never summed.
 
 export interface LoopSpend {
-  /** total dollars spent so far = sum of each finished maker turn's peak cost. */
+  /** total dollars spent so far = sum of each finished maker turn's cost. */
   usd: number;
   /** peak context-window fill seen (informational; NOT summed — context is cumulative per session). */
   peakContextTokens: number;
@@ -26,11 +27,17 @@ export function newLoopSpend(): LoopSpend {
   return { usd: 0, peakContextTokens: 0, turns: 0 };
 }
 
-/** Fold a finished turn into the running spend: add its peak cost, raise the peak-context high-water
+/** What one turn cost: as read from its transcripts, else how far the session's running total grew. Without an earlier
+ *  total to compare with, the whole total counts: a cap may then stop a loop early, never late. */
+export function turnSpendUsd(measured: number | undefined, sessionTotal: number, before: number | null): number {
+  return measured ?? Math.max(0, sessionTotal - (before ?? 0));
+}
+
+/** Fold a finished turn into the running spend: add its cost, raise the peak-context high-water
  *  mark. Non-finite / negative inputs are treated as zero (best-effort telemetry must never corrupt
  *  the total). Returns a NEW object (pure). */
-export function addTurnSpend(spend: LoopSpend, turnPeakUsd: number, turnPeakContextTokens: number): LoopSpend {
-  const usd = Number.isFinite(turnPeakUsd) && turnPeakUsd > 0 ? turnPeakUsd : 0;
+export function addTurnSpend(spend: LoopSpend, turnUsd: number, turnPeakContextTokens: number): LoopSpend {
+  const usd = Number.isFinite(turnUsd) && turnUsd > 0 ? turnUsd : 0;
   const ctx = Number.isFinite(turnPeakContextTokens) && turnPeakContextTokens > 0 ? turnPeakContextTokens : 0;
   return {
     usd: spend.usd + usd,

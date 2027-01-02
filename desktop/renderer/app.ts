@@ -3020,7 +3020,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   const thinkLine = pickLine("think", intent);
   const writeLine = pickLine("write", intent);
   const warmLine = pickLine("warm", intent);
-  let phase = warmLine, sawTool = false, tok = 0, cost = 0;
+  let phase = warmLine, sawTool = false, tok = 0, cost = 0, turnCost = 0;
   // P-TPS.1 (ADR-0044): output-token speedometer for THIS turn. startTTFT now (at
   // submit), start() so deltas count; the first content delta calls stopTTFT() to
   // freeze TTFT and align the rate clock to first-token. Estimate strategy - ACP
@@ -3048,10 +3048,10 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     const out = tps.tokenCount;
     // The per-turn OUTPUT count. (Tokens/s was removed - it read as noise on the done line.)
     tpsEl.textContent = out > 0 ? `· ${fmtNum(out)} tokens out` : "";
-    // The CONTEXT figure (window fill + turn cost) genuinely includes the prompt -
+    // The CONTEXT figure (window fill + the session's cost so far, as omp reports it) genuinely includes the prompt -
     // labeled "context" so it's never mistaken for the per-turn output above. Cost
     // is shown to the cent ($0.00) - the sub-cent precision read as noise.
-    ($(".hud-meta", hud) as HTMLElement).textContent = tok ? `· ${fmtNum(tok)} context · ~$${cost.toFixed(2)}` : "";
+    ($(".hud-meta", hud) as HTMLElement).textContent = tok ? `· ${fmtNum(tok)} context · ~$${cost.toFixed(2)} this session` : "";
     paintProgress(); // P-PROGRESS.1: the ages move every second between engine samples
     paintEta();
     paintRing();
@@ -3105,7 +3105,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     ctxTokens: tok,
     outputTokens: tps.tokenCount,
     totalTokens: tok + tps.tokenCount,
-    costUsd: cost,
+    costUsd: turnCost, // P-COST.1: `cost` is the session's running total
     tools: marks.map((m) => {
       const meta = m.data.id ? toolMeta.get(m.data.id) : undefined;
       const kind = m.data.kind ?? m.chip.k;
@@ -3358,6 +3358,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason, false, e.usageLimit && !opts.laneId ? text : undefined); scrollChat(); }
     else if (e.type === "done") {
       terminal = true;
+      turnCost = e.costUsd ?? 0;
       buf = canonicalTurnAnswer(buf, e.text);
       if (!noResponse) netResend = null; // P-NETSTAT.1: a turn that answered ends any resend budget
       // Don't clobber the no-response notice with an empty answer body.
@@ -15017,10 +15018,12 @@ function ledgerSplit(led: import("./bridge.ts").UsageLedger): { peek: string; re
   const local = led.bySource.local;
   const card = `<div class="ledger-card">
     <div class="lc-row"><span class="lc-k">spend · all models</span><b>${fmtUSD(t.cost)}</b></div>
+    ${led.subagents.runs > 0 ? `<div class="lc-row"><span class="lc-k" data-tip="Subagents|${esc(`What the ${fmtNum(led.subagents.runs)} subagents of these sessions spent. It is part of the spend above.`)}">of it by subagents</span><b>${fmtUSD(led.subagents.cost)}</b></div>` : ""}
     <div class="lc-row ok"><span class="lc-k">est. cache savings</span><b>${fmtUSD(t.savings)} <span class="lc-pct">${Math.round(savedPct * 100)}% off full price</span></b></div>
     <div class="lc-row"><span class="lc-k">cache hit-rate</span><b style="color:${goodColor(t.cacheHitRate)}">${Math.round(t.cacheHitRate * 100)}%</b></div>
     ${codeActivityRow()}
     <div class="lc-foot">${fmtNum(t.tokens)} tokens · ${t.turns} turns · ${led.models.length} models · ${t.sessions} sessions${local.cost > 0 ? ` · <span class="lc-local">local ${fmtUSD(local.cost)}</span>` : " · all provider/subscription"}</div>
+    ${led.subagents.pending > 0 ? `<div class="lc-foot warn">${icon("info", 11)} still reading ${fmtNum(led.subagents.pending)} subagent transcripts; the totals will grow</div>` : ""}
     ${led.truncated ? `<div class="lc-foot warn">${icon("info", 11)} showing the ${led.files} most recent sessions</div>` : ""}
   </div>`;
   const cols = [

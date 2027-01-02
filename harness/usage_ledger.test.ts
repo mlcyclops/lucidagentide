@@ -113,3 +113,28 @@ test("the store answers unchanged files after a restart; a changed file is re-re
     __resetUsageLedger();
   }
 });
+
+// P-COST.1 (ADR-0877): a subagent writes its own transcript below its session's. Its spend was not counted at all.
+const answer = (model: string, cost: number): object => ({ type: "message", message: { model, usage: { input: 10, output: 1, totalTokens: 11, cost: { total: cost } } } });
+function withSubagents(): string {
+  const root = fixtureRoot(), put = (p: string, lines: object[]): void => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, lines.map((l) => JSON.stringify(l)).join("\n") + "\n"); };
+  put(join(root, "a", "s", "Scout.jsonl"), [answer("claude-opus-4-8", 2), answer("claude-haiku-4-5", 0.5)]);
+  put(join(root, "a", "s", "Scout", "Deeper.jsonl"), [answer("claude-haiku-4-5", 0.25)]); // a subagent's own subagent
+  put(join(root, "a", "s", "artifacts", "export.jsonl"), [answer("claude-opus-4-8", 99)]); // not a transcript of the session
+  put(join(root, "a", "other", "Orphan.jsonl"), [answer("claude-opus-4-8", 99)]); // no session of that name
+  return root;
+}
+test("subagents and their subagents are part of the spend, and a session counts once per model", async () => {
+  const led = await usageLedger({ root: withSubagents() });
+  expect(led.subagents).toEqual({ runs: 2, cost: 2.75, pending: 0 });
+  expect(led.totals.cost).toBeCloseTo(0.0047 + 0.005 + 2.75, 6);
+  const opus = led.models.find((m) => m.model === "claude-opus-4-8")!, haiku = led.models.find((m) => m.model === "claude-haiku-4-5")!;
+  expect([opus.sessions, opus.turns, haiku.sessions, haiku.turns]).toEqual([1, 2, 1, 2]);
+  expect(led.files).toBe(2);
+});
+test("out of reading time the ledger says how many transcripts are missing, and the next call has them", async () => {
+  const root = withSubagents();
+  const first = await usageLedger({ root, readMs: 0 });
+  expect(first.subagents).toEqual({ runs: 2, cost: 0, pending: 2 });
+  expect((await usageLedger({ root })).subagents).toEqual({ runs: 2, cost: 2.75, pending: 0 });
+});

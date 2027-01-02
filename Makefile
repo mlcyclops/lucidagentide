@@ -2502,3 +2502,8 @@ demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request name
 	$(BUN) test $(TEST_IGNORES) desktop/fleet_answer.test.ts desktop/fleet_lanes.test.ts desktop/lane_holder.test.ts desktop/controller/remote_approval.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/ask_press.test.ts desktop/collab/pwa_view.test.ts desktop/collab/lane_event_adapter.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/kgw_asks.test.ts harness/launcher/hub_tui.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_fleet_ask_1.mjs
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_fleet_ask_1.mjs; else echo "demo-P-FLEET.ASK1: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
+.PHONY: demo-P-COST.1
+demo-P-COST.1: ## P-COST.1 (ADR-0877): each turn is logged and budgeted at its own cost, not at the session's running total, and the ledger counts subagents. Real engine and omp with a stand-in model that charges $$1 a turn. Run `cd desktop && bun run build-renderer` first
+	$(BUN) test $(TEST_IGNORES) harness/usage_ledger.test.ts tools/session_files.test.ts tools/session_metrics.test.ts desktop/loop_budget.test.ts desktop/latency_log.test.ts harness/memory/latency_ingest.test.ts harness/adr_numbering.test.ts
+	$(BUN) desktop/scripts/demo_p_cost_1.mjs
