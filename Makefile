@@ -2503,6 +2503,17 @@ demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request name
 	node --check desktop/scripts/demo_p_fleet_ask_1.mjs
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_fleet_ask_1.mjs; else echo "demo-P-FLEET.ASK1: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
 
+.PHONY: demo-P-MODEL.14
+demo-P-MODEL.14: ## P-MODEL.14 (ADR-0875): a model per subagent from how the models did here. omp's own approval refuses a measured model without LUCID's grants and accepts it with them, none under lockdown or with the switch off; the real engine, in a throwaway home with a scripted model, measures its transcripts and answers model_plan
+	$(BUN) test $(TEST_IGNORES) harness/brief/model_scorecard.test.ts tools/model_scorecard.test.ts desktop/model_scorecard.test.ts desktop/per_call_model.test.ts desktop/lane_channel.test.ts
+	$(BUN) run desktop/scripts/demo_p_model_14.ts
+	$(BUN) desktop/scripts/demo_p_model_14_live.mjs
+
+.PHONY: demo-P-RAIL.AGENTS2
+demo-P-RAIL.AGENTS2: ## P-RAIL.AGENTS2, P-RAIL.BOARD1 (ADR-0876): the rail's expand button opens the Agents panel, a window like Ask Lucid's with every agent's and subagent's steps, and the agents' message board. Real-UI proof with its own engine, scripted model and stand-in World Watch. Run `cd desktop && bun run build-renderer` first
+	$(BUN) test $(TEST_IGNORES) desktop/agents_live.test.ts desktop/agent_board.test.ts desktop/subagent_activity.test.ts desktop/renderer/agents_panel.test.ts harness/omp/board_extension.test.ts desktop/lane_channel.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	$(BUN) desktop/scripts/demo_p_rail_agents2.mjs
+
 .PHONY: demo-P-COST.1
 demo-P-COST.1: ## P-COST.1 (ADR-0877): each turn is logged and budgeted at its own cost, not at the session's running total, and the ledger counts subagents. Real engine and omp with a stand-in model that charges $$1 a turn. Run `cd desktop && bun run build-renderer` first
 	$(BUN) test $(TEST_IGNORES) harness/usage_ledger.test.ts tools/session_files.test.ts tools/session_metrics.test.ts desktop/loop_budget.test.ts desktop/latency_log.test.ts harness/memory/latency_ingest.test.ts harness/adr_numbering.test.ts

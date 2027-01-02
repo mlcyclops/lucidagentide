@@ -30586,6 +30586,47 @@ omp asks about each browser operation, including listing tabs and taking a scree
 
 **Consequences.** A long request can now be allowed without having been opened. The phone page keeps showing live thinking; it has its own build.
 
+## ADR-0875: P-MODEL.14, a model per subagent from how the models did here (2027-01-02)
+
+**Status:** accepted. Amends ADR-0602: its switch now also names the models a call may choose.
+
+**Context.** The owner switches models often and asked which ones do better work, with fewer failed tool calls, and at what cost, in a form the orchestrating agent reads to choose a model per subagent and to raise cost with him first. Three things stood in the way.
+- The Engineering Report's model metrics (ADR-0187, ADR-0190) are written only when somebody presses its button on a turn. On this machine that had never happened, so there was no record to compare.
+- A plain failure rate misleads. Over 30 days 4,495 failed calls were approvals asked of sub-agents that had nobody to answer (ended by ADR-0865; none since 2026-12-29). They made Sonnet 5.5 look like it failed 87% of its bash calls.
+- ADR-0602 said that with the switch on an agent may pick "from the models omp can already route to". omp's rule is narrower (`task/model-approval.ts`): a model some role in the operator's layers names, the parent's own, or the agent file's own. LUCID wrote no such role, so a cheaper model was refused.
+
+**Decision.**
+1. `tools/model_scorecard.ts` measures every model from the transcripts omp already keeps: one run per subagent and per turn of a main session, 30 days back. It keeps counts, times and dollars, never words or paths. The engine runs it as a child process, one at a time, only when a plan is asked for and the scorecard is a day old (40 s for 3,600 transcripts, then only the changed ones).
+2. `harness/brief/model_scorecard.ts` (pure) decides. A failed call counts against a model only when the model caused it; refusals, the network and a red test are apart. Rates are compared by their 95% bound. A model is chosen over the session's only with 15 runs at that kind of work, under 5% mistaken calls, under 10% of runs lost to its provider, for a build a check pass rate near the best one's, and a cost at least 20% lower both on its record and at list price. Both, because a model given short jobs has cheap calls: GPT-6.3 Astra costs 44% less per call here and lists at twice the price.
+3. Reviews and designs stay on the session's model. Nothing recorded shows whether they were right.
+4. The `model_plan` tool (master and lanes) takes the subagent tasks and answers with a model and a cost for each, the total against the session's model, and concerns: dearer than staying, $10 or more, a higher list price, another provider's bill, a thin record. With a concern the agent asks the user first; in full auto it says so and goes on, because full auto does not ask (ADR-0872). The same figures are in `~/.omp/lucid-model-scorecard.md`.
+5. While the switch is on, the spawn overlay gives each measured model that omp has offered here a role of its own (at most 8), which is what omp accepts as a grant. Off, AskSage lockdown or a managed model policy name none. The switch stays the user's and stays off by default.
+6. The guidance is in the tool's description. The delegation policy is part of the frozen prefix, which did not change.
+
+**Proof.** `make demo-P-MODEL.14`: omp's own approval refuses a measured model without the grants and accepts it with them, and a scripted model in the real engine asks for and receives a plan.
+
+**Consequences.** The choice is advice: nothing stops an agent that names a granted model without asking for a plan. The work was not assigned at random, so a model given hard tasks looks worse than it is; the scorecard says so. A model first measured today is granted at the next start. Labels for failures come from a fixed list, so no tool output reaches the prompt this way.
+
+**Found and not changed here.** `lucid-latency.jsonl` stores a session's running total as each turn's cost, so any sum over it is too high (25,434 against 2,860 dollars here). The usage ledger reads main sessions only and misses what subagents spend, 71% of the last 30 days.
+
+## ADR-0876: P-RAIL.AGENTS2 and P-RAIL.BOARD1, the Agents panel and the agents' message board (2027-01-02)
+
+**Status:** accepted. Builds on ADR-0581 (the dock window), ADR-0180 (subagent steps) and P-OWN.1 (check-in notes).
+
+**Context.** With the right rail showing the Agents, its expand button opened Security and Memory, which belong to the metrics view. The owner asked for a window that behaves like Ask Lucid, lists the agents and their subagents as World Watch does, shows a subagent's steps on a click as the Task card in the chat does, and carries a board on which agents here and on other machines tell each other what they do.
+
+**Decision.**
+1. The expand button opens what the rail shows: Security and Memory for the metrics, the Agents panel for the Agents. Its name and tooltip follow.
+2. The panel is a second `createDock` window (`agents_panel.ts`) with Ask Lucid's own placement options. Two docks can be up: the page gives way to the widest reservation, the one used last is on top, a button that is pressed while its window is covered brings it forward instead of closing it, Esc closes the one that has the focus, and the second pill has its own place.
+3. `GET /api/agents/live` answers for Main, every lane and their subagents from the transcripts omp writes (`agents_live.ts`). Steps are sent only for open rows. A transcript that did not change is not read again, and of one over 2 MB only its first 256 KB and its last 2 MB are read. The panel asks only while it is on screen.
+4. The board is one JSON Lines file beside LUCID's settings (`agent_board.ts`, the newest 500 posts). Agents use `board_read` and `board_post`; check-in notes appear on it too; the user posts from the panel. A post is also delivered at the receiver's next step: an agent's as a peer's note, the user's as the user's.
+5. An agent's or user's post is scanned before it is kept or delivered, and a scan that fails refuses it. What looks like a key is taken out. An agent may post ten times a minute. A lane can only sign as itself (`CHANNEL_ROUTES`). `board_read` answers inside the untrusted envelope.
+6. Agents on other machines come from World Watch when this PC has used it (`~/.lucid-board`), read over loopback while the panel is open or an agent reads the board; its posts are scanned before an agent sees them. Everybody on the team reads that board, so LUCID forwards nothing by itself: the user picks a team address, and agents are refused there until the user turns on "Let my agents post on the team board". Tasks on Remote Spokes are listed too.
+
+**Consequences.** One more window and no new button: the rail's expand button does one more thing. What an agent on another machine did step by step stays on that machine; its card shows what it reports. The board's posts are advice: the ownership rules of P-OWN.1 still decide who may commit what.
+
+**Verification.** `make demo-P-RAIL.AGENTS2`: unit tests, then the real engine with a scripted model, a stand-in World Watch and a real browser.
+
 ## ADR-0877: P-COST.1, a turn's cost is that turn's, and subagents are part of the spend (2027-01-02)
 
 **Status:** accepted. Corrects ADR-0011 (usage ledger), ADR-0056 (goal budget) and ADR-0187 (latency log).

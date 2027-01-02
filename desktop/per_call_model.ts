@@ -51,13 +51,20 @@ export function resolvePerCallModel(stored: PerCallModelSetting, ctx: { asksageL
 }
 
 /** The omp `--config` overlay body. The value is always written, off included, so a `task.perCallModel: on` in
- *  the user's global config.yml never reopens what LUCID (or a clamp) closed. */
-export function perCallModelOverlayYaml(effective: PerCallModelSetting): string {
-  return `# Written by LUCID at every omp spawn (P-MODEL.11). Do not edit: Settings > Subagents owns this value.\ntask:\n  perCallModel: ${effective}\n`;
+ *  the user's global config.yml never reopens what LUCID (or a clamp) closed.
+ *
+ *  P-MODEL.14 (ADR-0875): `models` are the exact ids a call may name. The switch alone grants nothing: omp accepts
+ *  only a model some role in the operator's layers names, the parent's own, or the agent file's own
+ *  (task/model-approval.ts). Each one therefore gets a role of its own, which nothing else routes to. Written only
+ *  while a call may choose. */
+export function perCallModelOverlayYaml(effective: PerCallModelSetting, models: readonly string[] = []): string {
+  const head = `# Written by LUCID at every omp spawn (P-MODEL.11). Do not edit: Settings > Subagents owns this value.\ntask:\n  perCallModel: ${effective}\n`;
+  if (effective === "off" || models.length === 0) return head;
+  return `${head}modelRoles:\n${models.map((m, n) => `  lucid-measured-${n + 1}: ${JSON.stringify(m)}\n`).join("")}`;
 }
 
 /** Write the overlay through ONE descriptor (open-then-write, never exists-then-write). Throws on failure. */
-export function writePerCallModelOverlay(path: string, effective: PerCallModelSetting): void {
+export function writePerCallModelOverlay(path: string, effective: PerCallModelSetting, models: readonly string[] = []): void {
   const fd = openSync(path, "w");
-  try { writeFileSync(fd, perCallModelOverlayYaml(effective), "utf8"); } finally { closeSync(fd); }
+  try { writeFileSync(fd, perCallModelOverlayYaml(effective, models), "utf8"); } finally { closeSync(fd); }
 }

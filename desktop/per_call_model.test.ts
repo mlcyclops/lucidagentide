@@ -41,4 +41,9 @@ describe("perCallModelOverlayYaml", () => {
   test("off is written explicitly, so a global config cannot reopen it", () => {
     expect(perCallModelOverlayYaml("off")).toMatch(/^task:\n {2}perCallModel: off$/m);
   });
+
+  test("models are named only while a call may choose one", () => {
+    expect(perCallModelOverlayYaml("off", ["anthropic/claude-haiku-5-5"])).not.toContain("modelRoles");
+    expect(perCallModelOverlayYaml("on", ["anthropic/claude-haiku-5-5"])).toContain('  lucid-measured-1: "anthropic/claude-haiku-5-5"');
+  });
 });

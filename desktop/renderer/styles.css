@@ -9278,6 +9278,99 @@ body.ald-dragging .ald-head{cursor:grabbing}
 @keyframes alPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.82)}}
 @keyframes alIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
+/* ── P-RAIL.AGENTS2 / P-RAIL.BOARD1 (ADR-0876): the Agents panel in the same dock ──
+   Two docks can be up; the one used last is on top. Its steps use the Task card's own classes (.sa-*). */
+.ald.ald-front{z-index:251}
+.ald-pill[data-slot="1"][data-edge="right"]{bottom:68px}
+.ald-pill[data-slot="1"][data-edge="bottom"]{left:calc(50% + 150px)}
+.ap-title{display:flex;align-items:center;gap:9px;min-width:0}
+.ap-title-art{flex:none;line-height:0}
+.ap-title-art svg{display:block;width:34px;height:34px}
+.ap-title-t{font-size:14px;font-weight:700;white-space:nowrap}
+.ap-id{display:flex;flex-direction:column;flex:1;min-width:0;text-align:left;line-height:1.35}
+.ap-name,.ap-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ap-name{font-size:13.5px;font-weight:650;color:var(--txt)}
+.ap-sub{font-size:11.5px;color:var(--txt-3)}
+.ap{display:flex;flex-direction:column;flex:1;min-height:0}
+.ap-tabs{display:flex;gap:4px;flex:none;padding:8px 12px 0;border-bottom:1px solid var(--line-soft)}
+.ap-tab{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--txt-3);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;transition:color var(--t),border-color var(--t)}
+.ap-tab:hover{color:var(--txt)}
+.ap-tab[aria-selected="true"]{color:var(--txt);border-bottom-color:var(--G)}
+.ap-n{font-size:11.5px;font-weight:600;color:var(--txt-4);font-variant-numeric:tabular-nums}
+.ap-n:empty,.ap-n[hidden]{display:none}
+.ap-n[data-ap-unread]{min-width:18px;padding:0 5px;border-radius:9px;background:var(--hero);color:var(--bg-0);text-align:center;line-height:18px}
+.ap-list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:12px;outline-offset:-2px}
+.ap-list[hidden],.ap-board[hidden]{display:none}
+.ap-empty,.ap-wait{color:var(--txt-3);font-size:12.5px;line-height:1.5}
+.ap-wait{font-size:11.5px;padding:4px 0}
+.ap-h{margin:6px 0 0;font-size:12px;font-weight:650;color:var(--txt-3)}
+.ap-card{flex:none;display:flex;flex-direction:column;gap:7px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg-2);min-width:0;transition:border-color var(--t)}
+.ap-card[data-status="working"]{border-color:color-mix(in srgb,var(--G) 42%,var(--line))}
+.ap-card[data-status="needs-you"]{border-color:color-mix(in srgb,var(--hero) 60%,var(--line))}
+.ap-head{display:flex;align-items:center;gap:10px;width:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left}
+button.ap-head{cursor:pointer;border-radius:8px}
+button.ap-head:hover .ap-name,.sa-run-head:hover .sa-name{color:color-mix(in srgb,var(--G,var(--accent)) 60%,var(--txt))}
+.ap-av{position:relative;flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--G) 55%,var(--line));background:color-mix(in srgb,var(--G) 12%,var(--bg-1));color:color-mix(in srgb,var(--G) 65%,var(--txt));font-size:12px;font-weight:700;letter-spacing:-.02em}
+.ap-av svg{width:31px;height:31px}
+.ap .agr-lu *{animation:none} /* P-PERF.IDLE1: the figure holds its pose; the sparks say it works */
+.ap-av.sm{width:24px;height:24px;font-size:9.5px;border-width:1px}
+/* Working: three sparks go round the avatar. One transform, so it costs the page nothing to draw. */
+.ap-av.work::after{content:"";position:absolute;inset:-4px;border-radius:50%;pointer-events:none;will-change:transform;animation:apSpin 2.6s linear infinite;
+  background:radial-gradient(circle at 50% 2px,var(--hero) 1.6px,transparent 2.2px),radial-gradient(circle at 92% 72%,var(--hero) 1.2px,transparent 1.8px),radial-gradient(circle at 10% 76%,var(--hero) 1.2px,transparent 1.8px)}
+@keyframes apSpin{to{transform:rotate(1turn)}}
+.ap-st{flex:none;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:var(--txt-3);background:var(--bg-3)}
+.ap-st[data-status="working"]{color:color-mix(in srgb,var(--green) 70%,var(--txt));background:color-mix(in srgb,var(--green) 15%,transparent)}
+.ap-st[data-status="waiting"]{color:color-mix(in srgb,var(--cyan) 70%,var(--txt));background:color-mix(in srgb,var(--cyan) 15%,transparent)}
+.ap-st[data-status="needs-you"]{color:color-mix(in srgb,var(--hero) 70%,var(--txt));background:color-mix(in srgb,var(--hero) 17%,transparent)}
+.ap-st[data-status="error"]{color:var(--red-txt);background:var(--red-dim)}
+.ap-chev{flex:none;line-height:0;color:var(--txt-4);transition:transform var(--t) var(--ease)}
+[aria-expanded="true"]>.ap-chev{transform:rotate(90deg)}
+.ap-do{display:flex;align-items:center;gap:7px;min-width:0;font-size:12.5px;color:var(--txt-2)}
+.ap-do svg{flex:none;color:var(--txt-4)}
+.ap-do-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ap-t{flex:none;font-size:11.5px;color:var(--txt-4);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ap-said{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-left:9px;border-left:2px solid color-mix(in srgb,var(--G) 55%,var(--line));font-size:12.5px;line-height:1.45;color:var(--txt-3);overflow-wrap:anywhere}
+.ap-chips{display:flex;flex-wrap:wrap;gap:6px}
+.ap-chip{flex:none;padding:1px 8px;border-radius:999px;background:var(--bg-3);color:var(--txt-3);font-size:11px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ap-facts{font-size:11.5px;color:var(--txt-3);padding-top:6px;overflow-wrap:anywhere}
+.ap .sa-steps.ap-open{display:flex;padding:0 0 2px}
+.ap .sa-steps .ap-chips{padding:2px 0}
+.ap .sa-run.open .sa-step-label,.ap-open .sa-step-label{white-space:normal;overflow-wrap:anywhere}
+.ap-open .ap-msg-btn{align-self:flex-start;margin-top:6px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.ap-kids{display:flex;flex-direction:column;gap:6px}
+.ap-kid .sa-run-head{gap:8px;padding:5px 9px 5px 6px}
+div.sa-run-head{cursor:default}
+.ap-kid .sa-name{flex:0 1 auto;min-width:0;max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-kid .sa-now{flex:1 1 0}
+.ap-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--txt-4)}
+.ap-dot[data-status="working"]{background:var(--green);box-shadow:0 0 6px var(--green)}
+.ap-dot[data-status="waiting"]{background:var(--cyan)}
+.ap-dot[data-status="stopped"],.ap-dot[data-status="error"]{background:var(--red)}
+.ap-more{align-self:flex-start;max-width:100%;padding:2px 0;border:0;background:transparent;color:var(--txt-3);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ap-more:hover{color:var(--txt);text-decoration:underline}
+.ap :is(button,select,textarea,input):focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+.ap-board{flex:1;min-height:0;display:flex;flex-direction:column}
+.ap-posts{gap:12px}
+.ap-post{flex:none;min-width:0;max-width:94%;align-self:flex-start;padding:8px 11px;border-radius:12px 12px 12px 3px;background:var(--bg-2);border:1px solid var(--line-soft)}
+.ap-post.mine{align-self:flex-end;border-radius:12px 12px 3px 12px;background:color-mix(in srgb,var(--G) 9%,var(--bg-2));border-color:color-mix(in srgb,var(--G) 26%,var(--line-soft))}
+.ap-post-h{display:flex;align-items:baseline;gap:7px;min-width:0;font-size:11.5px;color:var(--txt-4)}
+.ap-post-who{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--txt)}
+.ap-post-to{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-post-h .ap-t{margin-left:auto}
+.ap-post-b{margin:3px 0 0;font-size:13px;line-height:1.5;color:var(--txt-2);white-space:pre-line;overflow-wrap:anywhere}
+.ap-form{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 12px 12px;border-top:1px solid var(--line-soft)}
+.ap-to{display:flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;color:var(--txt-3)}
+.ap-sel{flex:1;min-width:0;height:32px;padding:0 9px;border:1px solid var(--line);border-radius:9px;background:var(--bg-1);color:var(--txt);font:inherit;font-size:12.5px}
+.ap-write{display:flex;align-items:flex-end;gap:8px}
+.ap-input{flex:1;min-width:0;min-height:52px;max-height:160px;resize:none;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-1);color:var(--txt);font:inherit;font-size:13px;line-height:1.4}
+.ap-note{min-height:17px;font-size:11.5px;line-height:1.45;color:var(--txt-3)}
+.ap-allow{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--txt-2);cursor:pointer}
+.ap-allow[hidden]{display:none}
+.ap-allow span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ald[data-mode="bottom"] .ap-list:not(.ap-posts){display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));align-items:start;align-content:start}
+.ald[data-mode="bottom"] .ap-h{grid-column:1/-1}
+@media (prefers-reduced-motion:reduce){.ap-av.work::after{animation:none}}
+
 /* ── P-ASKLUCID.1 (ADR-0581): the Ask Lucid panel inside the dock ──
    Invariant 11: every flex row here holds single-text children (a label span, a button); prose lives in
    block elements (.al-msg, .al-welcome-d, .al-meta) and never as loose text beside inline tags in a flex box. */

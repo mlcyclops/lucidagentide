@@ -206,6 +206,8 @@ export interface GuiSettings {
   // P-MODEL.11 (ADR-0602): may a subagent call pick its model (omp `task.perCallModel`). Absent = "off".
   // Read through perCallModelSetting().
   perCallModel?: "eval" | "on";
+  // P-RAIL.BOARD1 (ADR-0876): agents on this PC may post on the team board, which other people read. Absent = no.
+  boardAgentsToTeam?: boolean;
   // P-MCP.1 (ADR-0020): configured MCP servers, fed into omp's session/new mcpServers. Tokens have the
   // same custody as provider keys: the engine OS vault (ADR-0472), this file only as the 0600 fallback.
   mcpServers?: McpServerEntry[];
@@ -1389,6 +1391,12 @@ export function resultWindowOverlayFile(): string { return join(dirname(ompState
 /** P-MODEL.11 (ADR-0602): the omp `--config` overlay carrying `task.perCallModel` (per_call_model.ts). Same
  *  directory and isolation seam as the judgment overlay. */
 export function perCallModelOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-per-call-model.yml"); }
+/** P-RAIL.BOARD1 (ADR-0876): the agents' message board (agent_board.ts), and whether agents may post to the team's. */
+export function agentBoardFile(): string { return join(dirname(ompStateFile()), "lucid-agent-board.jsonl"); }
+export function boardAgentsToTeam(): boolean { return load().boardAgentsToTeam === true; }
+export function setBoardAgentsToTeam(on: boolean): void { const s = load(); if (on) s.boardAgentsToTeam = true; else delete s.boardAgentsToTeam; save(s); }
+/** P-MODEL.14 (ADR-0875): the model scorecard, as the engine plans from it (.json) and as the agent reads it (.md). */
+export function modelScorecardFile(ext: "json" | "md"): string { return join(dirname(ompStateFile()), `lucid-model-scorecard.${ext}`); }
 /** ADR-0221: the stored embeddings config (non-secret), or null when semantic search was never set up. */
 export type StoredEmbeddingsConfig = NonNullable<GuiSettings["embeddings"]>;
 export function embeddingsConfig(): StoredEmbeddingsConfig | null { return load().embeddings ?? null; }
