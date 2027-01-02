@@ -150,7 +150,7 @@ describe("lucid job wake", () => {
   async function cli(poll: (n: number) => Poll, opts: { refused?: boolean; now?: () => number } = {}) {
     const r = { polls: 0, stopped: false, posted: [] as unknown[] };
     const code = await runJobCli(["wake", "job_x", "--trigger", "os"], {}, {
-      attach: async () => ({ engine: { port: 1, token: "t" }, stop: async () => { r.stopped = true; } }),
+      engines: async function* () { yield { engine: { port: 1, token: "t" }, stop: async () => { r.stopped = true; } }; },
       nonce: (id) => (id === "job_x" ? "STORE_NONCE" : undefined),
       fetch: (async (url: string, init?: RequestInit) => {
         if (url.endsWith("/wake")) { r.posted.push(JSON.parse(String(init?.body))); return Response.json(opts.refused ? { ok: false, refused: "forged" } : { ok: true, data: { fireAt: 0 } }); }
@@ -197,6 +197,72 @@ describe("lucid job wake", () => {
     expect(r.stopped).toBe(false);
   });
   test("no engine exits 1", async () => {
-    expect(await runJobCli(["wake", "job_x"], {}, { attach: async () => null, nonce: () => undefined, out: () => {} })).toBe(1);
+    expect(await runJobCli(["wake", "job_x"], {}, { engines: async function* () {}, nonce: () => undefined, out: () => {} })).toBe(1);
+  });
+  // Review of #771, N4: the job store is shared, the arm key is per engine. With the Creator open and the Agent
+  // closed, the Creator answers first for an Agent job; the wake must go on to the Agent's engine (started here).
+  test("an engine that says the job is not its own passes the wake on; a started engine that takes it runs it", async () => {
+    const asked: number[] = [];
+    const stopped: number[] = [];
+    let started = false;
+    const outs: string[] = [];
+    const code = await runJobCli(["wake", "job_x"], {}, {
+      engines: async function* () {
+        yield { engine: { port: 1, token: "creator" }, stop: null };
+        yield { engine: { port: 2, token: "creator-5401" }, stop: null };
+        started = true;
+        yield { engine: { port: 3, token: "agent" }, stop: async () => { stopped.push(3); } };
+      },
+      nonce: () => "N",
+      fetch: (async (url: string) => {
+        const port = Number(/127\.0\.0\.1:(\d+)/.exec(url)![1]);
+        if (url.endsWith("/wake")) {
+          asked.push(port);
+          if (port === 1) return Response.json({ ok: false, refused: "signed-elsewhere" });
+          if (port === 2) return Response.json({ ok: false, refused: "external-wake-disabled" });
+          return Response.json({ ok: true, data: { fireAt: 0 } });
+        }
+        return Response.json({ ok: true, data: { running: [], jobs: [{ id: "job_x", lastOutcome: "ok" }] } });
+      }) as unknown as typeof fetch,
+      sleep: async () => {}, now: () => 0, out: (l) => outs.push(l),
+    });
+    expect(code).toBe(0);
+    expect(asked).toEqual([1, 2, 3]);
+    expect(started).toBe(true);
+    expect(stopped).toEqual([3]);
+    expect(outs[0]).toContain("\"ok\":true");
+  });
+  test("any other refusal ends the wake there: the next engine is never found or started", async () => {
+    let started = false;
+    const stopped: number[] = [];
+    const code = await runJobCli(["wake", "job_x"], {}, {
+      engines: async function* () {
+        yield { engine: { port: 1, token: "a" }, stop: async () => { stopped.push(1); } };
+        started = true;
+        yield { engine: { port: 2, token: "b" }, stop: null };
+      },
+      nonce: () => "N",
+      fetch: (async () => Response.json({ ok: false, refused: "edited" })) as unknown as typeof fetch,
+      sleep: async () => {}, now: () => 0, out: () => {},
+    });
+    expect(code).toBe(3);
+    expect(started).toBe(false);
+    expect(stopped).toEqual([1]);
+  });
+  test("every engine says not its own: exit 3 with the last refusal, and a started one is stopped", async () => {
+    const stopped: number[] = [];
+    const outs: string[] = [];
+    const code = await runJobCli(["wake", "job_x"], {}, {
+      engines: async function* () {
+        yield { engine: { port: 1, token: "a" }, stop: null };
+        yield { engine: { port: 2, token: "b" }, stop: async () => { stopped.push(2); } };
+      },
+      nonce: () => "N",
+      fetch: (async () => Response.json({ ok: false, refused: "signed-elsewhere" })) as unknown as typeof fetch,
+      sleep: async () => {}, now: () => 0, out: (l) => outs.push(l),
+    });
+    expect(code).toBe(3);
+    expect(stopped).toEqual([2]);
+    expect(outs).toEqual([JSON.stringify({ ok: false, refused: "signed-elsewhere" })]);
   });
 });

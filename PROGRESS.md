@@ -7178,6 +7178,14 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** Disarm no longer reads the arm key (it failed, leaving the job armed, while the vault could not be read); an edit that keeps a job armed is refused with the reason until the key reads. A key that cannot be read at engine start leaves registered OS tasks as they are instead of disabling them for good.
 - **stubbed:** not run on a packaged build with a really locked keyring.
 - **next:** the owed Windows wake run (`.pr771_manual_test.md`), with one start while the vault is locked.
+## P-SANDBOX.22 follow-up (ADR-0827 amendment 1): old grant rows LUCID no longer allows stay revocable
+- **shipped (2026-12-21):** the boot import of the old `~/.omp` grant list no longer drops rows `refuseGrantPath` refuses (for example a folder that holds the data root, which an older build allowed); they are imported unconfirmed and `revokeOnly`, never launched, with their own panel sentence and Revoke. At most 256 rows are imported (the rest logged by path). Revoke checks the folder first (`--check-acl`) and rewrites no DACL when the folder is gone or carries no ACE.
+- **stubbed:** not run on an installed build; the demo (`demo_p_sandbox_22.mjs`) is updated for three imported rows.
+- **next:** verify an upgrade over a real old list with a granted `%APPDATA%` row on a packaged build, and revoke it.
+## P-AGENT.FOLDER1 fix round 2 (ADR-0806): the folder-change journal is the engine's own
+- **shipped (2026-12-21):** the journal moved from agent-writable `~/.omp` to `<engine data root>/folder-change.json` (none without a data root), names the engine that wrote it so a second engine on the same data root leaves a live change alone, and only one folder change runs at a time engine-wide; `git worktree repair` after a move runs through `hostGit` (ADR-0804).
+- **stubbed:** not run on a packaged build; no engine kill mid-change was run outside the unit tests.
+- **next:** a real Windows move of Main's own folder, and one killed mid-copy, on a packaged build.
 ## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
 - **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
 - **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
@@ -7194,6 +7202,14 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** `ompLaunchArgv` runs omp's `cli.js` on LUCID's Bun with `--config=<null device> --no-env-file` at every omp spawn (main, lanes, utility, built agents, OAuth broker, `lucid acp/tui/rpc`); the relay host and wake launcher pass the same flags; sandbox grant and runtime probe follow the new head; unit tests plus a real Bun run with a planted preload and a control.
 - **stubbed:** none.
 - **next:** omp's worker processes (JS eval, title, embedding) still start `bun cli.js` in the workspace without the flags; needs an omp change.
+## P-ATTACH.2 follow-up (ADR-0836 amendment 1): the offered copy never carries the removed characters
+- **shipped (2026-12-21):** a text attachment whose hidden characters were removed keeps the sanitized text as its copy; a PDF or Office attachment with characters removed is no longer offered as a copy (the header names only `text.txt`).
+- **stubbed:** the P3 items from the #900 review (U+200B joins words, the block message names non-blocking findings, the calendar switch toast, in-page image drags, `FINDING_WORDS` own-key lookup) are not in this change.
+- **next:** those P3 items.
+## Meet relay follow-ups to #874 (ADR-0809 and ADR-0810 amendments)
+- **shipped (2026-12-21):** an admin approval of a protected enrollment holds the request's serial for the whole certificate server call, so a slow call can no longer read as settled, be resolved to waiting and lead to a second certificate; the Linux installer restores the adopted program's unit file (or removes the one it created) when it fails before the full rollback is armed.
+- **stubbed:** the installer test needs Linux and runs in CI (`deploy_scripts`); not run on a real host.
+- **next:** the P3 items from the #874 verification (adoption bound to one descriptor, resolve `signed` chain check, the unverified `--version` call on a failed rerun).
 ## Release cut: v2.8.2-beta.4 (prerelease): theme picks win over holiday themes, easier document attach, sandboxed fleet lanes
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
@@ -7292,6 +7308,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** The six 2.8.2 betas plus #1372: local media playback from chat and Fleet tiling at fractional zoom. Stable downloads and release notes point to v2.8.2.
 - **stubbed:** nothing.
 - **next:** verify the signed installers, update feed, sites and Tahiti package.
+## P-WAKE.1 and P-LOCAL.8 follow-ups: no planted arm key, a wake asks every engine, a rebind clears the old provider key (ADR-0483 addendum 2, ADR-0832 amendment 1)
+- **shipped (2026-12-21):** `loadJobArmKey` refuses the file key when a master key record exists but cannot be read; `lucid job wake` passes a `signed-elsewhere` or `external-wake-disabled` answer on to the next engine, then starts the app's engine; `applyVaultEnv` clears a rebound provider's old `LUCID_LP_*` value even while the vault is unreadable. Unit tests with revert checks.
+- **stubbed:** none.
+- **next:** a real Windows wake with the Creator open and the Agent closed (the #771 manual run).
 - **shipped:** P-COMPOSER.COMPACT: Preview compares three smaller main-composer layouts with tighter gutters and slide-out rails.
 - **stubbed:** no runtime layout change; this increment is a standalone design preview.
 - **next:** choose a layout before changing the desktop window floor and rail behavior.

@@ -6,8 +6,9 @@
 // P-SANDBOX.22 (ADR-0827): real-browser proof of the Security panel's approved-folder list after the grant store
 // moved out of the agent-writable ~/.omp. Against the scripted QA engine (start_qa_fleet.mjs), Windows only, with a
 // legacy ~/.omp/lucid-sandbox-grants.json seeded into the QA engine's temp HOME before a --keep restart, it proves:
-//   1. the boot import (migrateLegacyGrants) moved exactly the one allowed row into <data root>/sandbox-grants.json
-//      as `unconfirmed`, dropped the rows naming the data root and the whole home folder, and deleted the old file;
+//   1. the boot import (migrateLegacyGrants) moved all three rows into <data root>/sandbox-grants.json as
+//      `unconfirmed`, the ones naming the data root and the whole home folder also `revokeOnly` (an older build may
+//      have granted them, so their ACE must stay revocable), and deleted the old file;
 //   2. reached with real clicks (the Security rail button, the "Runtime sandbox" accordion head), the imported row
 //      shows the "not confirmed" pill and its sentence, both on top at their centers; the old file's reason and
 //      date (and any date at all) are not shown;
@@ -48,6 +49,8 @@ const OLD_DATE = "2025-02-03T04:05:06.000Z";
 const UNCONFIRMED_REASON = "found in the old grant list in ~/.omp, which the agent could edit";
 const SENTENCE = "Found in an old grant list the agent could edit, so the sandbox does not use it. To use this folder, add it again with Add folder; otherwise Revoke it.";
 const UNCONFIRMED_TIP = "Revoke|Remove any Windows permission still on this folder and this row.";
+/** sandbox_panel.ts grantsSection for a `revokeOnly` row (a folder LUCID no longer grants). */
+const REVOKE_ONLY_SENTENCE = "Found in an old grant list the agent could edit. LUCID no longer grants this folder (it is too broad, or it holds or sits in LUCID's own data folder), so the sandbox does not use it. Revoke it to remove any Windows permission left on it.";
 /** sandbox_control.ts refuseGrantPath sentences. */
 const REFUSE_HOLDS_DATA = "this folder holds LUCID's own data folder (saved folder grants, reports), which the sandbox is never given; pick a folder that does not contain it";
 const REFUSE_INSIDE_DATA = "this folder is inside LUCID's own data folder (saved folder grants, reports), which the sandbox is never given; pick a folder outside it";
@@ -195,11 +198,12 @@ export async function verifySandbox22(page, q) {
     // 1. the boot import, on disk
     const outcome = importOutcome(q);
     const imported = outcome.rows.filter((r) => r.unconfirmed === true);
-    assert(imported.length === 1 && norm(imported[0].path) === norm(q.folder), `the import did not leave exactly the one allowed row as unconfirmed (did you seed and restart with --keep? see the header): ${JSON.stringify(outcome.rows)}`);
-    assert(imported[0].reason === UNCONFIRMED_REASON && imported[0].grantedAt !== OLD_DATE, `the imported row kept the old reason or date: ${JSON.stringify(imported[0])}`);
-    assert(!outcome.rows.some((r) => norm(r.path) === norm(q.data) || norm(r.path) === norm(q.home)), `a refused folder (the data root or the home folder) was imported: ${JSON.stringify(outcome.rows)}`);
+    const byPath = (p) => imported.find((r) => norm(r.path) === norm(p));
+    assert(imported.length === 3 && outcome.rows.length === 3 && byPath(q.folder) && byPath(q.data) && byPath(q.home), `the import did not leave the three rows as unconfirmed (did you seed and restart with --keep? see the header): ${JSON.stringify(outcome.rows)}`);
+    assert(!byPath(q.folder).revokeOnly && byPath(q.data).revokeOnly === true && byPath(q.home).revokeOnly === true, `only the data root and the home folder rows must be revoke-only: ${JSON.stringify(outcome.rows)}`);
+    assert(imported.every((r) => r.reason === UNCONFIRMED_REASON && r.grantedAt !== OLD_DATE), `an imported row kept the old reason or date: ${JSON.stringify(imported)}`);
     assert(!outcome.legacyLeft, `the old list ${q.legacy} was not deleted after the import`);
-    results.push({ import: { row: imported[0], log: outcome.logLine ?? "(no import line in this boot's engine.err.log: imported by an earlier boot)" } });
+    results.push({ import: { rows: imported, log: outcome.logLine ?? "(no import line in this boot's engine.err.log: imported by an earlier boot)" } });
 
     // 7. served bytes
     const served = await page.evaluate(async () => (await fetch("/app.js")).text());
@@ -225,8 +229,14 @@ export async function verifySandbox22(page, q) {
         await passGates(); // a toast that arrived meanwhile must not cover the row
         let row = await until(async () => { const r = await inspectRow(q.folder); return r && r.revoke.width > 0 ? r : null; }, `${label}: the imported row is not listed in the Security panel`, 15_000);
         await pause(400); // the accordion slides open
+        // the revoke-only rows: marked, their own sentence (never "add it again"), Revoke on top
+        for (const p of [q.data, q.home]) {
+          const ro = await inspectRow(p);
+          assert(ro?.pill?.onTop && ro.sentence?.onTop && ro.sentence.text === REVOKE_ONLY_SENTENCE, `${label}: the revoke-only row ${p} lacks its pill or sentence: ${JSON.stringify(ro?.sentence ?? ro)}`);
+          assert(ro.revoke.onTop && ro.tip === UNCONFIRMED_TIP, `${label}: the revoke-only row ${p} has no reachable Revoke: ${JSON.stringify(ro.revoke)}`);
+        }
         row = await inspectRow(q.folder);
-        assert(row.rows === 1, `${label}: the list should hold only the imported row, got ${row.rows}`);
+        assert(row.rows === 3, `${label}: the list should hold the three imported rows, got ${row.rows}`);
         assert(row.pill?.onTop && row.pill.width > 0, `${label}: the "not confirmed" pill is missing or covered: ${JSON.stringify(row.pill)}`);
         assert(row.sentence?.onTop && row.sentence.text === SENTENCE, `${label}: the unconfirmed sentence is missing, covered or wrong: ${JSON.stringify(row.sentence)}`);
         assert(!row.rowText.includes(OLD_REASON) && !row.rowText.includes(UNCONFIRMED_REASON) && !/\d{4}-\d{2}-\d{2}/.test(row.rowText), `${label}: the row shows a reason or a date: ${row.rowText}`);
@@ -287,7 +297,7 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
   if (seedAt >= 0) {
     const port = process.argv[seedAt + 1] ?? (process.env.LUCID_DEMO_URL ? new URL(process.env.LUCID_DEMO_URL).port : "7811");
     const q = seedLegacyGrants(port);
-    console.log(`Seeded ${q.legacy} (3 rows: ${q.folder} kept, the data root and the home folder refused). Now (re)start the engine over the same folder:\n  bun desktop/scripts/fleet_demo/start_qa_fleet.mjs ${port} --keep`);
+    console.log(`Seeded ${q.legacy} (3 rows: ${q.folder}, plus the data root and the home folder, which LUCID no longer grants). Now (re)start the engine over the same folder:\n  bun desktop/scripts/fleet_demo/start_qa_fleet.mjs ${port} --keep`);
   } else {
     const endpoint = process.env.LUCID_DEMO_CDP_URL;
     const browserURL = process.env.LUCID_DEMO_BROWSER_URL;
@@ -300,7 +310,7 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
       const page = (await browser.pages()).find((p) => p.url().startsWith(url));
       if (!page) throw new Error(`No page at ${url}`);
       console.log(JSON.stringify(await verifySandbox22(page, qaPaths(new URL(url).port)), null, 2));
-      console.log("P-SANDBOX.22 passed: the old ~/.omp grant list is imported once as one unconfirmed row (refused folders dropped, the file deleted); the row shows \"not confirmed\" and its sentence without the old reason or date, and its Revoke is on top, named, tipped and reachable by Tab, evenly spaced, wide and narrow, light and dark; the data root and a parent of home are refused by sentence; the served /app.js carries the change.");
+      console.log("P-SANDBOX.22 passed: the old ~/.omp grant list is imported once as unconfirmed rows (the data root and the home folder as revoke-only, with their own sentence and Revoke; the file deleted); the usable row shows \"not confirmed\" and its sentence without the old reason or date, and its Revoke is on top, named, tipped and reachable by Tab, evenly spaced, wide and narrow, light and dark; the data root and a parent of home are refused by sentence; the served /app.js carries the change.");
     } finally { await browser.disconnect(); }
   }
 }

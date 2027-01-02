@@ -7,7 +7,7 @@
 
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _setVaultBackendForTest, readVault, type OsKeyStore } from "./engine_vault.ts";
@@ -65,6 +65,22 @@ describe("finding 2: the arm snapshot is keyed", () => {
     const a = loadJobArmKey(dir);
     expect(a.sealed).toBe(false);
     expect(loadJobArmKey(dir).key.equals(a.key)).toBe(true);
+  });
+  // Review of #771, N3: the vault dir is inside an agent's grant. Corrupting the DPAPI blob and deleting the secrets
+  // file must not let a planted job-arm.key become the arm key.
+  test("a master key record that cannot be read refuses the file key, even a planted one", () => {
+    _setVaultBackendForTest(() => ({ kind: "dpapi", read: () => ({ missing: "unreadable", detail: "DPAPI could not decrypt the master key" }), create: () => false }));
+    const dir = join(scratch(), "vault");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, JOB_ARM_KEY_FILE), "ab".repeat(32));
+    expect(() => loadJobArmKey(dir)).toThrow(/master key cannot be read/);
+  });
+  test("a backend that cannot be reached (no secret-tool, no D-Bus) still gets the unsealed file key", () => {
+    _setVaultBackendForTest(() => ({ kind: "libsecret", read: () => ({ missing: "unavailable", detail: "secret-tool: ENOENT" }), create: () => false }));
+    const dir = join(scratch(), "vault");
+    const a = loadJobArmKey(dir);
+    expect(a.sealed).toBe(false);
+    expect(readFileSync(join(dir, JOB_ARM_KEY_FILE), "utf8")).toBe(a.key.toString("hex"));
   });
   test("a job signed under another key (Creator's vault, or a key switch) is not reported as edited", () => {
     const keyA = Buffer.alloc(32, 1), keyB = Buffer.alloc(32, 2);
