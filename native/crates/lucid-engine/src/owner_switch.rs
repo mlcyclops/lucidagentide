@@ -265,7 +265,13 @@ impl OwnerSwitch {
                         EndNow::Free => match guards.hold(wait).await {
                             // Another wish may count by now.
                             Some(_) if wanted.has_changed().unwrap_or(false) => continue,
-                            Some(hold) => return Some(hold),
+                            // An agent or a job may have begun while this waited.
+                            Some(hold) => match busy().await {
+                                _ if wanted.has_changed().unwrap_or(false) => continue,
+                                EndNow::Free => return Some(hold),
+                                EndNow::NoAnswer => return None,
+                                EndNow::Busy(why) => why,
+                            },
                             None => {
                                 wait = HOLD_AGAIN;
                                 "a request to LUCID is still at work".to_owned()
@@ -985,6 +991,37 @@ mod tests {
     }
 
     /// One that does not answer is ended as it is, with what waits for it.
+    #[tokio::test(start_paused = true)]
+    async fn work_that_begins_while_a_change_waits_for_a_request_is_not_cut_off() {
+        let folder = std::env::temp_dir().join(format!("lwb-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let a = table.with_owners(r#"{ "a": "rust" }"#).expect("owners");
+        let (want, wanted) = watch::channel(a);
+        let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
+        switch.settle(&mut None).await.expect("free");
+        switch.worked();
+        let at_work = switch.guards().take(&served, "a", Duration::ZERO).await;
+        let began = Instant::now();
+        let (from, to) = (HOLD_WAIT / 4, HOLD_WAIT * 4);
+        let busy = || {
+            let busy = (from..to).contains(&began.elapsed());
+            std::future::ready(if busy {
+                EndNow::Busy("an agent is working".to_owned())
+            } else {
+                EndNow::Free
+            })
+        };
+        let due = switch.due(busy, |_| {});
+        want.send_replace(table.clone());
+        let (hold, ()) = tokio::join!(due, async {
+            tokio::time::sleep(HOLD_WAIT / 2).await;
+            drop(at_work);
+        });
+        assert!(hold.is_some());
+        assert!(began.elapsed() >= to, "ended after {:?}", began.elapsed());
+        std::fs::remove_dir_all(&folder).expect("it is ours");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_engine_that_does_not_answer_is_not_waited_for() {
         let folder = std::env::temp_dir().join(format!("lna-{}", std::process::id()));
