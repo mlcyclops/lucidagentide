@@ -108,6 +108,7 @@ async fn collab_join_skips_pings_and_unknown_kinds_and_decodes_frames() {
             Step::Line(json!({ "kind": "welcome", "header": { "sessionId": "s1", "title": "t", "model": "m", "hostName": "h", "startedAt": 1 }, "transcript": [{ "role": "user", "text": "a" }], "participants": [], "readOnly": true })),
             Step::Line(json!({ "kind": "mystery" })),
             Step::Line(json!({ "kind": "state", "participants": [], "model": "m2", "contextPct": 12.5 })),
+            Step::Line(json!({ "kind": "notice", "message": "connection lost", "redialing": true })),
             Step::Line(json!({ "kind": "end", "reason": "host ended the session" })),
         ])
     })
@@ -121,7 +122,7 @@ async fn collab_join_skips_pings_and_unknown_kinds_and_decodes_frames() {
         )
         .await
         .expect("join");
-    assert_eq!(frames.len(), 3);
+    assert_eq!(frames.len(), 4);
     assert!(matches!(
         &frames[0],
         CollabGuestFrame::Welcome {
@@ -131,7 +132,10 @@ async fn collab_join_skips_pings_and_unknown_kinds_and_decodes_frames() {
     ));
     assert!(matches!(&frames[1], CollabGuestFrame::State { model, .. } if model == "m2"));
     assert!(
-        matches!(&frames[2], CollabGuestFrame::End { reason } if reason == "host ended the session")
+        matches!(&frames[2], CollabGuestFrame::Notice { message, redialing: true } if message == "connection lost")
+    );
+    assert!(
+        matches!(&frames[3], CollabGuestFrame::End { reason } if reason == "host ended the session")
     );
 }
 
