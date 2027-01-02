@@ -22,6 +22,7 @@ use base64::Engine as _;
 use base64::alphabet::STANDARD;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
+use lucid_base::node_path;
 use lucid_policy::managed_config::ManagedEgressPolicy;
 use lucid_policy::network_whitelist::{ManagedHostProblem, managed_host_problem};
 use lucid_session::util::{is_js_ws, js_trim, len_utf16, slice_utf16};
@@ -1250,7 +1251,9 @@ pub fn save_as_source(
     const GONE: &str = "That image is no longer there.";
     let raw = js_trim(requested.unwrap_or_default());
     let named = Path::new(raw);
-    if !named.is_absolute() || !images_dir.is_absolute() {
+    // As Node says it: on Windows a path from the root of the drive counts too.
+    let absolute = node_path::is_absolute(if cfg!(windows) { "win32" } else { "linux" }, raw);
+    if !absolute || !images_dir.is_absolute() {
         return Err("No edited image was named.");
     }
     if !inside_dir(images_dir, named) {

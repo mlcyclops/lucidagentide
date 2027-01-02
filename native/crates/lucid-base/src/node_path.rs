@@ -36,12 +36,6 @@ pub fn is_absolute(platform: &str, path: &str) -> bool {
     }
 }
 
-/// `path.resolve(...parts)` of this machine.
-#[must_use]
-pub fn resolve(parts: &[&str]) -> String {
-    host::resolve(parts)
-}
-
 /// `path.dirname(path)` of this machine.
 #[must_use]
 pub fn dirname(path: &str) -> String {
