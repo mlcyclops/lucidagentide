@@ -1,20 +1,22 @@
 # mlcyclops/lucidagentide usage metrics
 
-Last collected 2027-01-01T12:56:40.228Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
+Last collected 2027-01-02T11:36:26.877Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
 
 All counts are downloads, not people. GitHub does not record who downloaded a file, so one person can count many times.
 
 ## Release downloads
 
-Change is measured against the 2026-12-25 snapshot.
+Change is measured against the 2026-12-26 snapshot.
 
 | Release | Product | Published | Installers | Change | Windows | Mac | Linux | Update checks |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| v2.8.4 | Agent | 2026-12-29 | 80 | new | 44 | 4 | 32 | 17 |
+| v2.8.6 | Agent | 2027-01-02 | 2 | new | 1 | 0 | 1 | 2 |
+| v2.8.5 | Agent | 2027-01-02 | 14 | new | 6 | 4 | 4 | 6 |
+| v2.8.4 | Agent | 2026-12-29 | 127 | new | 64 | 10 | 53 | 20 |
 | v2.8.3 | Agent | 2026-12-29 | 37 | new | 15 | 10 | 12 | 23 |
 | v2.8.2 | Agent | 2026-12-29 | 48 | new | 16 | 15 | 17 | 11 |
 | v2.8.2-beta.6 (pre) | Agent | 2026-12-28 | 14 | new | 5 | 5 | 4 | 8 |
-| v2.8.2-beta.5 (pre) | Agent | 2026-12-25 | 20 | +18 | 8 | 6 | 6 | 42 |
+| v2.8.2-beta.5 (pre) | Agent | 2026-12-25 | 20 | +16 | 8 | 6 | 6 | 42 |
 | v2.8.2-beta.4 (pre) | Agent | 2026-12-21 | 47 | +0 | 9 | 23 | 15 | 81 |
 | v2.8.2-beta.3 (pre) | Agent | 2026-12-21 | 13 | +0 | 4 | 4 | 5 | 17 |
 | v2.8.2-beta.2 (pre) | Agent | 2026-12-21 | 8 | +0 | 0 | 4 | 4 | 12 |
@@ -23,16 +25,14 @@ Change is measured against the 2026-12-25 snapshot.
 | v2.7.2-beta.7 (pre) | Agent | 2026-12-03 | 32 | +0 | 17 | 8 | 7 | 18 |
 | v2.7.2-beta.6 (pre) | Agent | 2026-12-03 | 20 | +0 | 9 | 6 | 5 | 19 |
 | v2.7.2-beta.5 (pre) | Agent | 2026-12-03 | 15 | +0 | 6 | 4 | 5 | 17 |
-| v2.7.2-beta.4 (pre) | Agent | 2026-12-03 | 13 | +0 | 4 | 4 | 5 | 16 |
-| v2.7.2-beta.3 (pre) | Agent | 2026-12-03 | 12 | +0 | 4 | 4 | 4 | 16 |
 
-102 older releases are in the snapshot files.
+104 older releases are in the snapshot files.
 
 Installers include every file someone can install from, so a Windows app that updates itself adds to Setup.exe. Update checks count reads of the latest*.yml files that installed apps poll.
 
 ## Clones and views
 
-Traffic was not collected on 2027-01-01: METRICS_TRAFFIC_TOKEN is not set
+Traffic was not collected on 2027-01-02: METRICS_TRAFFIC_TOKEN is not set
 
 No daily clone history yet.
 
