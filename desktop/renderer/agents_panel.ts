@@ -295,6 +295,8 @@ export function createAgentsPanel(d: AgentsPanelDeps): AgentsPanel {
     if (!document.hidden) await Promise.all([readLive(), Date.now() - boardAt >= BOARD_MS * (tab === "board" ? 1 : 2) ? readBoard() : null]);
     timerId = window.setTimeout(() => void tick(), pollDelay(LIVE_MS, d.perfTier(), document.hidden));
   };
+  // A hidden window is asked about rarely (pollDelay), so one that is seen again is brought up to date at once.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && dock.isVisible()) { window.clearTimeout(timerId); void tick(); } });
   const clock = (): void => { const now = Date.now() + skew; for (const t of panel.querySelectorAll<HTMLElement>("time[data-since]")) { const s = elapsed(Number(t.dataset.since), now, t.dataset.word ?? ""); if (t.textContent !== s) t.textContent = s; } };
 
   const flip = (set: Set<string>, k: string): void => { if (!set.delete(k)) set.add(k); };

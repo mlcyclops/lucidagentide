@@ -266,11 +266,25 @@ type Drag =
 
 /** P-RAIL.AGENTS2 (ADR-0876): Ask Lucid and the Agents panel can be up together. The page gives way to the widest
  *  reservation of all docks, and the dock used last is on top (`ald-front`). */
-const reserved = new Map<HTMLElement, { r: number; b: number }>();
+const reserved = new Map<HTMLElement, { r: number; b: number; shown: boolean }>();
 const widest = (k: "r" | "b"): number => Math.max(0, ...[...reserved.values()].map((v) => v[k]));
 function toFront(root: HTMLElement): void {
   for (const d of document.querySelectorAll(".ald.ald-front")) if (d !== root) d.classList.remove("ald-front");
   root.classList.add("ald-front");
+}
+
+/** A minimized dock's pill keeps clear of the docks that are up: left of one on the right, above one at the bottom. */
+function placePills(): void {
+  for (const pill of document.querySelectorAll<HTMLElement>(".ald-pill:not([hidden])")) {
+    pill.style.right = pill.style.bottom = "";
+    for (const [dock, { shown }] of reserved) {
+      if (!shown) continue;
+      const p = pill.getBoundingClientRect(), d = dock.getBoundingClientRect();
+      if (Math.min(p.right, d.right) <= Math.max(p.left, d.left) || Math.min(p.bottom, d.bottom) <= Math.max(p.top, d.top)) continue;
+      if (dock.dataset.mode === "bottom") pill.style.bottom = `${Math.round(window.innerHeight - d.top + 14)}px`;
+      else if (d.left > p.width + 24) { pill.style.right = `${Math.round(window.innerWidth - d.left + 14)}px`; pill.style.bottom = "22px"; }
+    }
+  }
 }
 
 export function createDock(opts: DockOptions): DockHandle {
@@ -395,7 +409,7 @@ export function createDock(opts: DockOptions): DockHandle {
     const de = document.documentElement;
     const r = reservesSpace(laid, open && !state.minimized, viewport());
     if (r.right && rightInset() > 0) r.right = false; // a fly-out over the page, beside the right panel: nothing moves under it
-    reserved.set(root, { r: r.right ? state.w : 0, b: r.bottom ? state.hb : 0 });
+    reserved.set(root, { r: r.right ? state.w : 0, b: r.bottom ? state.hb : 0, shown: open && !state.minimized });
     const right = widest("r"), bottom = widest("b");
     de.classList.toggle("ask-r", right > 0);
     de.classList.toggle("ask-b", bottom > 0);
@@ -407,6 +421,7 @@ export function createDock(opts: DockOptions): DockHandle {
     };
     put("--ask-r", right > 0, right);
     put("--ask-b", bottom > 0, bottom);
+    placePills();
   };
 
   /** #781 rework: px the float needs to show its header, welcome text and the first whole `fit.row`, measured
@@ -525,6 +540,7 @@ export function createDock(opts: DockOptions): DockHandle {
   const showPill = (): void => {
     pill.hidden = false;
     dot.hidden = !unread;
+    placePills();
     const pre = pill.dataset.edge === "bottom" ? "translateX(-50%) " : "";
     animate(pill, [{ transform: `${pre}scale(.7)`, opacity: 0 }, { transform: `${pre}scale(1)`, opacity: 1 }], 260, "cubic-bezier(.34,1.56,.64,1)");
   };
