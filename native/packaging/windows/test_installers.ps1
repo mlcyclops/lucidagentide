@@ -4,18 +4,20 @@
 # Tries the built Windows installers on one of our Windows runners, with administrator rights: it installs and removes
 # for real, and test_remove.ps1 runs before and after it. Never run this on a computer somebody uses.
 #   test_installers.ps1 -Dir <folder with the signing job's LucidAgent-Setup.exe and LucidAgent-<version>-x64.msi>
-#     -Released 2.8.4 [-Only <groups>]
+#     -Released 2.8.4 [-Only <groups>] [-Unsigned]
 # Setup: over the released Electron app with a file held, then while it runs, as electron-updater starts it; the start
 # of the new app and its `lucid`; as 2.8.4 starts it; over itself while it runs, with a file held, twice at once,
 # stopped while it unpacks and while it removes the old app, and beside files and links that are not ours; the
 # uninstaller; an update that would take an install for all users; folders the user picked; a full disk; back to the
 # released app; over the released MSI. MSI: a failed upgrade of the released one, the upgrade, removal.
 # -Only runs the named groups, each of which needs no other: update (from the released app to the uninstaller),
-# picked, disk, back, over-msi, msi. Each case has 15 minutes; one that takes longer is named and ends the test.
+# picked, disk, back, over-msi, msi. -Unsigned is for installers made without a certificate. Each case has 15 minutes;
+# one that takes longer is named and ends the test.
 param(
   [Parameter(Mandatory = $true)] [string] $Dir,
   [Parameter(Mandatory = $true)] [string] $Released,
-  [ValidateSet('update', 'picked', 'disk', 'back', 'over-msi', 'msi')] [string[]] $Only
+  [ValidateSet('update', 'picked', 'disk', 'back', 'over-msi', 'msi')] [string[]] $Only,
+  [switch] $Unsigned
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -145,7 +147,8 @@ if (Wanted 'update') {
   Check (-not (Test-Path "$app\resources\app.asar")) 'the old program is gone'
   Check ((Get-Content "$app\resources\install-kind" -Raw).Trim() -eq 'nsis') 'install-kind is nsis'
   foreach ($signed in "$app\LucidAgentIDE.exe", $uninstaller) {
-    Check ($null -ne (Get-AuthenticodeSignature -LiteralPath $signed).SignerCertificate) "$signed is signed"
+    $certificate = (Get-AuthenticodeSignature -LiteralPath $signed).SignerCertificate
+    Check (($null -eq $certificate) -eq $Unsigned.IsPresent) "$signed is $(if ($Unsigned) { 'not ' })signed"
   }
   Check ((Get-Item "$app\LucidAgentIDE.exe").VersionInfo.CompanyName -eq 'TECHLEAD 187 LLC') 'the program names its maker'
   Check ((icacls $app | Out-String) -match 'ALL APPLICATION PACKAGES') 'sandboxes may read the program'
