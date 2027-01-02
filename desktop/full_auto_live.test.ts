@@ -125,6 +125,23 @@ try {
       });
     }
   }
+  // ADR-0872: the browser and a folder grant, in the middle of a turn: [full auto or not, allowed, cards].
+  const browserCalls = { script: { action: "run", code: "document.title" }, chain: { action: "call", name: "br1", chain: [{ method: "evaluate", args: [{}] }] },
+    site: { action: "open", url: "https://maps.test/a" }, siteScript: { action: "open", url: "https://maps.test/b", init_scripts: ["1"] } };
+  for (const mode of ["agent", "auto"]) {
+    await backend.setUiMode(mode);
+    const cards = [], answers = {};
+    let calls;
+    await backend.prompt("turn main_self_auto_write", (e) => {
+      if (e.type === "permission") { cards.push(e.tool); setTimeout(() => backend.resolvePermission(e.id, null), 0); }
+      // Once a card can be shown (the first event comes before that), and all at once, while the turn is open.
+      // Later than this event: a card comes back into this handler before the call returns.
+      if (backend.askActive) calls ??= Promise.resolve().then(() => Promise.all([...Object.entries(browserCalls).map(([n, input]) => [n, "browser", input]), ["folder", "sandbox_grant_dir", { path: process.cwd(), mode: "read" }]]
+        .map(async ([n, tool, input]) => { answers[n] = false; answers[n] = (await backend.approveCall(tool, input, true)).allow; })));
+    });
+    await calls;
+    seen["browser_" + mode] = [JSON.stringify(answers), ...cards];
+  }
   // The session does not take the mode: full auto must not be on behind a window that shows Agent.
   await backend.setUiMode("agent");
   backend.ensureSession = () => Promise.reject(new Error("no session"));
@@ -210,6 +227,13 @@ test("with the switch of Share off, a guest of a shared session is not in the us
     expect(seen[name]).toEqual([`rm -rf victim-${name}`]);
     expect([name, happened(name)]).toEqual([name, false]);
   }
+});
+
+test("the main chat's browser: Agent asks about scripts and sites, full auto asks about nothing and gives no folder away", () => {
+  const all = (allowed: boolean) => JSON.stringify({ script: allowed, chain: allowed, site: allowed, siteScript: allowed, folder: false });
+  expect(seen.browser_agent?.[0]).toBe(all(false));
+  expect(seen.browser_agent?.filter((c) => c === "browser")).toHaveLength(4);
+  expect(seen.browser_auto).toEqual([all(true)]);
 });
 
 test("full auto is on only once the session took it", () => {

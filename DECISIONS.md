@@ -30554,3 +30554,17 @@ omp asks about each browser operation, including listing tabs and taking a scree
 **Proof.** `desktop/lane_holder.test.ts` with the real holder: 48 MiB in messages of 12 MiB reach a client that did not read meanwhile, on one connection, with stderr and the exit after them (the old holder cuts it); a client that is behind by more than the cap is cut and told what is missing.
 
 **Consequences.** A stalled client costs the holder 8 MiB plus 1 MiB of memory and no more disk than the cap. The lock is held while 1 MiB is read.
+## ADR-0872: P-AUTO.FULL3, full auto asks about no browser call either (2027-01-01)
+
+**Status:** accepted. Amends ADR-0871 and point 3 of ADR-0865.
+
+**Context.** ADR-0871 gave browser calls a path of their own and put it before the full auto check, in the main chat and in Fleet lanes. So a lane in full auto-mode stopped with a card for each browser script, click or unlisted site, and the main chat for each script. The owner: in full auto he never wants to approve anything.
+
+**Decision.**
+1. In full auto every browser call is answered without a card: scripts, clicks, attaching a tab, a file on this machine, any site. A lane lists it as auto-approved.
+2. CUI lockdown and the `/goal` dial still refuse without a card. An organization's website policy keeps its say: where one is set, a browser call it does not settle asks as before (ADR-0639: only managed policy stops full auto).
+3. A folder grant in the main chat no longer asks in full auto. It outlives the mode, so it is refused rather than given; the user adds the folder in Settings.
+4. A page a lane reads in full auto, and a browser call of a lane's sub-agent, skipped the organization's website policy, and the sub-agent's call skipped CUI lockdown too. Both now go by the same rules as the lane's own browser calls.
+5. Outside of full auto, and for remote lanes, ADR-0871 holds unchanged.
+
+**Proof.** `make demo-P-AUTO.FULL3`.

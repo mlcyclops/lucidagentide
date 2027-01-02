@@ -557,7 +557,7 @@ function judgmentView(plan: JudgePlan) {
     bans: plan.banned.map((label) => ({ label, failures: ledger[label]?.failures ?? JUDGE_BAN_FAILURES, lastError: ledger[label]?.lastError ?? "", lastAt: ledger[label]?.lastAt ?? 0 })),
   };
 }
-import { activeAccountId, addKeyAccount, providerAccounts, removeAccount, renameAccount, setActiveAccount } from "./settings_store.ts"; // P-ACCT.1 (ADR-0375)
+import { activeAccountId, addKeyAccount, keepSlotKey, providerAccounts, removeAccount, renameAccount, setActiveAccount } from "./settings_store.ts"; // P-ACCT.1 (ADR-0375)
 import { activateOauthIdentity, disconnectOauthIdentity, listOauthRows, parkAllOauth } from "./auth_vault.ts"; // P-ACCT.1: omp-vault appliers
 import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, oauthAccountId, switchOffer, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation; P-ACCT.2: the usage-limit offer
 import { GATEWAY, MAJORS, OTHERS, type Provider as ProviderDesc } from "./auth_status.ts";
@@ -6426,9 +6426,14 @@ return Bun.serve({
           const idk = accountId.slice("oauth:".length);
           activateOauthIdentity(prov.oauthId, idk === "unknown" ? null : idk);
         } else {
+          const rec = providerAccounts(prov.id).find((a) => a.id === accountId);
+          // The key in the field is kept before this account's key is written over it; if it cannot be, nothing changes.
+          if (rec?.key) {
+            try { keepSlotKey(prov.id, prov.env, rec.key); }
+            catch (e) { return json({ ok: false, error: clientError(e, "the key in use could not be stored first - the account was not switched") }); }
+          }
           // A key account only wins once NO active oauth row remains (omp precedence), so park them all.
           parkAllOauth(prov.oauthId);
-          const rec = providerAccounts(prov.id).find((a) => a.id === accountId);
           if (rec?.key) setKey(prov.env, rec.key); // legacy slot already holds its own key
         }
         setActiveAccount(prov.id, accountId);
