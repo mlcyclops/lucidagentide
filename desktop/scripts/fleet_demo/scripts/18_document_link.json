@@ -1,0 +1,13 @@
+{
+  "id": "document-link",
+  "title": "Open a report saved beside the workspace",
+  "prompt": "Show the quarterly report outside the project",
+  "keywords": ["Show the quarterly report outside the project"],
+  "side": true,
+  "steps": [
+    {
+      "type": "say",
+      "text": "Here is the [quarterly report]({{parentUrl}}/Outside%20reports/Quarterly%20report%20%231.pdf)."
+    }
+  ]
+}

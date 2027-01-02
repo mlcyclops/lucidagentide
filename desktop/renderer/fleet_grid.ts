@@ -1,6 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
+import { bindTranscript } from "./chat_document.ts";
+
 // desktop/renderer/fleet_grid.ts - P-FLEET.L1/L2: the LUCID Fleet dashboard. Multiple headless engine lanes
 // on this machine, each rendered as a streaming, editable mini agent window inside one movable/resizable dock
 // (the share/join dock geometry primitives under the fleet's own storage keys). The card FRAME is the status
@@ -2039,7 +2041,10 @@ function idleLabel(run: LaneRun): string {
 
 function paintOutput(run: LaneRun): void {
   const out = run.card ? ($("[data-fleet-out]", run.card) as HTMLElement | null) : null;
-  if (out) paintLaneOutput(out, run, () => idleLabel(run));
+  if (out) {
+    bindTranscript(out, run.view.id);
+    paintLaneOutput(out, run, () => idleLabel(run));
+  }
 }
 
 function onLaneEvent(id: string, e: LaneEvent): void {

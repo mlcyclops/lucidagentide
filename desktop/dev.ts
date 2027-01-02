@@ -542,7 +542,7 @@ import { accessCounts, buildShareAwareness, type ShareCounts } from "./collab/sh
 import { recordCollabShareStarted, recordCollabShareStopped, recordCollabGuestJoined, recordCollabGuestLeft, recordCollabAudit } from "./collab/collab_audit.ts"; // P-COLLAB.18 (ADR-0204)
 import { authorizeRelayConnect } from "./managed_config.ts";
 import { collabRelayConfig, setCollabRelay, collabP2PConfig, setCollabP2P } from "./settings_store.ts";
-import { asksageOnly, sessionMode, setSessionMode } from "./settings_store.ts"; // ADR-0219: per-session CUI/Search mode; ADR-0217: the AskSage lockdown flag
+import { asksageOnly, chatSessionBlocksDocuments, sessionMode, setSessionMode } from "./settings_store.ts"; // ADR-0219: per-session CUI/Search mode; ADR-0217: the AskSage lockdown flag
 import { embeddingsConfig, setEmbeddingsConfig } from "./settings_store.ts"; // ADR-0221: BYO-embeddings config
 import { judgeFailures, judgmentProvider, noteJudgeFailure, resetJudgeBans, setJudgmentProvider } from "./settings_store.ts"; // P-JEV.1 (ADR-0374): the judgment backend choice; P-JEV.5: the local-judge ledger
 import { jevActive, resolveJudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1: the lockdown clamp; P-JEV.2: the Jev-active rule
@@ -7284,11 +7284,14 @@ return Bun.serve({
       }
       // UI token only. A closed lane must never fall back to Main's copy of the file.
       if ((p === "/api/chat/file-link" && req.method === "POST") || (p === "/api/chat/media" && req.method === "GET")) {
-        const body = req.method === "POST" ? await readBody<{ href?: unknown; laneId?: unknown }>(req) : null;
+        const body = req.method === "POST" ? await readBody<{ href?: unknown; laneId?: unknown; confirmedPath?: unknown }>(req) : null;
         const laneId = body ? body.laneId : url.searchParams.get("laneId") ?? undefined;
         const root = laneId === undefined ? currentWorkspace() : fleet.sessionsView().find(s => s.id === laneId)?.cwd;
         if (!body) return chatMediaResponse(root, url, req.headers.get("range"));
-        return json({ ok: true, data: await resolveChatLink(root, String(body.href ?? "")) });
+        return json({ ok: true, data: await resolveChatLink(root, String(body.href ?? ""), {
+          confirmedPath: typeof body.confirmedPath === "string" ? body.confirmedPath : undefined,
+          blockSystemOpen: !!managedPolicyDamaged() || managedWorkspaceRoots() !== null || managedAsksageOnly() || chatSessionBlocksDocuments(backend.currentSessionId() ?? ""),
+        }) });
       }
       // P-IDE.5 (ADR-0036): gated read/write for the in-app code editor. Reads + writes are confined to
       // the workspace; saves pass through the fail-closed scanner gate before anything touches disk.
